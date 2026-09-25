@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { pool } from '../src/config/db.js';
+import { PAGINATION_PAGE_SIZE } from '../src/utils/pagination.js';
 import {byCategory,deadStock,products,showrooms,vendors} from '../src/controllers/stock.controller.js';
 
 for(const [name,handler] of [['products',products],['vendors',vendors],['showrooms',showrooms],['dead-stock',deadStock],['tags',byCategory]]) {
- test(`stock ${name} keeps fixed-50 paging, current scope and exact nullable metrics`,async()=>{
+ test(`stock ${name} keeps fixed PAGINATION_PAGE_SIZE paging, current scope and exact nullable metrics`,async()=>{
   const original=pool.connect,calls=[];
   pool.connect=async()=>({release(){},async query(sql,params=[]){
    calls.push({sql,params});
@@ -24,15 +25,15 @@ for(const [name,handler] of [['products',products],['vendors',vendors],['showroo
    calls.length=0;const result={status:200};const res={status(code){result.status=code;return res;},json(body){result.body=body;}};
    await handler({user:{role:'admin'},params:{cat:'gold-plain'},query:{date:'2026-07-22',q:' MATCH ',sortBy:'age_ho',page:String(index+1),perPage:size==null?undefined:String(size),limit:'200'}},res);
    assert.equal(result.status,200,name);const meta=name==='tags'?result.body.pagination:result.body;
-   assert.equal(meta.perPage,50);assert.equal(meta.page,index+1);assert.equal(meta.total,123);assert.equal(meta.pages,3);
+   assert.equal(meta.perPage,PAGINATION_PAGE_SIZE);assert.equal(meta.page,index+1);assert.equal(meta.total,123);assert.equal(meta.pages,Math.ceil(123/PAGINATION_PAGE_SIZE));
    assert.equal(result.body.coverage.totalBranches,123);assert.ok(result.body.sourceVersion);
    if(name==='showrooms'){
-    const offset=index*50;
-    const expectedRows=Math.max(0,Math.min(50,123-offset));
+    const offset=index*PAGINATION_PAGE_SIZE;
+    const expectedRows=Math.max(0,Math.min(PAGINATION_PAGE_SIZE,123-offset));
     assert.equal(result.body.rows.length,expectedRows);
     if(expectedRows)assert.equal(result.body.rows[0].code,`B${String(offset+1).padStart(3,'0')}`);
    }
-   else{const dataCall=calls.find(call=>/LIMIT \$\d+ OFFSET \$\d+/.test(call.sql));assert.deepEqual(dataCall.params.slice(-2),[50,index*50]);assert.ok(dataCall.params.includes('%MATCH%'));}
+   else{const dataCall=calls.find(call=>/LIMIT \$\d+ OFFSET \$\d+/.test(call.sql));assert.deepEqual(dataCall.params.slice(-2),[PAGINATION_PAGE_SIZE,index*PAGINATION_PAGE_SIZE]);assert.ok(dataCall.params.includes('%MATCH%'));}
    if(name==='tags'){assert.equal(result.body.metrics.netWeight,'456.123456');assert.equal(result.body.metrics.stockValue,null);}
    assert.equal(calls.at(-1).sql,'COMMIT');
   }}finally{pool.connect=original;}

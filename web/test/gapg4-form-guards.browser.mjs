@@ -31,6 +31,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { answerLiveEvents } from './helpers/liveEvents.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
+import { DIALOG_CHECKS, sweepPhoneTouch } from './helpers/phone-touch.mjs';
 import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
 
 const require = createRequire(import.meta.url);
@@ -39,7 +40,7 @@ const { chromium } = require(moduleRoot ? path.join(moduleRoot, 'playwright') : 
 const base = process.env.SUNAAR_QA_BASE || 'http://127.0.0.1:5510';
 const output = evidenceDir();
 clearStaleFailure(output, 'gapg4-form-guards-failure.png');
-const report = { fixtureOnly: true, checks: [], errors: [] };
+const report = { fixtureOnly: true, checks: [], errors: [], phoneLayout: [] };
 
 const admin = { id: 999963, role: 'super_admin', account_type: 'admin', full_name: 'Form guard QA', branch_ids: [] };
 const vendorUser = { id: 999962, role: 'vendor', account_type: 'vendor', full_name: 'Fixture Vendor', vendor_id: 10, main_categories: ['gold-plain'] };
@@ -113,7 +114,7 @@ try {
         await page.getByText('Fixture Gold Works', { exact: true }).first().waitFor();
 
         /* An untouched drawer still closes on Escape with no prompt. */
-        await page.getByRole('button', { name: 'Add Vendor', exact: true }).first().click();
+        await page.getByRole('button', { name: 'Add vendor', exact: true }).first().click();
         let drawer = page.getByRole('dialog').filter({ hasText: 'Add vendor' });
         await drawer.waitFor();
         await page.keyboard.press('Escape');
@@ -121,7 +122,7 @@ try {
         report.checks.push('GAP-10: an untouched Add vendor drawer still closes on Escape without asking');
 
         /* A filled drawer asks first, and "Keep editing" keeps every value. */
-        await page.getByRole('button', { name: 'Add Vendor', exact: true }).first().click();
+        await page.getByRole('button', { name: 'Add vendor', exact: true }).first().click();
         drawer = page.getByRole('dialog').filter({ hasText: 'Add vendor' });
         await drawer.waitFor();
         await drawer.getByLabel(/^Vendor name/).fill('Half typed vendor');
@@ -139,7 +140,7 @@ try {
         report.checks.push('GAP-10: Escape on a filled Add vendor drawer asks first, and Keep editing returns every field intact');
 
         /* The scrim (a background tap — very easy to hit on a phone) asks too. */
-        await page.locator('.drawer-scrim.is-open').click({ position: { x: 5, y: 5 } });
+        await page.locator('.ax-drawer-scrim[data-state="open"]').click({ position: { x: 5, y: 5 } });
         await discard.waitFor();
         await discard.getByRole('button', { name: 'Keep editing', exact: true }).click();
         await discard.waitFor({ state: 'hidden' });
@@ -152,6 +153,20 @@ try {
         await discard.getByRole('button', { name: 'Discard changes', exact: true }).click();
         await drawer.waitFor({ state: 'hidden' });
         report.checks.push('GAP-10: the footer Cancel gets the same prompt, and Discard changes closes the drawer');
+
+        /* Phone layout (owner request 24-Sep-2026): the vendor list and its Add
+           vendor drawer at 360 / 390 / 430 on a touch screen. */
+        const openVendors = async () => {
+            await page.goto(`${base}/vendors/list`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+            await page.getByText('Fixture Gold Works', { exact: true }).first().waitFor();
+        };
+        await sweepPhoneTouch(page, '/vendors/list', { results: report.phoneLayout, open: openVendors });
+        await sweepPhoneTouch(page, 'Add vendor drawer', { results: report.phoneLayout, checks: DIALOG_CHECKS, open: async () => {
+            await openVendors();
+            await page.getByRole('button', { name: 'Add vendor', exact: true }).filter({ visible: true }).first().click();
+            await page.getByRole('dialog').filter({ hasText: 'Add vendor' }).getByLabel(/^Vendor name/).waitFor();
+        } });
+        report.checks.push('the vendor list and its Add vendor drawer pass the phone layout probe at 360, 390 and 430');
 
         assert.deepEqual(nativeDialogs, [], 'window.confirm is forbidden — the drawer’s own dialog is the only prompt');
         lastPage = null;
@@ -269,10 +284,35 @@ try {
         await detail.getByRole('button', { name: 'Edit', exact: true }).waitFor();
         assert.equal(await editDiscard.count(), 0, 'leaving edit mode by Cancel is a deliberate press and does not prompt');
         assert.equal(await detail.isVisible(), true, 'Cancel leaves edit mode, it does not close the drawer');
-        assert.equal(await stock.count(), 0, 'the fields close back to the stored view');
+        /* Batch 18: the stored view shows the specifications as read-only fields, so "closed back" means the
+           Stock pieces field is read-only again and shows the stored 4, not the typed 7. */
+        assert.equal(await stock.count(), 1);
+        assert.equal(await stock.evaluate((node) => node.readOnly), true, 'the fields close back to the stored view');
+        assert.equal(await stock.inputValue(), '4', 'the typed edit is dropped and the stored value shows');
         await page.keyboard.press('Escape');
         await detail.waitFor({ state: 'hidden' });
         report.checks.push('GAP-10: the saved-product footer Cancel only leaves edit mode (no dialog, drawer stays) — the two create drawers are the ones whose Cancel asks');
+
+        /* Phone layout (owner request 24-Sep-2026): the vendor's products, the
+           Add product drawer and a saved product being edited, at 360 / 390 /
+           430 on a touch screen. */
+        const openProducts = async () => {
+            await page.goto(`${base}/vendor/products`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+            await page.getByRole('button', { name: 'Open details', exact: true }).first().waitFor();
+        };
+        await sweepPhoneTouch(page, '/vendor/products', { results: report.phoneLayout, open: openProducts });
+        await sweepPhoneTouch(page, 'Add product drawer', { results: report.phoneLayout, checks: DIALOG_CHECKS, open: async () => {
+            await openProducts();
+            await page.getByRole('button', { name: 'Add Product', exact: true }).filter({ visible: true }).first().click();
+            await drawer.getByLabel(/^Design Code/).waitFor();
+        } });
+        await sweepPhoneTouch(page, 'saved product drawer, editing', { results: report.phoneLayout, checks: DIALOG_CHECKS, open: async () => {
+            await openProducts();
+            await page.getByRole('button', { name: 'Open details', exact: true }).first().click();
+            await detail.getByRole('button', { name: 'Edit', exact: true }).click();
+            await stock.waitFor();
+        } });
+        report.checks.push('the vendor products page, Add product and the saved-product editor pass the phone layout probe at 360, 390 and 430');
 
         assert.deepEqual(nativeDialogs, [], 'window.confirm is forbidden — the drawer’s own dialog is the only prompt');
         lastPage = null;
@@ -332,22 +372,28 @@ try {
         await page.goto(`${base}/sales/gold-plain?from=${FROM}&to=${TO}&branches=AA`, { waitUntil: 'domcontentloaded', timeout: 60000 });
 
         const sections = [
-            ['Selected category', 'Selected category'],
-            ['Monthly cadence', 'Category context'],
-            ['Showroom cadence', 'Showroom context'],
+            ['Selected category', 'Selected category totals'],
+            ['Monthly cadence', 'Category context totals'],
+            ['Showroom cadence', 'Showroom context totals'],
         ];
         for (const [regionName, cardTitle] of sections) {
             const region = page.getByRole('region', { name: regionName, exact: true });
             await region.waitFor();
-            const card = region.locator('.app-data-table__mobile .mobile-data-card').first();
+            /* Batch 18: the totals are an anvatrix RecordList card (title, meta, figure; labelled facts in its body). */
+            const card = region.locator('.ax-list-card').first();
             await card.waitFor();
-            assert.equal((await card.locator('.mobile-data-card__title').innerText()).trim(), cardTitle,
+            assert.equal((await card.locator('.ax-list-title').innerText()).trim(), cardTitle,
                 `${regionName}: the card says which total this is`);
-            assert.equal(await card.locator('.mobile-data-card__meta').count(), 0,
-                `${regionName}: no unlabelled figure under the title — that slot is what made the bill count unreadable`);
-            const labels = (await card.locator('.mobile-data-card__row dt').allInnerTexts()).map((text) => text.trim());
+            const meta = (await card.locator('.ax-list-meta').allInnerTexts()).map((text) => text.trim());
+            assert.ok(meta.every((text) => !/^[\d,.]+$/.test(text)),
+                `${regionName}: no unlabelled count under the title — that slot is what made the bill count unreadable (${meta})`);
+            await card.locator('button.ax-list-head').click();
+            assert.equal(await card.locator('button.ax-list-head').getAttribute('aria-expanded'), 'true');
+            const labels = (await card.locator('.ax-list-fact-k').allInnerTexts()).map((text) => text.trim());
             assert.deepEqual(labels, METRIC_LABELS, `${regionName}: all four metrics are labelled`);
-            const values = (await card.locator('.mobile-data-card__row dd').allInnerTexts()).map((text) => text.trim());
+            const values = (await card.locator('.ax-list-fact-v').allInnerTexts()).map((text) => text.trim());
+            assert.equal((await card.locator('.ax-list-figure').innerText()).trim(), values[labels.indexOf('Sales value')],
+                `${regionName}: the figure in the card head is the labelled sales value, never the bill count`);
             assert.equal(values[labels.indexOf('Distinct bills')], '3',
                 `${regionName}: the labelled bill count matches the desktop figure`);
             assert.equal(values[labels.indexOf('Source lines')], '6', `${regionName}: source lines stay a separate, labelled figure`);

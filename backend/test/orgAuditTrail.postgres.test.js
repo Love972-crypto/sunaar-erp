@@ -1,4 +1,4 @@
-﻿/* W8-05 â€” org master data audit trail and safe deletes (SEC-07, SEC-M2).
+/* W8-05 — org master data audit trail and safe deletes (SEC-07, SEC-M2).
  *
  * Owner decision OQ-04 (OWNER_DECISIONS_2026-09-14.md, third batch) approved
  * audit.entity_change_events and turned hard deletes of employees, branches
@@ -44,7 +44,7 @@ import { requireDisposableUrl } from './helpers/disposableDatabase.js';
 
 process.env.JWT_SECRET ||= 'synthetic-fixture-only-org-audit-secret-20260918';
 const disposable = await requireDisposableUrl('ORG_AUDIT_TEST_URL', /^sunaar_orgaudit_test_[a-z0-9_]+$/, { appPool: pool });
-const FIXTURE_SCHEMAS = ['identity', 'hr', 'core', 'audit', 'crm', 'targets', 'inventory', 'sales', 'kitty'];
+const FIXTURE_SCHEMAS = ['identity', 'hr', 'core', 'audit', 'crm', 'targets', 'inventory', 'sales', 'kitty', 'payments', 'collections'];
 let fixtureCreated = false;
 after(async () => {
     // Leave the disposable database as empty as it was found.
@@ -54,6 +54,9 @@ after(async () => {
 });
 
 const MIGRATION = new URL('../db/migrations/2026_09_20_entity_change_events.sql', import.meta.url);
+/* The real roster view (active_since = opened_on, else the earliest activity),
+   so the opening-date tests prove what production computes. */
+const ROSTER_MIGRATION = new URL('../db/migrations/2026_08_19_branch_roster.sql', import.meta.url);
 const OWNER = Object.freeze({ sub: 1, account_type: 'admin', role: 'super_admin', full_name: 'Synthetic owner' });
 const DESK = Object.freeze({ sub: 2, account_type: 'admin', role: 'admin', full_name: 'Synthetic desk' });
 
@@ -86,7 +89,7 @@ const response = () => {
 
 const auditInserts = (calls) => calls.filter(({ sql }) => /INSERT INTO audit\.entity_change_events/.test(sql));
 
-/* â”€â”€â”€ The writer â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ─── The writer ────────────────────────────────────────────────────────── */
 
 test('the writer drops secrets at any depth, records password_changed and skips an unchanged save', async () => {
     const calls = [];
@@ -162,7 +165,7 @@ test('the writer refuses unknown entities, actions and actors before writing, an
     await assert.rejects(writeEntityChangeTx(secret, base), (error) => error.code === '23514' && error.status === undefined);
 });
 
-/* â”€â”€â”€ Change history read (U166) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ─── Change history read (U166) ────────────────────────────────────────── */
 
 test('the history read refuses an unknown type, a bad id or an unreadable page with 400 before any database call', async () => {
     const stub = stubPool();
@@ -207,7 +210,7 @@ test('the history read asks for one record, newest first, 50 per page; a client 
     } finally { missing.restore(); }
 });
 
-/* â”€â”€â”€ Migration contract â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ─── Migration contract ────────────────────────────────────────────────── */
 
 const checkList = (sql, name) => {
     const match = sql.match(new RegExp(`ADD CONSTRAINT ${name}\\s+CHECK \\(\\w+ IN \\(([^)]*)\\)\\)`));
@@ -248,7 +251,7 @@ test('the migration is idempotent, schema-qualified, registered in migrate.js an
     assert.equal(migrate.split("'migrations/2026_09_20_entity_change_events.sql'").length, 2, 'registered once');
 });
 
-/* â”€â”€â”€ Actor requirement â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ─── Actor requirement ─────────────────────────────────────────────────── */
 
 test('every master data mutation refuses a missing or role-only actor before any database call', async () => {
     const stub = stubPool();
@@ -277,7 +280,7 @@ test('every master data mutation refuses a missing or role-only actor before any
     } finally { stub.restore(); }
 });
 
-/* â”€â”€â”€ Roster SQL contracts (wave-0 repair, W1-05, W2-10) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ─── Roster SQL contracts (wave-0 repair, W1-05, W2-10) ────────────────── */
 
 const ROSTER_ASSIGNMENT_SQL = /FROM core\.v_active_branches WHERE id = ANY\(\$1::int\[\]\) AND is_active = TRUE/;
 const ROSTER_ALL_SQL = /SELECT id, code FROM core\.v_active_branches WHERE is_active = TRUE/;
@@ -366,7 +369,7 @@ test('record lists label assignments from core.branches without a roster filter 
     } finally { stub.restore(); }
 });
 
-/* â”€â”€â”€ Controller â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ─── Controller ────────────────────────────────────────────────────────── */
 
 test('admin update and delete through the controller write an admin event and drop the analytics caches (W6-09)', async () => quietly(async () => {
     const admins = new Map([
@@ -425,19 +428,81 @@ test('delete refusals are 409s with a code, a request reason must be text, and r
     } finally { stub.restore(); }
 }));
 
-/* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+/* ─── Showroom opening date (core.branches.opened_on) ──────────────────── */
+
+const BRANCH_BODY = Object.freeze({ code: 'FX', location: 'Fixture', city: 'Fixture', address: 'Fixture road 1', state: 'Fixture',
+    gmap_link: 'https://maps.example/fx' });
+const MALFORMED_OPENED_ON = ['2026-13-40', 'yesterday', '2026/09/01', '2026-02-30', '2026-9-1', '01-09-2026', '0000-01-01',
+    '2026-09-01T00:00:00Z', ' 2026-09-01x', 20260901, true, {}, ['2026-09-01']];
+
+test('opening date parser: a real YYYY-MM-DD date or empty; omitted is "leave alone"; anything else is 422', () => {
+    assert.deepEqual(branchSvc.parseOpenedOn({}), { provided: false });
+    assert.deepEqual(branchSvc.parseOpenedOn({ opened_on: undefined }), { provided: false });
+    assert.deepEqual(branchSvc.parseOpenedOn({ opened_on: null }), { provided: true, value: null });
+    assert.deepEqual(branchSvc.parseOpenedOn({ opened_on: '' }), { provided: true, value: null });
+    assert.deepEqual(branchSvc.parseOpenedOn({ opened_on: '   ' }), { provided: true, value: null });
+    assert.deepEqual(branchSvc.parseOpenedOn({ opened_on: '2026-09-01' }), { provided: true, value: '2026-09-01' });
+    assert.deepEqual(branchSvc.parseOpenedOn({ opened_on: '2028-02-29' }), { provided: true, value: '2028-02-29' }, 'a leap day');
+    assert.deepEqual(branchSvc.parseOpenedOn({ opened_on: '2099-12-31' }), { provided: true, value: '2099-12-31' }, 'a future date is allowed');
+    for (const value of MALFORMED_OPENED_ON) {
+        assert.throws(() => branchSvc.parseOpenedOn({ opened_on: value }),
+            (error) => error.status === 422 && error.code === 'BRANCH_OPENED_ON_INVALID' && /Opening date/.test(error.message), JSON.stringify(value));
+    }
+});
+
+test('opening date through the controller: a malformed date is 422 before any statement; omitted leaves the column alone; empty clears it', async () => quietly(async () => {
+    const stub = stubPool((sql, params) => {
+        if (/^\s*UPDATE branches SET/.test(sql)) return { rows: [{ id: 7, ...BRANCH_BODY, opened_on: params[10] ? params[11] : '2026-01-01' }], rowCount: 1 };
+        return undefined;
+    });
+    try {
+        for (const opened_on of MALFORMED_OPENED_ON) {
+            for (const [name, request] of [['updateBranch', { params: { id: '7' } }], ['createBranch', {}]]) {
+                const { res, state } = response();
+                await org[name]({ user: DESK, body: { ...BRANCH_BODY, opened_on }, ...request }, res);
+                assert.equal(state.status, 422, `${name} ${JSON.stringify(opened_on)}`);
+                assert.match(state.body.message, /Opening date must be a real calendar date/);
+            }
+            // The service refuses on its own too, for any caller that skips the controller.
+            await assert.rejects(branchSvc.updateBranch(7, { ...BRANCH_BODY, opened_on }, DESK), (error) => error.status === 422);
+            await assert.rejects(branchSvc.createBranch({ ...BRANCH_BODY, opened_on }, DESK), (error) => error.status === 422);
+        }
+        assert.equal(stub.calls.length, 0, 'a malformed date never reaches the database');
+
+        const updateParams = async (body) => {
+            stub.calls.length = 0;
+            await branchSvc.updateBranch(7, body, DESK);
+            const update = stub.calls.find(({ sql }) => /^\s*UPDATE branches SET/.test(sql));
+            assert.match(update.sql, /opened_on = CASE WHEN \$11::boolean THEN \$12::date ELSE opened_on END/);
+            return update.params.slice(10);
+        };
+        assert.deepEqual(await updateParams({ ...BRANCH_BODY }), [false, null], 'omitted: unchanged');
+        assert.deepEqual(await updateParams({ ...BRANCH_BODY, opened_on: '2026-09-15' }), [true, '2026-09-15']);
+        assert.deepEqual(await updateParams({ ...BRANCH_BODY, opened_on: '' }), [true, null], 'empty: cleared');
+        assert.deepEqual(await updateParams({ ...BRANCH_BODY, opened_on: null }), [true, null], 'null: cleared');
+    } finally { stub.restore(); }
+}));
+
+/* ═══════════════════════════════════════════════════════════════════════
    Actual PostgreSQL
-   â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
+   ═══════════════════════════════════════════════════════════════════════ */
 
 const FIXTURE_SQL = `
 CREATE SCHEMA identity; CREATE SCHEMA hr; CREATE SCHEMA core; CREATE SCHEMA audit; CREATE SCHEMA crm;
 CREATE SCHEMA targets; CREATE SCHEMA inventory; CREATE SCHEMA sales; CREATE SCHEMA kitty;
+CREATE SCHEMA payments; CREATE SCHEMA collections;
+-- Production shape: opened_on and sells exist (2026_08_19_branch_roster.sql).
+-- core.v_active_branches is the real view from that migration, applied by the
+-- fixture test below: no WHERE, is_active exposed, active_since derived.
 CREATE TABLE core.branches (
     id SERIAL PRIMARY KEY, code VARCHAR(20) UNIQUE NOT NULL, name VARCHAR(120) NOT NULL, location TEXT, city TEXT,
-    address TEXT, state TEXT, gmap_link TEXT, is_active BOOLEAN NOT NULL DEFAULT TRUE, active_since DATE,
+    address TEXT, state TEXT, gmap_link TEXT, is_active BOOLEAN NOT NULL DEFAULT TRUE, opened_on DATE,
+    sells BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
--- production shape: no WHERE, is_active exposed
-CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.city, b.is_active, b.active_since, TRUE AS sells FROM core.branches b;
+-- The other activity sources the roster view reads (empty unless a test adds a row).
+CREATE TABLE inventory.stock_snapshots (snapshot_date DATE NOT NULL, _branch_id INTEGER);
+CREATE TABLE payments.collections (invoice_date DATE NOT NULL, _branch_id INTEGER);
+CREATE TABLE collections.daily_performance (collection_date DATE NOT NULL, _branch_id INTEGER);
 CREATE TABLE core.categories (
     id SERIAL PRIMARY KEY, main_category VARCHAR(40) NOT NULL, category_name VARCHAR(120) NOT NULL,
     is_active BOOLEAN NOT NULL DEFAULT TRUE, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -473,7 +538,7 @@ CREATE TABLE targets.rso_targets (id SERIAL PRIMARY KEY, rso_key TEXT NOT NULL);
 CREATE TABLE targets.staff_payouts (scheme_id INTEGER NOT NULL, staff_class TEXT NOT NULL, subject_key TEXT NOT NULL, emp_code TEXT,
     PRIMARY KEY (scheme_id, staff_class, subject_key));
 
-INSERT INTO core.branches (id, code, name, location, city, address, state, gmap_link, is_active, active_since) VALUES
+INSERT INTO core.branches (id, code, name, location, city, address, state, gmap_link, is_active, opened_on) VALUES
     (1, 'TEST',  'Trading showroom',    'Sector 1', 'Fixture city', 'Fixture road 1', 'Fixture state', 'https://maps.example/1', TRUE,  '2020-01-01'),
     (2, 'NEW',   'Registered showroom', 'Sector 2', 'Fixture city', 'Fixture road 2', 'Fixture state', 'https://maps.example/2', TRUE,  NULL),
     (3, 'OLD',   'Closed showroom',     'Sector 3', 'Fixture city', 'Fixture road 3', 'Fixture state', 'https://maps.example/3', FALSE, '2020-01-01'),
@@ -555,6 +620,7 @@ if (disposable.enabled) {
         assert.equal((await pool.query('SELECT current_database() AS name')).rows[0].name, disposable.database);
         fixtureCreated = true;
         await pool.query(FIXTURE_SQL);
+        await pool.query(await readFile(ROSTER_MIGRATION, 'utf8'));
         const migration = await readFile(MIGRATION, 'utf8');
         await pool.query(migration);
         await pool.query(migration);          // a re-run is a no-op
@@ -567,7 +633,7 @@ if (disposable.enabled) {
     });
 }
 
-pgTest('ACCEPTANCE: a role change user â†’ manager writes one event with before.role and never a password hash', async () => {
+pgTest('ACCEPTANCE: a role change user → manager writes one event with before.role and never a password hash', async () => {
     const id = await seedEmployee({ empCode: 'E101', email: 'e101@example.invalid' });
     const stored = (await pool.query('SELECT password_hash FROM hr.employees WHERE id = $1', [id])).rows[0].password_hash;
     const result = await invoke('put', '/users/:accountType/:id', { user: DESK, params: { accountType: 'employee', id: String(id) },
@@ -664,7 +730,10 @@ pgTest('ACCEPTANCE: deleting a showroom with norm values or sales gives 409 and 
     const [deleted] = await events('branch', 6);
     assert.equal(deleted.action, 'delete'); assert.equal(deleted.after_state, null);
     assert.deepEqual(deleted.before_state, { id: 6, code: 'SPARE', name: 'Mistaken showroom', location: 'Sector 6', city: 'Fixture city',
-        address: 'Fixture road 6', state: 'Fixture state', gmap_link: 'https://maps.example/6', is_active: true });
+        address: 'Fixture road 6', state: 'Fixture state', gmap_link: 'https://maps.example/6', is_active: true, opened_on: null,
+        /* sells joined the audited branch fields on 24-Sep-2026 (entityChange.service.js):
+           a deleted showroom's before-state now also records whether it was a warehouse. */
+        sells: true });
     assert.equal(deleted.reason, 'Registered by mistake');
     assert.equal(await branchSvc.deleteBranch(6, DESK), false, 'a missing showroom is not found');
 });
@@ -925,4 +994,139 @@ pgTest('U167: target command actions are accepted by the migration; an older act
     // The rollback restored the widened CHECK; re-running the migration is still a no-op.
     await pool.query(await readFile(MIGRATION, 'utf8'));
     assert.equal((await events('target_scheme', 9001)).length, 4);
+});
+
+/* ─── Showroom opening date on the real roster view ────────────────────── */
+
+const branchRow = async (id) => (await pool.query(
+    `SELECT id, code, city, opened_on::text AS opened_on, updated_at FROM core.branches WHERE id = $1`, [id])).rows[0];
+const activeSince = async (id) => (await pool.query(
+    'SELECT active_since::text AS active_since FROM core.v_active_branches WHERE id = $1', [id])).rows[0].active_since;
+const openedOnBody = (code, extra = {}) => ({ code, location: `Location ${code}`, city: 'Fixture city', address: `Fixture road ${code}`,
+    state: 'Fixture state', gmap_link: `https://maps.example/${code}`, ...extra });
+
+pgTest('ACCEPTANCE (opening date): an admin sets opened_on and it drives active_since; omitted leaves it; clearing returns to the derived start; every change is audited', async () => {
+    // A registered showroom with no history at all: the GZA case.
+    const created = await invoke('post', '/branches', { user: DESK, body: openedOnBody('OPN1') });
+    assert.equal(created.status, 200);
+    const id = created.body.id;
+    assert.equal(created.body.opened_on, null, 'the read carries opened_on, empty as empty');
+    assert.equal(await activeSince(id), null, 'no history and no opening date: registered, not trading');
+
+    const set = await invoke('put', '/branches/:id', { user: DESK, params: { id: String(id) },
+        body: openedOnBody('OPN1', { opened_on: '2026-09-15', reason: 'First trading day' }) });
+    assert.equal(set.status, 200);
+    assert.equal(set.body.opened_on, '2026-09-15', 'returned as the calendar date, not a shifted timestamp');
+    assert.equal((await branchRow(id)).opened_on, '2026-09-15');
+    assert.equal(await activeSince(id), '2026-09-15', 'the view now reads the set date');
+    const setEvent = (await events('branch', id)).at(-1);
+    assert.deepEqual([setEvent.action, setEvent.before_state.opened_on, setEvent.after_state.opened_on, setEvent.reason, setEvent.actor_role],
+        ['update', null, '2026-09-15', 'First trading day', 'admin']);
+    assert.equal(setEvent.source_ref, 'PUT /api/org/branches/:id');
+
+    // A save that does not carry the field leaves it exactly as it was.
+    const omitted = await invoke('put', '/branches/:id', { user: OWNER, params: { id: String(id) }, body: openedOnBody('OPN1', { city: 'Moved city' }) });
+    assert.equal(omitted.status, 200);
+    const afterOmitted = await branchRow(id);
+    assert.deepEqual([afterOmitted.city, afterOmitted.opened_on], ['Moved city', '2026-09-15']);
+    const omittedEvent = (await events('branch', id)).at(-1);
+    assert.deepEqual([omittedEvent.before_state.opened_on, omittedEvent.after_state.opened_on], ['2026-09-15', '2026-09-15']);
+
+    // Clearing with no history returns the showroom to "not trading".
+    const cleared = await invoke('put', '/branches/:id', { user: DESK, params: { id: String(id) }, body: openedOnBody('OPN1', { city: 'Moved city', opened_on: '' }) });
+    assert.equal(cleared.status, 200); assert.equal(cleared.body.opened_on, null);
+    assert.equal(await activeSince(id), null);
+    const clearEvent = (await events('branch', id)).at(-1);
+    assert.deepEqual([clearEvent.before_state.opened_on, clearEvent.after_state.opened_on], ['2026-09-15', null]);
+
+    // With history, clearing (empty or null) returns active_since to the earliest activity.
+    await pool.query("INSERT INTO sales.transactions VALUES ('2026-09-20', 'INV-OPN1', $1)", [id]);
+    await pool.query("INSERT INTO payments.collections VALUES ('2026-09-22', $1)", [id]);
+    assert.equal(await activeSince(id), '2026-09-20', 'derived from the earliest sale');
+    await invoke('put', '/branches/:id', { user: DESK, params: { id: String(id) }, body: openedOnBody('OPN1', { city: 'Moved city', opened_on: '2026-09-10' }) });
+    assert.equal(await activeSince(id), '2026-09-10', 'the set date wins over the data');
+    const nulled = await invoke('put', '/branches/:id', { user: DESK, params: { id: String(id) }, body: openedOnBody('OPN1', { city: 'Moved city', opened_on: null }) });
+    assert.equal(nulled.status, 200);
+    assert.equal((await branchRow(id)).opened_on, null);
+    assert.equal(await activeSince(id), '2026-09-20', 'cleared: derived from the data again');
+
+    // A new showroom can be registered with its opening date; a future date reads as not open yet.
+    const future = await invoke('post', '/branches', { user: OWNER, body: openedOnBody('OPN2', { opened_on: '2099-01-01' }) });
+    assert.equal(future.status, 200); assert.equal(future.body.opened_on, '2099-01-01');
+    assert.equal(await activeSince(future.body.id), '2099-01-01');
+    const [createEvent] = await events('branch', future.body.id);
+    assert.deepEqual([createEvent.action, createEvent.before_state, createEvent.after_state.opened_on], ['create', null, '2099-01-01']);
+    assert.equal((await invoke('get', '/branches', { user: DESK, query: { q: 'OPN2' } })).body.data[0].opened_on, '2099-01-01', 'the list read carries it');
+});
+
+/* Why this is audited: sells = FALSE marks a warehouse. A warehouse's vendor orders are
+   uncapped (orderCapacity.service.js) and it drops out of every target and sales total, so
+   flipping it is a money decision. Until 24-Sep-2026 `sells` was missing from the audited
+   branch fields and a flip left no record of who made it or when. */
+pgTest('warehouse flag: marking a showroom a warehouse, and back, is audited with who, when, old and new', async () => {
+    const { body: created } = await invoke('post', '/branches', { user: DESK, body: openedOnBody('WHS1') });
+    assert.equal(created.sells, true, 'a new showroom sells by default');
+
+    const toWarehouse = await invoke('put', '/branches/:id', { user: OWNER, params: { id: String(created.id) },
+        body: openedOnBody('WHS1', { sells: false }) });
+    assert.equal(toWarehouse.status, 200);
+    assert.equal(toWarehouse.body.sells, false);
+    const flipped = (await events('branch', created.id)).at(-1);
+    assert.equal(flipped.action, 'update');
+    assert.deepEqual([flipped.before_state.sells, flipped.after_state.sells], [true, false], 'the flip is on record');
+
+    const backToSelling = await invoke('put', '/branches/:id', { user: DESK, params: { id: String(created.id) },
+        body: openedOnBody('WHS1', { sells: true }) });
+    assert.equal(backToSelling.status, 200);
+    const restored = (await events('branch', created.id)).at(-1);
+    assert.deepEqual([restored.before_state.sells, restored.after_state.sells], [false, true], 'and so is the reversal');
+
+    // A showroom role can neither flip it nor leave a trace of trying.
+    const eventsBefore = await eventCount();
+    const refused = await invoke('put', '/branches/:id', { user: { sub: 101, account_type: 'employee', role: 'branch_manager',
+        branch_ids: [created.id], full_name: 'Synthetic manager' }, params: { id: String(created.id) },
+        body: openedOnBody('WHS1', { sells: false }) });
+    assert.equal(refused.status, 403);
+    assert.equal(await eventCount(), eventsBefore, 'a refused flip writes no event');
+});
+
+pgTest('opening date: a malformed date is refused with 422 and nothing is written, on update and on create', async () => quietly(async () => {
+    const { body: { id } } = await invoke('post', '/branches', { user: DESK, body: openedOnBody('OPN3', { opened_on: '2026-08-01' }) });
+    const before = await branchRow(id);
+    const eventsBefore = await eventCount();
+    for (const opened_on of MALFORMED_OPENED_ON) {
+        const refused = await invoke('put', '/branches/:id', { user: OWNER, params: { id: String(id) },
+            body: openedOnBody('OPN3', { city: 'Should not save', opened_on }) });
+        assert.equal(refused.status, 422, JSON.stringify(opened_on));
+        assert.match(refused.body.message, /Opening date must be a real calendar date written YYYY-MM-DD/);
+        assert.deepEqual(await branchRow(id), before, `row unchanged after ${JSON.stringify(opened_on)}`);
+        await assert.rejects(branchSvc.updateBranch(id, openedOnBody('OPN3', { opened_on }), DESK), (error) => error.status === 422);
+        assert.deepEqual(await branchRow(id), before);
+
+        const create = await invoke('post', '/branches', { user: OWNER, body: openedOnBody('OPNBAD', { opened_on }) });
+        assert.equal(create.status, 422, JSON.stringify(opened_on));
+    }
+    assert.equal(Number((await pool.query("SELECT COUNT(*) AS n FROM core.branches WHERE code = 'OPNBAD'")).rows[0].n), 0, 'no showroom was created');
+    assert.equal(await eventCount(), eventsBefore, 'a refused change writes no event');
+    assert.equal(await activeSince(id), '2026-08-01');
+}));
+
+pgTest('opening date: showroom roles cannot change it (403 at the route guard) and the row is unchanged', async () => {
+    const { body: { id } } = await invoke('post', '/branches', { user: DESK, body: openedOnBody('OPN4') });
+    const before = await branchRow(id);
+    const eventsBefore = await eventCount();
+    for (const role of ['branch_manager', 'manager', 'floor_manager', 'inventory', 'user']) {
+        const user = { sub: 9, account_type: 'employee', role, branch_ids: [id] };
+        const put = await invoke('put', '/branches/:id', { user, params: { id: String(id) }, body: openedOnBody('OPN4', { opened_on: '2026-09-01' }) });
+        assert.equal(put.status, 403, role);
+        const post = await invoke('post', '/branches', { user, body: openedOnBody(`OPN4${role.slice(0, 3).toUpperCase()}`, { opened_on: '2026-09-01' }) });
+        assert.equal(post.status, 403, role);
+    }
+    assert.deepEqual(await branchRow(id), before);
+    assert.equal(await activeSince(id), null);
+    assert.equal(Number((await pool.query("SELECT COUNT(*) AS n FROM core.branches WHERE code LIKE 'OPN4_%'")).rows[0].n), 0);
+    assert.equal(await eventCount(), eventsBefore);
+    // The same change by an admin goes through: the gate, not the data, refused it.
+    assert.equal((await invoke('put', '/branches/:id', { user: DESK, params: { id: String(id) }, body: openedOnBody('OPN4', { opened_on: '2026-09-01' }) })).status, 200);
+    assert.equal(await activeSince(id), '2026-09-01');
 });

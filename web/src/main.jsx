@@ -22,13 +22,24 @@ import './anvatrix/anvatrix.css';
    vendor "Advance Orders" reminder over the dispatch drawer header,
    u019-dispatch-drawer-vendor-360.png). Bottom-center leaves the header alone
    and the toast still visible. Desktop keeps top-center, where a drawer is a
-   side panel and nothing is covered. */
-const AppToaster = () => (
-    <Toaster
-        position={useCompactView() ? 'bottom-center' : 'top-center'}
-        toastOptions={{ className: 't-toast', duration: 4000 }}
-    />
-);
+   side panel and nothing is covered.
+   On a phone the bottom of the screen is the bottom nav with the page's
+   action bar over it, or a drawer's footer, and a toast at the bottom edge
+   hid Confirm / Reject and Save changes for its whole duration (the vendor
+   reminder: 9 seconds). A phone toast rises above that stack instead. */
+const PHONE_TOAST_CLEARANCE = {
+    bottom: 'calc(var(--bottomnav-height) + var(--control-lg) + var(--space-2) * 2 + var(--space-4) + var(--bottom-inset, 0px))',
+};
+const AppToaster = () => {
+    const compact = useCompactView();
+    return (
+        <Toaster
+            position={compact ? 'bottom-center' : 'top-center'}
+            containerStyle={compact ? PHONE_TOAST_CLEARANCE : undefined}
+            toastOptions={{ className: 't-toast', duration: 4000 }}
+        />
+    );
+};
 
 ReactDOM.createRoot(document.getElementById('root')).render(
     <React.StrictMode>

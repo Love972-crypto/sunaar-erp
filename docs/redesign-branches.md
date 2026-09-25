@@ -14,7 +14,7 @@ Last updated: **2026-05-20**.
 | File | Status | What it owns |
 |---|---|---|
 | [web/src/pages/org/BranchesList.jsx](../web/src/pages/org/BranchesList.jsx) | rewritten | Page component, header registration, filter UX, form drawer, card list |
-| web/src/pages/org/BranchesList.css | new file, since **deleted** | All page-scoped styles (no longer dumping into globals.css). A later wave folded them into [web/src/styles/org-pages.css](../web/src/styles/org-pages.css) as the `.org-branches-page` block, and the file is gone — the link is left unlinked on purpose (DESIGN-R1-G5-FU10) |
+| web/src/pages/org/BranchesList.css | new file, since **deleted** | All page-scoped styles (no longer dumping into globals.css). A later wave folded them into web/src/styles/org-pages.css as the `.org-branches-page` block; the Anvatrix pass then deleted org-pages.css too, and the block now lives in [web/src/anvatrix/org-bridge.css](../web/src/anvatrix/org-bridge.css) as `.org-branches-page`. Neither deleted file is linked — on purpose (DESIGN-R1-G5-FU10) |
 | [web/src/context/PageHeaderContext.jsx](../web/src/context/PageHeaderContext.jsx) | new | Topbar context shared with `AppShell` |
 | [web/src/components/Globe.jsx](../web/src/components/Globe.jsx) | new (auth pages, not Branches but related) | cobe globe wrapper |
 | [web/src/components/AppShell.jsx](../web/src/components/AppShell.jsx) | rewritten | Wraps in `PageHeaderProvider`, renders topbar with page header |

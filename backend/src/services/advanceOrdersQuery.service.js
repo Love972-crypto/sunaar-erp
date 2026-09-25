@@ -10,6 +10,7 @@
    Sort columns come from an allowlist (never interpolate raw input).
    ─────────────────────────────────────────────────────────────────── */
 
+import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
 import * as XLSX from 'xlsx';
 import { pool } from '../config/db.js';
 import { ensureSchema } from './advanceOrdersStorage.service.js';
@@ -178,7 +179,7 @@ const commandOrder = (sortBy) => `${COMMAND_SORTS[sortBy] || COMMAND_SORTS.date_
 /** Paginated + filtered order list. */
 export const listOrders = async ({
     user, status, sourceStatus = status || 'open', branch = null, month = null, q = '',
-    queue = 'all', attention = null, page = 1, perPage = 25, sortBy = 'date_desc',
+    queue = 'all', attention = null, page = 1, perPage = PAGINATION_PAGE_SIZE, sortBy = 'date_desc',
 } = {}) => {
     await ensureSchema();
     const { whereSql, params, nextIdx } = buildCommandWhere(user, { sourceStatus, branch, month, q, queue, attention });

@@ -381,14 +381,11 @@ function UserDirectory({ actor, actorKey }) {
                 actions: rowActions
               };
             })}
-            empty={activeFilters.length ? 'No users match these filters' : scoped ? 'No accounts in your showrooms yet' : 'No users yet'} />
-          
-                    {!rows.length ?
-          <EmptyState
-            title={activeFilters.length ? 'No users match these filters' : scoped ? 'No accounts in your showrooms yet' : 'No users yet'}
-            body={scoped ? 'Change the filters, or add a login account for one of your own showrooms. Accounts in other showrooms, and head-office accounts, are never listed here.' : 'Change the filters or add an employee login account. Admin accounts appear in Admins.'} /> :
-
-          null}
+            /* One empty state: it used to be passed as a string here AND
+               rendered again below, so an empty directory showed its title twice. */
+            empty={<EmptyState
+              title={activeFilters.length ? 'No users match these filters' : scoped ? 'No accounts in your showrooms yet' : 'No users yet'}
+              body={scoped ? 'Change the filters, or add a login account for one of your own showrooms. Accounts in other showrooms, and head-office accounts, are never listed here.' : 'Change the filters or add an employee login account. Admin accounts appear in Admins.'} />} />
                     <Pager page={pagination?.page || page} pages={pagination?.pages ?? 0} records={pagination?.total ?? 0} recordLabel="Records" onGo={setPage} />
                 </> :
         null}
@@ -411,7 +408,7 @@ function UserDirectory({ actor, actorKey }) {
                 {serverUnavailable && <p className="org-report-notice" role="status">This user is no longer in the current results. Close this form and locate the latest record before saving.</p>}
                 {serverChanged && <div className="org-report-notice" role="status"><p>This user changed after editing began. Review the latest record before saving.</p><Button label="Load latest user" variant="secondary" onClick={() => requestLoadLatest(observed)} disabled={busy} /></div>}
                 {drawer.editing && listQ.refreshError && <div className="org-report-notice" role="status">Refresh the directory before saving these changes.<Button label="Refresh directory" variant="secondary" onClick={listQ.refetch} disabled={busy || listQ.isFetching} /></div>}
-                <TextField ref={nameRef} id="org-users-full_name" label="Name" required value={form.full_name} disabled={busy} onChange={(value) => updateField('full_name', value)} error={fieldError('full_name')} autoComplete="name" />
+                <TextField inputRef={nameRef} id="org-users-full_name" label="Name" required value={form.full_name} disabled={busy} onChange={(value) => updateField('full_name', value)} error={fieldError('full_name')} autoComplete="name" />
                 <TextField id="org-users-email" label="Email" required type="email" value={form.email} disabled={busy} onChange={(value) => updateField('email', value)} error={fieldError('email')} autoComplete="off" />
                 <SelectField label="Role" value={form.role} disabled={busy || Boolean(drawer.editing && userKey(actor) === userKey(drawer.editing))} options={userRoleOptions(actor, drawer.editing)} onChange={changeRole} error={fieldError('role')} />
                 {isEmployeeRole(form.role) && <>

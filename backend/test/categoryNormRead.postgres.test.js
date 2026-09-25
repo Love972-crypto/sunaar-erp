@@ -1,8 +1,9 @@
-﻿import test, { after } from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import pg from 'pg';
 import { pool } from '../src/config/db.js';
 import { readCategoryNormGrid } from '../src/services/categoryNormRead.service.js';
+import { categoryProductAutoNormSlabs } from '../src/services/categoryNormAuto.rules.js';
 import { stockReadDb, stockContext } from '../src/services/stockReadContext.service.js';
 import { requireDisposableUrl } from './helpers/disposableDatabase.js';
 
@@ -97,6 +98,59 @@ test('owned PostgreSQL category norms: readonly configuration, source proof, uni
             const result = await read(); assert.equal(result.norms[1][4], '4.123456789012345678'); assert.equal(result.autoNorms[1][4], '3.370370367037037034');
             assert.equal(result.autoNorms[5][4], null); assert.equal(result.autoNorms[1][5], null); assert.equal(result.autoNorms[6][4], '0'); assert.equal(result.norms[6][4], '0');
             const mfg = await read('gold-plain', { norm_type: 'mfg_type' }); assert.equal(mfg.autoNorms[20][4], null, 'Sparse MFG cells do not silently imply zero on other configured slabs.');
+        });
+        /* Partial-norm disclosure (24-Sep-2026): product-mode auto norms skip
+           incomplete slabs, so each cell also reports counted / total slabs from
+           the same SQL predicate as its value. Fixture rows are added and removed
+           here so the other subtests see the original fixture. */
+        await t.test('auto norm reports counted of total slabs; partial equals the complete slabs, none is null not 0', async () => {
+            await client.query(`INSERT INTO inventory.stock_norm_products VALUES(40,'PARTIAL','gold-plain','product',NULL,TRUE,FALSE,5,NULL);
+                INSERT INTO inventory.stock_norm_slabs VALUES(41,40,4),(42,40,10.5),(43,40,NULL),(44,40,2),(45,40,'NaN');
+                INSERT INTO inventory.stock_norm_values VALUES(41,4,12),(42,4,2),(43,4,6),(45,4,1)`);
+            try {
+                const result = await read();
+                // 5 slabs: 43 has no average, 44 has no piece target at showroom 4, 45's average is NaN.
+                assert.deepEqual(result.autoNormSlabs[40][4], { counted: 2, total: 5 });
+                assert.equal(result.autoNorms[40][4], '69.0', '12 × 4 + 2 × 10.5 - the complete slabs alone');
+                // The JS mirror, fed the same rows, agrees on value and counts.
+                const rows = (await client.query(`SELECT v.norm_pcs,s.avg_weight::text AS avg_weight FROM inventory.stock_norm_slabs s
+                    LEFT JOIN inventory.stock_norm_values v ON v.slab_id=s.id AND v.branch_id=4 WHERE s.product_id=40`)).rows;
+                assert.deepEqual(categoryProductAutoNormSlabs(rows), { value: '69.0', counted: 2, total: 5 });
+                // No usable slab at all: null, never 0, and counted 0.
+                assert.deepEqual(result.autoNormSlabs[40][5], { counted: 0, total: 5 }); assert.equal(result.autoNorms[40][5], null);
+                assert.deepEqual(result.autoNormSlabs[5][4], { counted: 0, total: 1 }); assert.equal(result.autoNorms[5][4], null);
+                // Every slab complete: complete. A real zero is counted and stays zero.
+                assert.deepEqual(result.autoNormSlabs[1][4], { counted: 1, total: 1 });
+                assert.deepEqual(result.autoNormSlabs[6][4], { counted: 1, total: 1 }); assert.equal(result.autoNorms[6][4], '0');
+                // Unconfigured source names have no slabs: no counts.
+                assert.equal(result.autoNormSlabs[result.products.find(product => product.name === 'NEW SOURCE').id][4], null);
+                // Value and counts never disagree anywhere in the grid.
+                for (const product of result.products) for (const branch of result.branches) {
+                    const slabs = result.autoNormSlabs[product.id][branch.id], value = result.autoNorms[product.id][branch.id];
+                    if (slabs) assert.equal(slabs.counted === 0, value === null, `${product.name}@${branch.id}`);
+                    else assert.equal(value, null, `${product.name}@${branch.id}`);
+                }
+                // MFG mode keeps its all-or-nothing rule and reports no counts.
+                const mfg = await read('gold-plain', { norm_type: 'mfg_type' });
+                assert.equal(mfg.autoNorms[20][4], null); assert.equal(mfg.autoNormSlabs[20][4], null);
+            } finally {
+                await client.query('DELETE FROM inventory.stock_norm_values WHERE slab_id BETWEEN 41 AND 45; DELETE FROM inventory.stock_norm_slabs WHERE product_id=40; DELETE FROM inventory.stock_norm_products WHERE id=40');
+            }
+        });
+        /* Warehouse flag (24-Sep-2026): KHO's stock was counted as surplus against
+           a zero selling norm. Each branch now carries sells; only an explicit
+           FALSE is a warehouse, NULL stays a selling showroom. */
+        await t.test('each branch carries a strict sells flag: explicit FALSE is a warehouse, NULL is not', async () => {
+            const plain = await read();
+            assert.ok(plain.branches.every(branch => branch.sells === true), 'the fixture view says TRUE for every showroom');
+            await client.query(`CREATE OR REPLACE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since,
+                CASE WHEN b.id=10 THEN FALSE WHEN b.id=5 THEN NULL ELSE TRUE END AS sells FROM core.branches b`);
+            try {
+                const result = await read(), sells = Object.fromEntries(result.branches.map(branch => [branch.id, branch.sells]));
+                assert.deepEqual(sells, { 4: true, 5: true, 6: true, 7: true, 8: true, 10: false });
+            } finally {
+                await client.query('CREATE OR REPLACE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since, TRUE AS sells FROM core.branches b');
+            }
         });
         await t.test('previous FY observed signed values remain unverified; absent and pre-opening sales are unavailable', async () => {
             const result = await read(); assert.equal(result.sales[1][4].qty, '-2'); assert.equal(result.sales[1][4].netWeight, '-0.400000000000000001');

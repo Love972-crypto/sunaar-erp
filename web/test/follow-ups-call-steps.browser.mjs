@@ -35,6 +35,7 @@ import assert from 'node:assert/strict';
 import { answerLiveEvents, liveEventsStats } from './helpers/liveEvents.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
 import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
+import { DIALOG_CHECKS, sweepPhoneAll } from './helpers/phone-sweep-all.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.SUNAAR_QA_NODE_MODULES ? path.join(process.env.SUNAAR_QA_NODE_MODULES, 'playwright') : 'playwright');
@@ -44,7 +45,7 @@ clearStaleFailure(output, 'follow-ups-call-steps-failure.png');
 
 /* An RSO: the tasks below are assigned to them, so step 3 offers the hand-over. */
 const user = { id: 8, role: 'user', account_type: 'employee', full_name: 'Synthetic Agent', role_display: 'RSO', branch_ids: [999], emp_code: '0008' };
-const report = { fixtureOnly: true, checks: [], pageErrors: [], blockedExternal: [], unexpectedWrites: [], writes: [], listQueries: [], handOverLookups: [] };
+const report = { fixtureOnly: true, checks: [], pageErrors: [], blockedExternal: [], unexpectedWrites: [], writes: [], listQueries: [], handOverLookups: [], phoneLayout: [] };
 const THANK_YOU = 'Synthetic Thank-you Customer';
 const MANUAL = 'Synthetic Manual Customer';
 const BROKEN = 'Synthetic Broken Detail Customer';
@@ -53,6 +54,10 @@ const DISPOSITIONS = [{ value: 'satisfied', label: 'Satisfied' }, { value: 'inte
 const minutesAgo = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString();
 const inHours = (hours) => new Date(Date.now() + hours * 3_600_000).toISOString();
 const istDay = (at) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(at));
+/* The anvatrix DateField shows dd-MMM-yyyy in a read-only input and is set
+   from its calendar, never typed. */
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const shownDay = (ymd) => { const [y, m, d] = ymd.split('-'); return `${d}-${MONTHS[Number(m) - 1]}-${y}`; };
 const taskRow = (id, values) => ({
     id, workflow: 'manual_follow_up', task_state: 'assigned', version: 1, source_type: 'manual', source_ref: null, branch_id: 999, branch_code: 'QA',
     due_at: inHours(1), attempt_count: 0, last_outcome: null, last_attempt_at: null, other_active_tasks: 0, claim_active: false, claimed_by_name: null,
@@ -203,6 +208,20 @@ try {
         await option(THANK_YOU).waitFor({ timeout: 45000 });
         await page.evaluate(() => document.fonts.ready);
     };
+    const pickDate = async (input, ymd) => {
+        const [year, month, day] = ymd.split('-').map(Number);
+        await input.click();
+        const pop = page.locator('.ax-dp-pop, .ax-modal-sheet .ax-dp').last();
+        await pop.waitFor();
+        for (let step = 0; step < 36; step++) {
+            const [shownMonth, shownYear] = (await pop.locator('.ax-dp-switch').innerText()).trim().split(/\s+/);
+            const diff = (year - Number(shownYear)) * 12 + (month - 1 - MONTHS.indexOf(shownMonth));
+            if (diff === 0) break;
+            await pop.getByRole('button', { name: diff > 0 ? 'Next month' : 'Previous month', exact: true }).click();
+        }
+        await pop.locator('.ax-dp-day:not([data-outside])').filter({ hasText: new RegExp(`^${day}$`) }).click();
+        await waitFor(async () => (await input.inputValue()) === shownDay(ymd), `the date field shows ${ymd}`);
+    };
     const radios = (group) => group.getByRole('radio').evaluateAll((nodes) => nodes.map((node) => node.textContent.trim()));
 
     /* ── Desktop 1440 ───────────────────────────────────────────────────── */
@@ -218,7 +237,7 @@ try {
     assert.ok(report.listQueries.every((query) => query.counts === '1'), 'the queue asks for the tab counts');
     /* textContent: the card sub is set in capitals by CSS. */
     assert.match(await queueCard.evaluate((node) => node.textContent), /Staff Synthetic Agent \(you\) · QA/, 'the scope line names the RSO and their showroom');
-    const search = queueCard.getByRole('textbox', { name: 'Search follow-ups by customer, phone or bill', exact: true });
+    const search = queueCard.getByRole('searchbox', { name: 'Search follow-ups by customer, phone or bill', exact: true });
     assert.equal(await search.getAttribute('placeholder'), 'Customer, phone or bill');
     await search.fill('Manual');
     await waitFor(async () => report.listQueries.some((query) => query.q === 'Manual'), 'the search is sent to the server as q');
@@ -249,7 +268,7 @@ try {
     assert.doesNotMatch(panelText, /₹86\.4K|₹2\.12L/);
     /* The due chip is a `.customer360-chip` since D-Calling-workspace-deskto-6
        took the legacy `pill pill-*` family off this page. */
-    assert.match(await callPanel.locator('.customer360-chip', { hasText: /^Due / }).innerText(), /^Due .+ IST · 24 h · overdue$/);
+    assert.match(await callPanel.locator('.ax-list-meta', { hasText: /^Due / }).innerText(), /^Due .+ IST · 24 h · overdue$/);
 
     /* mobile-13: history labels. */
     for (const label of ['Task started', 'Call logged', 'Task handed over', 'Some new event']) assert.match(panelText, new RegExp(label), label);
@@ -265,7 +284,7 @@ try {
     assert.match(await form.innerText(), /Choose Connected in step 1 to record what the customer said/);
     const calledAt = form.getByRole('group', { name: 'Called at · IST · up to 24 h back', exact: true });
     assert.match(await calledAt.getByRole('textbox', { name: 'Call time · 24 hour', exact: true }).inputValue(), /^\d{2}:\d{2}$/, 'the call time shows now');
-    assert.equal(await calledAt.locator('input[type="date"]').inputValue(), istDay(Date.now()), 'the call date shows today');
+    assert.equal(await calledAt.getByRole('textbox', { name: 'Call date', exact: true }).inputValue(), shownDay(istDay(Date.now())), 'the call date shows today');
     await results.getByRole('radio', { name: 'No answer', exact: true }).click();
     assert.equal(await save.isDisabled(), false);
     assert.match(await form.innerText(), /did not reach the customer/);
@@ -308,7 +327,7 @@ try {
     await manualForm.getByRole('radiogroup', { name: 'Call result', exact: true }).getByRole('radio', { name: 'Busy', exact: true }).click();
     await manualForm.getByRole('radiogroup', { name: 'Next step', exact: true }).getByRole('radio', { name: 'Complete and schedule a callback', exact: true }).click();
     const tomorrow = istDay(Date.now() + 86_400_000);
-    await manualForm.locator('input[type="date"][aria-label="Callback date · IST"]').fill(tomorrow);
+    await pickDate(manualForm.getByRole('textbox', { name: 'Callback date · IST', exact: true }), tomorrow);
     await manualForm.getByRole('textbox', { name: 'Callback time · IST', exact: true }).fill('11:00');
     await manualForm.getByRole('button', { name: 'Save call log', exact: true }).click();
     await waitFor(async () => report.writes.length === 2, 'the callback call log was sent');
@@ -347,8 +366,10 @@ try {
 
     /* MIS: staff-logged connected calls on their own. */
     await page.getByRole('tab', { name: 'Follow-up MIS', exact: true }).click();
-    const kpiValue = (label) => main().locator('article.kpi:not(.is-loading)').filter({ hasText: label }).locator('.kpi__value');
+    /* A figure is an anvatrix Stat: its eyebrow names it; "Loading" shows until it arrives. */
+    const kpiValue = (label) => main().locator('.ax-stat').filter({ has: page.locator('.ax-stat-eyebrow').getByText(label, { exact: true }) }).locator('.ax-stat-value');
     await kpiValue('Connected (logged by staff)').waitFor();
+    await waitFor(async () => (await kpiValue('Connected (logged by staff)').innerText()).trim() !== 'Loading', 'the MIS figures load');
     assert.equal((await kpiValue('Connected (logged by staff)').innerText()).trim(), '7');
     assert.equal((await kpiValue('Connected calls').innerText()).trim(), 'Unavailable', 'Connected calls stays for calling-system evidence');
     await page.getByRole('tab', { name: 'Follow-up tasks', exact: true }).click();
@@ -362,12 +383,45 @@ try {
     await drawer.getByRole('region', { name: 'Previous remarks', exact: true }).waitFor();
     const [phoneContext, phoneRemarks] = await order(drawer);
     assert.ok(phoneRemarks >= 0 && phoneRemarks < phoneContext, `on a phone Previous remarks comes first (${phoneRemarks}, ${phoneContext})`);
-    assert.equal(await drawer.locator('.drawer-foot').getByRole('button', { name: 'Save call log', exact: true }).isDisabled(), true, 'the pinned Save waits for a result');
+    assert.equal(await drawer.locator('.ax-drawer-foot').getByRole('button', { name: 'Save call log', exact: true }).isDisabled(), true, 'the pinned Save waits for a result');
     await noOverflow('Call steps drawer at 390');
     await page.screenshot({ path: path.join(output, 'follow-ups-call-steps-390.png') });
     await drawer.getByRole('button', { name: 'Close', exact: true }).click();
     await drawer.waitFor({ state: 'detached' });
     report.checks.push({ width: 390, remarksFirst: 'pass', saveWaits: 'pass' });
+
+    /* Phone layout (owner, 24-Sep-2026): the queue, the call drawer with a
+       callback being scheduled (date and time side by side), and the MIS tab,
+       at 360 / 390 / 430 on a touch screen (helpers/mobile-probe.mjs). The
+       drawer covers the page on purpose, so it skips the floating check.
+       Nothing is saved: each width reloads the page. */
+    for (const [label, ready, checks] of [
+        ['queue', async () => {}],
+        ['call drawer', async () => {
+            await option(MANUAL).click();
+            const phoneForm = page.getByRole('dialog', { name: MANUAL, exact: true }).getByRole('form', { name: 'Log a call form', exact: true });
+            await phoneForm.getByRole('radiogroup', { name: 'Call result', exact: true }).getByRole('radio', { name: 'Busy', exact: true }).click();
+            await phoneForm.getByRole('radiogroup', { name: 'Next step', exact: true }).getByRole('radio', { name: 'Complete and schedule a callback', exact: true }).click();
+            await phoneForm.getByRole('textbox', { name: 'Callback time · IST', exact: true }).waitFor();
+        }, DIALOG_CHECKS],
+        ['mis', async () => {
+            await page.getByRole('tab', { name: 'Follow-up MIS', exact: true }).click();
+            await main().locator('.ax-stat').first().waitFor();
+        }],
+    ]) {
+        await sweepPhoneAll(page, `follow-ups-call-steps ${label}`, {
+            results: report.phoneLayout,
+            shots: output,
+            ...(checks ? { checks } : {}),
+            open: async () => {
+                await page.goto(`${base}/crm/follow-ups`);
+                await option(THANK_YOU).waitFor({ timeout: 45000 });
+                await ready();
+            },
+        });
+    }
+    assert.equal(report.writes.length, 2, 'the phone probe saved nothing');
+    report.checks.push({ phoneLayoutProbe: 'pass', widths: [360, 390, 430] });
 
     /* deskto-12: the list error copy. */
     for (const [mode, expected, absent] of [

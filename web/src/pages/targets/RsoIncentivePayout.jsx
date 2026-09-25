@@ -1,6 +1,8 @@
 import { Section, PageHeader, Surface } from "../../anvatrix/Chrome.jsx";
 import { Pager, RecordList, Stat } from "../../anvatrix/Data.jsx";
 import { SearchField } from "../../anvatrix/Fields.jsx";
+import { useMedia } from '../../anvatrix/theme.js';
+import { phoneLabel } from '../../components/shared/PhoneLabel.jsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '../../anvatrix/Button.jsx';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -24,6 +26,7 @@ import {
   TargetLoadFailure, TargetLoadingState, istDateTime, istTime, payoutBreakdownGap, payoutReportCsv, payoutShowroomRows, payoutTargetText } from
 './targetEditorModel.js';
 import { TargetMonthFilter } from './TargetMonthFilter.jsx';
+import { payoutRowFace } from './payoutRowFace.js';
 
 
 
@@ -379,23 +382,12 @@ const ScoringUnavailable = ({ row }) =>
 
 /* Scoring layer already on the row: base_incentive is the pre-scoring ₹
    (shown as Actual), total is the scored payable (Final). Never invent a
-   figure — missing sides use the product words Not scored / No data. */
-const scoringActualText = (row) => {
-  if (known(row.base_incentive)) return rs(row.base_incentive);
-  if (row?.scoring_unavailable || row?.scoring?.unavailable) return 'Not scored';
-  return 'No data';
-};
-const scoringFinalText = (row) => {
-  if (known(row.total)) return rs(row.total);
-  if (row?.scoring_unavailable || row?.scoring?.unavailable) return 'Not scored';
-  if (row?.scoring?.skipped) return 'Not scored';
-  return 'No data';
-};
-
+   figure — missing sides use the product words Not scored / No data. When
+   the scorecard could not be read, every amount reads "—" and the row says
+   the payout is on hold (PAY-01, owner 25-Sep-2026): payoutRowFace.js. */
 const PayRow = ({ row, open, onToggle, headDefs }) => {
   const panelId = `payout-${String(row.rso_key || row.emp_code || 'row').replace(/[^a-zA-Z0-9_-]/g, '-')}`;
-  const scoringActual = scoringActualText(row);
-  const scoringFinal = scoringFinalText(row);
+  const face = payoutRowFace(row);
 
   return (
     <div className={`tva-rso-card ${open ? 'is-open' : ''}`}>
@@ -410,6 +402,9 @@ const PayRow = ({ row, open, onToggle, headDefs }) => {
                 <span className="tva-perf-id ax-list-meta">{row.emp_code || '—'}</span>
                 <span className="tva-perf-name">
                     <span className="tva-rso-name__text">{row.name}</span>
+                    {/* The note wraps rather than ellipsis-clip (.ax-list-meta is nowrap):
+                        a phone must still read "payout on hold". */}
+                    {face.note ? <span className="ax-list-meta tva-perf-hold" style={{ display: 'block', whiteSpace: 'normal' }}>{face.note}</span> : null}
                 </span>
                 <span className="tva-perf-showroom">
                     <span className="tva-perf-showroom__label">Showroom</span>
@@ -417,18 +412,18 @@ const PayRow = ({ row, open, onToggle, headDefs }) => {
                 </span>
                 <span className="tva-perf-score tva-perf-score--actual">
                     <span className="tva-perf-score__label">Actual</span>
-                    <span className="ax-list-meta">{scoringActual}</span>
+                    <span className="ax-list-meta">{face.actual}</span>
                 </span>
                 <span className="tva-perf-score tva-perf-score--final">
                     <span className="tva-perf-score__label">Final</span>
-                    <span className="ax-list-meta">{scoringFinal}</span>
+                    <span className="ax-list-meta">{face.final}</span>
                 </span>
                 {/* The visual column caption is decorative (aria-hidden), so the
           amount carries its own name here instead of being read as a
           bare number. */}
                 <span className="tva-perf-metric">
                     <span className="sr-only">Incentive</span>
-                    <span className="ax-list-meta">{rs(row.total)}</span>
+                    <span className="ax-list-meta">{face.incentive}</span>
                 </span>
                 <span className="tva-rso-chev">{open ? <IconChevD size={16} /> : <IconChevR size={16} />}</span>
             </DisclosureButton>
@@ -527,6 +522,10 @@ export default function RsoIncentivePayout() {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const month = params.get('month') || currentMonth();
+  /* Two tiles to a line under 600px (targets-bridge.css), where "Total
+     incentive · Sep 2026" took two lines: the month moves to the caption
+     there (owner decision 25-Sep-2026: no label wraps on a phone). */
+  const twoUp = useMedia('(max-width: 599px)');
 
   const { user } = useAuth();
   const isAdmin = ['super_admin', 'admin'].includes(user?.role);
@@ -815,7 +814,7 @@ export default function RsoIncentivePayout() {
       }
 
             {/* class tabs */}
-            <div className="tva-tabs" role="tablist" aria-label="Incentive class">
+            <div className="tva-tabs" role="tablist" aria-label="Incentive class" data-phone-row="">
                 {tabs.map((t, index) => <span
 
 
@@ -851,17 +850,17 @@ export default function RsoIncentivePayout() {
             const avg = paid.length ? (data.grandTotal || 0) / paid.length : null;
             const unitCap = tabDef.unit.charAt(0).toUpperCase() + tabDef.unit.slice(1);
             return (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 10rem), 1fr))', gap: 'var(--space-3)', marginBlock: 'var(--space-2) var(--space-5)' }}>
+              <div className="tgx-kpis" data-phone-tiles="">
                                 <Stat
 
 
-                  label={`Total incentive · ${prettyMonth(month)}`}
+                  label={phoneLabel(`Total incentive · ${prettyMonth(month)}`, twoUp && 'Total incentive')}
 
-                  caption={data?.scoring_unavailable ?
+                  caption={(twoUp ? `${prettyMonth(month)} · ` : '') + (data?.scoring_unavailable ?
                   'Scorecard could not be read — no payable figure' :
                   data?.finalized && !live ?
                   `✓ Finalized${finalizedAt ? ` · ${finalizedAt}` : ''}` :
-                  `Live estimate${computedTime ? ` · computed ${computedTime}` : ''}`} value={rs(data?.grandTotal) == null ? null : rs(data?.grandTotal)} missing={rs(data?.grandTotal) == null ? "No data" : null} />
+                  `Live estimate${computedTime ? ` · computed ${computedTime}` : ''}`)} value={rs(data?.grandTotal) == null ? null : rs(data?.grandTotal)} missing={rs(data?.grandTotal) == null ? "No data" : null} />
                 
                                 {all.length >= 1 &&
                 <>

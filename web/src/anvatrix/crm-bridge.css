@@ -644,8 +644,13 @@
 .customer360-tab.app-button { flex: 0 0 auto; border-radius: 0; border-color: transparent; border-bottom: calc(var(--app-border-width) * 2) solid transparent; min-height: var(--touch-target);
     padding-inline: var(--space-3); background: transparent; color: var(--ink-muted); font-size: var(--fs-label); text-transform: uppercase; letter-spacing: var(--ls-label); }
 .customer360-tab.app-button:not(:disabled):hover { background: transparent; border-color: transparent; border-bottom-color: var(--border-strong); color: var(--ink); }
-.customer360-tab.app-button[aria-selected="true"],
-.customer360-tab.app-button[aria-selected="true"]:not(:disabled):hover { color: var(--ink); border-bottom-color: var(--ink); }
+/* C360-02 (owner decision 25-Sep-2026): the open record tab is visibly
+   selected at every width, in the anvatrix tab state (.ax-tab
+   [aria-selected]: brand-ink label, 2px brand underline, semibold), not the
+   old ink underline. The tabs render the anvatrix Button (.ax-btn), which
+   the .app-button rules around this one never matched. */
+.customer360-tabs > .customer360-tab.ax-btn { border-radius: 0; border-bottom: calc(var(--app-border-width) * 2) solid transparent; }
+.customer360-tabs > .customer360-tab.ax-btn[aria-selected="true"] { color: var(--brand-ink); border-bottom-color: var(--brand); font-weight: var(--font-weight-control); }
 .customer360-tab.app-button:focus-visible { outline: var(--space-1) solid var(--accent); outline-offset: calc(var(--space-1) * -1); }
 .customer360-tab__count { display: inline-grid; place-items: center; min-width: var(--space-5); padding: 0 var(--space-1-5); border-radius: var(--r-pill);
     background: var(--surface-sunken); color: var(--ink); font-size: var(--fs-label); font-variant-numeric: tabular-nums; }
@@ -709,19 +714,28 @@
 .customer360-side__bill strong { color: var(--brand-ink); }
 .customer360-side__amount { color: var(--ink); white-space: nowrap; }
 /* ─── Customer Follow-ups: the calling workspace (canvas) ────────────────
-   D-Calling-workspace-deskto-2 (OQ-18): gold marks actions only. A chosen
-   option is a white button with an ink border and a filled radio dot; a
-   selected tab is ink-filled. */
-.customer360-choice.app-button { min-height: var(--control-height-md); gap: var(--space-2); }
-.customer360-choice.app-button::before { content: ''; flex: 0 0 auto; box-sizing: border-box;
+   D-Calling-workspace-deskto-2 (OQ-18): gold marks actions only.
+   FU-01 / FU-02 (owner decision 25-Sep-2026): the selected tab and the
+   chosen answer are visibly selected at every width, in the new design's
+   own selected style, not the old ink fill:
+     - a view / queue / work tab (TabStrip): the others are ghost buttons,
+       the selected one the secondary button with the tab underline (the
+       .ax-tab brand line, inset) and a semibold label;
+     - a call option (ChoiceGroup, a radio): every option an outline chip
+       with an empty radio dot; the chosen one the pressed chip
+       (.ax-chip[aria-pressed]: brand-soft, brand border, here with a brand
+       ring) with a filled brand dot and a semibold label.
+   The options render the anvatrix Button (.ax-btn), which the old
+   .app-button rules never matched, so no state showed. */
+.customer360-choice.ax-btn { gap: var(--space-2); }
+.customer360-choice.ax-btn::before { content: ''; flex: 0 0 auto; box-sizing: border-box;
     width: calc(var(--space-3) + var(--app-border-width) * 2); height: calc(var(--space-3) + var(--app-border-width) * 2);
     border: var(--app-border-width) solid var(--border-strong); border-radius: var(--r-pill); background: var(--surface); }
-.customer360-choice.app-button[aria-checked="true"],
-.customer360-choice.app-button[aria-checked="true"]:not(:disabled):hover { border-color: var(--ink); box-shadow: inset 0 0 0 var(--app-border-width) var(--ink);
-    color: var(--ink); font-weight: var(--font-weight-control); }
-.customer360-choice.app-button[aria-checked="true"]::before { border: var(--space-1) solid var(--ink); }
-.customer360-filled-tab.app-button[aria-selected="true"],
-.customer360-filled-tab.app-button[aria-selected="true"]:not(:disabled):hover { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.customer360-choice.ax-btn[aria-checked="true"] { border-color: var(--brand); box-shadow: inset 0 0 0 var(--app-border-width) var(--brand);
+    color: var(--brand-ink); font-weight: var(--font-weight-control); }
+.customer360-choice.ax-btn[aria-checked="true"]::before { border: var(--space-1) solid var(--brand); }
+.customer360-filled-tab.ax-btn[aria-selected="true"] { box-shadow: inset 0 calc(var(--app-border-width) * -2) 0 var(--brand);
+    color: var(--brand-ink); font-weight: var(--font-weight-control); }
 /* D-Calling-workspace-deskto-1: page actions, then the queue beside the
    call panel from the tablet breakpoint (768px) up; the panel sticks under
    the top bar while the queue scrolls. Below 768px there is one column and
@@ -837,6 +851,7 @@
        (D-Customer-360-profile-web-12, D-Calling-workspace-mobile-9). */
     .customer360-page .customer360-note .customer360-link,
     .customer360-page .mobile-data-card .customer360-link,
+    .customer360-page .ax-list-fact-v a.customer360-link,
     .customer360-ownership__actions .customer360-link,
     .customer360-detail .customer360-link { display: inline-flex; align-items: center; min-height: var(--touch-target); }
     .customer360-actions.customer360-actions--no-call { grid-template-columns: minmax(0, 1fr) auto; }
@@ -1707,3 +1722,225 @@
 }
 @media (max-width: 760px) { .crx .celeb-issues { grid-template-columns: 1fr; gap: calc(var(--space-1) * 4.5); } }
 
+
+/* Tab strips (Customer Directory, Customer Follow-ups) and the call form's
+   option chips: a wrapping row (these were inline styles; the phone rules
+   below make them an even grid). */
+.crx-tabstrip { display: flex; flex-wrap: wrap; gap: var(--control-gap); }
+.customer360-choices { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; }
+/* Customer MIS applied-filter chips (MIS-01 / MIS-02): one line each; a chip
+   longer than the row is cut with an ellipsis inside its own box (its
+   tooltip and accessible name keep the whole words), never past the edge. */
+.customer-mis-chips > .ax-btn { max-width: 100%; min-width: 0; }
+.customer-mis-chips > .ax-btn > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* An applied Actionable Segment is pressed (MIS-01): the .ax-chip
+   [aria-pressed] brand border with the call options' brand ring. Border and
+   ring only, so pressing one never resizes or moves its neighbours. */
+.customer-mis-segments > .ax-btn[aria-pressed="true"] { border-color: var(--brand); box-shadow: inset 0 0 0 var(--app-border-width) var(--brand); }
+
+/* ---------- Phone layout: CRM and Customer pages ----------
+   Owner request 24-Sep-2026 ("Mobile me UI ache se align nahi hai ...
+   bariki se Mobile ke layouts ko sahi karo"), held by the phone probe
+   (web/test/helpers/mobile-probe.mjs) in the CRM / Customer fixtures.
+   Below the Shell's phone breakpoint only, so a desktop (>= 905px) keeps its
+   look; no new colour, face or token - the selected-state rules reuse the
+   canvas rules' own tokens. */
+@media (max-width: 767px) {
+    /* Customer 360 identity: a nowrap chip or the related-records control
+       used to size the copy column and the provenance footer past the card,
+       so the card clipped them ("Synced … JewelDB customer mas"). The column
+       is the card's width; a chip or link longer than it wraps inside it. */
+    .customer360-id__copy,
+    .customer360-ownership { grid-template-columns: minmax(0, 1fr); }
+    .customer360-page .customer360-chips > .ax-list-meta,
+    .customer360-ownership__line > .ax-list-meta { white-space: normal; overflow-wrap: anywhere; }
+    .customer360-id__reason > .ax-btn.customer360-link { height: auto; min-height: var(--touch-target); max-width: 100%;
+        white-space: normal; text-align: left; justify-content: flex-start; }
+    /* Two facts to a row: a label that wraps to two lines used to push its
+       value below its neighbour's. Each fact is a subgrid over two shared
+       rows, so the labels of one row share a height and the values start on
+       one line (anything else in the list spans the same two rows). */
+    .customer360-facts > * { grid-row: span 2; }
+    .customer360-facts > div:has(> dt:first-child + dd:last-child) { display: grid; grid-template-rows: subgrid; row-gap: var(--space-1); }
+    .customer360-facts > div:has(> dt:first-child + dd:last-child) > dd { margin: 0; }
+    /* The six record tabs: an even grid with every tab in view, in place of a
+       strip that ran off the card ("Kitty", "Calls & follow-ups" and
+       "Timeline" cut at the edge). A label stays whole on one line ("Calls &
+       follow-ups" never breaks at its hyphen); a count that does not fit
+       beside it drops under it. */
+    .customer360-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-1); overflow: visible; }
+    .customer360-tabs > .customer360-tab.ax-btn { width: 100%; min-width: 0; height: auto; min-height: var(--touch-target);
+        padding: var(--space-1); flex-wrap: wrap; row-gap: 0; text-align: center; }
+}
+@media (max-width: 599px) {
+    .customer360-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 767px) {
+    /* View and queue tabs, option chips (call result, direction, next step)
+       and the Follow-ups page actions: two equal cells to a line instead of a
+       ragged row of different widths; with an odd count the first cell spans
+       the line (the phone-layout.css convention). A label that does not fit
+       wraps inside its cell, and a line's cells share one height. */
+    .crx-tabstrip,
+    .customer360-choices,
+    .customer360-workspace__bar > .customer360-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); width: 100%; }
+    .crx-tabstrip > :first-child:nth-last-child(odd):not(:only-child),
+    .customer360-choices > :first-child:nth-last-child(odd):not(:only-child),
+    .customer360-workspace__bar > .customer360-actions > :first-child:nth-last-child(odd):not(:only-child) { grid-column: 1 / -1; }
+    .crx-tabstrip > span { display: grid; min-width: 0; }
+    .crx-tabstrip .ax-btn,
+    .customer360-choices > .ax-btn,
+    .customer360-workspace__bar > .customer360-actions > .ax-btn { width: 100%; min-width: 0; height: auto; min-height: var(--control-md);
+        padding-block: var(--space-1); white-space: normal; text-align: center; }
+    .crx-tabstrip .ax-btn-sm,
+    .customer360-choices > .ax-btn-sm { min-height: var(--control-sm); }
+    /* An option chip reads like a radio row: dot, then its label, from the
+       left; the long next-step options take a line each. */
+    .customer360-choices > .ax-btn { justify-content: flex-start; text-align: left; }
+    .customer360-choices.customer360-choices--stacked { grid-template-columns: minmax(0, 1fr); }
+    /* Customer MIS Actionable Segments: the five segment buttons two to a
+       line (the first spans), and the three register links one to a line as
+       44px targets, in place of a ragged row and 18px links run together. */
+    .customer360-form-actions.customer-mis-segments { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
+    .customer-mis-segments > :first-child:nth-last-child(odd):not(:only-child) { grid-column: 1 / -1; }
+    .customer-mis-segments > .ax-btn { width: 100%; min-width: 0; height: auto; min-height: var(--control-sm); padding-block: var(--space-1); white-space: normal; }
+    .customer360-form-actions.customer-mis-segment-links { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; }
+    .customer-mis-segment-links > .customer360-link { display: flex; align-items: center; min-height: var(--touch-target); }
+    /* Scheme Calling's four KPI tiles: two to a row, as on every other page,
+       instead of one tile per row filling the first screen. With an odd count
+       (Reception Visits' five) the headline tile spans the row rather than
+       leaving a lone half tile at the end. */
+    .scheme-call-kpis.app-responsive-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
+    :is(.crx .sov-kpis, .scheme-call-kpis) > :first-child:nth-last-child(odd) { grid-column: 1 / -1; }
+    /* The Celebrate / Log a call drawer's tap-to-call number is a 44px target
+       (the register's own rule is scoped to .crx; the drawer renders outside it). */
+    .celeb-ctx .celeb-tel { display: inline-flex; align-items: center; gap: var(--space-1); min-height: var(--touch-target); }
+}
+@media (max-width: 767px) and (pointer: coarse) {
+    .customer-mis-segments > .ax-btn,
+    .crx-tabstrip .ax-btn,
+    .customer360-choices > .ax-btn,
+    .customer360-workspace__bar > .customer360-actions > .ax-btn { min-height: var(--touch-target); }
+}
+@media (max-width: 904px) {
+    /* KPI tiles two to a row (phone-layout.css): a caption or a label that
+       wraps to two lines used to push its figure below its neighbour's. Each
+       tile is a subgrid over three shared rows - label, figure, caption - so
+       the figures of one row sit on one line. A wrapper around a single
+       Stat (the walk-in tile) passes the rows through; anything else in the
+       grid spans the same three rows, so the lines never interleave.
+       A Stat is a size container (bundle.css), and layout containment turns
+       a subgrid back into a plain grid - which is why the subgrid rule in
+       phone-layout.css leaves the figures misaligned - so these tiles are not
+       containers; the narrow-tile figure step-down that relied on it is
+       restated by width below. */
+    :is(.crx, .customer360-page, .scheme-call-page) :is(.ax-field-grid:has(> .ax-stat), .sov-kpis, .scheme-call-kpis) > * { grid-row: span 3; }
+    :is(.crx, .customer360-page, .scheme-call-page) :is(.ax-field-grid:has(> .ax-stat), .sov-kpis, .scheme-call-kpis) > .ax-stat,
+    :is(.crx, .customer360-page, .scheme-call-page) :is(.ax-field-grid:has(> .ax-stat), .sov-kpis, .scheme-call-kpis) > :has(> .ax-stat:only-child),
+    :is(.crx, .customer360-page, .scheme-call-page) :is(.ax-field-grid:has(> .ax-stat), .sov-kpis, .scheme-call-kpis) > :has(> .ax-stat:only-child) > .ax-stat {
+        display: grid; grid-template-rows: subgrid; row-gap: var(--space-2); align-content: start; container-type: normal; }
+    :is(.crx, .customer360-page, .scheme-call-page) :is(.ax-field-grid:has(> .ax-stat), .sov-kpis, .scheme-call-kpis) > :has(> .ax-stat:only-child) > .ax-stat { grid-row: 1 / -1; }
+    /* Reception Visits' tiles (.sov-kpis) wrap their captions like the
+       others instead of cutting "2 visits had no mobil…". */
+    .crx .sov-kpis .ax-stat-foot > span:not([class]) { white-space: normal; overflow: visible; text-overflow: clip; }
+    /* A register's Tools bar sat flush on its first card: the section now
+       carries the id and its body holds the Tools, so the gap rules above
+       (#cref-list > .ax-appbar-wrap ...) no longer reached it. */
+    :is(#cref-list, #gr-list, #celeb-list, #rv-history) > .ax-section-body > :is(.ax-appbar-wrap, .ax-banner) { margin-bottom: var(--space-3); }
+    /* The selected tab and the chosen option are marked at every width by
+       the C360-02 / FU-01 / FU-02 rules with the canvas rules above. */
+    /* Customer 360 Recent bills: each bill is one full-width row, invoice and
+       date on the left, net on the right (it read as centred text). */
+    .customer360-side__bill.ax-btn { width: 100%; height: auto; min-height: var(--touch-target); padding: var(--space-1) var(--space-2);
+        justify-content: space-between; gap: var(--space-2); white-space: normal; text-align: left; }
+}
+@media (max-width: 599px) {
+    /* The figure of a half-width tile steps down a size and may wrap rather
+       than run past its card (phone-layout.css's narrow-tile rule, restated
+       by width for the tiles above that are no longer size containers), and
+       a wrapped single Stat gets the phone tile padding of the others. */
+    :is(.crx, .customer360-page, .scheme-call-page) :is(.ax-field-grid:has(> .ax-stat), .sov-kpis, .scheme-call-kpis) > :not(:first-child:nth-last-child(odd)) .ax-stat-value:not(.ax-stat-missing) {
+        font-size: 22px; line-height: 28px; overflow-wrap: anywhere; }
+    :is(.crx, .customer360-page, .scheme-call-page) .ax-field-grid:has(> .ax-stat) > :has(> .ax-stat:only-child) > .ax-stat,
+    :is(.crx, .scheme-call-page) :is(.sov-kpis, .scheme-call-kpis) > .ax-stat { padding: var(--space-4); }
+}
+
+/* ---------- Phones: follow-ups from the verification pass (25-Sep-2026) ---------- */
+
+/* Reception Visits, Import register drawer: the hint sat at the left and
+   the two buttons wrapped, Cancel on one line and Stage import on the next
+   at other tops and widths. The hint takes its own line and the buttons are
+   two equal cells on the line under it. */
+.rv-import-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); width: 100%; }
+.rv-import-foot__hint { color: var(--ink-muted); font-size: var(--fs-sm); }
+.rv-import-foot__actions { display: flex; gap: var(--space-2); margin-left: auto; flex-wrap: wrap; }
+@media (max-width: 599px) {
+    .rv-import-foot { flex-wrap: wrap; }
+    .rv-import-foot__hint { flex: 1 1 100%; }
+    .rv-import-foot__actions { flex: 1 1 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-left: 0; }
+    .rv-import-foot__actions > .ax-btn { width: 100%; min-width: 0; }
+}
+
+@media (max-width: 767px) {
+    /* Follow-ups page actions: the grid's cells did not stretch (the row's
+       own align-items: center), so a wrapped "Thank-you backfill" (54px)
+       stood 5px above a 44px "Add follow-up". The cells of a line share one
+       top and height, and the tighter side padding keeps each label on one
+       line. */
+    .customer360-workspace__bar > .customer360-actions { align-items: stretch; }
+    .customer360-workspace__bar > .customer360-actions > .ax-btn { padding-inline: var(--space-2); }
+    /* The queue's tabs and filters were inset 12px from the view tabs above
+       and the list below them (left edges 32 → 44 → 32). */
+    .customer360-queue__tools { padding-inline: 0; }
+    /* A queue row's reason carries the bill number; it wraps instead of
+       ending in "Bill 202…". */
+    .customer360-queue__reason { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+    /* "Queue rules" in the policy sentence keeps its 44px target without
+       stretching its line: the two lines of the sentence were 31px apart
+       against an 18.7px line height. */
+    .customer360-note > .ax-btn.customer360-link { vertical-align: middle; margin-block: calc((var(--touch-target) - 18px) / -2); }
+    /* ...and the part of its target that hangs under the last line stays
+       inside the sentence, off the Refresh / Export CSV row under it. */
+    .customer360-workspace__policy { padding-block-end: calc((var(--touch-target) - 18px) / 2); }
+}
+
+@media (max-width: 904px) {
+    /* KPI tiles: a one-line caption was centred against a two- or three-line
+       caption beside it, starting 10-20px lower; captions start at the top
+       of the row's caption line. */
+    :is(.crx, .customer360-page, .scheme-call-page) :is(.ax-field-grid:has(> .ax-stat), .sov-kpis, .scheme-call-kpis) .ax-stat > .ax-stat-foot { align-self: start; }
+    /* Customer 360: the history subtitle carries the caveat "older history
+       may be missing"; it wraps instead of ending in "…may be missi…". */
+    .customer360-page .ax-pagehead-actions > .ax-list-meta { white-space: normal; overflow: visible; text-overflow: clip; }
+    /* Scheme Calling's Customer 360 facts: "2 bills · ₹1.1 L · last 12 A…"
+       lost its date in a half-width column; a value wraps. */
+    .scheme-call-customer360 dd { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+    /* A fact beside a two-line one keeps its value right under its label
+       (the fact's own rows stretched to the taller neighbour, dropping "3"
+       10px below "2 bills · ₹1.1 L"). */
+    .scheme-call-customer360 dl > div { align-content: start; }
+    /* In a drawer (Link Invoice, Add follow-up) the facts and the notes start
+       at the drawer's gutter like the field labels, not 12-14px in. */
+    .ax-drawer .customer360-facts,
+    .ax-drawer .customer360-note:not(.customer360-note--provenance) { padding-inline: 0; }
+    /* An opened bill's detail rides in the card's action row (a wrapping
+       flex row), where it kept its content's minimum width: at 360 it was
+       18px wider than the card, cutting the right border of the item cards
+       inside it and running the notes past the clip. It takes the row's
+       width and no more. */
+    .ax-list-actions > .customer360-detail { flex: 1 1 100%; min-width: 0; }
+}
+@media (max-width: 599px) {
+    /* Customer MIS segments: "Purchased within 3 months" wrapped to two
+       lines in its half beside a one-line "3 to under 6 months". On a phone
+       the five segments are one to a line, each label on one line. */
+    .customer360-form-actions.customer-mis-segments { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 374px) {
+    /* The six record tabs two to a line left "Calls & follow-ups 0" (132px)
+       in a 126px cell, its count on a line of its own beside one-line tabs.
+       On the narrowest phones the tabs are one to a line, like a menu: the
+       name at the left, its count at the right, every tab one line. */
+    .customer360-tabs { grid-template-columns: minmax(0, 1fr); }
+    .customer360-tabs > .customer360-tab.ax-btn { justify-content: space-between; padding-inline: var(--space-3); flex-wrap: nowrap; }
+}

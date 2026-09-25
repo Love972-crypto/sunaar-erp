@@ -27,9 +27,9 @@ import { TextField } from '../../anvatrix/Fields.jsx';
 import { MISSING, formatDate, formatMoney } from '../../anvatrix/format.js';
 
 const fmtTime = (value) => (value && Number.isFinite(Date.parse(value))
-    ? new Intl.DateTimeFormat('en-IN', {
+    ? `${new Intl.DateTimeFormat('en-IN', {
         timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'medium', hourCycle: 'h23',
-    }).format(new Date(value))
+    }).format(new Date(value))} IST`
     : 'Not recorded');
 const countText = (value) => (value == null ? MISSING.noData : new Intl.NumberFormat('en-IN').format(value));
 const moneyText = (value) => (value == null ? MISSING.noData : formatMoney(value, { compact: true }));
@@ -99,8 +99,9 @@ function AuditWorkspace({ actor }) {
         else value.delete('page');
         return value;
     });
+    /* An empty result reports 0 pages; page 1 is already in range, so no duplicate history entry is pushed (Back works). */
     useEffect(() => {
-        if (data && !query.isFetching && !blocked && page > data.pages) setPage(Math.max(1, data.pages));
+        if (data && !query.isFetching && !blocked && page > Math.max(1, data.pages)) setPage(Math.max(1, data.pages));
     }, [data, query.isFetching, page, blocked]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const apply = (next) => {

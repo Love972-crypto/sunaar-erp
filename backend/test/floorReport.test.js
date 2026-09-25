@@ -1,6 +1,7 @@
 /* Floor report counting rules and query parsing. No database is used. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { PAGINATION_PAGE_SIZE } from '../src/utils/pagination.js';
 import {
     parseFloorReportQuery,
     summarizeFloorVisits,
@@ -94,7 +95,7 @@ test('report query defaults to today and refuses a future end date', () => {
     assert.equal(parsed.view, 'records');
     assert.equal(parsed.branchId, null);
     assert.equal(parsed.employeeId, null);
-    assert.equal(parsed.perPage, 50);
+    assert.equal(parsed.perPage, PAGINATION_PAGE_SIZE);
     assert.throws(() => parseFloorReportQuery({ to: '2099-01-01' }, today), /after today/i);
     assert.throws(() => parseFloorReportQuery({ from: '2026-09-24', to: '2026-09-23' }, today), /on or before/i);
     assert.throws(() => parseFloorReportQuery({ from: '2026-01-01', to: today }, today), /93 days/i);
@@ -118,5 +119,5 @@ test('report query accepts showroom, RSO, view, and page', () => {
     assert.equal(parsed.employeeId, 12);
     assert.equal(parsed.view, 'rsos');
     assert.equal(parsed.page, 2);
-    assert.equal(parsed.offset, 50);
+    assert.equal(parsed.offset, PAGINATION_PAGE_SIZE, "page 2 starts one fixed page in");
 });

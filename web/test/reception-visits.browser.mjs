@@ -18,6 +18,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { answerLiveEvents } from './helpers/liveEvents.mjs';
 import { clearStaleFailure } from './helpers/evidenceDir.mjs';
+import { DIALOG_CHECKS, sweepPhoneAll } from './helpers/phone-sweep-all.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
 
 const require = createRequire(import.meta.url);
@@ -101,7 +102,7 @@ const preview = (mapping) => ({
         status: i < 7 ? 'new' : i < 10 ? 'already_imported_other_rule' : 'already_imported' })),
 });
 
-const report = { checks: [], pageErrors: [], unexpectedWrites: [], writes: [] };
+const report = { checks: [], pageErrors: [], unexpectedWrites: [], writes: [], phoneLayout: [] };
 const requests = [];
 const state = { metrics: 'ok', user: null };
 const json = (route, body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
@@ -173,7 +174,13 @@ const noOverflow = async (label) => {
     const widths = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, inner: window.innerWidth }));
     assert.ok(widths.scroll <= widths.inner, `${label}: overflow ${widths.scroll} > ${widths.inner}`);
 };
-const kpi = (label) => page.locator('section.crx-kpi-slot .kpi', { hasText: label }).locator('.kpi__value');
+/* Batch 18 (anvatrix): each KPI is a Stat (.ax-stat: eyebrow label, value, caption); the showroom table and the
+   import history are RecordList cards inside their Sections; each Pager is a navigation named "Pagination"; the
+   drawers are dialogs named by their title. */
+const stat = (label) => page.locator('section.crx-kpi-slot .ax-stat').filter({ has: page.locator('.ax-stat-eyebrow').getByText(label, { exact: true }) });
+const kpi = (label) => stat(label).locator('.ax-stat-value');
+const showroomCard = (code) => page.locator('#rv-showrooms').locator('.ax-list-card').filter({ has: page.locator('.ax-list-meta').getByText(code, { exact: true }) });
+const historyPager = () => page.locator('#rv-history').getByRole('navigation', { name: 'Pagination', exact: true });
 const ADMIN = { id: 1, role: 'super_admin', account_type: 'admin', full_name: 'QA Admin', branch_ids: [] };
 const BM = { id: 2, role: 'branch_manager', account_type: 'employee', full_name: 'QA Manager', emp_code: 1, branch_ids: [901] };
 const MANAGER = { id: 3, role: 'manager', account_type: 'employee', full_name: 'QA Floor', emp_code: 2, branch_ids: [901] };
@@ -185,36 +192,36 @@ try {
     await kpi('Walk-in Visits').filter({ hasText: /^120$/ }).waitFor();
     assert.equal(await kpi('Same-day Purchase').innerText(), '33.3%');
     assert.equal(await kpi('7-day Purchase').innerText(), '66.7%');
-    const qa2 = page.locator('section.rv-showrooms tr', { hasText: 'QA2' });
+    const qa2 = showroomCard('QA2');
     assert.match(await qa2.innerText(), /No import for this period/);
     assert.match(await qa2.innerText(), /No data/);
     assert.doesNotMatch(await qa2.innerText(), /\b0\b/, 'a showroom without an import never shows 0');
     await page.getByText('No reception register imported for QA2', { exact: false }).waitFor();
     await page.getByText('QA1 is only partly imported for this period', { exact: false }).waitFor();
-    const qa1 = page.locator('section.rv-showrooms tr', { hasText: 'QA1' });
+    const qa1 = showroomCard('QA1');
     assert.match(await qa1.innerText(), /Partial: imported 01.Sep.2026 . 15.Sep.2026 \(15 of 19 days\)/);
-    const qa4 = page.locator('section.rv-showrooms tr', { hasText: 'QA4' });
+    const qa4 = showroomCard('QA4');
     assert.match(await qa4.innerText(), /No sales recorded: no register expected/);
     assert.doesNotMatch(await page.locator('section.crx-kpi-slot').innerText(), /QA4/);
-    assert.match(await page.locator('section.crx-kpi-slot .kpi', { hasText: 'Walk-in Visits' }).innerText(), /Partial figure · 0 of 2 showrooms fully imported/);
+    assert.match(await stat('Walk-in Visits').innerText(), /Partial figure · 0 of 2 showrooms fully imported/);
     assert.ok(await page.getByRole('link', { name: 'Reception Visits' }).count() >= 1, 'sidebar item for admin');
     report.checks.push('admin KPIs, partial coverage with in-period ranges, not-expected warehouse, No data for a showroom without import, sidebar');
     if (process.env.SHOT_DIR) {
-        await page.locator('section.rv-showrooms').screenshot({ path: path.join(process.env.SHOT_DIR, 'fix-showrooms-1440.png') });
+        await page.locator('#rv-showrooms').screenshot({ path: path.join(process.env.SHOT_DIR, 'fix-showrooms-1440.png') });
         await page.locator('section.crx-kpi-slot').screenshot({ path: path.join(process.env.SHOT_DIR, 'fix-kpis-1440.png') });
         await page.setViewportSize({ width: 390, height: 844 });
         await page.waitForTimeout(300);
-        await page.locator('section.rv-showrooms').screenshot({ path: path.join(process.env.SHOT_DIR, 'fix-showrooms-390.png') });
+        await page.locator('#rv-showrooms').screenshot({ path: path.join(process.env.SHOT_DIR, 'fix-showrooms-390.png') });
         await page.setViewportSize({ width: 1440, height: 900 });
     }
 
-    const history = page.locator('section.rv-history');
+    const history = page.locator('#rv-history');
     await history.getByText('qa1-register-5000.csv').first().waitFor();
-    assert.equal(await history.locator('tbody tr').count(), 50, 'fixed 50 per page');
-    await page.getByRole('navigation', { name: 'Import history pagination' }).getByRole('button', { name: 'Next page' }).click();
+    assert.equal(await history.locator('.ax-list-card').count(), 50, 'fixed 50 per page');
+    await historyPager().getByRole('button', { name: 'Next page' }).click();
     await history.getByText('qa1-register-5050.csv').first().waitFor();
     assert.ok(requests.some((r) => r.endpoint === '/crm/visits/imports' && /page=2/.test(r.search)));
-    await page.getByRole('navigation', { name: 'Import history pagination' }).getByRole('button', { name: 'First page' }).click();
+    await historyPager().getByRole('button', { name: 'First page' }).click();
     await history.getByText('qa1-register-5000.csv').first().waitFor();
     report.checks.push('history fixed-50 pagination');
 
@@ -226,12 +233,15 @@ try {
     assert.match(page.url(), /[?&]page=2\b/, 'the URL keeps page=2');
     const historyCalls = requests.filter((r) => r.endpoint === '/crm/visits/imports' && r.method === 'GET');
     assert.ok(historyCalls.length >= 1 && historyCalls.every((r) => /page=2/.test(r.search)), `history requested only page 2: ${historyCalls.map((r) => r.search).join(' ')}`);
-    await page.getByRole('navigation', { name: 'Import history pagination' }).getByRole('button', { name: 'First page' }).click();
+    await historyPager().getByRole('button', { name: 'First page' }).click();
     await history.getByText('qa1-register-5000.csv').first().waitFor();
     report.checks.push('history deep link ?page=2 is kept');
 
-    await history.getByRole('button', { name: 'Open import qa1-register-5000.csv' }).click();
-    const drawer = page.locator('aside.drawer.is-open');
+    /* The import's card opens to its Review action (a staged import). */
+    const importCard = history.locator('.ax-list-card').filter({ hasText: 'qa1-register-5000.csv' });
+    await importCard.locator('button.ax-list-head').click();
+    await importCard.locator('.ax-list-actions').getByRole('button', { name: 'Review', exact: true }).click();
+    const drawer = page.getByRole('dialog', { name: 'qa1-register-5000.csv', exact: true });
     await drawer.getByText('Unknown showroom code "XYZ".').waitFor();
     await drawer.getByRole('button', { name: 'Publish visits', exact: true }).click();
     const dialog = page.getByRole('alertdialog');
@@ -252,11 +262,28 @@ try {
     }
     report.checks.push('no page overflow 360-1920');
 
+    /* Phone layout (owner, 24-Sep-2026): the admin page - KPIs, showroom
+       cards, the import history with a card opened - at 360 / 390 / 430 on a
+       touch screen (helpers/mobile-probe.mjs). */
+    await sweepPhoneAll(page, 'reception-visits admin', {
+        results: report.phoneLayout,
+        shots: evidence || null,
+        open: async () => {
+            await page.goto(`${base}/crm/reception-visits`);
+            await kpi('Walk-in Visits').filter({ hasText: /^120$/ }).waitFor();
+            const card = page.locator('#rv-history .ax-list-card').filter({ hasText: 'qa1-register-5000.csv' });
+            await card.locator('button.ax-list-head').click();
+            await card.locator('.ax-list-actions').getByRole('button', { name: 'Review', exact: true }).waitFor();
+        },
+    });
+    report.checks.push('phone layout probe (admin) at 360 / 390 / 430');
+
     state.metrics = 'error';
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(`${base}/crm/reception-visits`);
     await page.getByText('Walk-in figures could not load', { exact: true }).waitFor();
     assert.doesNotMatch(await page.locator('section.crx-kpi-slot').innerText(), /\d/, 'no figure while metrics failed');
+    assert.equal(await page.locator('section.crx-kpi-slot .ax-stat').count(), 0, 'no KPI card while metrics failed');
     state.metrics = 'ok';
     report.checks.push('metrics error shows one banner, no figures');
 
@@ -264,17 +291,18 @@ try {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`${base}/crm/reception-visits`);
     await kpi('Walk-in Visits').filter({ hasText: /^120$/ }).waitFor();
-    assert.equal(await page.locator('section.crx-kpi-slot .kpi').count(), 2, 'no conversion KPIs below admin');
+    assert.equal(await page.locator('section.crx-kpi-slot .ax-stat').count(), 2, 'no conversion KPIs below admin');
     await page.getByText('Walk-in conversion is visible to admin and above.').waitFor();
-    await page.getByRole('button', { name: 'Import register' }).click();
-    const importDrawer = page.locator('aside.drawer.is-open');
+    /* Below 905px the PageHeader primary action is docked in the phone action bar. */
+    await page.getByRole('button', { name: 'Import register' }).filter({ visible: true }).click();
+    const importDrawer = page.getByRole('dialog', { name: 'Import Reception Register', exact: true });
     await importDrawer.getByText('1. Showroom and File').waitFor();
     await importDrawer.locator('input[type=file]').setInputFiles({ name: 'register.csv', mimeType: 'text/csv', buffer: Buffer.from('Date,Mobile,Name\n05-09-2026,09876543210,Asha\n') });
     await importDrawer.getByText('3. Check').waitFor();
     await importDrawer.getByText('Rows in file').waitFor();
     const previewWrite = report.writes.find((w) => w.endpoint === '/crm/visits/imports/preview');
     assert.deepEqual(previewWrite, { endpoint: '/crm/visits/imports/preview', branch: '901', hasMapping: false }, 'first check has no mapping (suggested)');
-    assert.equal(await importDrawer.getByRole('navigation', { name: 'Rows to check pagination' }).count(), 1);
+    assert.equal(await importDrawer.getByRole('navigation', { name: 'Pagination', exact: true }).count(), 1, 'the rows to check carry the one pager');
     await importDrawer.getByText('14 (3 under the other identity rule)').waitFor();
     assert.ok(await importDrawer.getByText('Already imported (other identity rule)').count() >= 1, 'sample rows name the other identity rule');
     await page.keyboard.press('Escape');
@@ -286,8 +314,31 @@ try {
     const stageWrite = report.writes.find((w) => w.endpoint === '/crm/visits/imports');
     assert.match(stageWrite.requestKey, /^[A-Za-z0-9_-]{16,100}$/);
     assert.equal(stageWrite.hasMapping, true);
-    await page.locator('aside.drawer.is-open').getByRole('button', { name: 'Publish visits', exact: true }).waitFor();
+    await page.getByRole('dialog', { name: 'qa1-register-6001.csv', exact: true }).getByRole('button', { name: 'Publish visits', exact: true }).waitFor();
     report.checks.push('branch manager: no conversion, import drawer check + isDirty guard + stage opens review');
+
+    /* Phone layout: the branch manager's page and its Import drawer. The
+       drawer covers the page on purpose, so it skips the floating check.
+       Nothing is uploaded: each width reloads the page. */
+    for (const [label, ready, checks] of [
+        ['manager', async () => {}],
+        ['import drawer', async () => {
+            await page.getByRole('button', { name: 'Import register' }).filter({ visible: true }).click();
+            await page.getByRole('dialog', { name: 'Import Reception Register', exact: true }).getByText('1. Showroom and File').waitFor();
+        }, DIALOG_CHECKS],
+    ]) {
+        await sweepPhoneAll(page, `reception-visits ${label}`, {
+            results: report.phoneLayout,
+            shots: evidence || null,
+            ...(checks ? { checks } : {}),
+            open: async () => {
+                await page.goto(`${base}/crm/reception-visits`);
+                await kpi('Walk-in Visits').filter({ hasText: /^120$/ }).waitFor();
+                await ready();
+            },
+        });
+    }
+    report.checks.push('phone layout probe (branch manager) at 360 / 390 / 430');
 
     await open(MANAGER);
     await page.setViewportSize({ width: 1280, height: 900 });

@@ -25,13 +25,14 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { evidenceDir } from './helpers/evidenceDir.mjs';
 import { answerLiveEvents } from './helpers/liveEvents.mjs';
+import { sweepPhoneAll } from './helpers/phone-sweep-all.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.SUNAAR_QA_NODE_MODULES ? path.join(process.env.SUNAAR_QA_NODE_MODULES, 'playwright') : 'playwright');
 const base = process.env.SUNAAR_QA_BASE || 'http://127.0.0.1:5174';
 const output = evidenceDir();
-const report = { fixtureOnly: true, checks: [], pageErrors: [], unexpectedWrites: [] };
+const report = { fixtureOnly: true, checks: [], pageErrors: [], unexpectedWrites: [], phoneLayout: [] };
 
 const VIEWERS = {
     super_admin: { id: 999401, role: 'super_admin', account_type: 'admin', full_name: 'Directory QA Fixture', role_display: 'Super Admin' },
@@ -123,19 +124,25 @@ const runViewer = async (browser, viewerRole) => {
     page.setDefaultTimeout(30_000);
     page.on('pageerror', (error) => report.pageErrors.push(error.message));
 
-    /* Desktop: the table cell. */
+    /* The directory is one card list at every width: each customer card
+       carries the Linked Bills fact (the old desktop table cell and phone card
+       field in one place). */
+    const list = page.locator('#customer-directory-panel-customers .ax-list').first();
+    const cardOf = (name) => list.locator('.ax-list-card').filter({ has: page.locator('.ax-list-head', { hasText: name }) }).first();
+    const factOf = async (name, label) => {
+        const fact = cardOf(name).locator('.ax-list-facts > div')
+            .filter({ has: page.locator('.ax-list-fact-k', { hasText: new RegExp(`^${label}$`) }) }).first();
+        return (await fact.locator('.ax-list-fact-v').innerText()).replace(/\s+/g, ' ').trim();
+    };
+
+    /* Desktop. */
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`${base}/crm/customers`);
-    const table = page.locator('.app-data-table').first();
-    await table.getByText('Linked Customer 201', { exact: true }).waitFor();
-    const columnIndex = await table.locator('thead th').evaluateAll(
-        (cells) => cells.findIndex((cell) => cell.textContent.trim() === 'Linked Bills'),
-    );
-    assert.ok(columnIndex >= 0, 'the Linked Bills column is present');
-    const cellOf = async (name) => {
-        const tr = table.locator('tbody tr', { hasText: name }).first();
-        return (await tr.locator('td').nth(columnIndex).innerText()).replace(/\s+/g, ' ').trim();
-    };
+    await cardOf('Linked Customer 201').waitFor();
+    await cardOf('Linked Customer 201').locator('.ax-list-caret').click();
+    assert.equal(await cardOf('Linked Customer 201').locator('.ax-list-head').getAttribute('aria-expanded'), 'true');
+    assert.equal(await cardOf('Linked Customer 201').locator('.ax-list-fact-k', { hasText: /^Linked Bills$/ }).count(), 1, 'the Linked Bills fact is present');
+    const cellOf = (name) => factOf(name, 'Linked Bills');
 
     const many = await cellOf('Linked Customer 201');
     assert.match(many, /^2 bills\b/, `the count leads the cell: ${many}`);
@@ -157,27 +164,39 @@ const runViewer = async (browser, viewerRole) => {
 
     /* Masking is untouched: an RSO still sees the masked mobile beside the
        same count-led cell, a manager-and-above viewer the full number. */
-    const contactIndex = await table.locator('thead th').evaluateAll(
-        (cells) => cells.findIndex((cell) => cell.textContent.trim() === 'Contact'),
-    );
-    const contact = (await table.locator('tbody tr', { hasText: 'Linked Customer 201' }).first().locator('td').nth(contactIndex).innerText()).trim();
+    const contact = await factOf('Linked Customer 201', 'Contact');
     assert.equal(contact.startsWith('******'), masked, `contact masking unchanged for ${viewerRole}: ${contact}`);
 
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no page overflow at 1440');
-    await table.screenshot({ path: path.join(output, `crm-directory-linked-bills-1440-${viewerRole}.png`) });
+    await cardOf('Linked Customer 201').screenshot({ path: path.join(output, `crm-directory-linked-bills-1440-${viewerRole}.png`) });
 
-    /* Phone: the same pair on the card, stacked, with no horizontal scroll. */
+    /* Phone: the same pair on the opened card, stacked, with no horizontal scroll. */
     await page.setViewportSize({ width: 390, height: 900 });
     await page.goto(`${base}/crm/customers`);
-    const card = page.locator('.mobile-data-card', { hasText: 'Linked Customer 201' }).first();
+    const card = cardOf('Linked Customer 201');
     await card.waitFor();
-    const cardText = (await card.innerText()).replace(/\s+/g, ' ');
+    await card.locator('.ax-list-caret').click();
+    await card.locator('.ax-list-facts').waitFor();
+    const cardText = `Linked bills ${await factOf('Linked Customer 201', 'Linked Bills')}`;
     assert.match(cardText, /Linked bills 2 bills ₹1\.12L/, `the phone card carries the pair: ${cardText}`);
-    const emptyCard = (await page.locator('.mobile-data-card', { hasText: 'No Linked Bill Customer' }).first().innerText()).replace(/\s+/g, ' ');
+    await cardOf('No Linked Bill Customer').locator('.ax-list-caret').click();
+    const emptyCard = `Linked bills ${await factOf('No Linked Bill Customer', 'Linked Bills')}`;
     assert.match(emptyCard, /Linked bills No linked bill/, `the phone card says so too: ${emptyCard}`);
     assert.doesNotMatch(emptyCard, /Linked bills 0 bills/, `never "0 bills" on the card: ${emptyCard}`);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no page overflow at 390');
     await card.screenshot({ path: path.join(output, `crm-directory-linked-bills-390-${viewerRole}.png`) });
+
+    /* Phone layout (owner, 24-Sep-2026): the directory with the linked-bills
+       card opened, at 360 / 390 / 430 on a touch screen (helpers/mobile-probe.mjs). */
+    await sweepPhoneAll(page, `crm-directory-linked-bills ${viewerRole}`, {
+        results: report.phoneLayout,
+        shots: output,
+        open: async () => {
+            await page.goto(`${base}/crm/customers`);
+            await cardOf('Linked Customer 201').locator('.ax-list-caret').click();
+            await cardOf('Linked Customer 201').locator('.ax-list-facts').waitFor();
+        },
+    });
 
     report.checks.push({ viewer: viewerRole, countLeads: 'pass', amountBeneath: 'pass', singular: 'pass', noLinkedBill: 'pass', maskingUnchanged: 'pass', phoneCard: 'pass' });
     await context.close();

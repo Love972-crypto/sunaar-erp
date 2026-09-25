@@ -6,6 +6,8 @@ import { PageContainer } from '../../src/components/shared/PageContainer.jsx';
 import '../../src/styles/globals.css';
 import '../../src/styles/responsive-system.css';
 import '../../src/components/shared/shared.css';
+/* The app's own stylesheet stack (main.jsx): the search bar CSS moved to anvatrix/search-bar-bridge.css in batch 18. */
+import '../../src/anvatrix/anvatrix.css';
 function Fixture() {
  const [value,setValue]=useState('');const [legacy,setLegacy]=useState('');const [disabled,setDisabled]=useState(false);const [error,setError]=useState('');
  const [stats,setStats]=useState({changes:0,ownSubmit:0,nativeSubmit:0,legacySubmit:0,escape:0});

@@ -631,18 +631,9 @@ export default function GoogleReviews() {
   <div className="gr-assign-scope" role="radiogroup" aria-label="RSO list scope" onKeyDown={onScopeKeyDown}>
             {ASSIGN_SCOPES.map((scope, index) => {
       const checked = assignAll === scope.all;
-      return <span
-
-
-        ref={(node) => {scopeRefs.current[index] = node;}}><Button label={
-
-
-
-
-
-
-
-        scope.label} key={scope.label} size="sm" variant={checked ? 'primary' : 'secondary'} role="radio" aria-checked={checked} tabIndex={checked ? 0 : -1} onClick={() => setAssignAll(scope.all)} /></span>;
+      /* The ref is the radio itself, so the arrow keys can move focus to it. */
+      return <Button key={scope.label} ref={(node) => {scopeRefs.current[index] = node;}}
+        label={scope.label} size="sm" variant={checked ? 'primary' : 'secondary'} role="radio" aria-checked={checked} tabIndex={checked ? 0 : -1} onClick={() => setAssignAll(scope.all)} />;
 
 
     })}
@@ -669,7 +660,7 @@ export default function GoogleReviews() {
 
 
 
-        exporting ? 'Exporting…' : 'Export CSV'} variant="secondary" size="sm" onClick={exportCsv} disabled={!data || !total || exporting} />
+        exporting ? 'Exporting…' : 'Export CSV'} variant="secondary" size="sm" onClick={exportCsv} disabled={!data || !total || exporting} aria-busy={exporting || undefined} />
 
         } />
       

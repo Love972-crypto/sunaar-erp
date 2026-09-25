@@ -6,25 +6,25 @@ import { useQuery } from '@tanstack/react-query';
 import { orgApi } from '../../api/org.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { queryClient } from '../../api/queryClient.js';
-import { SearchableSelect } from '../../components/ui/SearchableSelect.jsx';
-import { DateDisplayField } from '../../components/ui/DateDisplayField.jsx';
+import { SelectField, TextField } from '../../anvatrix/Fields.jsx';
 import { StockDrilldownModal } from '../../components/stock/StockDrilldownModal.jsx';
 import {
     IconRotate,
     IconExpand,
     IconLayers, IconBox, IconCircle,
 } from '../../components/ui/Icons.jsx';
-import { AppButton, AppTextarea, EntityEmptyState } from '../../components/shared/index.js';
+import { Button } from '../../anvatrix/Button.jsx';
+import { PageHeader, Tools } from '../../anvatrix/Chrome.jsx';
+import { Banner, EmptyState, SkeletonRows } from '../../anvatrix/Data.jsx';
 import { FormDrawer } from '../../components/ui/FormDrawer.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { useAuth } from '../../context/AuthContext.jsx';
-import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { canEditNormStructure, canExportStock, filterAllowedBranches } from '../../utils/permissions.js';
 import { IconEye, IconEyeOff } from '../../components/ui/Icons.jsx';
-import { AsyncContentRegion } from '../../components/ui/AsyncContentRegion.jsx';
 import { stockToday, stockCoverageText } from '../../utils/stockReporting.js';
 import { normMfgActorKey as normActorKey } from './normMfgEditorModel.js';
-import { normDecimal, normDifference, normValueTitle, normValueLabel, normSourceLabel, normTurnValue, categoryNormTotals, decodeCategoryNormGrid, confirmNormVisibility } from './categoryNormModel.js';
+import { normDecimal, normValueTitle, normValueLabel, normSourceLabel, normTurnValue, categoryNormTotals, decodeCategoryNormGrid, confirmNormVisibility, cellDifference } from './categoryNormModel.js';
+import { totalDifference } from './categoryNormCoverage.js';
 import { prettyDate } from '../../utils/numberFormat.js';
 
 /* Maps norm main_category → stock drill cat (used by StockDrilldownModal). */
@@ -59,12 +59,6 @@ export const StockCategoryNorms = () => {
     const { user } = useAuth();
     /* Visibility is norm structure shared by every showroom: admin and inventory only. */
     const canEditStructure = canEditNormStructure(user);
-
-    usePageHeaderSet({
-        label: 'Stock',
-        title: `${meta.label} Category Norms`,
-        tag: `${meta.desc} Unit: ${meta.unitLong}.`,
-    });
 
     /* Drill modal state — opened by clicking actual pcs in a cell. */
     const [drill, setDrill] = useState(null);
@@ -108,8 +102,8 @@ export const StockCategoryNorms = () => {
     const getActual = (productId, branchId) => grid?.actuals?.[productId]?.[branchId] ?? null;
     const getAutoNorm = (productId, branchId) => grid?.autoNorms?.[productId]?.[branchId] ?? null;
     const getActualState = (productId, branchId) => grid?.actualStates?.[productId]?.[branchId];
-    const getDifference = (productId, branchId) => getActualState(productId, branchId)?.complete
-        ? normDifference(getActual(productId, branchId), getAutoNorm(productId, branchId)) : null;
+    /* Never at a warehouse: its stock is not a surplus against a selling norm. */
+    const getDifference = (productId, branchId) => cellDifference(grid, productId, branchId);
     const isDiamond = meta.unit === 'ct';
     const getSalesMetric = (productId, branchId) => grid?.sales?.[productId]?.[branchId] ?? null;
     const productById = useMemo(() => Object.fromEntries((grid?.products || []).map(p => [p.id, p])), [grid]);
@@ -189,12 +183,12 @@ export const StockCategoryNorms = () => {
                     <div className="ng-row">
                         <span className="ng-row-label">ACTUAL {wtLabel.toUpperCase()}</span>
                         {onDrill && normDecimal(actV) !== null ? (
-                            <AppButton variant="ghost" type="button"
+                            <Button variant="ghost" type="button"
                                     className="ng-row-value ng-stack-act stock-metric-link"
                                     title={`${drillTitle || 'Open tag-level actual stock'}: ${normValueTitle(actV, unit)}`}
                                     onClick={onDrill}>
                                 {withUnit(fmt(actV, 3), actV, unit)}
-                            </AppButton>
+                            </Button>
                         ) : (
                             <span className={`ng-row-value ${normDecimal(actV) === null ? 'cn-unavailable-metric' : 'ng-stack-act'}`}
                                   data-unknown={normDecimal(actV) === null || undefined}
@@ -336,82 +330,95 @@ export const StockCategoryNorms = () => {
 
     return (
         <div className="page stx stock-norms-page stock-matrix-page stock-overview-page stock-category-norms">
+            <PageHeader
+                title={`${meta.label} Category Norms`}
+                subtitle={`${meta.desc} Unit: ${meta.unitLong}.`}
+            />
             <div className="norms-layout rise d2">
                 <section className="norms-main stock-matrix-main is-full">
                     <header className="norms-main-head">
                         <div>
                             <h3>{meta.label} Category Matrix</h3>
                             <p>
-                                {grid?.products?.length ?? '—'} {normType === 'mfg_type' ? 'MFG types' : 'products'}
-                                {' '}· {grid?.branches?.length ?? '—'} branches · unit <b>{meta.unit}</b>
-                                {grid?.meta?.snapshotDate &&
-                                    <> · actuals as of {prettyDate(grid.meta.snapshotDate)}</>}
+                                {grid ? (
+                                    <>
+                                        {grid.products.length} {normType === 'mfg_type' ? 'MFG types' : 'products'}
+                                        {' '}· {grid.branches.length} branches · unit <b>{meta.unit}</b>
+                                        {grid.meta?.snapshotDate &&
+                                            <> · actuals as of {prettyDate(grid.meta.snapshotDate)}</>}
+                                    </>
+                                ) : 'Not available'}
                             </p>
-                            {/* Category weight/carat and MFG targets never cap vendor ordering (owner decision OQ-12). */}
-                            <p className="norms-monitoring-note stx-alert" role="note">{MONITORING_NOTICE}</p>
+                            <p>{MONITORING_NOTICE}</p>
                         </div>
-                        <div className="norms-main-actions">
+                    </header>
+                    <Tools
+                        ariaLabel="Category norm tools"
+                        leading={(
                             <div className="norm-type-tabs">
-                                <AppButton variant="ghost" type="button"
+                                <Button variant="ghost" type="button"
                                         className={`norm-type-tab ${normType === 'product' ? 'is-active' : ''}`}
                                         onClick={() => setNormType('product')}>
                                     Product Norms
-                                </AppButton>
-                                <AppButton variant="ghost" type="button"
+                                </Button>
+                                <Button variant="ghost" type="button"
                                         className={`norm-type-tab ${normType === 'mfg_type' ? 'is-active' : ''}`}
                                         onClick={() => setNormType('mfg_type')}>
                                     MFG Type Norms
-                                </AppButton>
+                                </Button>
                             </div>
-                            <DateDisplayField
-                                value={asOfDate}
-                                max={maxToday()}
-                                onChange={(value) => setAsOfDate(value || maxToday())}
-                                className="norms-date-picker"
-                            />
-                            <AppButton
-                                variant="secondary"
-                                size="sm"
-                                className="norm-icon-action"
-                                icon={showHidden ? <IconEyeOff size={12}/> : <IconEye size={12}/>}
-                                onClick={() => setShowHidden((s) => !s)}
-                                aria-label={showHidden ? 'Hide hidden products panel' : `Show hidden products (${hiddenProducts.length})`}
-                                title={showHidden ? 'Hide hidden products panel' : `Hidden (${hiddenProducts.length})`}
-                            >
-                                {!!hiddenProducts.length && <span className="norm-action-badge">{hiddenProducts.length}</span>}
-                            </AppButton>
-                            <AppButton
-                                variant="secondary"
-                                size="sm"
-                                className="norm-icon-action"
-                                icon={<IconRotate size={12}/>}
-                                onClick={load}
-                                loading={busy}
-                                aria-label="Reload norms"
-                                title="Reload"
-                            />
+                        )}
+                        filters={[{
+                            type: 'date',
+                            key: 'asOf',
+                            label: 'Actuals as of',
+                            ariaLabel: 'Actuals as of',
+                            value: asOfDate,
+                            max: maxToday(),
+                            onChange: (value) => setAsOfDate(value || maxToday()),
+                        }]}
+                        actions={(
+                            <>
+                                <Button
+                                    variant="secondary"
+                                    size="sm"
+                                    className="norm-icon-action"
+                                    icon={showHidden ? <IconEyeOff size={12}/> : <IconEye size={12}/>}
+                                    onClick={() => setShowHidden((s) => !s)}
+                                    aria-label={showHidden ? 'Hide hidden products panel' : `Show hidden products (${hiddenProducts.length})`}
+                                    title={showHidden ? 'Hide hidden products panel' : `Hidden (${hiddenProducts.length})`}
+                                >
+                                    {!!hiddenProducts.length && <span className="norm-action-badge">{hiddenProducts.length}</span>}
+                                </Button>
+                                <Button
+                                    variant="secondary"
+                                    size="sm"
+                                    className="norm-icon-action"
+                                    icon={<IconRotate size={12}/>}
+                                    onClick={load}
+                                    loading={busy}
+                                    aria-label="Reload norms"
+                                    title="Reload"
+                                />
+                            </>
+                        )}
+                    />
 
-                            {/* Edit / Cancel / Save removed — matrix Norm is now AUTO
-                                (computed from Product Norms), no manual entry needed.
-                                To edit norms, use the Product Norms page. */}
-                        </div>
-                    </header>
-
-                    {grid && <div className="cn-source-notice" role="status">
-                        <p>{stockCoverageText(grid.coverage)}</p>
-                        <p>Observed stock can be unverified. Differences require complete stock and configured norms. Totals include visible rows and trading showrooms; an unknown member keeps its total unavailable.</p>
-                        <p>{baseFyLabel} sales are observed records; full-year completeness is unverified. Returns keep their sign. Turn values are approximate.</p>
-                        {grid.meta.warnings?.map(message => <p key={message}>{message}</p>)}
-                    </div>}
-                    {grid && gridQ.refreshError && <div className="cn-source-notice" role="alert">Refresh failed. The previous matrix remains visible. {gridQ.refreshError}</div>}
-                    {visibility.pending && <div className="cn-source-notice" role="status">Saving product visibility…</div>}
-                    {visibility.error && <div className="cn-source-notice" role="alert">{visibility.error}</div>}
-                    <AsyncContentRegion className="cn-matrix-region" minHeight="calc(var(--space-24) * 4)" busy={busy} ready={!!grid || !!loadErr}>
-                    {loadErr && !grid && <EntityEmptyState title="Could not load the grid" hint={loadErr}
-                        action={<AppButton variant="secondary" onClick={load}>Retry</AppButton>} />}
-                    {grid && (!grid.products.length || !grid.branches.length) && <EntityEmptyState
+                    {grid && <p>{stockCoverageText(grid.coverage)}</p>}
+                    {/* The owner's own notice (their committed design) - restored 24-Sep-2026 after a
+                       repair pass removed it along with the disclosure lines that pass had added. */}
+                    {grid && <p>{baseFyLabel} sales are observed records; full-year completeness is unverified. Returns keep their sign. Turn values are approximate.</p>}
+                    {grid?.meta?.warnings?.map(message => <p key={message}>{message}</p>)}
+                    {grid && gridQ.refreshError && <Banner tone="danger" title="Refresh failed" body={`The previous matrix remains visible. ${gridQ.refreshError}`} />}
+                    {visibility.pending && <Banner title="Saving product visibility" body="The matrix will update when the change is confirmed." />}
+                    {visibility.error && <Banner tone="danger" title="Visibility was not saved" body={visibility.error} />}
+                    <div className="cn-matrix-region">
+                    {busy && !grid && <SkeletonRows count={8} />}
+                    {loadErr && !grid && <Banner tone="danger" title="Could not load the grid" body={loadErr}
+                        action={<Button variant="secondary" onClick={load}>Retry</Button>} />}
+                    {grid && (!grid.products.length || !grid.branches.length) && <EmptyState
                         title={!grid.branches.length ? 'No authorized showrooms' : 'No configured or observed rows'}
-                        hint={!grid.branches.length ? 'The active showroom roster has no entries in your account scope.' : 'Configure product norms to add targets. Missing source records do not prove zero stock.'} />}
+                        body={!grid.branches.length ? 'The active showroom roster has no entries in your account scope.' : 'Configure product norms to add targets. Missing source records do not prove zero stock.'} />}
 
                     {grid && grid.products.length > 0 && grid.branches.length > 0 && (
                         <div className="norms-grid-wrap">
@@ -429,12 +436,12 @@ export const StockCategoryNorms = () => {
                                                 <div key={p.id} className="cn-hidden-row">
                                                     <span>{p.name}</span>
                                                     {canHideProduct(p) && (
-                                                        <AppButton variant="ghost" type="button"
+                                                        <Button variant="ghost" type="button"
                                                                 className="cn-unhide-btn" disabled={!!visibility.pending} aria-label={`Unhide ${p.name}`}
                                                                 onClick={() => requestVisibility(p)}
                                                                 title="Unhide - show in matrix">
                                                             <IconEye size={12}/> Unhide
-                                                        </AppButton>
+                                                        </Button>
                                                     )}
                                                 </div>
                                             ))}
@@ -447,25 +454,24 @@ export const StockCategoryNorms = () => {
                                 {mobileBranches.length > 0 && (
                                     <>
                                         <div className="mobile-branch-switch">
-                                            <label htmlFor="category-norm-branch">Showroom</label>
-                                            <SearchableSelect
-                                                id="category-norm-branch"
+                                            <SelectField
+                                                label="Showroom"
+                                                ariaLabel="Showroom"
                                                 value={mobileBranchId || ALL_BRANCHES}
                                                 onChange={(v) => setMobileBranchId(v || ALL_BRANCHES)}
                                                 options={mobileBranchOptions}
                                                 placeholder="Search showroom..."
-                                                allowClear={false}
                                             />
                                         </div>
                                         <div className="mobile-branch-groups">
                                             {mobileBranches.map((branch) => {
                                                 const bNorm = totals.byBranch[branch.id]?.norm ?? null;
                                                 const bAct = totals.byBranch[branch.id]?.actual ?? null;
-                                                const bDiff = normDifference(bAct, bNorm);
+                                                const bDiff = totalDifference(totals.byBranch[branch.id]);
                                                 const bOpen = !!openMobBranch[branch.id];
                                                 return (
                                                     <section key={branch.id} className={`mobile-branch-group ${bOpen ? 'is-open' : ''}`}>
-                                                        <AppButton variant="ghost" type="button"
+                                                        <Button variant="ghost" type="button"
                                                                 className="mobile-branch-group-head mobile-branch-toggle"
                                                                 aria-expanded={bOpen}
                                                                 onClick={() => toggleMobBranch(branch.id)}>
@@ -476,7 +482,7 @@ export const StockCategoryNorms = () => {
                                                             <span className="mobile-branch-chev" aria-hidden>
                                                                 <IconExpand open={bOpen} />
                                                             </span>
-                                                        </AppButton>
+                                                        </Button>
                                                         <div className="mobile-norm-total is-branch">
                                                             <span title={normValueTitle(bNorm, meta.unit)}><em>Norm</em>{fmt(bNorm)}</span>
                                                             <span title={normValueTitle(bAct, meta.unit)}><em>Actual</em>{fmt(bAct)}</span>
@@ -495,16 +501,16 @@ export const StockCategoryNorms = () => {
                                                                                 <span className="mobile-norm-kicker">{normType === 'mfg_type' ? 'MFG type' : 'Product'}</span>
                                                                                 <strong>{p.name}</strong>{!p.configured && <small className="cn-source-cell">Unconfigured</small>}
                                                                             </div>
-                                                                            {canHideProduct(p) && <AppButton variant="ghost" icon={<IconEyeOff size={12}/>} disabled={!!visibility.pending}
+                                                                            {canHideProduct(p) && <Button variant="ghost" icon={<IconEyeOff size={12}/>} disabled={!!visibility.pending}
                                                                                 aria-label={`Hide ${p.name}`} onClick={() => requestVisibility(p)} />}
                                                                         </div>
                                                                         <div className="mobile-norm-metrics">
                                                                             <span title={normValueTitle(autoNormV, meta.unit)}><em>Auto Norm</em>{withUnit(fmt(autoNormV, 3), autoNormV, meta.unit)}</span>
-                                                                            <AppButton variant="ghost" type="button"
+                                                                            <Button variant="ghost" type="button"
                                                                                     className="mobile-norm-act-btn" disabled={normDecimal(actV) === null} title={normValueTitle(actV, meta.unit)}
                                                                                     onClick={() => openMatrixDrill({ product: p, branch })}>
                                                                                 <em>Actual</em>{fmt(actV)}
-                                                                            </AppButton>
+                                                                            </Button>
                                                                             <span className={diffClass(diffV)} title={normValueTitle(diffV, meta.unit)}><em>Diff</em>{diffFmt(diffV)}</span>
                                                                         </div>
                                                                         <small className="cn-source-cell">{normSourceLabel(getActualState(p.id, branch.id)?.state)}</small>
@@ -543,7 +549,7 @@ export const StockCategoryNorms = () => {
                                     {visibleProducts.map((p) => {
                                         const rN = totals.byProduct[p.id]?.norm ?? null;
                                         const rA = totals.byProduct[p.id]?.actual ?? null;
-                                        const rD = normDifference(rA, rN);
+                                        const rD = totalDifference(totals.byProduct[p.id]);
                                         return (
                                         <tr key={p.id}>
                                             <td className="ng-slab">
@@ -552,12 +558,12 @@ export const StockCategoryNorms = () => {
                                                         {p.name}{!p.configured && <small className="cn-source-cell">Unconfigured</small>}
                                                     </span>
                                                     {canHideProduct(p) && (
-                                                        <AppButton variant="ghost" type="button"
+                                                        <Button variant="ghost" type="button"
                                                                 className="cn-hide-btn" disabled={!!visibility.pending} aria-label={`Hide ${p.name}`}
                                                                 onClick={() => requestVisibility(p)}
                                                                 title="Hide from matrix (kept in 'Show hidden' panel)">
                                                             <IconEyeOff size={11}/>
-                                                        </AppButton>
+                                                        </Button>
                                                     )}
                                                 </div>
                                             </td>
@@ -600,7 +606,7 @@ export const StockCategoryNorms = () => {
                                         {grid.branches.map((b) => {
                                             const n = totals.byBranch[b.id]?.norm ?? null;
                                             const a = totals.byBranch[b.id]?.actual ?? null;
-                                            const d = normDifference(a, n);
+                                            const d = totalDifference(totals.byBranch[b.id]);
                                             const branchSales = totals.byBranch[b.id]?.sales;
                                             return (
                                                 <td key={b.id} className="ng-total ng-total-decision">
@@ -622,7 +628,7 @@ export const StockCategoryNorms = () => {
                                             {renderCatNormCell({
                                                 autoNormV: totals.grand.norm,
                                                 actV: totals.grand.actual,
-                                                diffV: normDifference(totals.grand.actual, totals.grand.norm),
+                                                diffV: totalDifference(totals.grand),
                                                 salesMetric: totals.grand.sales,
                                                 divisor: 0,
                                                 onDrill: null,
@@ -634,21 +640,21 @@ export const StockCategoryNorms = () => {
                             </table>
                         </div>
                     )}
-                    </AsyncContentRegion>
+                    </div>
                 </section>
             </div>
 
             <FormDrawer open={Boolean(visibilityDraft)} onClose={() => setVisibilityDraft(null)}
                 title={visibilityDraft?.product?.is_hidden ? 'Unhide product' : 'Hide product'}
                 sub="This changes the category matrix and its totals for every showroom. Your reason is recorded with your name in the norm change history."
-                footer={<><AppButton variant="ghost" onClick={() => setVisibilityDraft(null)}>Cancel</AppButton>
-                    <AppButton variant="primary" onClick={confirmVisibility}>{visibilityDraft?.product?.is_hidden ? 'Unhide with reason' : 'Hide with reason'}</AppButton></>}>
+                footer={<><Button variant="ghost" onClick={() => setVisibilityDraft(null)}>Cancel</Button>
+                    <Button variant="primary" onClick={confirmVisibility}>{visibilityDraft?.product?.is_hidden ? 'Unhide with reason' : 'Hide with reason'}</Button></>}>
                 <form noValidate onSubmit={confirmVisibility} className="drawer-form">
                     <p>{visibilityDraft?.product?.is_hidden
                         ? `${visibilityDraft?.product?.name || 'This product'} returns to the matrix and its totals.`
                         : `${visibilityDraft?.product?.name || 'This product'} leaves the matrix and its totals. It stays in the hidden products panel.`}</p>
-                    <AppTextarea label="Reason for this change" required rows={3} value={visibilityDraft?.reason || ''}
-                        error={visibilityDraft?.error} hint="3 to 1,000 characters."
+                    <TextField label="Reason for this change" required multiline rows={3} value={visibilityDraft?.reason || ''}
+                        error={visibilityDraft?.error} help="3 to 1,000 characters."
                         onChange={value => setVisibilityDraft(current => current && ({ ...current, reason: value, error: '' }))} />
                 </form>
             </FormDrawer>

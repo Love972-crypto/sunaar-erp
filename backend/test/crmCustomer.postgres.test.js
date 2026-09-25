@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { pool } from '../src/config/db.js';
+import { PAGINATION_PAGE_SIZE } from '../src/utils/pagination.js';
 import {
     buildCustomerScope, buildDirectoryIdentityStatement, customerBill, customerCoverage, customerScope, directory, directoryClock,
     directoryOptions, INACTIVE_SHOWROOM_MESSAGE, relatedRecords,
@@ -888,11 +889,22 @@ test('disposable PostgreSQL: one bill identity and one purchase-history definiti
             });
             assert.equal(first.total, Object.values(perSource).reduce((sum, value) => sum + value, 0));
             assert.equal(first.total, 24);
-            assert.equal(first.pages, 1);
-            const second = await relatedRecords({ user: owner, uniqueCustomerId: '7/0077', section: 'timeline', page: 2 });
-            assert.equal(first.rows.length, 24);
-            assert.equal(second.rows.length, 0);
-            const events = first.rows;
+            /* The page size is the shared PAGINATION_PAGE_SIZE (an owner setting): read
+               every page it implies and check the sort_key order across all of them. */
+            const pageCount = Math.ceil(24 / PAGINATION_PAGE_SIZE);
+            assert.equal(first.perPage, PAGINATION_PAGE_SIZE);
+            assert.equal(first.pages, pageCount);
+            assert.equal(first.rows.length, Math.min(24, PAGINATION_PAGE_SIZE));
+            const timelinePages = [first];
+            for (let page = 2; page <= pageCount; page += 1) {
+                timelinePages.push(await relatedRecords({ user: owner, uniqueCustomerId: '7/0077', section: 'timeline', page }));
+            }
+            assert.equal(timelinePages.at(-1).rows.length, 24 - (pageCount - 1) * PAGINATION_PAGE_SIZE, 'the last page holds the remainder');
+            /* A page past the end clamps to the last page rather than returning nothing. */
+            const beyond = await relatedRecords({ user: owner, uniqueCustomerId: '7/0077', section: 'timeline', page: pageCount + 1 });
+            assert.equal(beyond.page, pageCount);
+            assert.deepEqual(beyond.rows.map((event) => event.event_id), timelinePages.at(-1).rows.map((event) => event.event_id));
+            const events = timelinePages.flatMap((result) => result.rows);
             assert.equal(new Set(events.map((event) => event.event_id)).size, 24);
             for (let index = 1; index < events.length; index += 1) {
                 assert.ok(events[index - 1].sort_key.getTime() >= events[index].sort_key.getTime(),
@@ -1462,7 +1474,7 @@ test('disposable PostgreSQL: one bill identity and one purchase-history definiti
                       LEFT JOIN LATERAL (SELECT COUNT(*) FILTER (WHERE b.sale_net_qty IS NOT NULL)::int AS bill_count, MAX(b.bill_first_date) AS last_bill,
                              COALESCE(SUM(b.gross_invoice_amt),0) AS gross_value, COALESCE(SUM(b.gross_invoice_amt-b.sales_return_value),0) AS net_value
                         FROM payments.v_bill_net b WHERE b.linked_unique_customer_id=c.unique_customer_id) p ON TRUE
-                     WHERE ${where} ORDER BY ${LEGACY_SORTS[sort]} LIMIT 50 OFFSET 0`, params);
+                     WHERE ${where} ORDER BY ${LEGACY_SORTS[sort]} LIMIT ${PAGINATION_PAGE_SIZE} OFFSET 0`, params);
                 return { total, rows };
             };
             for (const q of [undefined, 'Synthetic']) {

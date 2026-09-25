@@ -15,8 +15,11 @@ import {
     whatsappMetaClient,
 } from './whatsappMetaClient.service.js';
 
+import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
+
 export const WHATSAPP_WEBHOOK_PATH = '/api/integrations/whatsapp/webhook';
-export const WHATSAPP_GROUP_PAGE_SIZE = 15;
+/* The shared operational page size (utils/pagination.js), never a literal. */
+export const WHATSAPP_GROUP_PAGE_SIZE = PAGINATION_PAGE_SIZE;
 export const WHATSAPP_GROUP_CACHE_TTL_MS = 15 * 60 * 1000;
 export const WHATSAPP_GROUP_SYNC_LIMIT = 50;
 const WHATSAPP_CALLBACK_URL_MAX_LENGTH = 2048;

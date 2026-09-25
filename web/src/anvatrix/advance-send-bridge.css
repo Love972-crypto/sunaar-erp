@@ -199,7 +199,8 @@
         grid-template-columns: var(--control-height-lg) minmax(0, 1fr);
     }
 
-    .aosf__photo-item .app-button {
+    /* The anvatrix Button (AO-01 made this list reachable again). */
+    .aosf__photo-item .ax-btn {
         grid-column: 1 / -1;
         width: 100%;
     }

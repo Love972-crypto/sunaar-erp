@@ -327,3 +327,61 @@ export const normalizeAdvanceOrderSpecOptions = (specOptions = {}) => ({
 export const advanceOrderSendValuesEqual = (left, right) => (
     JSON.stringify(left || {}) === JSON.stringify(right || {})
 );
+
+/* The server's limit for one saved specification value
+   (advanceOrderSpecs.service.js requiredText, max 50). */
+export const MAX_ADVANCE_ORDER_SPEC_VALUE_LENGTH = 50;
+
+/** A value typed into "Add Gold Carat" (and the other three): trimmed, inner
+ *  spaces collapsed the way the server saves it. An empty or too-long value
+ *  is refused here with the reason, before any request. */
+export const normalizeNewSpecOptionValue = (raw, label = 'Value') => {
+    const value = String(raw ?? '').trim().replace(/\s+/g, ' ');
+    if (!value) return { value: '', error: `Enter a ${label.toLocaleLowerCase()} to add` };
+    if (value.length > MAX_ADVANCE_ORDER_SPEC_VALUE_LENGTH) {
+        return { value, error: `Keep it to ${MAX_ADVANCE_ORDER_SPEC_VALUE_LENGTH} characters or fewer` };
+    }
+    return { value, error: '' };
+};
+
+/** The saved option that already holds this value, ignoring case and
+ *  spacing (the server treats those as the same option), else null. */
+export const findSpecOption = (options, value) => {
+    const key = String(value ?? '').trim().replace(/\s+/g, ' ').toLocaleLowerCase();
+    if (!key) return null;
+    return (Array.isArray(options) ? options : []).find((option) => (
+        String(option?.value ?? '').trim().replace(/\s+/g, ' ').toLocaleLowerCase() === key
+    )) || null;
+};
+
+const fileSignature = (file) => `${file?.name}-${file?.size}-${file?.lastModified}`;
+
+/** Photos picked in the Send form: images only, no file twice, never past
+ *  the upload slots still free. Returns the kept files and the reason any
+ *  picked file was left out ('' when all were kept). */
+export const mergeAdvanceOrderPhotoPick = ({ current = [], incoming = [], availableSlots = 0 } = {}) => {
+    const kept = Array.isArray(current) ? current : [];
+    const picked = Array.from(incoming || []);
+    const slots = Math.max(0, Number(availableSlots) || 0);
+    const invalid = picked.filter((file) => file?.type && !file.type.startsWith('image/'));
+    const images = picked.filter((file) => file && (!file.type || file.type.startsWith('image/')));
+    const seen = new Set(kept.map(fileSignature));
+    const unique = images.filter((file) => {
+        const signature = fileSignature(file);
+        if (seen.has(signature)) return false;
+        seen.add(signature);
+        return true;
+    });
+    const combined = [...kept, ...unique];
+    const freeBeforePick = Math.max(0, slots - kept.length);
+    const files = combined.slice(0, slots);
+    let error = '';
+    if (invalid.length) {
+        error = 'Only image files can be added';
+    } else if (combined.length > slots) {
+        error = freeBeforePick === 1
+            ? 'Only 1 additional photo was added; the saved-photo limit is now reached'
+            : `Only ${freeBeforePick} additional photos were added; the saved-photo limit is now reached`;
+    }
+    return { files, error };
+};

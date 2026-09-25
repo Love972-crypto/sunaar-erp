@@ -682,7 +682,7 @@ const transactionsListSnapshot = async ({
  *  not establish that the return caused the difference. */
 export const billHealth = (options = {}) => withPaymentSnapshot(options, client => billHealthSnapshot(options, client));
 const billHealthSnapshot = async ({
-    user, from, to, status = 'all', page = 1, perPage = 100, q = '',
+    user, from, to, status = 'all', page = 1, perPage = PAGINATION_PAGE_SIZE, q = '',
     branchCode = null, branchCodes,
 } = {}, client) => {
     const range = dateRangeBounds(from, to);

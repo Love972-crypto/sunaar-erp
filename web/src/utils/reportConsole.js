@@ -46,6 +46,15 @@ export const reportExactValue = value => value == null ? 'No data'
 export const reportCellText = value => typeof value === 'number'
     ? new Intl.NumberFormat('en', { notation: Math.abs(value) >= 10000 ? 'compact' : 'standard', maximumFractionDigits: 2 }).format(value)
     : reportExactValue(value);
+/* One source cell as the record card shows it (RPT-02): the display text,
+   and the exact source value only when the display rounds or compacts it
+   (123.46K for 1,23,456.78; 1,234.57 for 1,234.5678). exact is null when
+   the text already is the value, so nothing is shown twice. */
+export const reportCell = value => {
+    const text = reportCellText(value);
+    const exact = reportExactValue(value);
+    return { text, exact: text === exact ? null : exact };
+};
 /* A source column named like an identifier (an id, code, number, mobile or
    phone, e.g. ID, BRANCH_CODE, bill.no, MobileNo) is a text column (SEC-19):
    a spreadsheet keeps 00001 and a 12-digit mobile exactly as the source sent

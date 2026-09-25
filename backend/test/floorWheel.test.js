@@ -92,7 +92,7 @@ test('after the last name the same day starts again at the first free name', () 
     const freed = third.code === 'nobody_free'
         ? applyRsoClose(second.state, {
             visitId: first.visit.id, employeeId: aarti.id,
-            fields: { customerName: 'A', customerMobile: '9876543210', purchased: false, kittyEnrolled: false, source: 'gate' },
+            fields: { customerName: 'A', customerMobile: '9876543210', purchased: false, kittyEnrolled: false, source: 'gate', notPurchasedReason: 'just_looking' },
         })
         : null;
     assert.equal(freed.ok, true);
@@ -394,7 +394,7 @@ test('the gate kind cannot be changed when the RSO closes, and an exception clos
     const closed = applyRsoClose(given.state, {
         visitId: given.visit.id,
         employeeId: farhan.id,
-        fields: { customerName: 'Asha', customerMobile: '9876543210', purchased: false, kittyEnrolled: true, source: 'other', sourceOther: 'Wedding card', kind: 'personal' },
+        fields: { customerName: 'Asha', customerMobile: '9876543210', purchased: false, kittyEnrolled: true, source: 'other', sourceOther: 'Wedding card', kind: 'personal', notPurchasedReason: 'no_stock' },
     });
     assert.equal(closed.ok, true);
     assert.equal(closed.visit.kind, 'walking');
@@ -685,4 +685,115 @@ test('when everyone is busy the oldest gate customer is the one Give hands over'
     const given = applyGive(queued.state);
     assert.equal(given.visit.id, queued.visit.id);
     assert.equal(given.receiver.name, 'Farhan');
+});
+
+test('an RSO on no walking or walking band is skipped by Give, and their count stays', () => {
+    const farhan = person(1, 'Farhan', { noWalking: true });
+    const firoz = person(2, 'Firoz', { band: { setByName: 'Mina' } });
+    const geeta = person(3, 'Geeta');
+    const state = floor([farhan, firoz, geeta]);
+    const plan = planGive(state);
+    assert.equal(plan.due.name, 'Farhan');
+    assert.equal(plan.receiver.name, 'Geeta');
+    assert.equal(plan.noTaker, false);
+    const given = applyGive(state);
+    assert.equal(given.receiver.name, 'Geeta');
+    assert.equal(walkingCount(given.state, farhan.id), 0);
+    assert.equal(walkingCount(given.state, firoz.id), 0);
+    assert.equal(walkingCount(given.state, geeta.id), 1);
+});
+
+test('when everyone in is off walkings the gate is told, not that nobody is free', () => {
+    const state = floor([
+        person(1, 'Farhan', { noWalking: true }),
+        person(2, 'Firoz', { band: { setByName: 'Mina' } }),
+        person(3, 'Geeta', { present: false }),
+    ], { rosterMarked: true });
+    const plan = planGive(state);
+    assert.equal(plan.receiver, null);
+    assert.equal(plan.noTaker, true);
+    assert.match(plan.message, /No RSO in today is taking walk-ins/);
+    const given = applyGive(state);
+    assert.equal(given.ok, false);
+    assert.equal(given.code, 'no_walking_taker');
+    const queued = applyQueue(state);
+    assert.equal(queued.ok, true, 'the customer can still wait for a token');
+    assert.equal(queued.visit.status, 'waiting_gate');
+    queued.state.people = queued.state.people.map((item) => item.id === 1 ? { ...item, noWalking: false } : item);
+    const handed = applyGive(queued.state);
+    assert.equal(handed.receiver.name, 'Farhan');
+    assert.equal(handed.visit.id, queued.visit.id, 'the waiting token is the one handed over');
+    const busy = floor([person(1, 'Farhan', { noWalking: true }), person(2, 'Firoz', { blocked: true })]);
+    assert.equal(planGive(busy).noTaker, false);
+    assert.equal(applyGive(busy).code, 'nobody_free');
+});
+
+test('a customer who asks for an RSO off walkings is still handed to them', () => {
+    const farhan = person(1, 'Farhan', { noWalking: true });
+    const firoz = person(2, 'Firoz', { band: { setByName: 'Mina' } });
+    const geeta = person(3, 'Geeta');
+    const named = applyPersonal(floor([farhan, firoz, geeta]), { requestedId: firoz.id, choice: 'named' });
+    assert.equal(named.ok, true);
+    assert.equal(named.visit.assignedId, firoz.id);
+    assert.equal(named.visit.kind, 'personal');
+    assert.equal(named.visit.counts, false);
+    assert.equal(named.state.last, null);
+    const busy = floor([person(1, 'Farhan', { noWalking: true, blocked: true }), geeta]);
+    busy.visits.push({ id: 5, status: 'attending', kind: 'personal', assignedId: 1, requestedId: 1, counts: false, empty: true, token: 5, consent: false });
+    const waits = applyPersonal(busy, { requestedId: 1, choice: 'wait' });
+    assert.equal(waits.ok, true);
+    assert.equal(waits.visit.status, 'waiting_personal');
+    const closed = applyExceptionClose(waits.state, { visitId: 5, closedBy: 8, reason: 'left' });
+    const handed = closed.state.visits.find((visit) => visit.id === waits.visit.id);
+    assert.equal(handed.status, 'attending');
+    assert.equal(handed.assignedId, 1);
+    const other = applyPersonal(busy, { requestedId: 1, choice: 'switch' });
+    assert.equal(other.visit.assignedId, geeta.id);
+});
+
+test('someone else for an absent ask is never an RSO off walkings', () => {
+    const state = floor([
+        person(1, 'Farhan', { present: false }),
+        person(2, 'Firoz', { noWalking: true }),
+        person(3, 'Geeta', { band: { setByName: 'Mina' } }),
+    ]);
+    const other = applyPersonal(state, { requestedId: 1, choice: 'absent_other' });
+    assert.equal(other.ok, false);
+    assert.equal(other.code, 'no_walking_taker');
+});
+
+test('an RSO off walkings is told so, and is not counted as ahead', () => {
+    const state = floor([
+        person(1, 'Farhan', { noWalking: true }),
+        person(2, 'Firoz'),
+        person(3, 'Geeta'),
+    ], { rosterMarked: true });
+    const off = mineView(state, 1);
+    assert.equal(off.noWalking, true);
+    assert.equal(off.ahead, null);
+    assert.equal(off.nextName, 'Firoz');
+    assert.equal(mineView(state, 3).ahead, 1);
+});
+
+test('a customer who did not buy needs a reason from the list, and Other needs a note', () => {
+    const geeta = person(1, 'Geeta', { blocked: true });
+    const state = floor([geeta]);
+    state.visits.push({ id: 5, status: 'attending', kind: 'walking', assignedId: 1, counts: true, empty: false, token: 5, consent: false });
+    const base = { customerName: 'Asha', customerMobile: '9812345678', purchased: false, kittyEnrolled: false, source: 'gate' };
+    assert.equal(applyRsoClose(state, { visitId: 5, employeeId: 1, fields: base }).code, 'not_purchased_reason');
+    assert.equal(applyRsoClose(state, { visitId: 5, employeeId: 1, fields: { ...base, notPurchasedReason: 'too_far' } }).code, 'not_purchased_reason');
+    assert.equal(applyRsoClose(state, { visitId: 5, employeeId: 1, fields: { ...base, notPurchasedReason: 'other', notPurchasedNote: '  ' } }).code, 'not_purchased_note');
+    const other = applyRsoClose(state, { visitId: 5, employeeId: 1, fields: { ...base, notPurchasedReason: 'other', notPurchasedNote: ' Wants gold coin ' } });
+    assert.equal(other.visit.notPurchasedReason, 'other');
+    assert.equal(other.visit.notPurchasedNote, 'Wants gold coin');
+    const rate = applyRsoClose(state, { visitId: 5, employeeId: 1, fields: { ...base, notPurchasedReason: 'rate_high', notPurchasedNote: 'ignored' } });
+    assert.equal(rate.visit.notPurchasedReason, 'rate_high');
+    assert.equal(rate.visit.notPurchasedNote, null);
+    const bought = applyRsoClose(state, { visitId: 5, employeeId: 1, fields: { ...base, purchased: true, notPurchasedReason: 'rate_high' } });
+    assert.equal(bought.ok, true);
+    assert.equal(bought.visit.notPurchasedReason, null, 'a purchase carries no reason');
+    const draft = applyRsoDraft(state, { visitId: 5, employeeId: 1, fields: { ...base, purchased: true, notPurchasedReason: 'rate_high' } });
+    assert.equal(draft.visit.notPurchasedReason, null);
+    const kept = applyRsoDraft(state, { visitId: 5, employeeId: 1, fields: { ...base, notPurchasedReason: 'come_later' } });
+    assert.equal(kept.visit.notPurchasedReason, 'come_later');
 });

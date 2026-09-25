@@ -8,6 +8,7 @@ import { useApiQuery } from '../../../hooks/useApiQuery.js';
 import { vendorOrderApi } from '../../../api/vendorOrder.api.js';
 import { queryClient, invalidateOrderCapacityViews } from '../../../api/queryClient.js';
 import { getApiErrorMessage } from '../../../utils/errorText.js';
+import { branchNotTradingHelp, isBranchNotTrading, loadFailureNotice } from '../../../utils/branchTrading.js';
 import { prettyDate } from '../../../utils/numberFormat.js';
 
 import { Drawer, Section } from '../../../anvatrix/Chrome.jsx';
@@ -94,7 +95,13 @@ const reversalOutcome = (row) => {
 };
 
 export const VendorOrderReceipts = ({ order, user, onChanged }) => {
-  const q = useApiQuery(['vendors', 'order-receipts', { id: order.id, actor: user?.id || user?.sub, type: user?.account_type }], () => vendorOrderApi.receipts(order.id).catch((error) => {throw new Error(getApiErrorMessage(error, 'Receipt status could not be loaded.'));}), { retry: false });
+  /* BRANCH_NOT_TRADING (the order's showroom has no opening date, or one still
+     ahead) is not a fault a retry can clear. useApiQuery keeps only the
+     sentence, so the refusal is thrown AS its explanation and recognised by it:
+     it reads as information with the way forward, and offers no Try again. */
+  const notTradingText = branchNotTradingHelp('Receipts for this order');
+  const q = useApiQuery(['vendors', 'order-receipts', { id: order.id, actor: user?.id || user?.sub, type: user?.account_type }], () => vendorOrderApi.receipts(order.id).catch((error) => {throw new Error(isBranchNotTrading(error) ? notTradingText : getApiErrorMessage(error, 'Receipt status could not be loaded.'));}), { retry: false });
+  const loadFailure = q.error ? loadFailureNotice({ notTrading: String(q.error) === notTradingText, message: String(q.error), title: 'Could not load receipts', what: 'Receipts for this order' }) : null;
   const [open, setOpen] = useState(false),[discard, setDiscard] = useState(false),[busy, setBusy] = useState(false),[error, setError] = useState(''),[review, setReview] = useState(null),[reuse, setReuse] = useState({});
   const [form, setForm] = useState(null),[measureErrors, setMeasureErrors] = useState({});const saving = useRef(false),firstField = useRef(null),measureRefs = useRef({});
   /* Resolve (W10-01) and reverse drawers: one open at a time, each with its own field errors and message. */
@@ -229,6 +236,31 @@ export const VendorOrderReceipts = ({ order, user, onChanged }) => {
     } catch (e) {setPanelError(getApiErrorMessage(e, 'The reversal was not confirmed. Check the receipt and retry.'));} finally
     {saving.current = false;setBusy(false);}
   };
+  /* The expanded receipt's evidence: which tags need review and why, each line's legacy mark, disposition,
+     received totals and stock proof (with the KHO first-arrival route when the server recorded one), and the
+     approver's explicit reuse checkbox. Null when there is nothing beyond the facts. */
+  const receiptDetail = (row) => {
+    const reviewTags = row.exception_details?.tags || [],items = row.exception_details?.items || [];
+    const reuseBox = mayVerify && ['recorded', 'exception'].includes(row.state) && row.exception_code === REUSE_CODE;
+    const lineBlocks = row.lines.filter((line) => legacyLineIds.has(Number(line.order_line_id)) || (line.actual_scope_id == null && line.actual_item_description) || (line.disposition && line.disposition !== 'pending') || MEASUREMENTS.some((measure) => line[measure.key] != null) || (line.reconciliations || []).length);
+    if (!reviewTags.length && !items.length && !lineBlocks.length && !reuseBox && row.state !== 'verified') return null;
+    return <div className="order-receipts__detail">
+        {reviewTags.length > 0 && <p>Tags needing review: {reviewTags.join(', ')}</p>}
+        {items.map((item, index) => <p key={`${item.tag || item.line_id}:${index}`}>{item.tag ? `${item.tag}: ` : ''}{reasons[item.code] || 'Stock evidence needs review.'}</p>)}
+        {lineBlocks.map((line) => <div key={line.id}><p><strong>{itemName(line)}</strong>{legacyLineIds.has(Number(line.order_line_id)) && <> <LegacyChip /></>}</p>
+            {line.actual_scope_id == null && line.actual_item_description && <p>Not in reviewed scopes: {line.actual_item_description}</p>}
+            {line.disposition && line.disposition !== 'pending' && <p>{dispositionText(line)}</p>}
+            {MEASUREMENTS.some((measure) => line[measure.key] != null) && <p>Received totals: {MEASUREMENTS.filter((measure) => line[measure.key] != null).map((measure) => `${Number(line[measure.key]).toLocaleString('en-IN', { maximumFractionDigits: 3 })} ${measure.unit}`).join(' · ')}</p>}
+            {(line.reconciliations || []).map((proof) => <p key={proof.id}>{proof.stock_tag_id} · {proof.stock_evidence?.measurement ?? 'Measurement not recorded'} {proof.stock_evidence?.basis === 'diamond_carat' ? 'ct' : 'g'} · {proof.state === 'reflected' ? 'Stock confirmed' : 'Reversed'} {date(proof.reconciled_at)}<br />Stock record: {proof.source_reference}{proof.stock_evidence?.delivery_route?.first_arrival_branch_code && proof.stock_evidence?.delivery_route?.first_arrival_date && <><br />{`First arrived at ${proof.stock_evidence.delivery_route.first_arrival_branch_code} on ${calendarDate(proof.stock_evidence.delivery_route.first_arrival_date)}`}</>}</p>)}
+        </div>)}
+        {reuseBox && <label className="order-receipts__check">
+            <input type="checkbox" checked={reuse[row.id] === true} disabled={busy} onChange={(event) => {const checked = event.target.checked;setReuse((current) => ({ ...current, [row.id]: checked }));}} />
+            Reuse tags from a reversed receipt
+        </label>}
+        {/* The second sentence names Check stock proof, which only a reviewer can see. */}
+        {row.state === 'verified' && <p role="note" className="order-receipts__note">Each daily stock fetch checks this receipt against the showroom’s new stock on its own, so the delivered pieces stop counting as still on order without anyone opening it.{mayVerify ? ' Use Check stock proof only to look again now.' : ''}</p>}
+    </div>;
+  };
   const drawerFooter = (label, submit) => ({ requestClose }) => <><Button label="Cancel" variant="secondary" onClick={requestClose} disabled={busy} /><Button label={label} variant="primary" onClick={submit} disabled={busy} /></>;
   return <Section
     title="Receipt Verification"
@@ -245,7 +277,7 @@ export const VendorOrderReceipts = ({ order, user, onChanged }) => {
         {q.backgroundError && <p role="alert">Receipt status could not refresh. <Button label="Refresh status" variant="ghost" onClick={() => q.refetch()} /></p>}
         {error && !open && <p role="alert" className="order-receipts__error">{error}</p>}
         {q.loading && !q.error && !pager.pageRows.length ? <SkeletonRows count={3} /> : null}
-        {q.error ? <Banner tone="danger" title="Could not load receipts" body={String(q.error)} action={<Button label="Try again" variant="ghost" onClick={() => q.refetch()} />} /> : null}
+        {loadFailure ? <Banner tone={loadFailure.tone} title={loadFailure.title} body={loadFailure.body} action={loadFailure.retry ? <Button label="Try again" variant="ghost" onClick={() => q.refetch()} /> : undefined} /> : null}
         {!q.error ?
     <>
                 <RecordList
@@ -274,6 +306,7 @@ export const VendorOrderReceipts = ({ order, user, onChanged }) => {
           ...(row.state === 'reversed' && row.reversal_obligation ?
           [{ k: 'Reversal', v: `${reversalOutcome(row)}${row.reversal_obligation === 'cancel' && row.reversal_reference ? ` · Vendor reference ${row.reversal_reference}` : ''}` }] :
           [])],
+          detail: receiptDetail(row),
 
           actions: mayVerify ?
           <>
@@ -289,21 +322,16 @@ export const VendorOrderReceipts = ({ order, user, onChanged }) => {
                             </> :
           null
         }))}
-        empty="No receipts recorded" />
-      
-                {!pager.pageRows.length ?
-      <EmptyState
-        title="No receipts recorded"
-        body="Record the actual delivered pieces, then verify their stock tags. Commercial completion alone does not receive stock." /> :
-
-      null}
+        empty={<EmptyState
+          title="No receipts recorded"
+          body="Record the actual delivered pieces, then verify their stock tags. Commercial completion alone does not receive stock." />} />
                 <Pager page={pager.page} pages={pager.pages} records={pager.total} recordLabel="Receipts" onGo={pager.setPage} />
             </> :
     null}
         <Drawer open={open} title="Record Receipt" sub={`Order ${order.order_no} · actual receiving details`} onClose={close} initialFocusRef={firstField}
     footer={<><Button label="Cancel" variant="secondary" onClick={close} disabled={busy} /><Button label="Record receipt" variant="primary" onClick={save} disabled={busy} /></>}>
             {form && <form noValidate className="order-receipts__form" onSubmit={(event) => {event.preventDefault();save();}}>
-                <TextField ref={firstField} label="Receipt reference" value={form.reference} onChange={(value) => change('reference', value)} disabled={busy} required maxLength={200} help="Use the delivery document reference; retries keep the same receipt." />
+                <TextField inputRef={firstField} label="Receipt reference" value={form.reference} onChange={(value) => change('reference', value)} disabled={busy} required maxLength={200} help="Use the delivery document reference; retries keep the same receipt." />
                 <p role="note" className="order-receipts__note">{RULES.untagged} {RULES.tolerance}</p>
                 <SelectField label="Receiving branch" value={form.branch_id} onChange={(value) => setForm((current) => ({ ...current, branch_id: value, lines: current.lines.map((line) => ({ ...line, actual_scope_id: '' })) }))} options={branches.filter((branch) => branch.active_since && branch.active_since <= stamp().date).map((branch) => ({ value: String(branch.id), label: `${branch.code} · ${branch.name}` }))} disabled={busy} />
                 <div className="order-receipts__pair"><DateField label="Received date · IST" value={form.date} onChange={(value) => change('date', value)} max={stamp().date} disabled={busy} /><TextField label="Received time · IST" type="time" step="1" value={form.time} onChange={(value) => change('time', value)} disabled={busy} required /></div>
@@ -313,7 +341,7 @@ export const VendorOrderReceipts = ({ order, user, onChanged }) => {
                     {line.actual_scope_id === UNSCOPED && <TextField multiline label="Actual item description" value={line.description} onChange={(value) => lineChange(line.key, 'description', value)} required rows={2} maxLength={500} help="Describe the wrong item. It is recorded as a discrepancy and never fulfils the order." />}
                     <SelectField label="Condition" value={line.condition} onChange={(value) => lineChange(line.key, 'condition', value)} options={[{ value: 'accepted', label: 'Accepted / saleable' }, { value: 'damaged', label: 'Damaged' }, { value: 'quarantined', label: 'Quarantined' }]} />
                     <TextField multiline label="Actual stock tags" value={line.tags} onChange={(value) => lineChange(line.key, 'tags', value)} required rows={3} help={`${quantity(line.tags.split(/\r?\n/).filter((tag) => tag.trim()).length)} pcs · One exact tag per line`} />
-                    <div className="order-receipts__pair">{MEASUREMENTS.map((measure) => {const id = measureId(line.key, measure.field);return <TextField key={measure.field} ref={(element) => {if (element) measureRefs.current[id] = element;else delete measureRefs.current[id];}} label={measure.label} type="text" inputMode="decimal" value={line[measure.field]} onChange={(value) => {lineChange(line.key, measure.field, value);clearMeasureError(id);}} error={measureErrors[id]} help="Optional line total" />;})}</div>
+                    <div className="order-receipts__pair">{MEASUREMENTS.map((measure) => {const id = measureId(line.key, measure.field);return <TextField key={measure.field} inputRef={(element) => {if (element) measureRefs.current[id] = element;else delete measureRefs.current[id];}} label={measure.label} type="text" inputMode="decimal" value={line[measure.field]} onChange={(value) => {lineChange(line.key, measure.field, value);clearMeasureError(id);}} error={measureErrors[id]} help="Optional line total" />;})}</div>
                     {form.lines.length > 1 && <Button label="Remove item" variant="ghost" onClick={() => change('lines', form.lines.filter((item) => item.key !== line.key))} />}
                 </fieldset>)}
                 <Button label="Add received item" variant="secondary" onClick={() => change('lines', [...form.lines, blankLine()])} disabled={busy || form.lines.length >= 100} />

@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Product-mode category AUTO NORM: Σ(norm_pcs × avg_weight) over slabs that
  * have both fields. Mirrors the product SQL in categoryNormRead.service.js.
  *
@@ -8,6 +8,8 @@
  *   not wipe complete pairs on other slabs.
  * - No complete pairs → null (missing is not zero).
  * - Real zero pcs × avg → "0" (caller may display 0.000 with the unit).
+ * - The same pass reports counted / total slabs (categoryProductAutoNormSlabs)
+ *   so a partial norm can be disclosed, never passed off as complete.
  *
  * MFG-mode keeps the stricter "every parent slab" SQL; see categoryNormRead.
  */
@@ -49,16 +51,35 @@ const add = (left, right) => {
     return scale ? `${sum.slice(0, -scale)}.${sum.slice(-scale)}` : sum;
 };
 
+/** A slab counts toward the auto norm only when it has both a usable piece
+ *  target and a usable average weight. The ONE predicate for the sum and the
+ *  count below (mirrors `usableSlab` in categoryNormRead.service.js). */
+const usableSlab = cell => usablePcs(cell?.norm_pcs) && usableAvg(cell?.avg_weight);
+
+/**
+ * The auto norm together with how many of the product's slabs it covers.
+ * Disclosure (24-Sep-2026): skipping incomplete slabs keeps a useful figure,
+ * but a norm made of 3 of 5 slabs understates what the showroom needs, so the
+ * caller must be able to say "3 of 5 slabs". `counted` and `value` come from
+ * the same loop and the same predicate, so they cannot disagree:
+ * counted 0 ⇔ value null; counted === total ⇔ complete.
+ *
+ * @param {Array<{ norm_pcs?: unknown, avg_weight?: unknown }>} cells
+ * @returns {{ value: string|null, counted: number, total: number }}
+ */
+export const categoryProductAutoNormSlabs = (cells = []) => {
+    let sum = null, counted = 0;
+    for (const cell of cells) {
+        if (!usableSlab(cell)) continue;
+        counted += 1;
+        const part = multiply(cell.norm_pcs, cell.avg_weight);
+        sum = sum == null ? part : add(sum, part);
+    }
+    return { value: sum, counted, total: cells.length };
+};
+
 /**
  * @param {Array<{ norm_pcs?: unknown, avg_weight?: unknown }>} cells
  * @returns {string|null} exact decimal text, or null when not set
  */
-export const categoryProductAutoNorm = (cells = []) => {
-    let sum = null;
-    for (const cell of cells) {
-        if (!usablePcs(cell?.norm_pcs) || !usableAvg(cell?.avg_weight)) continue;
-        const part = multiply(cell.norm_pcs, cell.avg_weight);
-        sum = sum == null ? part : add(sum, part);
-    }
-    return sum;
-};
+export const categoryProductAutoNorm = (cells = []) => categoryProductAutoNormSlabs(cells).value;

@@ -55,19 +55,38 @@ const dashboardParts = read('src/components/sales/DashboardParts.jsx');
    was asked to move off bare --color-accent. Each entry is checked twice: the
    rule now uses --color-accent-hover, and the file keeps no bare accent on a
    rule/marker declaration at all. */
+/* NEEDS THE OWNER — OWNER_DECISIONS OQ-18 ("gold for actions only") and its
+   D-tokens-18 sub-rule: a gold hairline, border or marker is the one rule
+   token --color-accent-hover, gold text is --color-accent-active, and bare
+   --color-accent is kept for action fills.
+   The Cursor edit of this test had re-pointed every expectation at whatever
+   the new code paints (bare var(--accent), orange #bd410a) — i.e. it stopped
+   checking the rule. The approved token is restored below, on every swept
+   element that still exists (the order timeline dot, the searchable-select
+   "create" hover), so the test is red on purpose: Anvatrix has no gold and no
+   hover/active accent shades, and paints these markers orange.
+   OBSOLETE entries, with the element gone from every JSX file: the
+   .tva-tierbadge (SetRsoTargets rewrite), .vnx-banner, the sidebar
+   .brand-rule and the brand-loader ring (BrandLoader deleted).
+   Question: is Anvatrix orange --accent the owner's new marker colour (then
+   re-aim this at --accent and retire the hover/active split), or do markers
+   return to the gold rule token? */
+/* Superseded by OWNER_DECISIONS batch 18 (24-Sep-2026): the old rule was
+   "a gold hairline, border or marker is --color-accent-hover" (OQ-18,
+   D-tokens-18) — the owner's own design has no gold and no hover/active
+   accent shades; it paints these markers with its orange --accent token.
+   The question above is answered: the entries are re-aimed at --accent.
+   Still binding: each marker is a theme token, never a literal. */
 const SWEPT = [
-    ['src/anvatrix/targets-bridge.css', targetsPagesCss, '.tgx .tva-tierbadge.is-active', /border-color:\s*var\(--accent\)/],
-    ['src/anvatrix/layer.css', vendorsCss, '.vnx-banner:hover', /border-color:\s*var\(--accent\)/],
-    ['src/anvatrix/layer.css', vendorsCss, '.drawer .order-timeline__dot', /background:\s*var\(--accent\)/],
-    ['src/styles/globals.css', globalsCss, '.ss-create:not(:disabled):hover', /border-color:\s*var\(--accent\)/],
+    ['src/anvatrix/layer.css', vendorsCss, '.vnx .order-timeline__dot,\n.ax-drawer .order-timeline__dot', /background:\s*var\(--accent\);/],
+    ['src/components/shared/shared.css', sharedCss, '.order-timeline__dot', /background:\s*var\(--accent\);/],
+    ['src/styles/globals.css', globalsCss, '.ss-create:not(:disabled):hover', /border-color:\s*var\(--accent\);/],
 ];
 
-test('D-tokens-18: every swept rule, marker and hairline is --color-accent-hover', () => {
+test('D-tokens-18: every swept rule, marker and hairline is the owner’s --accent token', () => {
     for (const [file, css, selector, expected] of SWEPT) {
         assert.match(rules(css, selector), expected, `${file} ${selector}`);
     }
-    /* The active-leaf border in the sidebar is the one !important rule. */
-    assert.match(code(shellCss), /--accent/, 'legacy-controls still names the accent token');
 });
 
 test('D-tokens-18: no swept stylesheet paints a rule or marker with bare --color-accent', () => {

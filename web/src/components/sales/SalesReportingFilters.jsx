@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '../../anvatrix/Button.jsx';
 import { Tools } from '../../anvatrix/Chrome.jsx';
+import { useMedia } from '../../anvatrix/theme.js';
 import { useCompactView } from '../shared/index.js';
 import { IconClock } from '../ui/Icons.jsx';
 import { businessToday, normalizeShowrooms, reportingFilterError, reportingRange } from '../../utils/salesReporting.js';
@@ -129,6 +130,7 @@ export function SalesReportingFilters({ value, onApply, onReset, showrooms = [],
     renderFields, showroomHint, emptyShowroomsLabel = 'All authorized showrooms', mobileTitle = 'Report filters', additionalActiveCount = 0,
     freshness, updatedAt, todayFeedAt, syncGapChip = true, card = false, appliedPreset = false, statusChips = [] }) {
     const singleShowroom = showroomMode === 'single';
+    const phone = useMedia('(max-width: 599px)');
     const [draft, setDraft] = useState(value);
     const [error, setError] = useState(() => reportingFilterError(value));
     const [custom, setCustom] = useState(false);
@@ -163,7 +165,7 @@ export function SalesReportingFilters({ value, onApply, onReset, showrooms = [],
             requestAnimationFrame(() => {
                 const fields = wrapRef.current?.querySelectorAll(issue.field === 'showrooms'
                     ? '.ax-ms-control, .ax-select-control, [aria-label="Showroom"], [aria-label="Showrooms"]'
-                    : '.ax-field-input, .ax-combo-control input');
+                    : '[aria-invalid="true"]');
                 [...(fields || [])].find(field => field.getClientRects().length)?.focus();
             });
             return false;
@@ -312,6 +314,7 @@ export function SalesReportingFilters({ value, onApply, onReset, showrooms = [],
                     key: 'from',
                     label: 'From',
                     value: draft.from,
+                    error: error?.field === 'from' ? error.message : undefined,
                     onChange: (from) => setDraft((current) => ({ ...current, from })),
                 },
                 {
@@ -319,6 +322,7 @@ export function SalesReportingFilters({ value, onApply, onReset, showrooms = [],
                     key: 'to',
                     label: 'To',
                     value: draft.to,
+                    error: error?.field === 'to' ? error.message : undefined,
                     onChange: (to) => setDraft((current) => ({ ...current, to })),
                 },
                 singleShowroom
@@ -364,6 +368,11 @@ export function SalesReportingFilters({ value, onApply, onReset, showrooms = [],
             )}
         />
         {renderFields?.({ draft, setDraft, apply, commitPatch })}
+        {/* On a phone the date fields (and their own error) sit in the closed
+            filter sheet, so a rejected draft range also says why on the bar. */}
+        {phone && error && error.field !== 'showrooms' && pending && (
+            <p className="sales-reporting-filters__error" role="alert">{error.message}</p>
+        )}
         {rosterError && (
             <p className="sales-reporting-filters__error" role="alert">
                 Showroom choices could not load.

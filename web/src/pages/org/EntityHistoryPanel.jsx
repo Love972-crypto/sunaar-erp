@@ -82,7 +82,7 @@ function EntityHistory({
                     <h3 className="ax-section-title" style={{ fontSize: 15 }}>{title}</h3>
                     <p className="ax-muted">{sub}</p>
                 </div>
-                <Button label={open ? 'Hide history' : 'Show history'} variant="ghost" size="sm" onClick={() => setOpen((value) => !value)} />
+                <Button label={open ? 'Hide history' : 'Show history'} variant="ghost" size="sm" aria-expanded={open} onClick={() => setOpen((value) => !value)} />
             </div>
             {open ? (
                 <>
@@ -92,7 +92,12 @@ function EntityHistory({
                     ) : null}
                     {historyQ.data ? (
                         <>
-                            <RecordList items={items} empty="No recorded changes" />
+                            {/* The EmptyState below is the one empty message; RecordList's own would repeat it. */}
+                            {/* Named for screen readers as the whole record the trail covers
+                                (e.g. "this month’s target scheme"), as the table caption did. */}
+                            <div role="region" aria-label={`Change history of ${recordLabel}`}>
+                                <RecordList items={items} />
+                            </div>
                             {!rows.length ? (
                                 <EmptyState
                                     title="No recorded changes"

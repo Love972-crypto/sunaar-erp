@@ -17,7 +17,8 @@ import { PhotoLightbox } from '../../src/components/ui/PhotoLightbox.jsx';
 import '../../src/styles/globals.css';
 import '../../src/styles/responsive-system.css';
 import '../../src/components/shared/shared.css';
-import '../../src/anvatrix/legacy-controls.css';
+// The real app entry (src/main.jsx) loads the whole anvatrix layer; it owns the drawer/control sizing.
+import '../../src/anvatrix/anvatrix.css';
 
 function Fixture() {
     const [busy, setBusy] = useState(false);

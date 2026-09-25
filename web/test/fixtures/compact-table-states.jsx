@@ -6,6 +6,8 @@ import { PageContainer } from '../../src/components/shared/PageContainer.jsx';
 import '../../src/styles/globals.css';
 import '../../src/styles/responsive-system.css';
 import '../../src/components/shared/shared.css';
+// The real app entry (src/main.jsx) loads the anvatrix layer last; it owns every token (--touch-target etc.).
+import '../../src/anvatrix/anvatrix.css';
 
 function Fixture() {
     const params = new URLSearchParams(location.search);

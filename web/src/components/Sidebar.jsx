@@ -503,6 +503,9 @@ export const buildShellNavGroups = (tree, role, badgeMap) => {
     return groups;
 };
 
+/** The sidebar tree a role starts from, before its per-item role filter. */
+export const navTreeFor = (role) => (role === 'vendor' ? VENDOR_NAV : role === 'inventory' ? INVENTORY_NAV : NAV);
+
 /** Flatten role-filtered NAV trees into Anvatrix Shell `nav` groups. */
 export function useShellNav(user) {
     const { count: pendingApproval } = usePendingApprovalCount();
@@ -585,10 +588,5 @@ export function useShellNav(user) {
         vendorAdvancePending, staffAdvanceActions, floorBadge,
     ]);
 
-    return useMemo(() => {
-        const tree = user?.role === 'vendor'
-            ? VENDOR_NAV
-            : user?.role === 'inventory' ? INVENTORY_NAV : NAV;
-        return buildShellNavGroups(tree, user?.role, badgeMap);
-    }, [user?.role, badgeMap]);
+    return useMemo(() => buildShellNavGroups(navTreeFor(user?.role), user?.role, badgeMap), [user?.role, badgeMap]);
 }

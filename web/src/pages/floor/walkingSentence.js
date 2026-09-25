@@ -13,6 +13,8 @@ const skipBecause = (board) => {
     if (person?.attending) return `${due.name} is still in a visit`;
     if (!person?.present) return `${due.name} is not in`;
     if (person.away) return `${due.name} is with a customer at another showroom`;
+    if (person.walkingBand) return `${due.name} has a walking band`;
+    if (person.noWalking) return `${due.name} is on no walking today`;
     if (person.held) {
         const token = localHandToken(person);
         const hand = token ? `. ${due.name} is handed token ${token}` : '';
@@ -63,6 +65,7 @@ export const carriedFromEarlierDay = (openedAt, today = kolkataDay()) => {
 export const stripPlace = (mine) => {
     const ahead = Number.isInteger(mine?.ahead) ? mine.ahead : null;
     const aheadLine = ahead == null ? '' : `${ahead} present ${ahead === 1 ? 'name is' : 'names are'} ahead. `;
+    const off = offWalkingLine(mine);
     if (mine?.inVisit) {
         const next = mine.nextName
             ? `The next walking goes to ${mine.nextName}. `
@@ -75,8 +78,32 @@ export const stripPlace = (mine) => {
     }
     if (mine?.rosterMarked === false) return 'You are not marked in today. The floor has not been marked yet. ';
     if (mine?.anyonePresent === false) return 'You are not marked in today. Nobody is marked in. ';
-    if (mine?.present) return `${aheadLine}Next walking: ${mine.nextName || 'nobody is free'}. `;
+    if (mine?.present) return `${off}${aheadLine}Next walking: ${mine.nextName || 'nobody is free'}. `;
     return `You are not marked in today. Next walking: ${mine.nextName || 'nobody is free'}. `;
+};
+
+/** Why the RSO is not in the walking order today. A customer who asks for
+    them by name still reaches them. */
+export const offWalkingLine = (mine) => {
+    if (mine?.walkingBand) return 'You have a walking band. Customers who ask for you still come to you. ';
+    if (mine?.present && mine?.noWalking) return 'You are on no walking today. Customers who ask for you still come to you. ';
+    return '';
+};
+
+const ordinal = (n) => {
+    const tens = n % 100;
+    if (tens >= 11 && tens <= 13) return `${n}th`;
+    return `${n}${({ 1: 'st', 2: 'nd', 3: 'rd' })[n % 10] || 'th'}`;
+};
+
+/** The RSO's place in the walking order, in one line. Only when the
+    server gave a place: not marked in, off walkings or before today is
+    marked there is no place to show. */
+export const myPlaceLine = (mine) => {
+    if (!Number.isInteger(mine?.ahead)) return '';
+    if (mine.inVisit) return 'You are with a customer.';
+    if (mine.ahead === 0) return 'You are next for a walking.';
+    return `You are ${ordinal(mine.ahead + 1)} in line.${mine.nextName ? ` Next walking: ${mine.nextName}.` : ''}`;
 };
 
 /** Who receives a walking that is sent back from this RSO. */
@@ -88,7 +115,7 @@ export const nextFreeAfter = (people, personId) => {
     for (let step = 0; step < list.length; step += 1) {
         const person = list[(start + step) % list.length];
         if (person.id === personId) continue;
-        if (person.present && !person.blocked && !person.held && !person.away) return person;
+        if (person.present && !person.blocked && !person.held && !person.away && !person.noWalking && !person.walkingBand) return person;
     }
     return null;
 };
@@ -240,6 +267,7 @@ export const walkingSentence = (board) => {
         return `${skipBecause(board)}. ${handedAsPointerPasses(board)}This walking goes to ${board.receiver.name}${token}.`;
     }
     if (board.receiver) return `This walking goes to ${board.receiver.name}${token}.`;
+    if (board.noTaker) return board.message || 'No RSO in today is taking walk-ins.';
     if (board.waiting) return 'No RSO is free.';
     return board.message || 'Mark who is in before giving a walking.';
 };
@@ -288,4 +316,31 @@ export const consentAskerLine = (mine) => {
     const hand = mine?.askedHand;
     if (!hand?.name || hand.token == null) return '';
     return `Closing this form hands token ${hand.token} to ${hand.name}.`;
+};
+
+/** Why a customer did not buy. Same codes as NOT_PURCHASED_REASONS on the
+    server and the CHECK on crm.floor_visits (owner decision 24-Sep-2026). */
+export const NOT_PURCHASED_OPTIONS = Object.freeze([
+    { value: 'rate_high', label: 'Rate zyada' },
+    { value: 'design_not_liked', label: 'Design pasand nahi' },
+    { value: 'just_looking', label: 'Sirf dekhne aaye' },
+    { value: 'come_later', label: 'Baad me aayenge' },
+    { value: 'no_stock', label: 'Stock nahi tha' },
+    { value: 'other', label: 'Other' },
+]);
+
+/** A "did not purchase" close needs a reason, and "Other" needs words.
+    A purchase needs neither. */
+export const notPurchasedReady = (form) => {
+    if (form?.purchased !== false) return true;
+    if (!NOT_PURCHASED_OPTIONS.some((option) => option.value === form.not_purchased_reason)) return false;
+    return form.not_purchased_reason !== 'other' || Boolean(String(form.not_purchased_note || '').trim());
+};
+
+/** The reason as the RSO sees it on today's list. */
+export const notPurchasedText = (visit) => {
+    const option = NOT_PURCHASED_OPTIONS.find((item) => item.value === visit?.notPurchasedReason);
+    if (!option) return '';
+    const note = String(visit.notPurchasedNote || '').trim();
+    return option.value === 'other' && note ? `Other: ${note}` : option.label;
 };

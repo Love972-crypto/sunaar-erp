@@ -38,7 +38,7 @@ const bundle = buildSync({
     platform: 'node',
     write: false,
     jsx: 'automatic',
-    loader: { '.css': 'empty', '.jsx': 'jsx', '.svg': 'empty', '.png': 'empty' },
+    loader: { '.css': 'empty', '.jsx': 'jsx', '.svg': 'empty', '.png': 'empty', '.webp': 'empty' },
     define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{}' },
     banner: { js: `import { createRequire } from 'node:module'; const require = createRequire(${JSON.stringify(pathToFileURL(path.resolve(here, '..', 'package.json')).href)});` },
     logLevel: 'silent',
@@ -97,7 +97,16 @@ test('OB-06: the note itself carries the window sentence, and no other copy move
     assert.match(source, /Every figure on this card, and the stock time, covers the filter applied: \$\{windowText\}\./,
         'the note says which window it covers');
     assert.doesNotMatch(source, /Every figure above/, 'the note never points at a part of the card that holds no figures');
-    assert.match(source, /windowText && windowStale && ' Your new selection is still loading\.'/,
+    /* PREMISE CHANGE, stated openly (24-Sep-2026): the Cursor rebuild moved
+       this card onto the Anvatrix layer. The clause is now a ternary with an
+       explicit '' (it was `a && b && '…'`, which could render `false`), and
+       the notes are <p className="ax-muted" role="note"> rather than
+       .norm-coverage__note, with the stock-time provenance as its own note
+       instead of the .norm-coverage__asof chip. The rules are unchanged:
+       the window sentence lives in the slab-rule note, there are still
+       exactly two explanatory notes plus the provenance line, and the
+       window is never appended to the provenance. */
+    assert.match(source, /windowText && windowStale \? ' Your new selection is still loading\.' : ''/,
         'and says so while the controls have moved on');
     assert.match(source, /coverageWindowStale\(report, \{ branchId, productId, show \}\)/,
         'staleness compares the live controls with the report in hand');
@@ -115,11 +124,14 @@ test('OB-06: the note itself carries the window sentence, and no other copy move
        visible text and the two-note layout are pinned by
        norm-coverage-page.browser.mjs, so neither may grow a third note or a
        longer chip. */
-    assert.equal((source.match(/className="norm-coverage__note\b/g) || []).length, 2,
-        'still exactly two notes: the slab rule (with the window) and the formula');
-    const asof = /<span className="norm-coverage__asof"[\s\S]*?<\/span>/.exec(source);
-    assert.ok(asof, 'the provenance chip is still there');
-    assert.doesNotMatch(asof[0], /windowText/, 'the window is not appended to the provenance chip');
+    const notes = [...source.matchAll(/<p className="ax-muted" role="note">([\s\S]*?)<\/p>/g)].map((m) => m[1]);
+    assert.equal(notes.length, 3, 'the provenance line, the slab rule (with the window) and the formula — no third explanatory note');
+    const [asof, slabRule, formula] = notes;
+    assert.match(asof, /Verified stock/, 'the provenance line is still there');
+    assert.doesNotMatch(asof, /windowText/, 'the window is not appended to the provenance line');
+    assert.match(slabRule, /windowText/, 'the window sentence sits in the slab-rule note');
+    assert.match(formula, /never read as zero/);
+    assert.doesNotMatch(formula, /windowText/);
 });
 
 /* The review that followed the first build found the "still loading" clause

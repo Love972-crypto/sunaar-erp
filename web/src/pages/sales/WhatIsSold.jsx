@@ -1349,7 +1349,7 @@ export const WhatIsSold = () => {
 
         <div className="wis-drawer-actions">
                         <Button label="Cancel" variant="ghost" onClick={closeAction} disabled={savingAction} />
-                        <Button label={actionDrawer.action === 'send' ? pendingSend ? 'Check result' : `Create & Send ${drawerOrderGroups.length} Order${drawerOrderGroups.length === 1 ? '' : 's'}` : actionLabel(actionDrawer.action, actionDrawer.items.length)} variant="primary"
+                        <Button aria-label={actionDrawer.action === 'send' && pendingSend ? 'Check result of send' : undefined} label={actionDrawer.action === 'send' ? pendingSend ? 'Check result' : `Create & Send ${drawerOrderGroups.length} Order${drawerOrderGroups.length === 1 ? '' : 's'}` : actionLabel(actionDrawer.action, actionDrawer.items.length)} variant="primary"
 
 
 

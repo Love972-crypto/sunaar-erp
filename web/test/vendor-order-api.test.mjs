@@ -38,10 +38,18 @@ test('the readiness notice and its helpers live in CapacityReadinessNotice.jsx',
         assert.match(readinessSource, new RegExp(`export const ${name}\\b`), `${name} is exported by the module`);
         assert.doesNotMatch(drawerSource, new RegExp(`export const ${name}\\b`), `${name} is no longer defined in the drawer`);
     }
-    const fromModule = /from '(\.\/|\.\.\/vendor\/|\.\.\/\.\.\/components\/vendor\/)CapacityReadinessNotice\.jsx'/;
+    /* `from\s*'`: the rebuilt drawer wraps the import so `from` ends a line
+       (formatting only; the module and its path are unchanged). */
+    const fromModule = /from\s*'(\.\/|\.\.\/vendor\/|\.\.\/\.\.\/components\/vendor\/)CapacityReadinessNotice\.jsx'/;
     for (const [label, source] of [['NormOrderDrawer', drawerSource], ['VendorCartDrawer', cartSource], ['WhatIsSold', wisSource]]) {
         assert.match(source, fromModule, `${label} imports the readiness module`);
     }
     assert.doesNotMatch(wisSource, /from '\.\.\/\.\.\/components\/stock\/NormOrderDrawer\.jsx'/, 'What Is Sold no longer imports the drawer');
-    assert.match(readinessSource, /import '\.\.\/stock\/NormOrderDrawer\.css'/, 'the notice keeps its styles without the drawer');
+    /* PREMISE CHANGE, stated openly (24-Sep-2026): the Cursor rebuild deleted
+       components/stock/NormOrderDrawer.css (its rules now live in
+       anvatrix/norm-order-bridge.css) and the notice renders the Anvatrix
+       Banner, which brings its own styles. The rule is the same: the notice
+       stands on its own and never pulls in the drawer. */
+    assert.match(readinessSource, /import \{ Banner \} from '\.\.\/\.\.\/anvatrix\/Data\.jsx';/, 'the notice keeps its styles without the drawer');
+    assert.doesNotMatch(readinessSource, /(from\s*|import\s*)'[^']*NormOrderDrawer/, 'and imports nothing from the drawer');
 });

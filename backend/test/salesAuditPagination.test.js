@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { pool } from '../src/config/db.js';
+import { PAGINATION_PAGE_SIZE } from '../src/utils/pagination.js';
 import { getRsoAudit, getRsoAuditSummary, getRsoAuditExport, postRsoAuditReview, deleteRsoAuditReview } from '../src/controllers/sales.controller.js';
 import { rsoAuditList, rsoAuditSummary, rsoAuditExport, markRsoAuditReviewed, unmarkRsoAuditReviewed, parseAuditGroup } from '../src/services/salesAudit.service.js';
 import router from '../src/routes/sales.routes.js';
@@ -29,18 +30,25 @@ const install = (calls, total=250) => {
     return ()=>{pool.query=oldQuery;pool.connect=oldConnect;};
 };
 
-test('summary uses fixed 50 and stable offsets; raw detail preserves explicit 200 compatibility',async()=>{
+test('summary uses the fixed PAGINATION_PAGE_SIZE and stable offsets; raw detail defaults to it and preserves explicit 200 compatibility',async()=>{
     const calls=[];const restore=install(calls);
     try {
         for(const [page,perPage] of [[1,undefined],[2,10],[3,50],[4,200]]) {
             calls.length=0;
             const {res,state}=responseHarness();
             await getRsoAuditSummary({user:admin,query:{page:String(page),perPage:perPage==null?undefined:String(perPage)}},res);
-            assert.equal(state.status,200);assert.equal(state.body.perPage,50);assert.equal(state.body.pages,5);
+            assert.equal(state.status,200);assert.equal(state.body.perPage,PAGINATION_PAGE_SIZE);assert.equal(state.body.pages,Math.ceil(250/PAGINATION_PAGE_SIZE));
             const data=calls.find(c=>/SELECT item FROM items WHERE/.test(c.sql));
-            assert.deepEqual(data.params.slice(-2),[50,(page-1)*50]);
+            assert.deepEqual(data.params.slice(-2),[PAGINATION_PAGE_SIZE,(page-1)*PAGINATION_PAGE_SIZE]);
             assert.ok(calls.some(c=>c.sql==='BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'));
             assert.deepEqual(calls.slice(-2).map(c=>c.sql),['COMMIT','RELEASE']);
+        }
+        /* The detail with no perPage defaults to the same shared page size, never a literal. */
+        {
+            calls.length=0;const {res,state}=responseHarness();
+            await getRsoAudit({user:admin,query:{page:'2'}},res);
+            assert.equal(state.status,200);assert.equal(state.body.perPage,PAGINATION_PAGE_SIZE);assert.equal(state.body.pages,Math.ceil(250/PAGINATION_PAGE_SIZE));
+            assert.deepEqual(calls.find(c=>/SELECT event FROM events/.test(c.sql)).params.slice(-2),[PAGINATION_PAGE_SIZE,PAGINATION_PAGE_SIZE]);
         }
         calls.length=0;const {res,state}=responseHarness();
         await getRsoAudit({user:admin,query:{page:'2',perPage:'200'}},res);

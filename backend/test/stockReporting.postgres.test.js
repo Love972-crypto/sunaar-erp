@@ -1,6 +1,7 @@
-﻿import test from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import { pool } from '../src/config/db.js';
+import { PAGINATION_PAGE_SIZE } from '../src/utils/pagination.js';
 import { overviewInsights,overviewBranchList,overviewVendorList,categoryInsights,showroomList,productList,vendorList,karatProfile,deadStockList } from '../src/services/insights.service.js';
 import { summary,byCategory,tagHistory } from '../src/controllers/stock.controller.js';
 import { stockReadDb } from '../src/services/stockReadContext.service.js';
@@ -48,8 +49,12 @@ test('stock report isolated PostgreSQL: roster, exact measures, unknown values, 
         assert.equal(categories.totals.value,'9007199254740994.00');
         assert.equal(categories.branches.length,4);
         assert.equal(categories.branches.find(r=>r.branchId===2).pieces,null,'Missing category is not certified zero.');
-        const branches=await overviewBranchList({user:admin,date,page:2,perPage:200});
-        assert.equal(branches.perPage,50);assert.equal(branches.total,19);assert.equal(branches.rows.length,4);
+        // 19 active showrooms, read on the LAST fixed page; the caller's perPage:200 is never honoured.
+        // Counts derive from the shared PAGINATION_PAGE_SIZE (15 gives page 2 with 4 rows).
+        const lastPage=Math.ceil(19/PAGINATION_PAGE_SIZE);
+        const branches=await overviewBranchList({user:admin,date,page:lastPage,perPage:200});
+        assert.equal(branches.perPage,PAGINATION_PAGE_SIZE);assert.equal(branches.total,19);assert.equal(branches.pages,lastPage);
+        assert.equal(branches.rows.length,19-(lastPage-1)*PAGINATION_PAGE_SIZE);
         const scoped=await overviewBranchList({user:employee,date,q:'B03'});
         assert.equal(scoped.total,1);assert.equal(scoped.rows[0].state,'not_trading');assert.equal(scoped.rows[0].value,null);
         const showrooms=await showroomList({user:employee,date,cat:'gold-plain'});

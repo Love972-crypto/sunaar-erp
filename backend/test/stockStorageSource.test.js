@@ -1,4 +1,4 @@
-﻿import test,{after} from 'node:test';
+import test,{after} from 'node:test';
 import assert from 'node:assert/strict';
 import {pool} from '../src/config/db.js';
 import {saveStockSnapshot,invalidateStockSourceTx,relinkStockHelpers,sweepUnmappedStockDuplicates,recordStockSourceFailure,describeStockProofFailure} from '../src/services/stockStorage.service.js';
@@ -285,7 +285,7 @@ test('relink removes unmapped copies and twins under the capacity gate, bounded 
     assert.equal(result.unmappedDuplicatesRemoved,2);
 });
 
-/* â”€â”€â”€ W8-03: OQ-08 same-day fetch rule and per-showroom interim completeness â”€â”€â”€ */
+/* ─── W8-03: OQ-08 same-day fetch rule and per-showroom interim completeness ─── */
 const nextIstMidnight=date=>{const next=new Date(`${date}T00:00:00Z`);next.setUTCDate(next.getUTCDate()+1);
     return new Date(`${next.toISOString().slice(0,10)}T00:00:00+05:30`).toISOString();};
 const publishedEvents=calls=>eventsOf(calls).filter(event=>event.type==='capacity_stock_source_published');

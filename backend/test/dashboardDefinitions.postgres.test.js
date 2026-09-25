@@ -1,4 +1,4 @@
-﻿/* W8-06 dashboard definitions on real PostgreSQL (DASH-04/05/06/12/16/17/19).
+/* W8-06 dashboard definitions on real PostgreSQL (DASH-04/05/06/12/16/17/19).
  *
  * Runs only against a freshly created, empty loopback database named
  * sunaar_dashboard_definitions_test_*, given as DASHBOARD_DEFINITIONS_TEST_URL,
@@ -77,7 +77,7 @@ before(async () => {
     await payment(1, '2026-09-11', 'D2', 'INV2', 'C2', 250, null);
     await payment(2, '2026-09-17', 'D3', 'BB1', 'C9', 60, null);
     await payment(3, '2026-09-17', 'D4', 'CLOSED', 'C8', 1, 777);
-    /* CRM: three AA customer IDs in September â€” C1 bought (linked bill), C3 is a Kitty member, C4 neither. */
+    /* CRM: three AA customer IDs in September — C1 bought (linked bill), C3 is a Kitty member, C4 neither. */
     await customer(1, 'C1', '2026-09-05');
     await customer(1, 'C3', '2026-09-06', true);
     await customer(1, 'C4', '2026-09-07');
@@ -127,12 +127,12 @@ test('PG: showroom rows, head actuals and the export carry the same five buckets
     assert.equal('buckets' in plain.get(1), false, 'Other callers keep the four-bucket shape');
     const book = XLSX.read((await insights.showroomsByRangeExportXlsx({ user: admin, from: '2026-09-01', to: '2026-09-17', branchCodes: ['AA'] })).buffer, { type: 'buffer' });
     const overall = XLSX.utils.sheet_to_json(book.Sheets.Overall, { defval: null })[0];
-    assert.equal(overall['Others â‚¹'], 50); assert.equal(overall['Unclassified â‚¹'], 125);
-    assert.equal(['Gold â‚¹', 'Diamond â‚¹', 'Antique / PJWS â‚¹', 'Others â‚¹', 'Unclassified â‚¹'].reduce((sum, key) => sum + overall[key], 0), overall['Total â‚¹']);
+    assert.equal(overall['Others ₹'], 50); assert.equal(overall['Unclassified ₹'], 125);
+    assert.equal(['Gold ₹', 'Diamond ₹', 'Antique / PJWS ₹', 'Others ₹', 'Unclassified ₹'].reduce((sum, key) => sum + overall[key], 0), overall['Total ₹']);
     const headline = XLSX.utils.sheet_to_json(book.Sheets.Headline, { defval: null });
-    assert.equal(headline.find((row) => row.Measure === 'Unclassified â‚¹').Value, 125);
-    assert.equal(headline.find((row) => row.Measure === 'Others â‚¹').Value, 50);
-    assert.equal(headline.some((row) => row.Measure === 'Others: unclassified â‚¹'), false);
+    assert.equal(headline.find((row) => row.Measure === 'Unclassified ₹').Value, 125);
+    assert.equal(headline.find((row) => row.Measure === 'Others ₹').Value, 50);
+    assert.equal(headline.some((row) => row.Measure === 'Others: unclassified ₹'), false);
     const byCat = XLSX.utils.sheet_to_json(book.Sheets['By Category'], { defval: null });
     assert.deepEqual(byCat.map((row) => row.Category), ['Gold', 'Diamond', 'Antique / PJWS', 'Others', 'Unclassified']);
     const summary = new Map(XLSX.utils.sheet_to_json(book.Sheets.Summary, { header: 1 }).slice(1));
@@ -185,7 +185,7 @@ test('PG: an elapsed month compares with the whole previous month; month to date
     assert.deepEqual(partial.comparable.mom.window, { from: '2026-08-01', to: '2026-08-17', available: true, reason: null, elapsedDays: 17, comparisonDays: 17 });
     assert.equal(partial.comparable.mom.lmMtd.value, 780, '31-Aug excluded from a partial comparison');
     /* The current IST month to its last day is still trading today (the default
-       filter on 30-Sep is 01â€“30 Sep): the same days, day clamped, never the
+       filter on 30-Sep is 01–30 Sep): the same days, day clamped, never the
        whole previous month. */
     const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
     const first = `${today.slice(0, 7)}-01`;
@@ -254,7 +254,7 @@ test('PG: one founder figure failing leaves the trend and the other figure intac
     try {
         const flows = await insights.founderInsights(args);
         assert.equal(flows.oldGoldReceived.status, 'error');
-        assert.equal(flows.oldGoldReceived.value, null, 'A failed read is never â‚¹0');
+        assert.equal(flows.oldGoldReceived.value, null, 'A failed read is never ₹0');
         assert.equal(flows.customerIdConversion.status, 'ok');
         assert.equal(flows.customerIdConversion.converted, 2);
         const grid = await insights.branchTrendGrid(args);

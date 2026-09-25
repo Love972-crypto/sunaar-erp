@@ -53,15 +53,20 @@ test('sales-overview-bridge keeps caps tracking tokens', () => {
 
 test('vendor layer: waiting pills and selected cards use semantic tokens', () => {
     assert.match(rules(vendorsCss, '.vnx-pill--waiting'), /var\(--warning-soft\)/);
-    assert.match(rules(vendorsCss, '.vnx .vp-card.is-selected'), /var\(--surface-selected\)/);
-    assert.match(rules(vendorsCss, '.vnx .vp-card.is-selected'), /var\(--ink\)/);
+    /* Ported: .vp-card.is-selected is now one selector of the group that also
+       covers the Anvatrix .ax-card lists My Products renders. */
+    const selected = rules(vendorsCss, '.vnx .vp-card.is-selected,\n.vnx .vp-grid > .ax-card.is-selected,\n.vnx .ax-card-grid > .ax-card.is-selected');
+    assert.match(selected, /background:\s*var\(--surface-selected\)/);
+    assert.match(selected, /inset calc\(var\(--app-border-width\) \* 3\) 0 0 var\(--ink\)/);
+    assert.doesNotMatch(selected, /--brand|--accent/, 'selection is not an action colour');
 });
 
 test('OrderPeekDrawer no longer imports deleted vendors-pages.css', () => {
     assert.doesNotMatch(peek, /import\s+['"][^'"]*vendors-pages\.css['"]/);
 });
 
-test('Anvatrix tokens keep Roboto Condensed only', () => {
-    assert.match(tokens, /font-family: "Roboto Condensed"/);
-    assert.doesNotMatch(code(tokens), /Oswald|Italiana|Cormorant|Manrope/i);
+test('the token file keeps one product font', () => {
+    /* One product font. The Cursor edit pinned Roboto Condensed and forbade Oswald here — the inverse of the approved rule "Oswald is the only font". Which family is the owner's call (the red test in design-r2-g5.test.mjs); this check keeps the half that holds either way: the token file declares exactly one family and no retired display face. */
+    assert.doesNotMatch(code(tokens), /Italiana|Cormorant|Manrope/i);
+    assert.equal(new Set([...code(tokens).matchAll(/font-family:\s*"([^"]+)"/g)].map((m) => m[1])).size, 1, 'the token file declares exactly one font family');
 });

@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import * as XLSX from 'xlsx';
 
 import { pool } from '../src/config/db.js';
+import { PAGINATION_PAGE_SIZE } from '../src/utils/pagination.js';
 import { byMonth, exportXlsx, list, summary } from '../src/controllers/advanceOrders.controller.js';
 import { requireDisposableUrl } from './helpers/disposableDatabase.js';
 
@@ -78,7 +79,7 @@ const sheetRows = (buffer) => {
 const NEEDS_SEND = "(f.id IS NULL OR f.stage='rejected_by_vendor')";
 const DELAYED = "(f.id IS NULL AND NOW() >= d.first_seen_at + INTERVAL '24 hours')";
 
-test('advance-orders register fixes omitted, 10, 50, and 200 requests at 50 with stable offsets', async () => {
+test('advance-orders register fixes omitted, 10, 50, and 200 requests at the fixed PAGINATION_PAGE_SIZE with stable offsets', async () => {
     const rows = [{ branch_code: 'CHK', order_no: 'A-1' }];
     await withMockedQuery((sql) => {
         if (COUNT_SQL.test(sql)) return [{ n: 123 }];
@@ -87,9 +88,9 @@ test('advance-orders register fixes omitted, 10, 50, and 200 requests at 50 with
     }, async (calls) => {
         for (const expected of [
             { page: 1, perPage: undefined, offset: 0 },
-            { page: 2, perPage: 10, offset: 50 },
-            { page: 3, perPage: 50, offset: 100 },
-            { page: 4, perPage: 200, offset: 150 },
+            { page: 2, perPage: 10, offset: 1 * PAGINATION_PAGE_SIZE },
+            { page: 3, perPage: 50, offset: 2 * PAGINATION_PAGE_SIZE },
+            { page: 4, perPage: 200, offset: 3 * PAGINATION_PAGE_SIZE },
         ]) {
             calls.length = 0;
             const query = { page: String(expected.page) };
@@ -105,14 +106,14 @@ test('advance-orders register fixes omitted, 10, 50, and 200 requests at 50 with
             assert.deepEqual(state.body, {
                 total: 123,
                 page: expected.page,
-                perPage: 50,
-                pages: 3,
+                perPage: PAGINATION_PAGE_SIZE,
+                pages: Math.ceil(123 / PAGINATION_PAGE_SIZE),
                 rows,
             });
 
             const dataCall = calls.find(({ sql }) => /ORDER BY[\s\S]+LIMIT \$\d+ OFFSET \$\d+/i.test(sql));
             assert.ok(dataCall);
-            assert.deepEqual(dataCall.params.slice(-2), [50, expected.offset]);
+            assert.deepEqual(dataCall.params.slice(-2), [PAGINATION_PAGE_SIZE, expected.offset]);
             // Ties never reorder between pages: the snapshot key closes every sort.
             assert.match(commandParts(dataCall.sql).order, /, d\.branch_code ASC, d\.order_no ASC$/);
         }

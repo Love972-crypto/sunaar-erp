@@ -1,4 +1,4 @@
-﻿import test, { after } from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { pool } from '../src/config/db.js';
@@ -17,6 +17,7 @@ import {
 } from '../src/controllers/customerWorkflow.controller.js';
 import crmRouter from '../src/routes/crm.routes.js';
 import { empCodeKey, rsoEmpNumber } from '../src/utils/rso.js';
+import { PAGINATION_PAGE_SIZE } from '../src/utils/pagination.js';
 import { requireDisposableUrl } from './helpers/disposableDatabase.js';
 
 const admin = { role: 'super_admin', account_type: 'admin', sub: 1, full_name: 'Test administrator' };
@@ -291,7 +292,7 @@ test('active and overdue queues exclude completed/cancelled tasks and staff scop
         assert.match(calls[0].sql, /t\.assigned_employee_id IS NULL AND c\.rso_emp_code=\$2::int/);
         assert.doesNotMatch(calls[0].sql, /::text/);
         assert.deepEqual(calls[0].params, [8, 123, [7], '7/0012']);
-        assert.deepEqual(calls[1].params.slice(-2), [50, 0]);
+        assert.deepEqual(calls[1].params.slice(-2), [PAGINATION_PAGE_SIZE, 0]);
         const before = calls.length;
         await assert.rejects(listTasks({ user: { role: 'vendor', account_type: 'vendor', sub: 1 } }), { status: 403 });
         assert.equal(calls.length, before);
@@ -1059,7 +1060,7 @@ test('system audit refuses a missing job name, event type, source key or task be
     assert.equal(db.state.statements.length, 0);
 });
 
-/* â•â•â• W11-02: dispositions, occasion tasks, queues, MIS, celebration history â•â•â• */
+/* ═══ W11-02: dispositions, occasion tasks, queues, MIS, celebration history ═══ */
 
 const businessMonth = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date()).slice(0, 7);
 const extensionsNote = (version, extensions) => JSON.stringify({ version, extensions });
@@ -1534,7 +1535,7 @@ test('celebration updates refuse a future or too-old call time and an unknown an
     });
 });
 
-/* â”€â”€â”€ Disposable PostgreSQL: celebration call history (acceptance) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+/* ─── Disposable PostgreSQL: celebration call history (acceptance) ──────────
    Runs only against a newly created empty loopback database named
    sunaar_occasion_test_* (OCCASION_HISTORY_TEST_URL; DB_NAME must name it
    too). It builds the real crm-schema.sql and the approved workflow

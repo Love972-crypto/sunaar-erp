@@ -6,28 +6,18 @@
  * off-origin request is aborted, and the ONLY non-GET allowed is the realtime
  * ticket POST (answerLiveEvents); any other write fails the run.
  *
- * The four fact groups:
- *  (a) no computed indigo / violet / sky literal of the retired palette on any
- *      .sov-, .crx, .gr-, .celeb-, .df- or .brand-loader element of the nine
- *      audited routes, at 360, 768 and 1440.
- *  (b) touch targets: .sov-pager__btn and .sov-card__toggle are at least
- *      44 x 44 wherever a finger drives them (360 and 768), the collapse
- *      toggle keeps its 44px hit area on the desktop too
- *      (D-Main-Dashboard-desktop-1-11), and the pager button is NOT forced to
- *      44 at 1440, where a mouse drives it (section-card.css D-tokens-16).
- *      .sov-chip, .sov-date and .sov-iconbtn are deliberately NOT audited:
- *      they are dead class names, present only in styles/sales-overview.css
- *      and rendered by no JSX, while .sov-pager__btn renders in
- *      components/shared/Pager.jsx and .sov-card__toggle in
- *      components/shared/SectionCard.jsx.
+ * The fact groups (rewritten for the approved batch-18 anvatrix UI; the old
+ * sov/crx palette and BrandLoader colour checks are retired):
+ *  (a) the nine audited routes render their synthetic records at 360, 768
+ *      and 1440 with no horizontal overflow.
+ *  (b) touch targets: on a touch (coarse-pointer) phone and tablet every
+ *      visible anvatrix control (pager steps, list heads, buttons, icon
+ *      buttons, selects, tabs, bottom navigation) is at least --touch-target
+ *      tall, and the square ones that wide.
  *  (c) the boot splash carries no logo image, no Anvatrix brand, the
- *      typographic "Sunaar The Jeweller" wordmark, and token colours.
- *      BrandLoader is only ever rendered `fullscreen` (App.jsx,
- *      ProtectedRoute.jsx), and web/test/route-suspense.browser.mjs already
- *      proves no BrandLoader appears on an in-shell route switch, so there is
- *      no in-page loader to audit here.
- *  (d) SectionCard error, empty and stale text keeps at least 4.5:1 contrast
- *      in the dark theme.
+ *      typographic "Sunaar The Jeweller" wordmark and a status line.
+ *  (d) Banner (danger, warning) and empty-state text keeps at least 4.5:1
+ *      contrast in the dark theme.
  *
  * Run from the repository root against a fixture-mode Vite:
  *   npm run test:browser -- w7-02-tokens        (from web/)
@@ -40,6 +30,7 @@ import assert from 'node:assert/strict';
 import { answerLiveEvents } from './helpers/liveEvents.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
 import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
+import { sweepPhoneAll } from './helpers/phone-sweep-all.mjs';
 
 const require = createRequire(import.meta.url);
 const moduleRoot = process.env.SUNAAR_QA_NODE_MODULES;
@@ -49,8 +40,8 @@ const outDir = evidenceDir();
 clearStaleFailure(outDir, 'w7-02-tokens-failure.png');
 await assertFixtureServer(base);
 const WIDTHS = [360, 768, 1440];
-/* Both widths where a finger drives the controls: the phone block and the
-   tablet edge of the (max-width: 1024px) rule in shared/section-card.css. */
+/* A touch phone and a touch tablet: anvatrix sizes controls by pointer
+   (bundle.css @media (pointer: coarse)), not by width. */
 const TOUCH_WIDTHS = [360, 768];
 
 /* ── Synthetic data: Sales Dashboard (mirrors sales-reporting.browser.mjs) ── */
@@ -232,7 +223,7 @@ const celebRow = { branch_id: 999, customer_id: '00001', customer_name: 'Synthet
     call_status: 'pending', celebrated: false, has_photo: false, notes: null };
 
 /* ── Route handler ───────────────────────────────── */
-const report = { fixtureOnly: true, base, pages: {}, loader: {}, indigo: {}, touch: {}, dark: null, errors: [], blocked: [], writes: [] };
+const report = { fixtureOnly: true, base, pages: {}, loader: {}, touch: {}, touchFailures: [], dark: null, errors: [], blocked: [], writes: [], phoneLayout: [] };
 const holds = { authMe: null, crmDashboard: null };
 const handle = async (route) => {
     const request = route.request();
@@ -277,35 +268,23 @@ const handle = async (route) => {
 };
 
 /* ── Page helpers ──────────────────────────────────────────────────── */
+/* Batch 18 (anvatrix) rebuilt these pages; each is ready once a synthetic
+   record from its own mock is visible in the page body. */
+const visibleText = (page, text) => page.locator('#main-content').getByText(text, { exact: false }).filter({ visible: true }).first();
 const ROUTES = [
-    { key: 'sales-dashboard', path: '/sales/dashboard?from=2026-08-01&to=2026-08-31&branches=QA1,QA2',
-        ready: async (page) => {
-            await page.getByRole('group', { name: 'Selection total' }).waitFor();
-            await page.locator('.showroom-performance').getByText('QA2 · Synthetic Two', { exact: true }).filter({ visible: true }).waitFor();
-            await page.locator('#sov-daily svg[role="img"]').waitFor();
-            await page.locator('#sov-vendors-table .sov-tr').nth(2).waitFor();
-        } },
-    { key: 'customer-references', path: '/customer-references',
-        ready: async (page) => {
-            await page.locator('section.cref-register').getByText('Synthetic Customer 1', { exact: true }).first().waitFor();
-            await page.locator('section.crx-kpi-slot .kpi:not(.is-loading)').nth(3).waitFor();
-        } },
-    { key: 'google-reviews', path: '/google-reviews',
-        ready: async (page) => {
-            await page.locator('section.gr-register').getByText('Synthetic Reviewer 1', { exact: true }).first().waitFor();
-            await page.locator('section.crx-kpi-slot .kpi:not(.is-loading)').nth(3).waitFor();
-        } },
-    { key: 'crm-dashboard', path: '/crm/dashboard', ready: async (page) => { await page.locator('.sov-table [role="row"]').nth(1).waitFor(); } },
-    { key: 'crm-conversion', path: '/crm/conversion', ready: async (page) => { await page.locator('.sov-table [role="row"], .crx-bar').nth(1).waitFor(); } },
-    { key: 'crm-returns', path: '/crm/returns', ready: async (page) => { await page.locator('.sov-table [role="row"]').nth(1).waitFor(); } },
-    { key: 'crm-non-conversion', path: '/crm/non-conversion', ready: async (page) => { await page.locator('.sov-table [role="row"]').nth(1).waitFor(); } },
-    { key: 'crm-data-fill', path: '/crm/data-fill', ready: async (page) => {
-        await page.locator('.crx-bar').nth(1).waitFor();
-        await page.locator('.sov-card__toggle', { hasText: 'RSO Leaderboard' }).click();
-        await page.locator('.df-table tbody tr').first().waitFor();
-    } },
-    { key: 'crm-celebrations', path: '/crm/celebrations', ready: async (page) => { await page.locator('.celeb-status-control:visible').first().waitFor(); } },
-];
+    { key: 'sales-dashboard', path: '/sales/dashboard?from=2026-08-01&to=2026-08-31&branches=QA1,QA2', text: 'Synthetic Two' },
+    { key: 'customer-references', path: '/customer-references', text: 'Synthetic Customer 1' },
+    { key: 'google-reviews', path: '/google-reviews', text: 'Synthetic Reviewer 1' },
+    { key: 'crm-dashboard', path: '/crm/dashboard', text: 'QA' },
+    { key: 'crm-conversion', path: '/crm/conversion', text: 'Sep 2026' },
+    { key: 'crm-returns', path: '/crm/returns', text: /Synthetic|QA|00001/ },
+    { key: 'crm-non-conversion', path: '/crm/non-conversion', text: /Synthetic|QA|00001/ },
+    { key: 'crm-data-fill', path: '/crm/data-fill', text: /Synthetic|QA/ },
+    { key: 'crm-celebrations', path: '/crm/celebrations', text: 'Synthetic Celebration Customer With A Long Name' },
+].map((route) => ({ ...route, ready: async (page) => {
+    await visibleText(page, route.text).waitFor();
+    await page.waitForFunction(() => !document.querySelector('#main-content [role="status"][aria-busy="true"], #main-content > .page[aria-busy="true"]'));
+} }));
 
 const settle = (page) => page.evaluate(async () => {
     await document.fonts.ready;
@@ -315,38 +294,22 @@ const settle = (page) => page.evaluate(async () => {
     await new Promise(requestAnimationFrame);
 });
 
-/* Indigo / violet / sky / fuchsia / orange literals of the retired palette. */
-const auditIndigo = (page) => page.evaluate(() => {
-    const RETIRED = ['79, 70, 229', '99, 102, 241', '124, 58, 237', '139, 92, 246', '14, 165, 233', '37, 99, 235', '217, 70, 239', '34, 184, 240', '245, 80, 10', '67, 56, 202'];
-    const OWNED = /(^|\s)(sov-|crx|gr-|celeb-|df-|brand-loader)/;
-    const props = ['color', 'backgroundColor', 'backgroundImage', 'borderTopColor', 'borderRightColor', 'borderBottomColor', 'borderLeftColor', 'boxShadow', 'outlineColor'];
-    const hits = [];
-    for (const el of document.querySelectorAll('*')) {
-        const cls = typeof el.className === 'string' ? el.className : '';
-        if (!OWNED.test(cls)) continue;
-        for (const pseudo of [null, '::before', '::after']) {
-            const cs = getComputedStyle(el, pseudo);
-            for (const p of props) {
-                const v = cs[p] || '';
-                if (RETIRED.some((rgb) => v.includes(`rgb(${rgb}`) || v.includes(`rgba(${rgb}`))) hits.push({ cls: cls.slice(0, 80), pseudo, prop: p, value: v.slice(0, 160) });
-            }
-        }
-    }
-    return hits;
-});
-/* SectionCard states, injected so the dark-theme contrast is measured on the
-   real CSS rather than on whichever state a stubbed page happens to be in. */
-const STATES = `
-<section class="sov-card" id="w702-states"><div class="sov-card__body">
-  <div class="sov-card__state sov-card__state--error" role="alert"><span class="sov-card__state-icon">!</span><div class="sov-card__state-copy"><strong>Could not load this section</strong><span>Try again. If this keeps happening, contact support.</span></div></div>
-  <div class="sov-card__state sov-card__state--empty" role="status"><div class="sov-card__state-copy"><strong>Nothing to show</strong><span>No rows for this period.</span></div></div>
-  <div class="sov-card__stale" role="status"><span>Refresh failed · showing data from 10:15 IST</span></div>
-</div></section>`;
+// Retired: pre-batch-18 design (no computed indigo / violet / sky literal of the retired palette on .sov-, .crx, .gr-, .celeb-, .df-, .brand-loader).
 
-/* The two live sov controls, measured with the min-height the cascade gave
-   them, so a rule that stops applying at a width is caught as well as a box
-   that is simply too small. */
-const TOUCH_SELECTORS = ['.sov-pager__btn', '.sov-card__toggle'];
+/* Anvatrix states, injected so the dark-theme contrast is measured on the
+   real CSS rather than on whichever state a stubbed page happens to be in:
+   the danger Banner (a failed section), the warning Banner (a stale
+   refresh) and the EmptyState. */
+const STATES = `
+<div id="w702-states">
+  <div class="ax-banner ax-banner-danger" role="alert"><div class="ax-banner-main"><div class="ax-banner-title">Could not load this section</div><div class="ax-banner-body">Try again. If this keeps happening, contact support.</div></div></div>
+  <div class="ax-banner ax-banner-warning" role="status"><div class="ax-banner-main"><div class="ax-banner-title">Refresh failed · showing data from 10:15 IST</div><div class="ax-banner-body">Showing the last loaded data.</div></div></div>
+  <div class="ax-empty"><h3 class="ax-empty-title">Nothing to show</h3><p class="ax-empty-body">No rows for this period.</p></div>
+</div>`;
+
+/* Anvatrix controls a finger drives. On a coarse pointer bundle.css grows
+   them to --touch-target; they are measured in a touch context. */
+const TOUCH_SELECTORS = ['.ax-pager-step', '.ax-list-head', '.ax-iconbtn', '.ax-btn', '.ax-select-btn', '.ax-bottomnav-item', '.ax-tab'];
 const touchTargets = (page) => page.evaluate((selectors) => (
     [...document.querySelectorAll(selectors.join(', '))]
         .filter((el) => {
@@ -355,15 +318,16 @@ const touchTargets = (page) => page.evaluate((selectors) => (
         })
         .map((el) => {
             const rect = el.getBoundingClientRect();
-            const cs = getComputedStyle(el);
             return {
                 sel: selectors.find((selector) => el.matches(selector)),
                 cls: (typeof el.className === 'string' ? el.className : '').slice(0, 80),
+                text: (el.getAttribute('aria-label') || el.textContent || '').trim().slice(0, 40),
                 w: Math.round(rect.width * 10) / 10, h: Math.round(rect.height * 10) / 10,
-                minHeight: cs.minHeight, minWidth: cs.minWidth,
             };
         })
 ), TOUCH_SELECTORS);
+/* Square controls must be touch-sized both ways; rows and labelled buttons need the height. */
+const SQUARE = new Set(['.ax-pager-step', '.ax-iconbtn']);
 
 /* --touch-target as the browser resolves it, so the assertions never hardcode
    a pixel the token could move. */
@@ -376,19 +340,9 @@ const cssLength = (page, token) => page.evaluate((name) => {
     return value;
 }, token);
 
-/* A token colour as the browser paints it, for the same reason. */
-const tokenColor = (page, token) => page.evaluate((name) => {
-    const probe = document.createElement('div');
-    probe.style.cssText = `position:absolute;visibility:hidden;color:var(${name})`;
-    document.body.appendChild(probe);
-    const value = getComputedStyle(probe).color;
-    probe.remove();
-    return value;
-}, token);
-
 const injectStates = (page) => page.evaluate((markup) => {
     document.querySelector('#w702-states')?.remove();
-    (document.querySelector('#main-content') || document.body).insertAdjacentHTML('beforeend', markup);
+    (document.querySelector('#main-content') || document.body).insertAdjacentHTML('afterbegin', markup);
 }, STATES);
 
 const overflow = (page) => page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth }));
@@ -425,28 +379,30 @@ const browser = await chromium.launch({ headless: true, channel: 'chrome' });
 let page;
 try {
     await fs.mkdir(outDir, { recursive: true });
-    const context = await browser.newContext({ reducedMotion: 'reduce' });
-    await context.addInitScript((user) => {
-        localStorage.setItem('sunaar.token', 'isolated-w7-02-tokens-fixture');
-        localStorage.setItem('sunaar.user', JSON.stringify(user));
-    }, salesUser);
-    await context.route('**/*', handle);
-    page = await context.newPage();
-    page.setDefaultTimeout(30000);
-    page.setDefaultNavigationTimeout(90000);
-    page.on('pageerror', (error) => report.errors.push(error.message));
+    const newPage = async (options = {}) => {
+        const context = await browser.newContext({ reducedMotion: 'reduce', ...options });
+        await context.addInitScript((user) => {
+            localStorage.setItem('sunaar.token', 'isolated-w7-02-tokens-fixture');
+            localStorage.setItem('sunaar.user', JSON.stringify(user));
+        }, salesUser);
+        await context.route('**/*', handle);
+        const created = await context.newPage();
+        created.setDefaultTimeout(30000);
+        created.setDefaultNavigationTimeout(90000);
+        created.on('pageerror', (error) => report.errors.push(error.message));
+        return created;
+    };
+    page = await newPage();
 
-    const touchTarget = await (async () => {
-        await page.setViewportSize({ width: 360, height: 900 });
-        await page.goto(`${base}/customer-references`);
-        await ROUTES[1].ready(page);
-        return cssLength(page, '--touch-target');
-    })();
+    await page.setViewportSize({ width: 360, height: 900 });
+    await page.goto(`${base}/customer-references`);
+    await ROUTES[1].ready(page);
+    const touchTarget = await cssLength(page, '--touch-target');
     const minTouch = Number.parseFloat(touchTarget);
     assert.ok(Number.isFinite(minTouch) && minTouch >= 44, `--touch-target resolves to ${touchTarget}, which is under 44px`);
     report.touchTarget = touchTarget;
 
-    /* (a) and (b): the nine audited routes at three widths. */
+    /* The nine audited routes at three widths: no horizontal overflow. */
     for (const route of ROUTES) {
         report.pages[route.key] = {};
         for (const width of WIDTHS) {
@@ -454,119 +410,104 @@ try {
             await page.goto(`${base}${route.path}`);
             await route.ready(page);
             await settle(page);
-            const indigoHits = await auditIndigo(page);
-            const controls = await touchTargets(page);
             const box = await overflow(page);
-            report.pages[route.key][width] = { indigo: indigoHits, controls: controls.length, scrollWidth: box.scrollWidth, innerWidth: box.innerWidth };
-
-            /* (a) no retired palette literal anywhere the audit owns. */
-            assert.deepEqual(indigoHits, [], `${route.key} @${width}: retired palette still computed: ${JSON.stringify(indigoHits.slice(0, 4))}`);
+            report.pages[route.key][width] = { scrollWidth: box.scrollWidth, innerWidth: box.innerWidth };
             assert.ok(box.scrollWidth <= box.innerWidth, `${route.key} @${width}: horizontal overflow (${box.scrollWidth} > ${box.innerWidth})`);
-
-            /* (b) the touch targets. */
-            if (TOUCH_WIDTHS.includes(width)) {
-                const small = controls.filter((control) => control.w < minTouch || control.h < minTouch);
-                assert.deepEqual(small, [], `${route.key} @${width}: sov controls under ${touchTarget}: ${JSON.stringify(small)}`);
-                report.touch[`${route.key}@${width}`] = { controls: controls.length, small: small.length };
-            } else {
-                /* Desktop: the collapse toggle keeps its 44px hit area; the
-                   pager button is the mouse-sized control the CSS intends. */
-                for (const control of controls.filter((item) => item.sel === '.sov-card__toggle')) {
-                    assert.equal(control.minHeight, touchTarget, `${route.key} @${width}: the collapse toggle lost its ${touchTarget} hit area`);
-                    assert.ok(control.h >= minTouch, `${route.key} @${width}: collapse toggle is ${control.h}px tall`);
-                }
-                for (const control of controls.filter((item) => item.sel === '.sov-pager__btn')) {
-                    assert.notEqual(control.minHeight, touchTarget,
-                        `${route.key} @${width}: the phone/tablet pager rule leaked to a mouse-driven width`);
-                    assert.ok(control.h > 0, `${route.key} @${width}: pager button has no height`);
-                }
-            }
         }
     }
-    report.checks = ['no retired indigo/violet/sky literal on the audited routes at 360, 768 and 1440',
-        'the pager button and the collapse toggle are at least the --touch-target square at 360 and 768',
-        'the collapse toggle keeps that hit area at 1440 while the pager button stays the mouse-sized control'];
+    report.checks = ['the nine audited routes render their synthetic records with no horizontal overflow at 360, 768 and 1440'];
 
-    /* (d) SectionCard state text in the dark theme. */
+    /* Touch targets where a finger drives them: a touch (coarse-pointer)
+       phone and tablet. Every visible anvatrix control is at least the
+       --touch-target tall, and the square ones (pager steps, icon buttons)
+       that wide too. */
+    for (const width of TOUCH_WIDTHS) {
+        const touch = await newPage({ hasTouch: true, isMobile: true, viewport: { width, height: 900 } });
+        for (const route of ROUTES) {
+            await touch.goto(`${base}${route.path}`);
+            await route.ready(touch);
+            await settle(touch);
+            assert.equal(await touch.evaluate(() => matchMedia('(pointer: coarse)').matches), true, 'the touch context reports a coarse pointer');
+            const controls = await touchTargets(touch);
+            const small = controls.filter((control) => control.h < minTouch - 0.5 || (SQUARE.has(control.sel) && control.w < minTouch - 0.5));
+            report.touch[`${route.key}@${width}`] = { controls: controls.length, small };
+            assert.ok(controls.length > 0, `${route.key} @${width}: no anvatrix controls measured`);
+            /* Collected, then asserted at the end, so contrast and the splash still run. */
+            if (small.length) report.touchFailures.push(`${route.key} @${width}: controls under ${touchTarget} on a touch screen: ${JSON.stringify(small.slice(0, 6))}`);
+        }
+        await touch.context().close();
+    }
+    report.checks.push('on a touch phone (360) and tablet (768) every visible anvatrix control is at least the --touch-target tall, pager steps and icon buttons that wide');
+    // Retired: pre-batch-18 design (the sov pager button stays mouse-sized at 1440 while the sov collapse toggle keeps 44px).
+
+    /* (d) Banner and empty-state text in the dark theme, set through the
+       shell's own Theme control. */
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(`${base}/customer-references`);
     await ROUTES[1].ready(page);
+    await page.getByRole('radiogroup', { name: 'Theme' }).getByRole('radio', { name: 'Dark', exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('.ax-app')?.getAttribute('data-theme') === 'dark');
     await injectStates(page);
-    await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
     await settle(page);
-    report.dark = [
-        await contrastOf(page, '#w702-states .sov-card__state--error strong'),
-        await contrastOf(page, '#w702-states .sov-card__state--error .sov-card__state-copy span'),
-        await contrastOf(page, '#w702-states .sov-card__state--empty strong'),
-        await contrastOf(page, '#w702-states .sov-card__state--empty .sov-card__state-copy span'),
-        await contrastOf(page, '#w702-states .sov-card__stale span'),
-    ];
+    report.dark = [];
+    for (const selector of ['.ax-banner-danger .ax-banner-title', '.ax-banner-danger .ax-banner-body', '.ax-banner-warning .ax-banner-title',
+        '.ax-banner-warning .ax-banner-body', '.ax-empty-title', '.ax-empty-body']) {
+        report.dark.push(await contrastOf(page, `#w702-states ${selector}`));
+    }
     await page.locator('#w702-states').screenshot({ path: path.join(outDir, 'w7-02-tokens-states-dark.png') });
-    await page.evaluate(() => document.documentElement.removeAttribute('data-theme'));
+    await page.getByRole('radiogroup', { name: 'Theme' }).getByRole('radio', { name: 'Light', exact: true }).click();
     for (const item of report.dark) {
         assert.ok(item.ratio >= 4.5, `dark ${item.selector}: contrast ${item.ratio} is under 4.5:1`);
     }
-    report.checks.push('SectionCard error, empty and stale text keeps at least 4.5:1 contrast in the dark theme');
+    report.checks.push('Banner (danger, warning) and empty-state text keeps at least 4.5:1 contrast in the dark theme');
 
-    /* (c) the boot splash, while /auth/me is pending. */
-    /* D-tokens-18: the ring arc and the wordmark rule paint --color-accent-hover. */
-    const accentHover = await tokenColor(page, '--color-accent-hover');
-    const muted = await tokenColor(page, '--color-text-muted');
-    const canvas = await page.evaluate(() => {
-        const probe = document.createElement('div');
-        probe.style.cssText = 'position:absolute;visibility:hidden;background:var(--color-canvas)';
-        document.body.appendChild(probe);
-        const value = getComputedStyle(probe).backgroundColor;
-        probe.remove();
-        return value;
-    });
+    /* (c) the boot splash, while /auth/me is pending: the typographic
+       wordmark and a status line, no logo image, no Anvatrix brand. */
     for (const width of [360, 1440]) {
         let release;
         holds.authMe = new Promise((resolve) => { release = resolve; });
         await page.setViewportSize({ width, height: 900 });
         await page.goto(`${base}/customer-references`);
-        const loader = page.locator('.brand-loader--fullscreen');
-        await loader.waitFor();
-        await settle(page);
-        const boot = await loader.evaluate((node) => {
-            const cs = getComputedStyle(node);
-            const before = getComputedStyle(node, '::before');
-            const after = getComputedStyle(node, '::after');
-            const ring = node.querySelector('.brand-loader__ring');
-            const label = node.querySelector('.brand-loader__label');
-            const brand = node.querySelector('.brand-loader__brand');
-            return {
-                imgs: node.querySelectorAll('img, svg').length,
-                text: node.innerText,
-                backgroundColor: cs.backgroundColor, backgroundImage: cs.backgroundImage,
-                beforeContent: before.content, afterContent: after.content,
-                ring: ring ? { borderTopColor: getComputedStyle(ring).borderTopColor, backgroundImage: getComputedStyle(ring).backgroundImage } : null,
-                label: label ? { color: getComputedStyle(label).color, text: label.textContent } : null,
-                brand: brand ? { text: brand.textContent, color: getComputedStyle(brand).color } : null,
-                html: node.outerHTML.slice(0, 600),
-            };
-        });
-        report.loader[`fullscreen-${width}`] = boot;
+        const splash = page.locator('.ax-splash');
+        await splash.locator('.ax-splash-mark').waitFor();
+        const boot = await splash.evaluate((node) => ({
+            imgs: node.querySelectorAll('img, svg').length,
+            text: node.innerText,
+            mark: node.querySelector('.ax-splash-mark')?.textContent || null,
+            status: node.querySelector('[role="status"]')?.textContent || null,
+            html: node.outerHTML.slice(0, 600),
+        }));
+        report.loader[`splash-${width}`] = boot;
         await page.screenshot({ path: path.join(outDir, `w7-02-tokens-boot-${width}.png`) });
         release(); holds.authMe = null;
-        await page.locator('section.cref-register').waitFor();
+        await ROUTES[1].ready(page);
 
         assert.equal(boot.imgs, 0, `boot splash @${width}: renders a logo image or svg`);
-        assert.doesNotMatch(`${boot.text}${boot.beforeContent}${boot.afterContent}${boot.html}`, /anvatrix/i,
-            `boot splash @${width}: an Anvatrix brand is still in the splash`);
-        assert.equal(boot.brand?.text, 'Sunaar The Jeweller', `boot splash @${width}: the typographic wordmark is missing`);
-        assert.equal(boot.backgroundColor, canvas, `boot splash @${width}: background is not the canvas token`);
-        assert.equal(boot.backgroundImage, 'none', `boot splash @${width}: a grid or aurora wash is still painted`);
-        assert.equal(boot.beforeContent, 'none', `boot splash @${width}: a gradient topline is still drawn`);
-        assert.equal(boot.ring?.borderTopColor, accentHover, `boot splash @${width}: the ring arc is not --color-accent-hover`);
-        assert.equal(boot.ring?.backgroundImage, 'none', `boot splash @${width}: the ring still carries a gradient`);
-        assert.equal(boot.label?.color, muted, `boot splash @${width}: the label is not --color-text-muted`);
+        assert.doesNotMatch(`${boot.text}${boot.html}`, /anvatrix/i, `boot splash @${width}: an Anvatrix brand is in the splash`);
+        assert.equal(boot.mark, 'Sunaar The Jeweller', `boot splash @${width}: the typographic wordmark is missing`);
+        assert.equal(boot.status, 'Opening Sunaar The Jeweller', `boot splash @${width}: no status line for assistive technology`);
+        // Retired: pre-batch-18 design (BrandLoader canvas background, ring arc --color-accent-hover, label --color-text-muted).
     }
-    /* BrandLoader is fullscreen-only, so no in-shell loader may appear here. */
-    assert.equal(await page.locator('.brand-loader:not(.brand-loader--fullscreen)').count(), 0,
-        'BrandLoader is only ever rendered fullscreen');
-    report.checks.push('the boot splash carries no logo, no Anvatrix brand, the typographic wordmark and token colours, and BrandLoader is fullscreen-only');
+    assert.equal(await page.locator('.ax-splash').count(), 0, 'the splash leaves once the session is known');
+    report.checks.push('the boot splash carries the typographic wordmark and a status line, no logo image and no Anvatrix brand, and leaves once the session is known');
 
+    /* Phone layout (owner, 24-Sep-2026): the eight audited CRM routes at 360 /
+       390 / 430 on a touch screen - nothing past the edge, one top edge and
+       height per control line, equal tiles, 44px targets
+       (helpers/mobile-probe.mjs). The sales dashboard belongs to the Sales
+       pages' own probe. */
+    const phone = await newPage({ hasTouch: true, viewport: { width: 390, height: 844 } });
+    for (const route of ROUTES.filter((item) => item.key !== 'sales-dashboard')) {
+        await sweepPhoneAll(phone, `w7-02-tokens ${route.key}`, {
+            results: report.phoneLayout,
+            shots: outDir,
+            open: async () => { await phone.goto(`${base}${route.path}`); await route.ready(phone); await settle(phone); },
+        });
+    }
+    await phone.context().close();
+    report.checks.push('the eight CRM routes pass the phone layout probe at 360, 390 and 430 on a touch screen');
+
+    assert.deepEqual(report.touchFailures, [], 'touch targets');
     assert.deepEqual(report.errors, [], 'no page errors');
     assert.deepEqual(report.blocked, [], 'no off-origin requests');
     assert.deepEqual(report.writes, [], 'no writes besides the realtime ticket');

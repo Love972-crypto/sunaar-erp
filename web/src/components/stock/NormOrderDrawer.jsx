@@ -123,7 +123,7 @@ export const describeBlock = (code, approver) => {
       'Inventory or admin must correct this showroom’s reviewed stock scope.' };
   }
   if (code === 'NORM_PRODUCT_INELIGIBLE') return { title: 'Norm cannot be ordered from', action: 'Only active product piece norms support ordering. Activate the product or order from a product norm.' };
-  if (code === 'BRANCH_NOT_TRADING') return { title: 'Showroom not trading yet', action: 'Ordering opens on the showroom’s first trading day.' };
+  if (code === 'BRANCH_NOT_TRADING') return { title: 'Showroom not trading yet', action: 'Ordering opens on the showroom’s first trading day. If it is already open, ask head office to set its opening date.' };
   if (code === 'BRANCH_UNMAPPED') return { title: 'Showroom not in the active roster', action: 'An administrator must activate this showroom before it can order.' };
   if (code === 'BRANCH_PERMISSION_REQUIRED' || code === 'DENIED') return { title: 'Not permitted for this showroom', action: 'Your account is not assigned to this showroom. Ask an administrator to add it before ordering.' };
   return { title: 'Ordering is blocked', action: 'Resolve the reason below, then refresh the allowance.' };

@@ -1,4 +1,4 @@
-﻿import test from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { enforceOrderCapacityTx,lockCapacityTx,publishCapacitySnapshotTx,beginOrderRequestTx,finishOrderRequestTx,finishOrderBatchRequestTx,getNormVendorOptionsTx,cancelOrderCommitmentsTx,getNormVendorOptions,getOrderCapacity,reviewCapacityScope } from '../src/services/orderCapacity.service.js';
@@ -667,7 +667,7 @@ test('disposable PostgreSQL migration re-run, real concurrent cap, writer coordi
         assert.equal(chain.state,'ready');
         assert.equal(chain.pagination.total,0);
 
-        /* â”€â”€â”€ W5-02: exception queue, receipt state, ageing, exports, dispatch and receipt measurements â”€â”€â”€
+        /* ─── W5-02: exception queue, receipt state, ageing, exports, dispatch and receipt measurements ───
            RCPT-25 QA 10 (complete without receipt), 11 (reconcile moves commitment into stock), 14-pre
            (partial receipt then remainder) on real PostgreSQL. QA 13, 15 and 16 are covered above. */
         const withApp=async(work)=>{const connect=applicationPool.connect,query=applicationPool.query;
@@ -841,7 +841,7 @@ test('disposable PostgreSQL migration re-run, real concurrent cap, writer coordi
         assert.equal((await queue({type:'completed_unreceived'})).rows.some(row=>row.order?.id===70),false,'QA 10: once reflected in stock the order leaves the queue');
         const reconciledOrder=await withApp(()=>getOrder(70,{actor}));
         assert.deepEqual([reconciledOrder.outstanding_pcs,reconciledOrder.receipt_state],[0,'reconciled']);
-        assert.ok((await withApp(()=>getOrderTimeline(70,{actor}))).some(row=>row.event_type==='receipt_stock_reflected'&&row.remarks==='2 pcs Â· stock record w5-02-source-1'));
+        assert.ok((await withApp(()=>getOrderTimeline(70,{actor}))).some(row=>row.event_type==='receipt_stock_reflected'&&row.remarks==='2 pcs · stock record w5-02-source-1'));
 
         // RCPT-23: the receipt register lists every receipt in the state with its stock proof.
         const registerSheet=sheetOf(await withApp(()=>exportReceiptRegisterXlsx({state:'reconciled'},inventoryActor)),'Receipts');

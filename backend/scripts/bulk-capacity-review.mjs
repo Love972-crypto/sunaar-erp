@@ -16,8 +16,6 @@ import {
   reviewVendorNormMapping,
   reviewCapacityScope,
   reviewLegacyOrderCommitments,
-  legacyLineDisposedSql,
-  attributionJoinSql,
 } from '../src/services/orderCapacity.service.js';
 import { CANONICAL_MEASUREMENT_COLUMNS, NON_COMMITTING_ORDER_STATUSES } from '../src/services/orderCapacity.rules.js';
 
@@ -79,7 +77,14 @@ const resolveActor = async () => {
   return { account_type: 'admin', sub: Number(rows[0].id), role: rows[0].role, branch_ids: [] };
 };
 
-const log = (...args) => console.log(new Date().toISOString(), ...args);
+const LIVE_LOG = path.join(HERE, '_bulk-capacity-review-live.log');
+const log = (...args) => {
+  const line = [new Date().toISOString(), ...args.map((value) => (
+    typeof value === 'string' ? value : JSON.stringify(value)
+  ))].join(' ');
+  try { fs.appendFileSync(LIVE_LOG, `${line}\n`); } catch { /* ignore */ }
+  console.log(line);
+};
 
 /* ─── Mappings ─────────────────────────────────────────────────────────── */
 const applyMappings = async (actor) => {
@@ -309,29 +314,51 @@ const applyScopes = async (actor) => {
 /* ─── Legacy ───────────────────────────────────────────────────────────── */
 const applyLegacy = async (actor) => {
   log('Legacy: loading unreconciled orders…');
-  const disposed = legacyLineDisposedSql('oi.order_id', 'oi.id');
+  // Lightweight candidate list — the service decides which lines still need review.
   const { rows: orders } = await pool.query(`
-    SELECT o.id AS order_id, o.branch_id, o.status, attr.branch_id AS attributed_branch_id,
-      COUNT(oi.id) FILTER (WHERE c.id IS NULL AND NOT ${disposed})::int AS unreconciled_lines
+    SELECT o.id AS order_id, o.branch_id, o.status
+    FROM vendors.orders o
+    WHERE o.status <> ALL($1::text[])
+      AND EXISTS (
+        SELECT 1 FROM vendors.order_items oi
+        LEFT JOIN inventory.order_commitments c ON c.order_line_id=oi.id
+        WHERE oi.order_id=o.id AND c.id IS NULL
+      )
+    ORDER BY o.id`, [NON_COMMITTING_ORDER_STATUSES]);
+  log(`Legacy: ${orders.length} orders with uncommitted lines`);
+
+  // Also completed orders whose baseline-less commitments still hold outstanding pcs.
+  const { rows: retirable } = await pool.query(`
+    SELECT DISTINCT o.id AS order_id, o.branch_id, o.status
     FROM vendors.orders o
     JOIN vendors.order_items oi ON oi.order_id=o.id
-    LEFT JOIN inventory.order_commitments c ON c.order_line_id=oi.id
-    ${attributionJoinSql('o')}
-    WHERE o.status <> ALL($1::text[])
-    GROUP BY o.id, attr.branch_id
-    HAVING COUNT(oi.id) FILTER (WHERE c.id IS NULL AND NOT ${disposed})>0
-       OR (o.status='completed' AND COUNT(oi.id) FILTER (
-            WHERE c.id IS NOT NULL AND c.baseline_stock_tag_ids IS NULL
-              AND c.committed_pcs>c.cancelled_pcs+c.reflected_pcs)>0)
-    ORDER BY o.id`, [NON_COMMITTING_ORDER_STATUSES]);
+    JOIN inventory.order_commitments c ON c.order_line_id=oi.id
+    WHERE o.status='completed'
+      AND c.baseline_stock_tag_ids IS NULL
+      AND c.committed_pcs>c.cancelled_pcs+c.reflected_pcs
+    ORDER BY o.id`);
+  const seen = new Set(orders.map((row) => Number(row.order_id)));
+  for (const row of retirable) {
+    if (!seen.has(Number(row.order_id))) orders.push(row);
+  }
+  log(`Legacy: ${orders.length} orders after adding retirable completed`);
 
+  let i = 0;
   for (const order of orders) {
-    const showroomId = order.branch_id ?? order.attributed_branch_id;
-    if (showroomId == null) {
-      // Do not guess a showroom for unattributed orders.
-      bump(summary.legacy_skipped, 'NO_SHOWROOM');
-      continue;
+    i += 1;
+    if (order.branch_id == null) {
+      // Check attribution before skipping — service can use an attributed showroom.
+      const { rows: attr } = await pool.query(`
+        SELECT (after_state->>'attributed_branch_id')::int AS branch_id
+        FROM audit.stock_order_events
+        WHERE event_type='legacy_order_branch_attributed' AND order_id=$1
+        ORDER BY id DESC LIMIT 1`, [order.order_id]);
+      if (attr[0]?.branch_id == null) {
+        bump(summary.legacy_skipped, 'NO_SHOWROOM');
+        continue;
+      }
     }
+    log(`Legacy order ${i}/${orders.length} id=${order.order_id} status=${order.status}`);
     try {
       const preview = await reviewLegacyOrderCommitments(order.order_id, {
         reason: LEGACY_REASON,
@@ -341,7 +368,6 @@ const applyLegacy = async (actor) => {
       if (!preview.ready) {
         const codes = [...new Set((preview.blocked || []).map((line) => line.code || line.resolution_code || 'BLOCKED'))];
         for (const code of codes) bump(summary.legacy_skipped, code);
-        // Count blocked lines, not just codes once per order.
         summary.legacy_skipped._blocked_lines = (summary.legacy_skipped._blocked_lines || 0) + (preview.blocked || []).length;
         continue;
       }
@@ -355,12 +381,22 @@ const applyLegacy = async (actor) => {
       summary.legacy_lines_committed += committed;
       summary.legacy_orders_applied += 1;
     } catch (error) {
-      bump(summary.legacy_skipped, errCode(error) || 'UNKNOWN');
-      if ((summary.legacy_skipped[errCode(error) || 'UNKNOWN'] || 0) <= 5) {
-        log('legacy skip', order.order_id, errCode(error), errMsg(error));
+      const code = errCode(error) || 'UNKNOWN';
+      if (code === 'LEGACY_ORDER_ALREADY_RECONCILED') {
+        bump(summary.legacy_skipped, 'ALREADY_RECONCILED');
+        continue;
+      }
+      bump(summary.legacy_skipped, code);
+      if ((summary.legacy_skipped[code] || 0) <= 5) {
+        log('legacy skip', order.order_id, code, errMsg(error));
       }
     }
+    if (i % 25 === 0) {
+      log(`Legacy progress ${i}/${orders.length} committed_lines=${summary.legacy_lines_committed}`);
+      saveCheckpoint('legacy');
+    }
   }
+  saveCheckpoint('legacy_done');
   log('Legacy done', {
     orders_applied: summary.legacy_orders_applied,
     lines_committed: summary.legacy_lines_committed,

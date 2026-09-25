@@ -8,7 +8,7 @@ import { useApiQuery, useApiQueries } from '../../hooks/useApiQuery.js';
 import { Surface, PageHeader, Tools } from '../../anvatrix/Chrome.jsx';
 import { Button } from '../../anvatrix/Button.jsx';
 import { Banner, Pager, RecordList, SkeletonRows, Stat } from '../../anvatrix/Data.jsx';
-import { MISSING, formatDate, formatMoney } from '../../anvatrix/format.js';
+import { MISSING, formatDate } from '../../anvatrix/format.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { canExportStock } from '../../utils/permissions.js';
@@ -18,15 +18,14 @@ import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import {
     stockToday as todayYMD,
     stockNumber,
-    stockMoney as compactRs,
     stockMoneyTitle as fullRs,
     stockNumberLabel as fullN,
-    stockPercentLabel as formatPct,
     stockDecimalSum,
     stockRatio,
     stockStateLabel,
     stockCoverageText,
 } from '../../utils/stockReporting.js';
+import { ageMixParts, measurePart, moneyPart, partialMoneySum, sumMoneyPart } from './stockMoneyModel.js';
 
 const SORT_OPTIONS = [
     { value: 'pieces', label: 'Pieces' },
@@ -47,10 +46,21 @@ const AGE_BUCKETS_UI = [
 }));
 
 const known = (value) => stockNumber(value) != null;
+/* SK-01 (restored 25-Sep-2026): a compact ₹ figure keeps the exact source
+   amount in its title, as the pre-batch-18 cells did; unknown reads No data. */
+const Money = ({ value }) => {
+    const part = moneyPart(value);
+    return part.title ? <span title={part.title}>{part.text}</span> : part.text;
+};
+/* SKC-02: a rounded or compacted weight / carat keeps its exact digits. */
+const Measure = ({ value, unit }) => {
+    const part = measurePart(value, unit || '', 2);
+    return part.title ? <span title={part.title}>{part.text}</span> : part.text;
+};
 const moneyFig = (value, { hasReport } = {}) => {
     if (!hasReport) return { missing: MISSING.noData };
     if (!known(value)) return { missing: MISSING.noData };
-    return { value: formatMoney(value, { compact: true }), title: fullRs(value) };
+    return { value: <Money value={value} /> };
 };
 const countFig = (value, { hasReport, suffix = '' } = {}) => {
     if (!hasReport) return { missing: MISSING.noData };
@@ -95,13 +105,17 @@ const deadCatsLine = (row) => categoryBreakdown(row).map(({ label, unit, metric 
     return `${label} ${fullN(metric.pct, 1)}% dead (${stockNumber(metric.dead) == null ? MISSING.noData : `${fullN(metric.dead, 2)} ${unit}`})`;
 }).join(' · ');
 
-const ageMixLine = (buckets, basis = 'weight') => {
-    const safe = buckets || {};
-    if (!AGE_BUCKETS_UI.some((bucket) => safe[bucket.key])) return MISSING.noData;
-    return AGE_BUCKETS_UI.map((bucket) => {
-        const pct = stockNumber(safe[bucket.key]?.pct);
-        return `${bucket.label} ${bucket.range}: ${formatPct(pct)} by ${basis}`;
-    }).join(' · ');
+/* SK-02 (restored 25-Sep-2026): each age bucket says its share and the
+   rupees sitting in it ("where ₹ is stuck"), one bucket per line. A total's
+   bucket names how many categories its rupees cover when some are unknown. */
+const AgeMix = ({ buckets, basis = 'weight' }) => {
+    const parts = ageMixParts(buckets, AGE_BUCKETS_UI, basis);
+    if (!parts) return MISSING.noData;
+    return parts.map((part) => (
+        <span key={part.key} style={{ display: 'block' }} data-age-bucket={part.key}>
+            {part.text} · {part.money.title ? <span title={part.money.title}>{part.money.text}</span> : part.money.text}{part.money.suffix}
+        </span>
+    ));
 };
 
 function Section({ id, title, sub, children, loading, actions }) {
@@ -247,15 +261,21 @@ export const StockDashboard = () => {
     }, [categories]);
 
     const deadHouse = useMemo(() => {
-        const deadValue = stockDecimalSum(categories.map(deadValueOf));
+        const values = categories.map(deadValueOf);
+        const deadValue = stockDecimalSum(values);
         const totalValue = stockNumber(totals?.value);
-        return { value: deadValue, pct: stockRatio(deadValue, totalValue) };
+        /* value (every category known) drives the share; sum is the plain sum
+           of the known category dead rupees, read like the Dead bucket. */
+        return { value: deadValue, pct: stockRatio(deadValue, totalValue), sum: partialMoneySum(values) };
     }, [categories, totals]);
 
     const houseBuckets = useMemo(() => {
         const out = {};
         for (const b of AGE_BUCKETS_UI) {
-            out[b.key] = { value: stockDecimalSum(categories.map((c) => c?.buckets?.[b.key]?.value)) };
+            const values = categories.map((c) => c?.buckets?.[b.key]?.value);
+            /* value (every category known) drives the share; sum is the plain
+               sum of the known category rupees listed above the total. */
+            out[b.key] = { value: stockDecimalSum(values), sum: partialMoneySum(values) };
         }
         const total = stockDecimalSum(Object.values(out).map((bucket) => bucket.value));
         for (const b of AGE_BUCKETS_UI) {
@@ -269,8 +289,16 @@ export const StockDashboard = () => {
     const deadFig = !hasReport
         ? { missing: MISSING.noData }
         : known(deadHouse.pct)
-            ? { value: `${fullN(deadHouse.pct, 1)}%`, title: fullRs(deadHouse.value) }
+            ? { value: <span title={fullRs(deadHouse.value)}>{`${fullN(deadHouse.pct, 1)}%`}</span> }
             : { missing: MISSING.noData };
+    /* The stuck rupees are the plain sum of the known categories, labelled
+       "(3 of 4 categories)" when some are unknown; the share above needs all. */
+    const deadMoney = sumMoneyPart(deadHouse.sum);
+    const deadRupees = deadMoney.title ? <span title={deadMoney.title}>{deadMoney.text}</span> : null;
+    const deadStuck = deadRupees ? <>{deadRupees} stuck</> : `Stuck value ${MISSING.noData}`;
+    const deadCaption = worstDeadCategory
+        ? <>{deadStuck}{deadMoney.suffix} · worst: {worstDeadCategory.label} {fullN(worstDeadCategory.deadPct, 1)}%</>
+        : (deadRupees ? <>{deadStuck} over 365 d{deadMoney.suffix}</> : deadStuck);
     const ageFig = countFig(totals?.avgAge, { hasReport, suffix: ' d' });
 
     const categoryItems = categories.map((row) => ({
@@ -282,12 +310,12 @@ export const StockDashboard = () => {
                 ? statusMeta(`${fullN(row.deadPct, 1)}% dead`, deadTone(row.deadPct))
                 : statusMeta(MISSING.noData, 'neutral'),
         ),
-        figure: known(row.value) ? formatMoney(row.value, { compact: true }) : MISSING.noData,
+        figure: <Money value={row.value} />,
         facts: [
             { k: 'Pieces', v: known(row.pieces) ? fullN(row.pieces) : MISSING.noData },
-            { k: 'Weight / carat', v: known(row.weight) ? `${fullN(row.weight, 2)} ${row.unit || ''}`.trim() : MISSING.noData },
+            { k: 'Weight / carat', v: <Measure value={row.weight} unit={row.unit} /> },
             { k: 'Showroom age', v: known(row.avgAge) ? `${fullN(row.avgAge)} d` : MISSING.noData },
-            { k: 'Age mix', v: ageMixLine(row.buckets, row.unit === 'ct' ? 'carat' : 'weight') },
+            { k: 'Age mix', v: <AgeMix buckets={row.buckets} basis={row.unit === 'ct' ? 'carat' : 'weight'} /> },
         ],
     }));
     if (categories.length) {
@@ -295,13 +323,15 @@ export const StockDashboard = () => {
             id: 'total',
             title: 'Total',
             meta: prettyDate(date),
-            figure: known(totals?.value) ? formatMoney(totals.value, { compact: true }) : MISSING.noData,
+            figure: <Money value={totals?.value} />,
             facts: [
                 { k: 'Pieces', v: known(totals?.pieces) ? fullN(totals.pieces) : MISSING.noData },
                 { k: 'Weight / carat', v: 'Mixed units' },
                 { k: 'Showroom age', v: known(totals?.avgAge) ? `${fullN(totals.avgAge)} d` : MISSING.noData },
-                { k: 'Dead stock', v: known(deadHouse.pct) ? `${fullN(deadHouse.pct, 1)}% · ${compactRs(deadHouse.value)}` : MISSING.noData },
-                { k: 'Age mix by value', v: ageMixLine(houseBuckets, 'stock value') },
+                { k: 'Dead stock', v: deadRupees
+                    ? <>{known(deadHouse.pct) ? `${fullN(deadHouse.pct, 1)}%` : MISSING.noData} · {deadRupees}{deadMoney.suffix}</>
+                    : MISSING.noData },
+                { k: 'Age mix by value', v: <AgeMix buckets={houseBuckets} basis="stock value" /> },
             ],
         });
     }
@@ -315,7 +345,7 @@ export const StockDashboard = () => {
                 ? statusMeta('Warehouse', 'neutral')
                 : deadStatus(row.deadPct, 'warning'),
         ),
-        figure: known(row.value) ? formatMoney(row.value, { compact: true }) : MISSING.noData,
+        figure: <Money value={row.value} />,
         facts: [
             { k: 'Coverage', v: stockStateLabel(row.state) },
             { k: 'Type', v: isWarehouse(row) ? 'Warehouse' : 'Selling showroom' },
@@ -330,7 +360,7 @@ export const StockDashboard = () => {
         id: row.name || String(row.key || Math.random()),
         title: row.name || 'Vendor',
         meta: 'Observed vendor stock',
-        figure: known(row.value) ? formatMoney(row.value, { compact: true }) : MISSING.noData,
+        figure: <Money value={row.value} />,
         facts: [
             { k: 'Pieces', v: known(row.pieces) ? fullN(row.pieces) : MISSING.noData },
             { k: 'Showroom age', v: known(row.avgAge) ? `${fullN(row.avgAge)} d` : MISSING.noData },
@@ -407,6 +437,9 @@ export const StockDashboard = () => {
                 <Banner key={`${alert.level}-${index}`} tone={alert.level === 'warn' ? 'warning' : alert.level === 'error' ? 'danger' : 'info'} title="Stock alert" body={alert.message} />
             ))}
 
+            {/* SK-03: while the first overview read is out the tiles are skeletons,
+                never "No data" (StockCategory gates its tiles the same way). */}
+            {!data && !loadError ? <SkeletonRows count={2} /> : (
             <div className="ax-field-grid">
                 <Stat
                     label="Stock value"
@@ -424,9 +457,7 @@ export const StockDashboard = () => {
                     label="Dead stock"
                     value={deadFig.value}
                     missing={deadFig.missing}
-                    caption={worstDeadCategory
-                        ? `${compactRs(deadHouse.value)} stuck · worst: ${worstDeadCategory.label} ${fullN(worstDeadCategory.deadPct, 1)}%`
-                        : `${compactRs(deadHouse.value)} stuck over 365 d`}
+                    caption={deadCaption}
                 />
                 <Stat
                     label="Avg age"
@@ -435,6 +466,7 @@ export const StockDashboard = () => {
                     caption="For this showroom snapshot"
                 />
             </div>
+            )}
 
             <Section
                 id="stx-cats"

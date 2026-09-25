@@ -20,6 +20,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { evidenceDir } from './helpers/evidenceDir.mjs';
 import { answerLiveEvents } from './helpers/liveEvents.mjs';
+import { sweepPhoneAll } from './helpers/phone-sweep-all.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
 
 const require = createRequire(import.meta.url);
@@ -39,7 +40,7 @@ const ROLES = {
 };
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
-const report = { fixtureOnly: true, checks: [], pageErrors: [], unexpectedWrites: [], blockedExternal: [], dashboardReads: 0 };
+const report = { fixtureOnly: true, checks: [], pageErrors: [], unexpectedWrites: [], blockedExternal: [], dashboardReads: 0, phoneLayout: [] };
 try {
     for (const [role, user] of Object.entries(ROLES)) {
         const context = await browser.newContext();
@@ -75,12 +76,15 @@ try {
             await page.setViewportSize({ width, height: 900 });
             await page.goto(`${base}/crm/dashboard`);
             await page.waitForURL((url) => url.pathname === '/crm/dashboard', { timeout: 15000 });
-            const showroomRow = page.locator('#crx-showrooms-table button.sov-tr').first();
+            const showroomCard = page.locator('#crx-showrooms-table .ax-list-card').filter({ hasText: 'Synthetic showroom' }).first();
+            const showroomRow = showroomCard.locator('button.ax-list-head');
             await showroomRow.waitFor({ timeout: 15000 });
             assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${role} dashboard overflow at ${width}`);
             await showroomRow.click();
             /* The expanded showroom row shows its figures for both roles. */
-            await page.getByRole('img', { name: /Registration-to-purchase split/ }).first().waitFor();
+            assert.equal(await showroomRow.getAttribute('aria-expanded'), 'true', `${role} showroom row opens at ${width}`);
+            await showroomCard.locator('.ax-list-facts').getByText('Converted', { exact: true }).waitFor();
+            assert.match(await showroomCard.locator('.ax-list-facts').innerText(), /Converted\s+5/, `${role} sees the showroom figures at ${width}`);
             const counts = {};
             for (const name of DRILL_BUTTONS) counts[name] = await page.getByRole('button', { name, exact: true }).count();
             if (role === 'super_admin') {
@@ -97,6 +101,20 @@ try {
             report.checks.push({ role, width, dashboardOpens: 'pass', drillThroughs: role === 'super_admin' ? 'shown' : 'hidden',
                 sidebar: width === 1440 ? 'pass' : 'not checked (drawer)' });
         }
+        /* Phone layout (owner, 24-Sep-2026): the dashboard with its showroom
+           opened - the drill-throughs for super_admin, none for admin - at
+           360 / 390 / 430 on a touch screen (helpers/mobile-probe.mjs). */
+        await sweepPhoneAll(page, `crm-dashboard-access ${role}`, {
+            results: report.phoneLayout,
+            shots: output,
+            open: async () => {
+                await page.goto(`${base}/crm/dashboard`);
+                const card = page.locator('#crx-showrooms-table .ax-list-card').filter({ hasText: 'Synthetic showroom' }).first();
+                await card.locator('button.ax-list-head').click({ timeout: 15000 });
+                await card.locator('.ax-list-facts').getByText('Converted', { exact: true }).waitFor();
+            },
+        });
+        report.checks.push({ role, phoneLayoutProbe: 'pass', widths: [360, 390, 430] });
         /* admin is still refused the drill-through pages themselves. */
         if (role === 'admin') {
             for (const target of ['/crm/customer-mis', '/crm/non-conversion']) {

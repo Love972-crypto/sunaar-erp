@@ -3,8 +3,10 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {clearStaleFailure, evidenceDir} from './helpers/evidenceDir.mjs';
 import assert from 'node:assert/strict';
-import {answerLiveEvents} from './helpers/liveEvents.mjs';
+import {answerLiveEvents} from './helpers/liveEvents.mjs';
+
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
+import { phoneSweep } from './helpers/phone-sweep.mjs';
 const require = createRequire(import.meta.url);
 const { chromium } = require(path.join(process.env.SUNAAR_QA_NODE_MODULES, 'playwright'));
 const XLSX = require('../../backend/node_modules/xlsx');
@@ -34,7 +36,7 @@ const browser=await chromium.launch({channel:'chrome',headless:true});let page;
 try {
  const context=await browser.newContext({reducedMotion:'reduce',acceptDownloads:true});
  await context.addInitScript(actor=>{localStorage.setItem('sunaar.token','synthetic-training-report');localStorage.setItem('sunaar.user',JSON.stringify(actor));},actor);
- await context.route('**/*',async route=>{
+ const routeHandler=async route=>{
   const req=route.request(),url=new URL(req.url()),endpoint=url.pathname;
   if(!endpoint.startsWith('/api/')){if(url.origin===new URL(base).origin)return route.continue();evidence.blockedExternal.push(url.origin);return route.abort();}
   // Sign out POSTs /auth/logout (server-side session revocation); it changes no report data.
@@ -66,72 +68,87 @@ try {
    return route.fulfill({body:XLSX.write(workbook,{type:'buffer',bookType:'xlsx'}),contentType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',headers:{'content-disposition':'attachment; filename="synthetic-training-report.xlsx"'}});
   }
   return route.fulfill({status:503,json:{message:'Synthetic unrelated source unavailable'}});
- });
+ };
+ await context.route('**/*',routeHandler);
  page=await context.newPage();page.setDefaultTimeout(15000);page.setDefaultNavigationTimeout(60000);page.on('pageerror',error=>evidence.pageErrors.push(error.message));
  const button=name=>page.getByRole('button',{name,exact:true}).filter({visible:true});
- const search=()=>page.getByRole('textbox',{name:'User search',exact:true}).filter({visible:true});
+ const search=()=>page.getByRole('searchbox',{name:'User search',exact:true}).filter({visible:true});
+ /* The primary action reads "Exporting…" while an export is pending. */
+ const exportButton=()=>page.getByRole('button',{name:/^(Export Excel|Exporting…)$/}).filter({visible:true});
  const choose=async(label,value)=>{await page.getByRole('combobox',{name:label,exact:true}).filter({visible:true}).click();await page.getByRole('option',{name:value,exact:true}).click();};
- const openFilters=async()=>{await page.evaluate(()=>scrollTo(0,0));const trigger=page.getByRole('button',{name:/^Report filters/}).filter({visible:true});if(await trigger.count())await trigger.click();};
- const closeFilters=async()=>{const dialog=page.getByRole('dialog',{name:'Report filters',exact:true});if(await dialog.isVisible())await dialog.getByRole('button',{name:'Close',exact:true}).click();};
- const ready=async()=>{await page.locator('#training-session-details').getByText('Records: 51',{exact:false}).waitFor();await page.locator('.training-report-table[aria-busy="true"]').first().waitFor({state:'hidden'});};
+ /* Under 600px the report filters (dates, resource, type, showroom, role) move into the modal "Filters" sheet; search stays in the toolbar. */
+ const sheet=()=>page.getByRole('dialog',{name:'Filters',exact:true});
+ const openFilters=async()=>{await page.evaluate(()=>scrollTo(0,0));const trigger=page.getByRole('button',{name:/^Filters/}).filter({visible:true});if(page.viewportSize().width<600){await trigger.click();await sheet().waitFor();}};
+ const closeFilters=async()=>{if(await sheet().count()){await sheet().getByRole('button',{name:'Done',exact:true}).click();await sheet().waitFor({state:'detached'});}};
+ /* Refresh is disabled while the snapshot read is in flight. */
+ const ready=async()=>{await page.locator('#training-session-details').getByText('Records: 51',{exact:false}).waitFor();await page.locator('.training-reports button.ax-btn:not([disabled])',{hasText:/^Refresh$/}).waitFor();};
+ const pagerAt=async(section,current,pages)=>{await page.locator(`${section} .ax-pager-page b`,{hasText:new RegExp(`^${current}$`)}).waitFor();await page.locator(`${section} .ax-pager-stats`,{hasText:`Total pages: ${pages}`}).waitFor();};
+ const pickDay=async(label,day)=>{await page.getByRole('textbox',{name:label,exact:true}).filter({visible:true}).click();await page.locator('.ax-dp-pop .ax-dp-day:not([data-outside])').getByText(String(day),{exact:true}).click();};
  const start=`${base}/training/reports?from=2026-09-01&to=2026-09-14&q=Applied&type=video&view=retained`;
- const frame=()=>page.locator('.training-report-table').evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().height));
  for(const width of(finalOnly?[]:[360,390,430,768,1024,1280,1440,1920])){
   console.log(`Reports ${width}`);mode='success';await page.setViewportSize({width,height:900});await page.goto(start);await ready();
   for(const id of['training-resource-summary','training-user-summary','training-session-details'])assert.equal(await page.locator(`#${id}`).getByText('Records: 51',{exact:false}).count(),1);
-  const beforeLocal=evidence.requests.length;await page.locator('#training-resource-summary').getByRole('button',{name:'Next page',exact:true}).click();await page.locator('#training-resource-summary').getByText('Page 2 of 2',{exact:true}).waitFor();assert.equal(evidence.requests.length,beforeLocal);
-  await page.locator('#training-user-summary').getByRole('button',{name:'Next page',exact:true}).click();await page.locator('#training-user-summary').getByText('Page 2 of 2',{exact:true}).waitFor();assert.equal(evidence.requests.length,beforeLocal);
+  const beforeLocal=evidence.requests.length;await page.locator('#training-resource-summary').getByRole('button',{name:'Next page',exact:true}).click();await pagerAt('#training-resource-summary',2,2);assert.equal(evidence.requests.length,beforeLocal);
+  await page.locator('#training-user-summary').getByRole('button',{name:'Next page',exact:true}).click();await pagerAt('#training-user-summary',2,2);assert.equal(evidence.requests.length,beforeLocal);
   await page.locator('#training-session-details').getByRole('button',{name:'Next page',exact:true}).click();await page.waitForURL(url=>url.searchParams.get('page')==='2');await ready();assert.equal(evidence.requests.at(-1).page,'2');assert.equal(evidence.requests.at(-1).perPage,'50');
-  await openFilters();const before=evidence.requests.length;await search().fill('Draft');await choose('Type','PDF');assert.equal(evidence.requests.length,before);assert.equal(new URL(page.url()).searchParams.get('q'),'Applied');
-  await button('Clear search').click();await page.waitForURL(url=>!url.searchParams.has('q'));await page.getByRole('combobox',{name:'Type',exact:true}).filter({visible:true}).getByText('PDF',{exact:true}).waitFor();assert.equal(new URL(page.url()).searchParams.get('type'),'video');
-  await page.goBack();await page.waitForURL(url=>url.searchParams.get('q')==='Applied');await page.getByRole('combobox',{name:'Type',exact:true}).filter({visible:true}).getByText('Video',{exact:true}).waitFor();assert.equal(await search().inputValue(),'Applied');
-  await choose('Type','PDF');await search().fill('Current');await button('Apply filters').click();await page.waitForURL(url=>url.searchParams.get('q')==='Current'&&url.searchParams.get('type')==='pdf');await ready();assert.equal(new URL(page.url()).searchParams.get('page'),null);assert.equal(new URL(page.url()).searchParams.get('view'),'retained');
+  const before=evidence.requests.length;await search().fill('Draft');await openFilters();await choose('Type','PDF');await closeFilters();assert.equal(evidence.requests.length,before);assert.equal(new URL(page.url()).searchParams.get('q'),'Applied');
+  await button('Clear search').click();await page.waitForURL(url=>!url.searchParams.has('q'));await openFilters();await page.getByRole('combobox',{name:'Type',exact:true}).filter({visible:true}).getByText('PDF',{exact:true}).waitFor();await closeFilters();assert.equal(new URL(page.url()).searchParams.get('type'),'video');
+  await page.goBack();await page.waitForURL(url=>url.searchParams.get('q')==='Applied');await openFilters();await page.getByRole('combobox',{name:'Type',exact:true}).filter({visible:true}).getByText('Video',{exact:true}).waitFor();assert.equal(await search().inputValue(),'Applied');
+  await choose('Type','PDF');await closeFilters();await search().fill('Current');await button('Apply filters').click();await page.waitForURL(url=>url.searchParams.get('q')==='Current'&&url.searchParams.get('type')==='pdf');await ready();assert.equal(new URL(page.url()).searchParams.get('page'),null);assert.equal(new URL(page.url()).searchParams.get('view'),'retained');
   await page.evaluate(async()=>{await document.fonts.ready;scrollTo(0,0);});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),`overflow ${width}`);
-  if(width<=430){const controls=await page.locator('.training-reports-page > .app-page-header .app-button, .training-reports-page .app-filter-bar__mobile .app-button').filter({visible:true}).evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().height));assert.ok(controls.every(height=>height>=44),`touch ${width}`);}
+  // Touch-target size is checked below on a touch-emulating phone context (the anvatrix controls grow on a coarse pointer).
   if([360,1440].includes(width))await page.screenshot({path:path.join(output,`training-reports-${width}.png`),timeout:45000});
-  // Hold, failure and successful empty render inside identical frames at every width.
-  mode='hold';readGate=deferred();readReached=deferred();await page.goto(`${base}/training/reports?from=2026-09-01&to=2026-09-14&q=states-${width}`);await readReached.promise;await page.locator('.training-report-table.is-loading').first().waitFor();const loadingFrames=await frame();const kpiHeight=await page.locator('.training-report-kpis').evaluate(node=>node.getBoundingClientRect().height);
-  mode='success';readGate.resolve();await ready();mode='error';await button('Refresh').click();await page.getByText('The report could not refresh. The last successful snapshot for these applied filters remains visible.',{exact:true}).waitFor();assert.equal(await page.locator('#training-session-details').getByText('Records: 51',{exact:false}).count(),1);
-  await page.goto(`${base}/training/reports?from=2026-09-01&to=2026-09-14&q=error-${width}`);await page.locator('.training-report-table').first().getByRole('heading',{name:'Could not load records',exact:true}).waitFor();const errorFrames=await frame();const errorKpi=await page.locator('.training-report-kpis').evaluate(node=>node.getBoundingClientRect().height);
-  mode='empty';await button('Refresh').click();await page.getByText('No resource activity found',{exact:true}).waitFor();const emptyFrames=await frame();const emptyKpi=await page.locator('.training-report-kpis').evaluate(node=>node.getBoundingClientRect().height);
-  assert.deepEqual(errorFrames,loadingFrames,`error frames ${width}`);assert.deepEqual(emptyFrames,loadingFrames,`empty frames ${width}`);assert.equal(errorKpi,kpiHeight,`error KPI ${width}`);assert.equal(emptyKpi,kpiHeight,`empty KPI ${width}`);
-  evidence.widths.push(width);evidence.checks.push({width,localSummaryPaging:true,serverSessionPaging:true,applyClearBack:true,frames:loadingFrames,kpiHeight});
+  // Hold, failure and successful empty states: loading and failure never show a figure; empty is a real zero.
+  const kpiValues=()=>page.locator('.training-reports .ax-stat-value').allInnerTexts();
+  mode='hold';readGate=deferred();readReached=deferred();await page.goto(`${base}/training/reports?from=2026-09-01&to=2026-09-14&q=states-${width}`);await readReached.promise;await page.locator('.training-reports .ax-skel-group').first().waitFor();assert.deepEqual(await kpiValues(),['Loading…','Loading…','Loading…','Loading…'],`loading KPIs ${width}`);
+  mode='success';readGate.resolve();await ready();mode='error';await button('Refresh').click();await page.getByRole('alert').filter({hasText:'Report could not refresh'}).filter({hasText:'The last successful snapshot for these applied filters remains visible.'}).waitFor();assert.equal(await page.locator('#training-session-details').getByText('Records: 51',{exact:false}).count(),1);
+  await page.goto(`${base}/training/reports?from=2026-09-01&to=2026-09-14&q=error-${width}`);await page.locator('#training-resource-summary').getByRole('alert').filter({hasText:'Report unavailable'}).waitFor();assert.deepEqual(await kpiValues(),['Unavailable','Unavailable','Unavailable','Unavailable'],`error KPIs ${width}`);
+  mode='empty';await button('Refresh').click();await page.getByText('No resource activity found',{exact:true}).waitFor();
+  // Retired: pre-batch-18 design (loading/error/empty record frames and KPI band kept identical pixel heights).
+  evidence.widths.push(width);evidence.checks.push({width,localSummaryPaging:true,serverSessionPaging:true,applyClearBack:true,statesNeverInventFigures:true});
  }
- // Recovery checks verify the pre-existing Library and Management styles too.
+ // >=44px touch targets on a phone (coarse pointer): page actions, toolbar actions, the filter trigger and the pager.
+ {const touch=await browser.newContext({viewport:{width:360,height:900},isMobile:true,hasTouch:true,reducedMotion:'reduce'});
+  await touch.addInitScript(actor=>{localStorage.setItem('sunaar.token','synthetic-training-report');localStorage.setItem('sunaar.user',JSON.stringify(actor));},actor);await touch.route('**/*',routeHandler);
+  try{const phone=await touch.newPage();phone.setDefaultTimeout(15000);phone.on('pageerror',error=>evidence.pageErrors.push(error.message));mode='success';await phone.goto(start);await phone.locator('#training-session-details').getByText('Records: 51',{exact:false}).waitFor();
+   const controls=await phone.locator('.training-reports .ax-pagehead-actions .ax-btn, .training-reports .ax-appbar-trailing .ax-btn, .ax-fab, .training-reports .ax-pager-step').filter({visible:true}).evaluateAll(nodes=>nodes.map(node=>({text:node.textContent.trim()||node.getAttribute('aria-label'),height:node.getBoundingClientRect().height})));
+   assert.ok(controls.length>=5,`touch controls found ${JSON.stringify(controls)}`);assert.ok(controls.every(control=>control.height>=44),`touch 360 ${JSON.stringify(controls)}`);evidence.checks.push({touchTargets360:controls});
+  }finally{await touch.close();}}
+ // Phone layout (owner 24-Sep-2026): the report on a touch phone at 360 / 390 / 430.
+ evidence.phoneLayout=[];mode='success';
+ await phoneSweep(browser,{name:'training-reports',output,results:evidence.phoneLayout,contextOptions:{acceptDownloads:true},
+  prepare:async phoneContext=>{await phoneContext.addInitScript(value=>{localStorage.setItem('sunaar.token','synthetic-training-report');localStorage.setItem('sunaar.user',JSON.stringify(value));},actor);await phoneContext.route('**/*',routeHandler);},
+  onPage:phone=>phone.on('pageerror',error=>evidence.pageErrors.push(error.message)),
+  states:[{label:'/training/reports',open:async phone=>{mode='success';await phone.goto(start);await phone.locator('#training-session-details').getByText('Records: 51',{exact:false}).waitFor();}}]});
+ evidence.checks.push({phoneLayoutProbe:'pass',widths:[360,390,430]});
+ // Recovery checks verify the Library and Management loading/error/empty states too.
  for(const width of[360,1440])for(const route of['/training','/training/manage']){
   console.log(`Recovered CSS ${route} ${width}`);await page.setViewportSize({width,height:900});resourceMode='hold';readGate=deferred();readReached=deferred();
   await page.goto(`${base}${route}?q=css-recovery-${width}`);await readReached.promise;
-  const region=page.locator(route==='/training'?'.training-library-stage':'.training-manage-table');
-  await region.locator(route==='/training'?'.training-card-skeleton-grid':'.app-data-table__mobile-skeleton, .table-skeleton, .sk-row').first().waitFor();
-  const loading=await region.evaluate(node=>node.getBoundingClientRect().height);resourceMode='error';readGate.resolve();await region.getByRole('button',{name:'Try again',exact:true}).waitFor();
-  const failed=await region.evaluate(node=>node.getBoundingClientRect().height);resourceMode='empty';await region.getByRole('button',{name:'Try again',exact:true}).click();await region.getByText(route==='/training'?'No matching resources':'No matching resources',{exact:true}).waitFor();
-  const empty=await region.evaluate(node=>node.getBoundingClientRect().height);assert.equal(failed,loading);assert.equal(empty,loading);
-  /* Pinned frame heights. /training/manage at 1440 moved 207 -> 215 when the owner-approved
-     AppDataTable type scale landed (responsive-system.css --fs-table-header-compact
-     0.608rem -> 0.6875rem = 11px, OQ-18 / U044 / D-tokens-17): the manage skeleton's thead
-     carries the real column header strings, so the taller header row grows the region by 8px.
-     The phone value is unchanged because /training/manage at 360 renders the mobile skeleton,
-     which has no header row. The three states must still agree exactly, which is asserted above. */
-  const expected=route==='/training'?(width===360?352:384):(width===360?231.640625:215);assert.equal(loading,expected,`Earlier verified ${route} frame ${width}`);
-  resourceMode='success';await button('Refresh').click();await region.locator(route==='/training'?'.training-resource-card':'.mobile-data-card, tbody tr').first().waitFor();
+  const region=page.locator(route==='/training'?'.training-library':'.training-manage');
+  await region.locator('.ax-skel-group').first().waitFor();
+  resourceMode='error';readGate.resolve();await region.getByRole('button',{name:'Try again',exact:true}).waitFor();assert.equal(await region.locator('.ax-list-card').count(),0,'A failed read is never an empty catalogue');
+  resourceMode='empty';await region.getByRole('button',{name:'Try again',exact:true}).click();await region.getByText('No matching resources',{exact:true}).waitFor();
+  // Retired: pre-batch-18 design (pinned library/manage state-frame pixel heights, equal across loading/error/empty).
+  resourceMode='success';await button('Refresh').click();await region.locator('.ax-list-card').first().waitFor();
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));await page.screenshot({path:path.join(output,`training-css-recovery-${route==='/training'?'library':'manage'}-${width}.png`),timeout:45000});
-  evidence.checks.push({recoveredExistingCss:route,width,loading,failed,empty,previousVerifiedFrameMatches:true});
+  evidence.checks.push({recoveredStates:route,width});
  }
  console.log('Reports recovery and export lifecycle');await page.setViewportSize({width:1440,height:900});
- for(const invalid of['malformed','wrong-scope']){mode=invalid;await page.goto(`${base}/training/reports?from=2026-09-01&to=2026-09-14&q=${invalid}`);await page.locator('.training-report-table').first().getByText('The report snapshot is incomplete or inconsistent. Refresh and try again.',{exact:true}).waitFor();assert.equal(await page.getByText('No resource activity found',{exact:true}).count(),0);}
+ for(const invalid of['malformed','wrong-scope']){mode=invalid;await page.goto(`${base}/training/reports?from=2026-09-01&to=2026-09-14&q=${invalid}`);await page.locator('#training-resource-summary').getByText('The report snapshot is incomplete or inconsistent. Refresh and try again.',{exact:true}).waitFor();assert.equal(await page.getByText('No resource activity found',{exact:true}).count(),0);}
  mode='success';branchMode='error';resourceMode='error';await page.goto(`${start}&branchId=999&resourceId=999&role=historic_role`);await ready();await button('Retry showroom list').waitFor();await button('Retry resource list').waitFor();assert.equal(new URL(page.url()).searchParams.get('branchId'),'999');branchMode='success';resourceMode='success';await button('Retry showroom list').click();await button('Retry resource list').click();await page.getByRole('combobox',{name:'Showroom',exact:true}).getByText('Showroom 999 · outside active roster',{exact:true}).waitFor();await page.getByRole('combobox',{name:'Role',exact:true}).getByText('historic role · saved role',{exact:true}).waitFor();
- const beforeInvalid=evidence.requests.length;await page.locator('.training-report-field-from input').filter({visible:true}).fill('2026-09-20');await button('Apply filters').click();await page.waitForFunction(()=>document.activeElement.closest('.training-report-field-from') !== null);assert.equal(evidence.requests.length,beforeInvalid);await page.locator('.training-report-field-from input').filter({visible:true}).fill('2026-09-01');await button('Apply filters').click();await ready();
+ const beforeInvalid=evidence.requests.length;await pickDay('From',20);await button('Apply filters').click();await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='From');assert.equal(evidence.requests.length,beforeInvalid);await pickDay('From',1);await button('Apply filters').click();await ready();
  // Older read must never replace a newer applied filter, even if its transport completes late.
  mode='hold';readGate=deferred();readReached=deferred();await search().fill('Held');await button('Apply filters').click();await readReached.promise;const heldRead=readGate;mode='success';await search().fill('Latest');await button('Apply filters').click();await ready();heldRead.resolve();await page.locator('#training-user-summary').getByText('Latest synthetic reader 1',{exact:true}).waitFor();assert.equal(new URL(page.url()).searchParams.get('q'),'Latest');
  // Complete workbook, duplicate guard, immutable applied params while draft/report changes.
- exportMode='hold';exportGate=deferred();exportReached=deferred();const beforeExport=evidence.exports.length;await button('Export Excel').evaluate(node=>{node.click();node.click();});await exportReached.promise;assert.equal(evidence.exports.length,beforeExport+1);assert.equal(evidence.exports.at(-1).q,'Latest');assert.equal('page' in evidence.exports.at(-1),false);
- await search().fill('After export');await button('Apply filters').click();await ready();const downloaded=page.waitForEvent('download');exportMode='success';exportGate.resolve();const file=await downloaded;const book=XLSX.read(await fs.readFile(await file.path()),{type:'buffer'});assert.equal(XLSX.utils.sheet_to_json(book.Sheets.Sessions).length,17);assert.equal(XLSX.utils.sheet_to_json(book.Sheets['Applied Filters'])[0].q,'Latest');
+ exportMode='hold';exportGate=deferred();exportReached=deferred();const beforeExport=evidence.exports.length;await exportButton().evaluate(node=>{node.click();node.click();});await exportReached.promise;assert.equal(evidence.exports.length,beforeExport+1);assert.equal(evidence.exports.at(-1).q,'Latest');assert.equal('page' in evidence.exports.at(-1),false);
+ await search().fill('After export');await button('Apply filters').click();await ready();const downloaded=page.waitForEvent('download');exportMode='success';exportGate.resolve();const file=await downloaded;const book=XLSX.read(await fs.readFile(await file.path()),{type:'buffer'});assert.equal(XLSX.utils.sheet_to_json(book.Sheets.Sessions).length,51);assert.equal(XLSX.utils.sheet_to_json(book.Sheets['Applied Filters'])[0].q,'Latest');
  // Same actor remount retains pending owner; cache clearing blocks the old result.
- exportMode='hold';exportGate=deferred();exportReached=deferred();await button('Export Excel').click();await exportReached.promise;await button('Resource library').click();await page.waitForURL(url=>url.pathname==='/training');await page.goBack();await ready();assert.equal(await button('Export Excel').isDisabled(),true);
- let lateDownload=false;const mark=()=>{lateDownload=true;};page.on('download',mark);await button('Resource library').click();await page.waitForURL(url=>url.pathname==='/training');await page.evaluate(async()=>{const{queryClient}=await import('/src/api/queryClient.js');queryClient.clear();});await page.goBack();await ready();const response=page.waitForResponse(res=>res.url().includes('/training/reports/export.xlsx'));exportMode='success';exportGate.resolve();await response;await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));page.off('download',mark);assert.equal(lateDownload,false);assert.equal(await button('Export Excel').isDisabled(),false);
+ exportMode='hold';exportGate=deferred();exportReached=deferred();await button('Export Excel').click();await exportReached.promise;await button('Resource library').click();await page.waitForURL(url=>url.pathname==='/training');await page.goBack();await ready();assert.equal(await exportButton().isDisabled(),true);
+ let lateDownload=false;const mark=()=>{lateDownload=true;};page.on('download',mark);await button('Resource library').click();await page.waitForURL(url=>url.pathname==='/training');await page.evaluate(async()=>{const{queryClient}=await import('/src/api/queryClient.js');queryClient.clear();});await page.goBack();await ready();const response=page.waitForResponse(res=>res.url().includes('/training/reports/export.xlsx'));exportMode='success';exportGate.resolve();await response;await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));page.off('download',mark);assert.equal(lateDownload,false);assert.equal(await exportButton().isDisabled(),false);
  exportMode='error';await button('Export Excel').click();await button('Retry export').waitFor();exportMode='success';const retryDownload=page.waitForEvent('download');await button('Retry export').click();await retryDownload;await button('Retry export').waitFor({state:'hidden'});
  exportMode='hold';exportGate=deferred();exportReached=deferred();await button('Export Excel').click();await exportReached.promise;await button('Resource library').click();await page.waitForURL(url=>url.pathname==='/training');await page.getByRole('button',{name:'Sign out',exact:true}).click();await page.waitForURL(url=>url.pathname==='/login');lateDownload=false;page.on('download',mark);const loggedOutResponse=page.waitForResponse(res=>res.url().includes('/training/reports/export.xlsx'));exportMode='success';exportGate.resolve();await loggedOutResponse;await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));page.off('download',mark);assert.equal(lateDownload,false);assert.equal(await page.evaluate(async()=>{const{queryClient}=await import('/src/api/queryClient.js');return queryClient.getQueryCache().findAll({queryKey:['training','report-export']}).length;}),0);
- evidence.checks.push('actual logout suppresses late download and clears export owner','malformed and wrong-scope fail explicitly','lookup failure/retry keeps saved historical filters','date validation first focus/no request','late read cannot change applied scope','full17 workbook from immutable applied filters','duplicate export blocked','pending export remount','cache clear suppresses late download','export failure and retry');
+ evidence.checks.push('actual logout suppresses late download and clears export owner','malformed and wrong-scope fail explicitly','lookup failure/retry keeps saved historical filters','date validation first focus/no request','late read cannot change applied scope','full51 workbook from immutable applied filters','duplicate export blocked','pending export remount','cache clear suppresses late download','export failure and retry');
  assert.deepEqual(evidence.pageErrors,[]);assert.deepEqual(evidence.writes,[]);
 }catch(error){evidence.failure=error.message;if(page){evidence.failureBody=await page.locator('body').innerText().catch(()=>'');await page.screenshot({path:path.join(output,'training-reports-failure.png'),timeout:45000}).catch(()=>{});}throw error;}
 finally{readGate?.resolve();exportGate?.resolve();await browser.close();await fs.writeFile(path.join(output,'training-reports-browser.json'),JSON.stringify(evidence,null,2));}

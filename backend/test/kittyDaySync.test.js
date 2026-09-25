@@ -1,0 +1,167 @@
+/* Kitty day windows in the sync (kitty.service.js syncActive / syncDayWindows).
+   Owner decision 24-Sep-2026 ("Haan, roz ka record lo"): every sync also runs
+   the Kitty SP over today and yesterday — IST calendar days, while the server
+   clock is UTC — and stores each day beside the RSO periods for FTD. A day
+   failure must never fail or roll back the month/period sync.
+
+   MSSQL and the Kitty storage writer are module mocks and the application
+   pool is stubbed: nothing connects anywhere and nothing is written. The real
+   storage (DELETE → INSERT per day, sync_log, CHECK) is covered by
+   kittyDayWindows.postgres.test.js. The runner adds
+   --experimental-test-module-mocks for this file. */
+import test, { mock, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { pool } from '../src/config/db.js';
+
+const spCalls = [];                 // { from, to, cutoff }
+const sp = { fail: new Set(), empty: new Set(), failMonth: false };   // dd/mm/yyyy days that throw / answer nothing; month ranges throw
+const rowsFor = () => [
+    { BO_CODE: 'CHK', RSO_NAME: 'AARZOO-153', 'BDN 20_NEWACC': 2, 'BDN 20_NEWVALUE': 40000, 'BDN 20_PREACC': 0, 'BDN 20_PREVALUE': 0 },
+    { BO_CODE: 'DLK', RSO_NAME: 'MEERA-9', 'BDN 20_NEWACC': 1, 'BDN 20_NEWVALUE': 15000, 'BDN 20_PREACC': 1, 'BDN 20_PREVALUE': 5000 },
+];
+mock.module(new URL('../src/config/mssql.js', import.meta.url).href, { namedExports: {
+    sql: { VarChar: (length) => ({ type: 'VarChar', length }), Int: 'Int' },
+    resetPool: () => {},
+    getPool: async () => ({
+        request: () => {
+            const inputs = {};
+            const request = {
+                input: (name, _type, value) => { inputs[name] = value; return request; },
+                execute: async () => {
+                    const call = { from: inputs.FromDateInpuT, to: inputs.ToDateInput, cutoff: inputs.PreMaturedINSTNO };
+                    spCalls.push(call);
+                    if (call.from !== call.to && sp.failMonth) throw Object.assign(new Error('JewelDB month range timed out'), { code: 'EREQUEST' });
+                    if (call.from === call.to && sp.fail.has(call.from)) throw Object.assign(new Error('JewelDB timeout'), { code: 'EREQUEST' });
+                    if (call.from === call.to && sp.empty.has(call.from)) return { recordset: [] };
+                    return { recordset: rowsFor() };
+                },
+            };
+            return request;
+        },
+    }),
+} });
+
+const events = [];                  // storage calls in order
+const store = { ready: true, failDayWrite: new Set() };
+mock.module(new URL('../src/services/kittyStorage.service.js', import.meta.url).href, { namedExports: {
+    DEFAULT_CUTOFF: 6,
+    ensureSchema: async () => {},
+    getSchemeCutoffs: async (yyyyMM) => { events.push({ kind: 'cutoffs', yyyyMM }); return { default: 6, perScheme: {} }; },
+    upsertSchemes: async () => {},
+    replaceMonth: async (yyyyMM, rows, options) => { events.push({ kind: 'month', yyyyMM, rows: rows.length, source: options.source }); return { yyyyMM, inserted: rows.length, deleted: 0 }; },
+    replacePeriod: async () => { throw new Error('no periods in this test (K = 1)'); },
+    prunePeriodsAbove: async (yyyyMM, keep) => { events.push({ kind: 'prune', yyyyMM, keep }); },
+    getStoredPeriodWindows: async () => [],
+    dayWindowStorageReady: async () => store.ready,
+    replaceDay: async (day, rows, options) => {
+        if (store.failDayWrite.has(day)) throw new Error('column "window_kind" does not exist');
+        events.push({ kind: 'day', day, rows: rows.map((r) => [r.store_code, r.new_value_total, r.new_acc_total]), source: options.source, spCalls: options.spCalls });
+        return { day, inserted: rows.length, deleted: 0 };
+    },
+    logDaySyncFailure: async (day, { source, error }) => { events.push({ kind: 'day-failed', day, source, error }); },
+} });
+
+/* K lookup (targets.incentive_settings) → no row → K = 1, so periods are off. */
+const originalQuery = pool.query;
+pool.query = async (sql) => {
+    if (/targets\.incentive_settings/.test(sql)) return { rows: [] };
+    throw new Error(`Unexpected SQL in the Kitty day sync test: ${String(sql).slice(0, 80)}`);
+};
+after(async () => { pool.query = originalQuery; await pool.end(); });
+
+const { istDayWindows, syncActive, syncDayWindows } = await import('../src/services/kitty.service.js');
+
+/* 00:15 IST on 1-Oct-2026 is 18:45 UTC on 30-Sep: today and yesterday straddle a month end. */
+const MIDNIGHT_IST_OCT_1 = new Date('2026-09-30T18:45:00Z');
+const dayCalls = () => spCalls.filter((c) => c.from === c.to);
+const kinds = () => events.map((e) => e.kind);
+
+beforeEach(() => {
+    spCalls.length = 0; events.length = 0;
+    sp.fail.clear(); sp.empty.clear(); sp.failMonth = false;
+    store.ready = true; store.failDayWrite.clear();
+    delete process.env.KITTY_DAY_WINDOWS;
+});
+
+test('today and yesterday are IST calendar days, whatever the UTC clock says', () => {
+    const at = (iso) => istDayWindows(new Date(iso));
+    assert.deepEqual(at('2026-09-24T00:00:00Z'), ['2026-09-24', '2026-09-23'], 'midnight UTC is 05:30 IST, same day');
+    assert.deepEqual(at('2026-09-24T18:29:59Z'), ['2026-09-24', '2026-09-23'], '23:59:59 IST');
+    assert.deepEqual(at('2026-09-24T18:30:00Z'), ['2026-09-25', '2026-09-24'], '00:00 IST is already the next day, although UTC is still the 24th');
+    assert.deepEqual(at('2026-09-30T18:45:00Z'), ['2026-10-01', '2026-09-30'], 'across a month end');
+    assert.deepEqual(at('2025-12-31T18:30:00Z'), ['2026-01-01', '2025-12-31'], 'across a year end');
+    assert.deepEqual(at('2028-02-29T20:00:00Z'), ['2028-03-01', '2028-02-29'], 'a leap day is yesterday');
+});
+
+test('every sync also records today and yesterday: the SP over one day each (from = to), after the month', async () => {
+    const result = await syncActive({ source: 'midnight-cron', now: MIDNIGHT_IST_OCT_1 });
+    assert.deepEqual(dayCalls().map((c) => [c.from, c.to, c.cutoff]), [['01/10/2026', '01/10/2026', 6], ['30/09/2026', '30/09/2026', 6]]);
+    const days = events.filter((e) => e.kind === 'day');
+    assert.deepEqual(days.map((e) => [e.day, e.source, e.spCalls]), [['2026-10-01', 'midnight-cron', 1], ['2026-09-30', 'midnight-cron', 1]]);
+    assert.deepEqual(days[0].rows, [['CHK', 40000, 2], ['DLK', 15000, 1]], 'the stitched day rows reach the writer');
+    /* Each day uses ITS month's cut-offs: 1-Oct is an October day. */
+    const cutoffMonths = events.filter((e) => e.kind === 'cutoffs').map((e) => e.yyyyMM);
+    assert.deepEqual(cutoffMonths.slice(-2), ['2026-10', '2026-09']);
+    /* The month (and its period pass) ran first and is untouched by the days. */
+    const firstDay = kinds().indexOf('day');
+    assert.ok(kinds().indexOf('month') >= 0 && kinds().indexOf('month') < firstDay, 'month sync first');
+    assert.ok(result.months.length >= 1 && result.inserted === 2 * result.months.length, 'the month totals count month rows only');
+    assert.deepEqual(result.days.map((d) => [d.day, d.inserted]), [['2026-10-01', 2], ['2026-09-30', 2]]);
+});
+
+test('running the same tick again replaces the same two days (no new days, no month or period change)', async () => {
+    await syncActive({ source: 'midnight-cron', now: MIDNIGHT_IST_OCT_1 });
+    await syncActive({ source: 'midnight-cron', now: MIDNIGHT_IST_OCT_1 });
+    assert.deepEqual(events.filter((e) => e.kind === 'day').map((e) => e.day), ['2026-10-01', '2026-09-30', '2026-10-01', '2026-09-30']);
+    const prunes = events.filter((e) => e.kind === 'prune');
+    assert.ok(prunes.length >= 2 && prunes.every((e) => e.keep === 0), 'K = 1 months still prune their periods exactly as before');
+});
+
+test('a failed day fetch is logged and isolated: the month stands, the other day is written, nothing throws', async () => {
+    sp.fail.add('30/09/2026');
+    const result = await syncActive({ source: 'midnight-cron', now: MIDNIGHT_IST_OCT_1 });
+    assert.ok(events.some((e) => e.kind === 'month'), 'the month sync was written');
+    assert.deepEqual(events.filter((e) => e.kind === 'day').map((e) => e.day), ['2026-10-01']);
+    assert.deepEqual(events.filter((e) => e.kind === 'day-failed'), [{ kind: 'day-failed', day: '2026-09-30', source: 'midnight-cron', error: 'JewelDB timeout' }],
+        'one failed sync_log row for the day, so Sync history shows it');
+    assert.deepEqual(result.days.find((d) => d.day === '2026-09-30'), { day: '2026-09-30', failed: true, error: 'JewelDB timeout' });
+});
+
+test('a failed month sync still records the days, then fails the run with the month error (the midnight retry ladder fires)', async () => {
+    sp.failMonth = true;
+    await assert.rejects(syncActive({ source: 'midnight-cron', now: MIDNIGHT_IST_OCT_1 }), /JewelDB month range timed out/);
+    assert.equal(events.some((e) => e.kind === 'month'), false, 'no month was written');
+    assert.deepEqual(events.filter((e) => e.kind === 'day').map((e) => e.day), ['2026-10-01', '2026-09-30'],
+        'the cheap one-day calls still ran, so FTD does not wait for the month');
+    assert.equal(spCalls.filter((c) => c.from !== c.to).length, 1, 'the loop stopped at the failed month, as before');
+});
+
+test('a failed day write is isolated too, and logged once (by the writer, not again by the sync)', async () => {
+    store.failDayWrite.add('2026-10-01');
+    const result = await syncActive({ source: 'intraday-cron', now: MIDNIGHT_IST_OCT_1 });
+    assert.deepEqual(events.filter((e) => e.kind === 'day').map((e) => e.day), ['2026-09-30']);
+    assert.equal(events.filter((e) => e.kind === 'day-failed').length, 0, 'replaceDay marks its own sync_log row failed');
+    assert.equal(result.days[0].failed, true);
+});
+
+test('an empty SP answer for a day keeps the stored day (no replace), like months and periods', async () => {
+    sp.empty.add('01/10/2026');
+    const result = await syncDayWindows({ source: 'intraday-cron', now: MIDNIGHT_IST_OCT_1 });
+    assert.deepEqual(events.filter((e) => e.kind === 'day').map((e) => e.day), ['2026-09-30']);
+    assert.deepEqual(result[0], { day: '2026-10-01', skipped: true, reason: 'sp-empty' });
+});
+
+test('before the migration, or with KITTY_DAY_WINDOWS=off, no day SP call is made and the month still syncs', async () => {
+    store.ready = false;
+    const unmigrated = await syncActive({ source: 'intraday-cron', now: MIDNIGHT_IST_OCT_1 });
+    assert.equal(dayCalls().length, 0, 'no SP call for a day that could not be stored');
+    assert.ok(events.some((e) => e.kind === 'month'));
+    assert.deepEqual(unmigrated.days.map((d) => d.reason), ['not-migrated', 'not-migrated']);
+
+    spCalls.length = 0; events.length = 0; store.ready = true;
+    process.env.KITTY_DAY_WINDOWS = 'off';
+    const off = await syncActive({ source: 'intraday-cron', now: MIDNIGHT_IST_OCT_1 });
+    assert.equal(dayCalls().length, 0);
+    assert.deepEqual(off.days, []);
+    assert.ok(events.some((e) => e.kind === 'month'));
+});

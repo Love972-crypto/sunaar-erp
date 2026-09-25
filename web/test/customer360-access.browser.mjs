@@ -32,6 +32,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { answerLiveEvents, liveEventsStats } from './helpers/liveEvents.mjs';
 import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
+import { DIALOG_CHECKS, sweepPhoneAll } from './helpers/phone-sweep-all.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
 
 const require = createRequire(import.meta.url);
@@ -55,7 +56,7 @@ const USERS = {
     inventory: { id: 61, role: 'inventory', account_type: 'employee', full_name: 'Synthetic Inventory', role_display: 'Inventory', branch_ids: [7] },
 };
 const SCOPES = { user: 'own_and_assigned_customers', branch_manager: 'authorized_showrooms', admin: 'full_business' };
-const report = { fixtureOnly: true, checks: [], pageErrors: [], blockedExternal: [], writes: [], requests: [], confirmCalls: 0 };
+const report = { fixtureOnly: true, checks: [], pageErrors: [], blockedExternal: [], writes: [], requests: [], confirmCalls: 0, phoneLayout: [] };
 let sessionUser = USERS.rso;
 const masked = () => sessionUser.role === 'user';
 /* Whether the RSO has a task of their own on the shared customer. */
@@ -405,7 +406,7 @@ try {
         assert.equal(await page.getByRole('button', { name: /^Data coverage/ }).count(), 0, 'No CEO-only link coverage card');
         assert.equal(report.requests.some((entry) => entry.endpoint === '/crm/customers/coverage'), false, 'Link coverage is never requested');
         if (width >= 768) {
-            const search = page.locator('.app-filter-bar__desktop').getByRole('textbox', { name: 'Find customer', exact: true });
+            const search = page.locator('#customer-directory-panel-customers .ax-appbar-tools').getByRole('searchbox', { name: 'Find customer', exact: true });
             assert.match(await search.getAttribute('placeholder'), /full mobile, exact email/);
         }
         await noOverflow(`RSO directory at ${width}`);
@@ -428,6 +429,29 @@ try {
     assert.ok(await navLinks('/crm/customers') >= 1, 'Customer Directory is in the RSO navigation');
     assert.equal(await page.locator('a[href="/crm/customer-mis"]').count(), 0, 'The Customer MIS stays CEO-only');
     report.checks.push({ rsoNavigation: 'pass' });
+
+    /* 6a. Phone layout (owner, 24-Sep-2026): what an RSO sees - the masked
+       profile, the scoped directory, the masked task drawer and the
+       out-of-scope error - at 360 / 390 / 430 on a touch screen
+       (helpers/mobile-probe.mjs). The drawer covers the page on purpose, so
+       that state skips the floating check. */
+    for (const [label, route, ready, checks] of [
+        ['rso profile', `/crm/customer/${KEY}`, () => region('Customer Identity').getByText('Source record', { exact: true }).waitFor()],
+        ['rso directory', '/crm/customers', () => main().getByText(/Counts, linked bills and eligible purchases cover these customers only/).waitFor()],
+        ['rso masked task', '/crm/follow-ups', async () => {
+            await expandTask(UNASSIGNED_NAME);
+            await taskView(UNASSIGNED_NAME).getByText(/The number is masked because this follow-up is not assigned to you/).first().waitFor();
+        }, DIALOG_CHECKS],
+        ['rso out of scope', `/crm/customer/${OUT_OF_SCOPE_KEY}`, () => region('Customer Identity').getByText('Customer profile could not load', { exact: true }).waitFor()],
+    ]) {
+        await sweepPhoneAll(page, `customer360-access ${label}`, {
+            results: report.phoneLayout,
+            shots: output,
+            ...(checks ? { checks } : {}),
+            open: async () => { await page.goto(`${base}${route}`); await ready(); },
+        });
+    }
+    report.checks.push({ phoneLayoutProbe: 'pass', widths: [360, 390, 430] });
 
     /* 6b. The earliest open task is another employee's (review fix, U069;
        owner decision 14-Sep: Customer 360 is role-scoped). */

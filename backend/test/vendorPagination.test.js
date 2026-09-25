@@ -10,6 +10,7 @@ import {
 } from '../src/controllers/vendor.controller.js';
 import vendorRouter from '../src/routes/vendor.routes.js';
 import * as vendorSvc from '../src/services/vendor.service.js';
+import { PAGINATION_PAGE_SIZE } from '../src/utils/pagination.js';
 
 const responseHarness = () => {
     const state = {
@@ -39,7 +40,7 @@ const responseHarness = () => {
     return { res, state };
 };
 
-test('vendor operational list stays fixed at 50 and counts category filters server-side', async () => {
+test('vendor operational list stays fixed at PAGINATION_PAGE_SIZE and counts category filters server-side', async () => {
     const originalQuery = pool.query;
 
     try {
@@ -67,9 +68,9 @@ test('vendor operational list stays fixed at 50 and counts category filters serv
             assert.equal(state.status, 200);
             assert.deepEqual(state.body.pagination, {
                 page: 2,
-                perPage: 50,
+                perPage: PAGINATION_PAGE_SIZE,
                 total: 125,
-                pages: 3,
+                pages: Math.ceil(125 / PAGINATION_PAGE_SIZE),
             });
 
             const countCall = calls.find(({ sql }) => /SELECT COUNT\(\*\)/i.test(sql));
@@ -87,8 +88,8 @@ test('vendor operational list stays fixed at 50 and counts category filters serv
                 '%Acme%',
                 true,
                 ['gold-plain', 'pjws'],
-                50,
-                50,
+                PAGINATION_PAGE_SIZE,
+                PAGINATION_PAGE_SIZE,
             ]);
         }
 
@@ -103,7 +104,7 @@ test('vendor operational list stays fixed at 50 and counts category filters serv
 
         await vendorSvc.listVendors();
         const directDataCall = directCalls.find(({ sql }) => /ORDER BY created_at/i.test(sql));
-        assert.deepEqual(directDataCall.params, [50, 0]);
+        assert.deepEqual(directDataCall.params, [PAGINATION_PAGE_SIZE, 0]);
     } finally {
         pool.query = originalQuery;
     }

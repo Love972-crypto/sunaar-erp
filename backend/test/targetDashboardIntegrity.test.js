@@ -1,4 +1,4 @@
-﻿import test, { before, after } from 'node:test';
+import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -39,7 +39,7 @@ const response = () => {
     return { state, res };
 };
 
-/* â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ PostgreSQL â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+/* ───────────────────────── PostgreSQL ─────────────────────────
    Runs only against a newly created empty loopback database named by
    TARGET_DASHBOARD_TEST_URL (DB_* must point at the same database). Declared
    first so no stubbed test below has touched the pool. */
@@ -62,8 +62,11 @@ before(async () => {
         assert.ok(statement, `Current ${name} definition is required`);
         await pool.query(statement[0]);
     }
+    /* sells is the real column (2026_09_28_branch_sells.sql), not a constant, so a
+       warehouse row can be written and must drop out of the selling roster. */
     await pool.query(`ALTER TABLE core.branches ADD COLUMN IF NOT EXISTS active_since date;
-        CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.is_active, b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE, is_active exposed`);
+        ALTER TABLE core.branches ADD COLUMN IF NOT EXISTS sells boolean NOT NULL DEFAULT TRUE;
+        CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.is_active, b.active_since, b.sells FROM core.branches b; -- production shape: no WHERE, is_active and sells exposed`);
     for (const file of ['targets-schema.sql', 'kitty-schema.sql', 'collections-schema.sql', 'sales-schema.sql', 'payments-schema.sql', 'payments-views.sql'])
         await pool.query(await readFile(new URL(`../db/${file}`, import.meta.url), 'utf8'));
     await pool.query('CREATE TABLE IF NOT EXISTS sales.transactions_fixture PARTITION OF sales.transactions DEFAULT');
@@ -113,8 +116,8 @@ test('PG: a showroom target sale actual equals its showroom row, pulse total, ov
     const exported = await showroomsByRangeExportXlsx({ user: admin, ...pgMonth });
     const book = XLSX.read(exported.buffer, { type: 'buffer' });
     const sheet = XLSX.utils.sheet_to_json(book.Sheets.Overall);
-    assert.equal(sheet.reduce((sum, item) => sum + (item['Total â‚¹'] ?? 0), 0), 2450);
-    assert.equal(XLSX.utils.sheet_to_json(book.Sheets.Headline, { defval: null }).find((item) => item.Measure === 'Total sales â‚¹').Value, 2450,
+    assert.equal(sheet.reduce((sum, item) => sum + (item['Total ₹'] ?? 0), 0), 2450);
+    assert.equal(XLSX.utils.sheet_to_json(book.Sheets.Headline, { defval: null }).find((item) => item.Measure === 'Total sales ₹').Value, 2450,
         'The Headline sheet, read in the same snapshot, equals the Overall sum');
     assert.equal(dashboard.stores.reduce((sum, item) => sum + (item.heads.sale.actual ?? 0), 0), 2450);
     const narrowed = await service.getDashboard({ month: '2025-03', user: admin, branchCodes: ['bb'] });
@@ -241,7 +244,7 @@ test('PG: Kitty rows never change sales totals; stores carry strict Kitty fields
         const sale = store('AA').heads.sale;
         assert.equal(sale.base_target, 1000); assert.equal(sale.base_achievement_pct, 150);
         assert.equal(sale.target, 2000); assert.equal(sale.active_tier, 2);
-        assert.equal(store('AA').heads.diamond.target, 188, 'ROUND(12.5 Ã— 1500.00 Ã· 100) in NUMERIC rounds 187.5 away from zero');
+        assert.equal(store('AA').heads.diamond.target, 188, 'ROUND(12.5 × 1500.00 ÷ 100) in NUMERIC rounds 187.5 away from zero');
         assert.equal(store('BB').heads.antique.target, 95, '10.05% of 950.00 is 95.475');
 
         const narrowed = await service.getDashboard({ month: '2025-03', user: admin, branchCodes: ['AA'] });
@@ -312,7 +315,7 @@ test('PG: freshness ignores unselected showrooms; unclassified stays in Others; 
 });
 
 /* W3-04 (DASH-24): money stays NUMERIC in SQL until the final figure. */
-test('PG: 10,000 lines of â‚¹0.10 plus â‚¹12,345,678.91 total exactly, and a ratio target resolves from that exact total', { skip: pgSkip }, async () => {
+test('PG: 10,000 lines of ₹0.10 plus ₹12,345,678.91 total exactly, and a ratio target resolves from that exact total', { skip: pgSkip }, async () => {
     const may = { from: '2025-05-01', to: '2025-05-31' };
     const { rows: [scheme] } = await pool.query(`INSERT INTO targets.schemes (period_month) VALUES ('2025-05-01') RETURNING id`);
     try {
@@ -334,7 +337,7 @@ test('PG: 10,000 lines of â‚¹0.10 plus â‚¹12,345,678.91 total exactly, a
     }
 });
 
-/* â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ Offline â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ───────────────────────── Offline ───────────────────────── */
 
 test('dashboard assembly retains the full active roster, source zero and separate target/coverage states', () => {
     const rows = assemble();
@@ -435,7 +438,7 @@ const exactText = (lines) => {
     const digits = (paise < 0n ? -paise : paise).toString().padStart(3, '0');
     return `${paise < 0n ? '-' : ''}${digits.slice(0, -2)}.${digits.slice(-2)}`;
 };
-/* ROUND(param Ã— sale Ã· 100, 0) with NUMERIC(16,4) param and NUMERIC(â€¦,2) sale: half away from zero. */
+/* ROUND(param × sale ÷ 100, 0) with NUMERIC(16,4) param and NUMERIC(…,2) sale: half away from zero. */
 const roundRatio = (param, total) => {
     const numerator = scaled(param, 4) * scaled(total, 2);
     const denominator = 10000n * 100n * 100n;
@@ -467,13 +470,23 @@ const dashboardDb = ({ lines = dashboardLines, branches = dashboardRoster, schem
             const [keys, params, totals] = values;
             return { rows: keys.map((key, index) => ({ key, target: roundRatio(params[index], totals[index]) })) };
         }
-        if (/SELECT id, code, name, active_since\s+FROM core\.v_active_branches/.test(sql)) {
+        /* ROSTER. The view applies no filter of its own, so the read filters
+           is_active itself. sells is modelled as the view exposes it: a row
+           without sells: false is a selling showroom, and a warehouse row
+           (sells: false) drops out only when the statement itself filters
+           sells = TRUE, so a read that forgets the filter lists the warehouse. */
+        if (/SELECT id, code, name, active_since(, sells)?\s+FROM core\.v_active_branches/.test(sql)) {
             assert.match(sql, /is_active = TRUE/, 'ROSTER read filters is_active itself');
-            return { rows: branches.filter((branch) => values[0] == null || values[0].includes(branch.id)) };
+            const sellingOnly = /\bsells = TRUE/.test(sql);
+            return { rows: branches
+                .map((branch) => ({ ...branch, sells: branch.sells !== false }))
+                .filter((branch) => !sellingOnly || branch.sells)
+                .filter((branch) => values[0] == null || values[0].includes(branch.id)) };
         }
         if (/AS sale_total/.test(sql)) {
             assert.match(sql, /FROM sales\.v_transactions/);
             assert.match(sql, /reporting_branch\.is_active = TRUE/);
+            assert.match(sql, /reporting_branch\.sells = TRUE/, 'Sales actuals are read for selling showrooms only');
             assert.match(sql, /reporting_branch\.active_since IS NOT NULL AND sale_date >= reporting_branch\.active_since/);
             assert.match(sql, /CASE WHEN COUNT\(\*\) FILTER \(WHERE finalsalepricewithtax IS NULL\) > 0 THEN NULL ELSE SUM\(finalsalepricewithtax\) END/);
             assert.doesNotMatch(sql, /\)::int = \$\d+::int/, 'Showroom totals on targets are not narrowed to one RSO');
@@ -652,12 +665,21 @@ test('the actuals window runs through today while the month is open and is unava
     } finally { restore(); }
 });
 
-test('dashboard source failures fail loudly; legacy payout helper defaults remain tolerant and coalesced', async () => {
+test('dashboard source failures fail loudly; payout helpers fail loudly too, stay tolerant only of a missing table, and stay coalesced', async () => {
     const original = pool.query;
     try {
         pool.query = async () => { throw Object.assign(new Error('synthetic source outage'), { code: '08006' }); };
         await assert.rejects(service.kittyAchievement({ month: '2026-09', dashboard: true }), /synthetic source outage/);
         await assert.rejects(service.collectionAchievement({ month: '2026-09', dashboard: true }), /synthetic source outage/);
+        /* PREMISE CHANGED (OWNER_DECISIONS batch 19, 24-Sep-2026, "Rok do, 0 mat
+           maano", extended to the base incentive): this test used to assert that
+           the payout-mode helpers SWALLOW a connection outage and answer empty -
+           i.e. pay the kitty / collection heads on 0. The owner reversed that: a
+           failed read must stop the incentive. So an outage now rejects, and only
+           a missing table (42P01, absent by design) still answers empty. */
+        await assert.rejects(service.kittyAchievement({ month: '2026-09' }), /synthetic source outage/);
+        await assert.rejects(service.collectionAchievement({ month: '2026-09' }), /synthetic source outage/);
+        pool.query = async () => { throw Object.assign(new Error('relation does not exist'), { code: '42P01' }); };
         assert.equal((await service.kittyAchievement({ month: '2026-09' })).byBranch.size, 0);
         assert.equal((await service.collectionAchievement({ month: '2026-09' })).size, 0);
         const payoutSql = [];
@@ -702,13 +724,62 @@ test('Kitty fallback occurs only for missing table, preserves real zero/null, an
 });
 
 test('roster read failure cannot produce a successful partial target dashboard', async () => {
-    const db = dashboardDb({ failOn: /SELECT id, code, name, active_since\s+FROM core\.v_active_branches/ });
+    const db = dashboardDb({ failOn: /SELECT id, code, name, active_since(, sells)?\s+FROM core\.v_active_branches/ });
     const restore = db.install();
     try {
         await assert.rejects(service.getDashboard({ month: '2025-08', user: admin }), /synthetic roster outage/);
         assert.deepEqual(db.events, ['CONNECT', 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY', 'ROLLBACK', 'RELEASE']);
         await new Promise((resolve) => setImmediate(resolve));   // let the concurrent target reads settle on the stub
     } finally { restore(); }
+});
+
+/* Branch sells flag (2026_09_28_branch_sells.sql). KHO is a warehouse that
+   never sells: it has no sales target and no salespeople, so it must not be
+   listed as "Target not set", must not add its lines to a showroom actual, and
+   an explicit request for it is an invalid selection. The reverse matters as
+   much: every selling showroom stays, because a showroom missing from the
+   targets page silently understates achievement. Incentive and payout math do
+   not read this roster (storeAchievement / rsoAchievement read sales directly). */
+test('the targets dashboard drops a warehouse (sells = FALSE) and keeps every selling showroom and its actuals', async () => {
+    const warehouse = { id: 6, code: 'KHO', name: 'Warehouse', active_since: '2025-01-01', sells: false };
+    const db = dashboardDb({
+        branches: [...dashboardRoster, warehouse],
+        lines: [...dashboardLines, line(6, '2025-08-12', 5000)],            // a stray warehouse line must not surface
+        scheme: { id: 9, status: 'draft' },
+        storeTargets: [{ ...target(1), branch_code: 'A', branch_name: 'Observed' },
+            { ...target(6), branch_code: 'KHO', branch_name: 'Warehouse' }],     // a legacy saved warehouse target
+    });
+    const restore = db.install();
+    try {
+        const data = await service.getDashboard({ month: '2025-08', user: admin });
+        assert.deepEqual(data.stores.map((row) => row.branch_code), ['A', 'B', 'C', 'D', 'E'],
+            'Every selling showroom is listed, the warehouse is not');
+        assert.equal(data.stores.find((row) => row.branch_code === 'A').heads.sale.actual, 50.25);
+        assert.equal(data.stores.find((row) => row.branch_code === 'A').heads.sale.target, 100);
+        assert.equal(data.stores.reduce((sum, row) => sum + (row.heads.sale.actual ?? 0), 0), 50.25,
+            'The selling total is exactly the showrooms’ own lines');
+        const scan = db.statements.find(({ sql }) => /AS sale_total/.test(sql));
+        assert.deepEqual(scan.values[2], [1, 2, 3, 4, 5], 'Actuals are read for selling showrooms only');
+
+        const asked = await service.getDashboard({ month: '2025-08', user: admin, branchCodes: ['KHO'] });
+        assert.deepEqual(asked.selection, { branchCodes: ['KHO'], valid: false });
+        assert.deepEqual(asked.stores, []);
+    } finally { restore(); }
+});
+
+test('the target-setting showroom list reads selling showrooms only', async () => {
+    const seen = [];
+    const query = pool.query;
+    pool.query = async (sql, values) => { seen.push({ sql: String(sql), values }); return { rows: [] }; };
+    try {
+        await service.listBranches(admin);
+        await service.listBranches({ role: 'manager', branch_ids: [1] });
+    } finally { pool.query = query; }
+    assert.equal(seen.length, 2);
+    for (const { sql } of seen) {
+        assert.match(sql, /FROM core\.v_active_branches/);
+        assert.match(sql, /is_active = TRUE AND sells = TRUE/, 'A warehouse is not offered for a target');
+    }
 });
 
 /* W3-04 (DASH-01, DASH-04, DASH-05): the store payload and its Kitty summary. */
@@ -777,7 +848,7 @@ test('store rows carry four heads, category actuals, a showroom-total scope and 
 });
 
 /* W3-04 (DASH-24): ratio targets in SQL. */
-test('a ratio target is ROUND(param Ã— exact sale actual Ã· 100, 0) evaluated in SQL from exact decimal text', async () => {
+test('a ratio target is ROUND(param × exact sale actual ÷ 100, 0) evaluated in SQL from exact decimal text', async () => {
     const lines = [line(1, '2025-08-05', 12345678.91), line(1, '2025-08-06', 0, 'diamond-jewellery')];
     const saved = (branch, head, tier, method, param) => ({ branch_id: branch, head_slug: head, tier, method, param,
         resolved_value: method === 'absolute' ? param : '0.00', branch_code: branch === 1 ? 'A' : 'B', branch_name: 'Fixture' });
@@ -922,11 +993,11 @@ test('a showroom target import reply lists every row it did not save with its sh
     const db = storeSaveDb();
     try {
         const sheet = XLSX.utils.aoa_to_sheet([
-            ['Showroom Code', 'Showroom', 'Head', 'Unit (â‚¹ or %)', 'Value'],
-            ['A', 'Observed', 'Sale', 'â‚¹', 1000],
-            ['ZZ', 'Unknown', 'Sale', 'â‚¹', 5],
-            ['A', 'Observed', 'Mystery', 'â‚¹', 5],
-            ['B', 'Missing', 'Sale', 'â‚¹', ''],
+            ['Showroom Code', 'Showroom', 'Head', 'Unit (₹ or %)', 'Value'],
+            ['A', 'Observed', 'Sale', '₹', 1000],
+            ['ZZ', 'Unknown', 'Sale', '₹', 5],
+            ['A', 'Observed', 'Mystery', '₹', 5],
+            ['B', 'Missing', 'Sale', '₹', ''],
         ]);
         const book = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(book, sheet, 'Showroom Targets');

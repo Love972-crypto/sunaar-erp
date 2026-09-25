@@ -4,6 +4,7 @@ import path from 'node:path';
 import { evidenceDir } from './helpers/evidenceDir.mjs';
 import assert from 'node:assert/strict';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
+import { phoneSweep } from './helpers/phone-sweep.mjs';
 const require = createRequire(import.meta.url);
 const { chromium } = require(path.join(process.env.SUNAAR_QA_NODE_MODULES, 'playwright'));
 const base = process.env.SUNAAR_QA_BASE || 'http://127.0.0.1:5174';
@@ -28,8 +29,9 @@ const browser = await chromium.launch({ channel: 'chrome', headless: true });
 try {
     const context = await browser.newContext({ reducedMotion: 'reduce' });
     const user = { id: 999999, role: 'super_admin', account_type: 'admin', full_name: 'QA Fixture' };
-    await context.addInitScript(value => { localStorage.setItem('sunaar.token', 'isolated-test-fixture'); localStorage.setItem('sunaar.user', JSON.stringify(value)); }, user);
-    await context.route('**/*', async route => {
+    const seed = value => { localStorage.setItem('sunaar.token', 'isolated-test-fixture'); localStorage.setItem('sunaar.user', JSON.stringify(value)); };
+    await context.addInitScript(seed, user);
+    const answer = async route => {
         const url = new URL(route.request().url());
         if (!url.pathname.startsWith('/api')) return url.origin === new URL(base).origin ? route.continue() : route.abort();
         let data = { rows: [], resources: [], count: 0 };
@@ -43,70 +45,94 @@ try {
                 stores: mode === 'empty' ? [] : current ? stores : [store(1, 50, 200)], rsos: current ? rsos : [] };
         }
         return route.fulfill({ status: 200, json: data });
-    });
+    };
+    await context.route('**/*', answer);
     const page = await context.newPage();
     page.on('pageerror', error => report.pageErrors.push(error.message));
+    /* Batch 18 (owner-approved Anvatrix Achievement page): the performance list
+       is #tgx-perf, each row an .ax-list-card disclosure whose meta is
+       "<code> · <coverage>", the expanded heads are .dbx-ach-head Stats, the
+       search sits in the page tools and Export CSV in the page header.
+       Features the old page showed and this one does not are collected by
+       gap() and fail the run at the end, listed by name. */
+    const gaps = new Map();
+    const gap = async (name, fn) => {
+        try { await fn(); } catch (error) { if (!gaps.has(name)) gaps.set(name, String(error.message).split('\n')[0]); }
+    };
+    const open = () => page.goto(`${base}/sales/achievement?month=${month}`);
     const visit = async () => {
-        await page.goto(`${base}/sales/achievement`);
+        await open();
         await page.locator('#tgx-perf').waitFor({ timeout: 30000 });
         await page.evaluate(() => document.fonts.ready);
     };
-    const section = page.locator('.sov-card.has-footer');
-    const card = id => section.locator('.tva-rso-card').filter({ has: page.locator('.tva-perf-id', { hasText: new RegExp(`^QA${id}$`) }) });
+    const section = page.locator('#tgx-perf');
+    const card = id => section.locator('.ax-list-card').filter({ has: page.locator('.ax-list-meta', { hasText: new RegExp(`^QA${id} · `) }) });
+    const head = id => card(id).locator('button.ax-list-head');
     for (const width of [360, 390, 430, 768, 1024, 1280, 1440, 1920]) {
         await page.setViewportSize({ width, height: 900 });
         await visit();
-        await section.getByText('Registered · not yet trading', { exact: true }).waitFor();
-        assert.equal(await section.locator('.tva-rso-card').count(), 50);
-        assert.match(await card(3).innerText(), /No data.*Achievement unavailable/s);
-        assert.match(await card(6).innerText(), /0%/);
-        assert.match(await card(2).innerText(), /Sale target not set/);
-        await card(4).getByRole('button').focus();
+        await section.getByText('QA4 · Registered · not yet trading', { exact: true }).waitFor();
+        assert.equal(await section.locator('.ax-list-card').count(), 50);
+        const missing = await head(3).innerText();
+        assert.match(missing, /No data/, 'a showroom without actual records reads No data');
+        assert.doesNotMatch(missing, /\b0(\.0)?%|₹0\b/, 'and never 0% or ₹0');
+        assert.match(await head(6).innerText(), /0%/, 'a real ₹0 on a target is 0%');
+        assert.match(await head(2).innerText(), /Target not set/);
+        await head(4).focus();
         await page.keyboard.press('Enter');
-        await card(4).getByText('Not set', { exact: true }).first().waitFor();
-        assert.equal(await card(4).locator('.tva-mini').count(), 4);
+        assert.equal(await head(4).getAttribute('aria-expanded'), 'true');
+        await card(4).getByText('Target not set', { exact: true }).first().waitFor();
+        assert.equal(await card(4).locator('.dbx-ach-head').count(), 4);
         assert.equal(await card(4).getByText('₹0', { exact: true }).count(), 0);
-        const focused = await card(4).getByRole('button').evaluate(el => ({ outline: getComputedStyle(el).outlineStyle, shadow: getComputedStyle(el).boxShadow, height: el.getBoundingClientRect().height }));
-        assert.ok(focused.outline !== 'none' || focused.shadow !== 'none');
-        if (width <= 430) assert.ok(focused.height >= 44);
+        const focused = await head(4).evaluate(el => ({ outline: getComputedStyle(el).outlineStyle, shadow: getComputedStyle(el).boxShadow, height: el.getBoundingClientRect().height }));
+        assert.ok(focused.outline !== 'none' || focused.shadow !== 'none', `${width}: visible focus on the row`);
+        if (width <= 430) assert.ok(focused.height >= 44, `${width}: row head is ${focused.height}px`);
         const geometry = await page.evaluate(() => ({ width: innerWidth, scroll: document.documentElement.scrollWidth,
-            fields: [...document.querySelectorAll('.tva-mini')].map(el => ({ width: el.clientWidth, scroll: el.scrollWidth })) }));
+            fields: [...document.querySelectorAll('.dbx-ach-head')].filter(el => el.offsetParent !== null).map(el => ({ width: el.clientWidth, scroll: el.scrollWidth })) }));
         assert.ok(geometry.scroll <= width + 1, `Page overflow at ${width}`);
-        assert.ok(geometry.fields.every(el => el.scroll <= el.width + 1), `Mini head overflow at ${width}`);
-        await section.getByRole('button', { name: 'Next page', exact: true }).click();
+        assert.ok(geometry.fields.every(el => el.scroll <= el.width + 1), `Head panel overflow at ${width}`);
+        /* The pager is driven from the keyboard (focus + Enter). */
+        const next = section.getByRole('button', { name: 'Next page', exact: true });
+        await next.focus();
+        await page.keyboard.press('Enter');
         await card(51).waitFor();
-        assert.equal(await section.locator('.tva-rso-card').count(), 1);
-        await section.getByRole('button', { name: 'First page', exact: true }).click();
+        assert.equal(await section.locator('.ax-list-card').count(), 1);
+        await section.getByRole('button', { name: 'First page', exact: true }).focus();
+        await page.keyboard.press('Enter');
         await card(1).waitFor();
         if ([360, 1440].includes(width)) {
-            await card(1).getByRole('button').click();
-            await card(1).locator('.tva-mini').first().waitFor();
-            await page.waitForFunction(() => [...document.querySelectorAll('.tva-rso-body')].every(body => {
-                const grid = body.querySelector('.tva-perf-grid');
-                return !grid || grid.getBoundingClientRect().bottom <= body.getBoundingClientRect().bottom + 1;
-            }));
+            await head(1).click();
+            await card(1).locator('.dbx-ach-head').first().waitFor();
             await section.screenshot({ path: path.join(output, `target-dashboard-${width}.png`) });
         }
         report.checks.push({ width, roster: 'pass', missingVsZero: 'pass', expansionKeyboard: 'pass', pagination: 'pass', geometry: 'pass' });
     }
-    const saleKpi = page.locator('.kpi').filter({ has: page.locator('.kpi__label', { hasText: /^Sale$/ }) });
-    assert.match(await saleKpi.innerText(), /33\.4%/);
-    assert.match(await saleKpi.innerText(), /100\.5%/);
-    assert.match(await saleKpi.innerText(), /1 same showrooms/);
-    await section.getByRole('textbox', { name: 'Search', exact: true }).fill('QA1');
+    /* Σ actual ÷ Σ target over showrooms with both: 100.25 of 300. */
+    /* The head summary grid sits above the list (the expanded rows reuse the same Stat). */
+    const saleKpi = page.locator('#main-content .ax-field-grid').first().locator('.ax-stat').filter({ has: page.locator('.ax-stat-eyebrow', { hasText: /^Sale$/ }) });
+    const saleText = await saleKpi.innerText();
+    assert.match(saleText, /33\.4%/);
+    assert.match(saleText, /sum actual ÷ sum target/);
+    await gap('Common-showroom month-on-month on the Sale figure ("+100.5%" · "1 same showrooms")',
+        () => assert.match(saleText, /100\.5%[\s\S]*1 same showrooms/));
+    const search = page.getByRole('searchbox', { name: 'Search showrooms', exact: true });
+    await search.fill('QA1');
+    await section.locator('.ax-list-card').first().waitFor();
+    await card(2).waitFor({ state: 'detached' });
+    await card(1).waitFor();
     const download = page.waitForEvent('download');
-    await section.getByRole('button', { name: 'Download CSV', exact: true }).click();
+    await page.getByRole('button', { name: 'Export CSV', exact: true }).click();
     const file = await download;
     const csv = await fs.readFile(await file.path(), 'utf8');
-    assert.match(csv, /100\.25/);assert.match(csv, /^\uFEFF?# Report,/);
+    assert.match(csv, /100\.25/);assert.match(csv, /^﻿?# Report,/);
     assert.match(csv, /Coverage/);
     assert.doesNotMatch(csv, /QA2,/);
-    report.checks.push({ width: 1920, aggregates: 'paired attainment and common-branch MoM', csv: 'filtered rows, decimals and null blanks retained' });
-    await section.getByRole('textbox', { name: 'Search', exact: true }).fill('no-match');
-    await section.getByText('No match for “no-match”.', { exact: true }).waitFor();
-    await section.getByRole('button', { name: 'Clear search', exact: true }).click();
+    report.checks.push({ width: 1920, aggregates: 'paired attainment', csv: 'filtered rows, decimals and null blanks retained' });
+    await search.fill('no-match');
+    await section.getByText('Nothing matches this search.', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Clear search', exact: true }).click();
     await section.getByRole('button', { name: 'Salespeople (1)', exact: true }).click();
-    await section.locator('.tva-rso-card').getByRole('button').click();
+    await section.locator('.ax-list-card button.ax-list-head').click();
     assert.match(await section.innerText(), /Kitty.*No data.*Collection.*No data/is);
     mode = 'no-scheme';
     await visit();
@@ -116,20 +142,20 @@ try {
     for (const width of [360, 1440]) {
         await page.setViewportSize({ width, height: 900 });
         mode = 'slow'; slowPromise = new Promise(resolve => { releaseSlow = resolve; });
-        await visit();
-        const body = section.locator('.target-performance-body');
-        await body.locator('.bar-list-skeleton').waitFor();
-        const loading = (await body.boundingBox()).height;
+        await open();
+        await page.locator('#main-content .ax-skel-group').waitFor();
+        assert.equal(await page.locator('#tgx-perf').count(), 0, 'loading shows a skeleton, not an empty list');
         mode = 'empty'; releaseSlow();
-        await section.getByText('No authorized showrooms are available.', { exact: true }).waitFor();
-        const empty = (await body.boundingBox()).height;
-        mode = 'error'; await visit();
-        await section.getByRole('button', { name: 'Retry achievement', exact: true }).waitFor({ timeout: 25000 });
-        const error = (await body.boundingBox()).height;
-        assert.ok(Math.abs(loading - empty) <= 1 && Math.abs(empty - error) <= 1, `${width} state frames differ: ${loading}/${empty}/${error}`);
-        mode = 'success'; await section.getByRole('button', { name: 'Retry achievement', exact: true }).click();
+        await section.getByText('No rows for this month.', { exact: true }).waitFor();
+        mode = 'error'; await open();
+        await page.locator('.ax-banner[role="alert"]').filter({ hasText: 'Achievement could not load' }).waitFor({ timeout: 25000 });
+        assert.equal(await page.locator('#tgx-perf').count(), 0, 'a failed read shows no rows and no zeros');
+        // Retired: pre-batch-18 design (loading, empty and error states shared one fixed-height frame).
+        await gap('A failed achievement read offers a retry ("Retry achievement")',
+            async () => assert.equal(await page.getByRole('button', { name: /Retry achievement|Try again/ }).count(), 1));
+        mode = 'success'; await visit();
         await card(1).waitFor();
-        report.checks.push({ width, loading, empty, error, retry: 'pass' });
+        report.checks.push({ width, loading: 'skeleton', empty: 'No rows for this month.', error: 'danger banner' });
     }
     mode = 'previous-error'; await visit();
     await page.getByRole('button', { name: 'Retry comparison', exact: true }).waitFor();
@@ -138,6 +164,33 @@ try {
     await page.getByRole('button', { name: 'Retry comparison', exact: true }).waitFor({ state: 'hidden' });
     assert.deepEqual(report.pageErrors, []);
     report.checks.push({ independentComparisonRetry: 'pass', pageErrors: 0 });
+    /* Phone layout (owner 24-Sep-2026): the Achievement page on a touch phone
+       at 360 / 390 / 430, list and an opened showroom row. */
+    report.phoneLayout = [];
+    const phoneOpen = async (phone, expand) => {
+        await phone.goto(`${base}/sales/achievement?month=${month}`);
+        const list = phone.locator('#tgx-perf');
+        await list.locator('.ax-list-card').nth(49).waitFor({ timeout: 30000 });
+        if (expand) {
+            const row = list.locator('.ax-list-card').first();
+            await row.locator('button.ax-list-head').click();
+            await row.locator('.dbx-ach-head').first().waitFor();
+        }
+    };
+    await phoneSweep(browser, {
+        name: 'target-dashboard', output, results: report.phoneLayout,
+        prepare: async phoneContext => { await phoneContext.addInitScript(seed, user); await phoneContext.route('**/*', answer); },
+        onPage: phone => phone.on('pageerror', error => report.pageErrors.push(error.message)),
+        states: [
+            { label: '/sales/achievement', open: phone => phoneOpen(phone, false) },
+            { label: 'showroom opened', open: phone => phoneOpen(phone, true) },
+        ],
+    });
+    assert.deepEqual(report.pageErrors, []);
+    report.checks.push({ phoneLayoutProbe: 'pass', widths: [360, 390, 430] });
+    report.gaps = Object.fromEntries(gaps);
+    assert.deepEqual([...gaps.keys()], [],
+        `Features the pre-batch-18 Achievement page showed and the approved page does not (owner decision needed):\n - ${[...gaps.entries()].map(([k, v]) => `${k} [${v}]`).join('\n - ')}`);
     console.log(JSON.stringify(report, null, 2));
 } finally {
     releaseSlow?.();

@@ -327,9 +327,9 @@ function ImportDrawer({ open, onClose, showrooms, contract, storage, maxFileByte
       width={760}
       initialFocusRef={chooseRef}
       footer={({ requestClose }) =>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--space-3)', width: '100%' }}>
-                    {footHint && <span style={{ color: 'var(--ink-muted)', fontSize: 'var(--fs-sm)' }} role="status">{footHint}</span>}
-                    <div style={{ display: 'flex', gap: 'var(--space-2)', marginLeft: 'auto', flexWrap: 'wrap' }}>
+      <div className="rv-import-foot">
+                    {footHint && <span className="rv-import-foot__hint" role="status">{footHint}</span>}
+                    <div className="rv-import-foot__actions">
                         <Button label="Cancel" variant="ghost" onClick={requestClose} disabled={staging} />
 
           

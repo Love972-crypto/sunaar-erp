@@ -276,7 +276,6 @@ function useMediaQuery(query) {
 
 /* Layout from runtime tokens only. The call panel's steps, queue and save
    bar use Customer360.css classes; these remain for the smaller parts. */
-const TAB_STRIP = { display: 'flex', flexWrap: 'wrap', gap: 'var(--control-gap)' };
 const STACK = { display: 'grid', gap: 'var(--space-3)', minWidth: 0 };
 const ROW = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 'var(--space-2)', minWidth: 0 };
 const BETWEEN = { ...ROW, justifyContent: 'space-between', gap: 'var(--control-gap)' };
@@ -301,10 +300,12 @@ const rovingIndex = (key, current, count) => {
 };
 
 /** Tabs built from AppButton: one tab stop, arrows move and select, and each
- *  tab names the tabpanel it controls. Palette (OQ-18, canvas): every tab is
- *  a secondary button and the selected one is ink-filled
- *  (.customer360-filled-tab); gold stays for actions. With no tab selected
- *  (a queue state that has no tab) the first tab keeps the tab stop. */
+ *  tab names the tabpanel it controls. Palette (FU-01, owner decision
+ *  25-Sep-2026: the new design's own selected style, not the old ink fill):
+ *  the selected tab is the secondary button with the tab underline
+ *  (.customer360-filled-tab, crm-bridge.css), the others ghost buttons; gold
+ *  stays for actions (OQ-18). With no tab selected (a queue state that has
+ *  no tab) the first tab keeps the tab stop. */
 function TabStrip({ label, tabs, value, onChange, size }) {
   const refs = useRef([]);
   const current = tabs.findIndex((tab) => tab.value === value);
@@ -315,21 +316,25 @@ function TabStrip({ label, tabs, value, onChange, size }) {
     onChange(tabs[next].value);
     refs.current[next]?.focus();
   };
-  return <div role="tablist" aria-label={label} style={TAB_STRIP} onKeyDown={onKeyDown}>
+  /* .crx-tabstrip (crm-bridge.css): a wrapping row, an even grid on phones. */
+  return <div role="tablist" aria-label={label} className="crx-tabstrip" onKeyDown={onKeyDown}>
         {tabs.map((tab, index) => {
       const selected = tab.value === value;
-      return <span ref={(node) => {refs.current[index] = node;}}><Button label={
-
-        tab.label} key={tab.value} role="tab" id={tab.id} aria-selected={selected} tabIndex={selected || current < 0 && index === 0 ? 0 : -1} size={size} variant="secondary" className="customer360-filled-tab" onClick={() => onChange(tab.value)} /></span>;
+      /* The ref is the tab itself, so the arrow keys can move focus to it;
+         each tab names the tabpanel it controls. */
+      return <Button key={tab.value} ref={(node) => {refs.current[index] = node;}}
+        label={tab.label} role="tab" id={tab.id} aria-controls={tab.panelId} aria-selected={selected} tabIndex={selected || current < 0 && index === 0 ? 0 : -1} size={size} variant={selected ? 'secondary' : 'ghost'} className="customer360-filled-tab" onClick={() => onChange(tab.value)} />;
     })}
     </div>;
 }
 
 /** Single-choice options shown as buttons (the design's option chips): a
- *  radio group with one tab stop; arrows move and select. Palette (OQ-18,
- *  canvas .opt.on): every option is a secondary button; the checked one gets
- *  an ink border and a filled radio dot (.customer360-choice), never gold. */
-function ChoiceGroup({ label, value, options, onChange, disabled, hint }) {
+ *  radio group with one tab stop; arrows move and select. Palette (FU-02,
+ *  owner decision 25-Sep-2026: the new design's own selected style): every
+ *  option is an outline chip with an empty radio dot; the checked one is the
+ *  pressed chip (secondary, brand border and ring) with a filled brand dot
+ *  (.customer360-choice, crm-bridge.css), never gold (OQ-18). */
+function ChoiceGroup({ label, value, options, onChange, disabled, hint, stacked = false }) {
   const refs = useRef([]);
   const labelId = useId();
   const hintId = useId();
@@ -344,12 +349,12 @@ function ChoiceGroup({ label, value, options, onChange, disabled, hint }) {
   };
   return <div className="ax-field">
         <span id={labelId} className="ax-field-label">{label}</span>
-        <div role="radiogroup" aria-labelledby={labelId} aria-describedby={hint ? hintId : undefined} style={ROW} onKeyDown={onKeyDown}>
+        <div role="radiogroup" aria-labelledby={labelId} aria-describedby={hint ? hintId : undefined} className={stacked ? 'customer360-choices customer360-choices--stacked' : 'customer360-choices'} onKeyDown={onKeyDown}>
             {options.map((option, index) => {
         const checked = option.value === value;
-        return <span ref={(node) => {refs.current[index] = node;}}><Button label={
-
-          option.label} key={option.value || 'none'} role="radio" aria-checked={checked} tabIndex={checked || current < 0 && index === 0 ? 0 : -1} variant="secondary" className="customer360-choice" onClick={() => onChange(option.value)} disabled={disabled} /></span>;
+        /* The ref is the radio itself, so the arrow keys can move focus to it. */
+        return <Button key={option.value || 'none'} ref={(node) => {refs.current[index] = node;}}
+          label={option.label} role="radio" aria-checked={checked} tabIndex={checked || current < 0 && index === 0 ? 0 : -1} variant={checked ? 'secondary' : 'outline'} className="customer360-choice" onClick={() => onChange(option.value)} disabled={disabled} />;
       })}
         </div>
         {hint && <div id={hintId} className="ax-field-help">{hint}</div>}
@@ -989,11 +994,12 @@ function TaskDetail({ row, onSaved, initialAction = null, layout = 'panel', foot
   /* The save bar: Discard draft beside a full-width submit on phones. In
      the drawer it is portalled into the drawer's pinned footer; the submit
      reaches the form through its form attribute. Save call log waits for a
-     step-1 result (owner decision, ninth batch: nothing is pre-selected). */
+     step-1 result (owner decision, ninth batch: nothing is pre-selected).
+     In the phone drawer both are 44px touch targets (size lg). */
   const saveActions = <div className="customer360-form-actions">
-        <Button label="Discard draft" variant="ghost" onClick={() => setDiscardConfirm(true)} disabled={saving || !hasEdits} />
+        <Button label="Discard draft" variant="ghost" size={footerNode ? 'lg' : undefined} onClick={() => setDiscardConfirm(true)} disabled={saving || !hasEdits} />
         <Button label={
-    submitLabels[action] || 'Save update'} type="submit" form={formId} className="customer360-form-submit" variant={['cancel', 'restrict_contact'].includes(action) ? 'danger' : 'primary'} disabled={action === 'call' && !outcome || saving} />
+    submitLabels[action] || 'Save update'} type="submit" form={formId} size={footerNode ? 'lg' : undefined} className="customer360-form-submit" variant={['cancel', 'restrict_contact'].includes(action) ? 'danger' : 'primary'} disabled={action === 'call' && !outcome || saving} />
     </div>;
   const formReady = actions.length > 0 && Boolean(detailQ.data);
   /* D-Calling-workspace-deskto-11: the panel opens straight on the three
@@ -1070,7 +1076,7 @@ function TaskDetail({ row, onSaved, initialAction = null, layout = 'panel', foot
                     </div>}
                 </CallStep>
                 <CallStep number={3} title="What happens next" aside={<small className="customer360-remark">{taskNow(user, task)}</small>}>
-                    <ChoiceGroup label="Next step" value={chosenNext} options={stepThreeOptions} onChange={changeNextState} disabled={saving}
+                    <ChoiceGroup label="Next step" stacked value={chosenNext} options={stepThreeOptions} onChange={changeNextState} disabled={saving}
           hint={chosenNext ? undefined : 'Leave it unchosen to keep the task open with you for another try.'} />
                     {chosenNext && <div style={ROW}>
                         <Button label="Keep the task open instead" variant="ghost" size="sm" onClick={() => changeNextState('')} disabled={saving} />
@@ -2137,6 +2143,7 @@ export default function CustomerFollowUps() {
       label="Open Customer 360"
       title="Open Customer 360"
       icon="external"
+      size="lg"
       className="customer360-icon-button customer360-call-drawer__open"
       onClick={() => navigate(drawerProfilePath)} />
     }
@@ -2198,7 +2205,7 @@ export default function CustomerFollowUps() {
                     <p className="customer360-note customer360-workspace__policy">
                         Choose a follow-up to call or update it. Nothing here calls or messages a customer.{' '}
                         <Button label={
-            policyOpen ? 'Hide queue rules' : 'Queue rules'} variant="ghost" size="sm" className="customer360-link" onClick={() => setPolicyOpen((open) => !open)} />
+            policyOpen ? 'Hide queue rules' : 'Queue rules'} variant="ghost" size="sm" className="customer360-link" aria-expanded={policyOpen} aria-controls="follow-ups-queue-policy" onClick={() => setPolicyOpen((open) => !open)} />
                     </p>
                     <div className="customer360-actions">
                         <Button label="Refresh" variant="secondary" onClick={() => query.refetch()} disabled={query.isFetching} />

@@ -39,10 +39,17 @@ try {
         const drawer = page.getByRole('dialog', { name: 'Fixture drawer', exact: true });
         const close = drawer.getByRole('button', { name: 'Close', exact: true });
         const geometry = await close.evaluate(node => ({ control: node.getBoundingClientRect().width, icon: node.querySelector('svg').getBoundingClientRect().width, background: getComputedStyle(node).backgroundImage }));
-        assert.ok(geometry.control >= 44 && geometry.icon >= 14, JSON.stringify({ width, geometry }));
+        /* Anvatrix IconButton: --control-md (36px) on a fine pointer, the 44px
+           touch target on a coarse pointer (checked in the touch context below). */
+        assert.ok(geometry.control >= 36 && geometry.icon >= 14, JSON.stringify({ width, geometry }));
         await page.getByRole('button', { name: 'Review fixture action', exact: true }).click();
         const confirm = page.getByRole('alertdialog');
-        assert.ok(await confirm.getByRole('button', { name: 'Close', exact: true }).locator('svg').evaluate(node => node.getBoundingClientRect().width >= 14));
+        /* Under 768px the confirmation is a bottom sheet dismissed by Cancel
+           (ConfirmDialog renders no X there); wider it keeps a Close icon. */
+        if (width < 768) {
+            assert.equal(await confirm.getByRole('button', { name: 'Close', exact: true }).count(), 0);
+            assert.equal(await confirm.getByRole('button', { name: 'Cancel', exact: true }).isVisible(), true, `Confirm sheet can be dismissed at ${width}`);
+        } else assert.ok(await confirm.getByRole('button', { name: 'Close', exact: true }).locator('svg').evaluate(node => node.getBoundingClientRect().width >= 14));
         await page.keyboard.press('Escape'); await confirm.waitFor({ state: 'hidden' }); await page.keyboard.press('Escape');
         await drawer.waitFor({ state: 'hidden' });
         const dropdown = page.getByRole('combobox', { name: 'Mapping choice', exact: true });
@@ -80,6 +87,27 @@ try {
         assert.notEqual(await page.evaluate(() => document.body.style.overflow), 'hidden');
         evidence.widths.push({ width, closeControl: geometry, mappingAndGallery: 'pass' });
     }
+    /* Phone touch target: on a coarse pointer the drawer and confirm close
+       controls are at least 44px. */
+    const touch = await browser.newContext({ reducedMotion: 'reduce', hasTouch: true, isMobile: true, viewport: { width: 360, height: 800 } });
+    await touch.route('**/*', route => {
+        const url = new URL(route.request().url());
+        if (url.origin !== new URL(base).origin || url.pathname.startsWith('/api/')) return route.abort();
+        return route.continue();
+    });
+    const phone = await touch.newPage();
+    phone.on('pageerror', error => evidence.errors.push(error.message));
+    await phone.goto(`${base}/test/fixtures/shared-ui.html`);
+    assert.equal(await phone.evaluate(() => matchMedia('(pointer: coarse)').matches), true, 'Touch context reports a coarse pointer');
+    await phone.getByRole('button', { name: 'Open fixture drawer', exact: true }).tap();
+    const phoneDrawer = phone.getByRole('dialog', { name: 'Fixture drawer', exact: true });
+    const phoneClose = await phoneDrawer.getByRole('button', { name: 'Close', exact: true }).boundingBox();
+    assert.ok(phoneClose.width >= 44 && phoneClose.height >= 44, `Phone drawer close target ${JSON.stringify(phoneClose)}`);
+    await phone.getByRole('button', { name: 'Review fixture action', exact: true }).tap();
+    const phoneConfirmClose = await phone.getByRole('alertdialog').getByRole('button', { name: 'Cancel', exact: true }).boundingBox();
+    assert.ok(phoneConfirmClose.height >= 44, `Phone confirm Cancel target ${JSON.stringify(phoneConfirmClose)}`);
+    evidence.touchTargets = { drawerClose: phoneClose, confirmClose: phoneConfirmClose };
+    await touch.close();
     assert.deepEqual(evidence.errors, []);
 } catch (error) { evidence.failure = error.message; throw error; }
 finally {

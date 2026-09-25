@@ -21,6 +21,7 @@ import assert from 'node:assert/strict';
 import { answerLiveEvents, liveEventsStats } from './helpers/liveEvents.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
 import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
+import { DIALOG_CHECKS, sweepPhoneAll } from './helpers/phone-sweep-all.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.SUNAAR_QA_NODE_MODULES ? path.join(process.env.SUNAAR_QA_NODE_MODULES, 'playwright') : 'playwright');
@@ -30,7 +31,7 @@ clearStaleFailure(output, 'follow-ups-queue-refusal-failure.png');
 
 const RSO = { id: 8, role: 'user', account_type: 'employee', full_name: 'Synthetic Agent', role_display: 'RSO', branch_ids: [999], emp_code: '0008' };
 const MANAGER = { id: 20, role: 'branch_manager', account_type: 'employee', full_name: 'Synthetic Manager', role_display: 'Branch Manager', branch_ids: [999], emp_code: '0020' };
-const report = { fixtureOnly: true, checks: [], pageErrors: [], blockedExternal: [], unexpectedWrites: [], listRequests: [] };
+const report = { fixtureOnly: true, checks: [], pageErrors: [], blockedExternal: [], unexpectedWrites: [], listRequests: [], phoneLayout: [] };
 const OPEN = 'Synthetic Open Customer';
 const CLOSED = 'Synthetic Closed Customer';
 const REFUSAL = 'Choose a valid follow-up state.';
@@ -170,6 +171,17 @@ try {
     const perQuery = refusedCalls.reduce((all, entry) => ({ ...all, [entry.search]: (all[entry.search] || 0) + 1 }), {});
     assert.ok(refusedCalls.length >= 1 && Object.values(perQuery).every((count) => count === 1), `a refusal is not retried: ${JSON.stringify(perQuery)}`);
     report.checks.push({ listRefusal: 'pass', retried: false });
+    /* Phone layout (owner, 24-Sep-2026): the refused queue, its reason and
+       the page around it, at 360 / 390 / 430 on a touch screen
+       (helpers/mobile-probe.mjs). */
+    await sweepPhoneAll(page, 'follow-ups-queue-refusal refused', {
+        results: report.phoneLayout,
+        shots: output,
+        open: async () => {
+            await page.goto(`${base}/crm/follow-ups`);
+            await queuePanel.getByText(REFUSAL, { exact: true }).waitFor({ timeout: 45000 });
+        },
+    });
 
     /* A 5xx still reads as a plain retry, after the app's one retry. */
     listMode = 'error';
@@ -195,6 +207,19 @@ try {
     assert.match(managerNote, /This follow-up is closed, so no call is logged on it; reopen it to log one\./, managerNote);
     assert.doesNotMatch(managerNote, /once the form loads|log it below/);
     report.checks.push({ role: 'branch_manager', closedTaskNote: 'pass' });
+    /* Phone layout: the closed task's drawer with its Reopen form. The drawer
+       covers the page on purpose, so it skips the floating check. */
+    await sweepPhoneAll(page, 'follow-ups-queue-refusal reopen drawer', {
+        results: report.phoneLayout,
+        shots: output,
+        checks: DIALOG_CHECKS,
+        open: async () => {
+            await page.goto(`${base}/crm/follow-ups`);
+            await option(CLOSED).click({ timeout: 45000 });
+            await page.getByRole('dialog').getByRole('form', { name: 'Reopen task form', exact: true }).waitFor();
+        },
+    });
+    report.checks.push({ phoneLayoutProbe: 'pass', widths: [360, 390, 430] });
     report.managerConfirmCalls = await page.evaluate(() => window.__confirmCalls || 0);
     await managerContext.close();
 

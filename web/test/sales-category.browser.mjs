@@ -4,6 +4,7 @@ import path from 'node:path';
 import { evidenceDir } from './helpers/evidenceDir.mjs';
 import assert from 'node:assert/strict';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
+import { sweepPhoneLayout } from './helpers/mobile-probe.mjs';
 const require=createRequire(import.meta.url);
 const {chromium}=require(path.join(process.env.SUNAAR_QA_NODE_MODULES,'playwright'));
 const base=process.env.SUNAAR_QA_BASE || 'http://127.0.0.1:5174';
@@ -39,7 +40,7 @@ try{
  const context=await browser.newContext({reducedMotion:'reduce'});
  const user={id:999999,role:'super_admin',account_type:'admin',full_name:'Synthetic QA'};
  await context.addInitScript(user=>{localStorage.setItem('sunaar.token','synthetic-fixture');localStorage.setItem('sunaar.user',JSON.stringify(user));},user);
- await context.route('**/*',async route=>{
+ const handleRoute=async route=>{
   const url=new URL(route.request().url());
   if(!url.pathname.startsWith('/api'))return url.origin===new URL(base).origin?route.continue():route.abort();
   let data=empty;
@@ -80,12 +81,16 @@ try{
     currentBranch:{...showrooms[0],lastSaleDate:'2026-09-10'},trend:months,trendRange,trendTotals:totals,subCategories:[],metadata};
   }
   return route.fulfill({status:200,json:data});
- });
+ };
+ await context.route('**/*',handleRoute);
  const page=await context.newPage();page.on('pageerror',error=>evidence.errors.push(error.message));
  const url=(codes=defaultCodes)=>`${base}/sales/gold-plain?from=2025-04-01&to=2026-09-13&branches=${codes.join(',')}`;
  const region=name=>page.getByRole('region',{name,exact:true});
  const goto=async address=>{await page.goto(address,{waitUntil:'domcontentloaded',timeout:60000});};
- const loaded=()=>region('Selected category').getByRole('table',{name:'Selected category totals'}).waitFor();
+ /* A RecordList card: open it by its head disclosure so its body and actions are reachable. */
+ const openCard=async card=>{const head=card.locator('button.ax-list-head');if(await head.getAttribute('aria-expanded')!=='true')await head.click();
+  assert.equal(await head.getAttribute('aria-expanded'),'true');return card.locator('.ax-list-body');};
+ const titled=(scope,title)=>scope.locator('.ax-list-card').filter({has:page.locator('.ax-list-title',{hasText:new RegExp(`^${title}$`)})});
  const widths=process.env.SUNAAR_QA_WIDTHS?process.env.SUNAAR_QA_WIDTHS.split(',').map(Number):[360,390,430,768,1024,1280,1440,1920];
  for(const width of widths){
   await page.setViewportSize({width,height:900});await goto(url());
@@ -97,14 +102,18 @@ try{
   assert.equal(evidence.requests.filter(row=>row.path==='/api/sales/transactions').length,evidence.rawCount||0,'Raw drill remains lazy');
   const monthly=region('Monthly cadence');
   await monthly.getByRole('button',{name:'Show monthly breakdown',exact:true}).click();
-  await monthly.getByRole('button',{name:'Show Sep 2026 details',exact:true}).focus();await page.keyboard.press('Enter');
-  await monthly.getByRole('region',{name:'Sep 2026 details details',exact:true}).waitFor();
-  assert.ok(await monthly.locator('[title="-₹200.25"], [title="₹-200.25"]').count()>0,'Exact signed amount remains available');
+  /* Each month is a disclosure card the keyboard opens; the exact signed amount is printed. */
+  const sep=titled(monthly.locator('#sc-month-rows'),'Sep 2026');
+  await sep.locator('button.ax-list-head').focus();await page.keyboard.press('Enter');
+  assert.equal(await sep.locator('button.ax-list-head').getAttribute('aria-expanded'),'true');
+  assert.match(await sep.innerText(),/[−-]₹200\.25(?!\d)/,'Exact signed amount remains available');
   const contextText=await monthly.innerText();assert.match(contextText,/123\.46|123\.5|123/);assert.match(contextText,/No data/);
   await region('Showroom cadence').getByRole('button',{name:'Show showroom breakdown',exact:true}).click();
   await region('Showroom cadence').getByText('Registered · trading date not set',{exact:true}).filter({visible:true}).waitFor();
-  await region('Showroom cadence').getByRole('button',{name:'Show AA monthly detail',exact:true}).click();
-  await region('Showroom cadence').getByRole('region',{name:'AA monthly detail details',exact:true}).waitFor();
+  const aaBody=await openCard(titled(region('Showroom cadence'),'AA · First synthetic showroom with a deliberately long name'));
+  await aaBody.getByRole('button',{name:'Show monthly detail',exact:true}).click();
+  await aaBody.getByText('AA monthly sales',{exact:true}).waitFor();
+  assert.match(await aaBody.innerText(),/Trading since 01-Jan-2024/);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`Expanded body overflow ${width}`);
   for(const name of ['Vendor contribution','Product contribution']){
    await region(name).getByRole('button',{name:'Next page',exact:true}).click();
@@ -114,7 +123,8 @@ try{
   await region('Raw sales lines').getByRole('button',{name:'Show raw sales lines',exact:true}).click();
   await region('Raw sales lines').getByText('T-0',{exact:false}).filter({visible:true}).first().waitFor();
   await region('Raw sales lines').getByRole('button',{name:'Next page',exact:true}).click();await region('Raw sales lines').getByText('T-50',{exact:false}).filter({visible:true}).first().waitFor();
-  assert.equal(await region('Raw sales lines').locator('[title="INR -9007199254740993.125"]').count(),1);
+  // Retired: pre-batch-18 design (on-screen exact-decimal title for a source amount); the CSV below keeps the exact decimal.
+  assert.match(await titled(region('Raw sales lines'),'SAME').filter({hasText:'T-50'}).locator('.ax-list-figure').innerText(),/^[−-]₹/,'the large source amount keeps its sign');
   evidence.rawCount=evidence.requests.filter(row=>row.path==='/api/sales/transactions').length;
   assert.equal(evidence.requests.findLast(row=>row.path==='/api/sales/transactions').query.branchCodes,defaultCodes.join(','));
   assert.equal(evidence.requests.findLast(row=>row.path==='/api/sales/transactions').query.cat,'gold-plain');
@@ -125,11 +135,11 @@ try{
    downloading=page.waitForEvent('download');await region('Showroom cadence').getByRole('button',{name:'Export showroom CSV',exact:true}).click();
    download=await downloading;csv=await fs.readFile(await download.path(),'utf8');assert.match(csv,/123\.456/);assert.match(csv,/^\uFEFF?# Report,/);assert.match(csv,/registered/);assert.match(csv,/2025-09-01/);
   }
-  await region('Showroom cadence').getByRole('button',{name:'Open showroom',exact:true}).first().click();await page.waitForURL('**/sales/branch/AA?**');
-  await region('Showroom coverage').getByText('Sales records observed',{exact:true}).filter({visible:true}).waitFor();
+  await (await openCard(titled(region('Showroom cadence'),'AA · First synthetic showroom with a deliberately long name'))).getByRole('button',{name:'Open showroom',exact:true}).click();await page.waitForURL('**/sales/branch/AA?**');
+  await region('Showroom coverage').locator('.ax-list-meta').getByText('Sales records observed',{exact:true}).waitFor();
   assert.equal(evidence.requests.findLast(row=>row.path==='/api/sales/branch/AA').query.cat,'gold-plain');
   assert.match(await page.locator('h1').innerText(),/Gold Plain/);
-  await region('RSO contribution').getByRole('button',{name:'Open RSO profile',exact:true}).click();await page.waitForURL('**/sales/rso/**');
+  await (await openCard(region('RSO contribution').locator('.ax-list-card').first())).getByRole('button',{name:'Open RSO profile',exact:true}).click();await page.waitForURL('**/sales/rso/**');
   await page.locator('.rso-detail-title .rso-detail-title__code').waitFor();
   assert.equal(evidence.requests.findLast(row=>row.path.startsWith('/api/sales/rso/')).query.cat,'gold-plain');
   assert.equal(evidence.requests.findLast(row=>row.path.startsWith('/api/sales/rso/')).query.branchCodes,'AA');
@@ -141,13 +151,38 @@ try{
  }
  if(!captureOnly){
  await page.setViewportSize({width:1440,height:900});await goto(url(['OUTSIDE']));await page.getByText(/One or more selected showrooms are unavailable/).waitFor();assert.equal(await region('Period comparison').count(),0);
- mode='error';await goto(url(['CC']));await region('Selected category').getByRole('alert').waitFor({timeout:60000});mode='success';await region('Selected category').getByRole('button',{name:'Try again',exact:true}).click();await region('Selected category').getByText('10.125',{exact:true}).waitFor();
- mode='vendor-error';await region('Vendor contribution').getByRole('button',{name:'Refresh vendors',exact:true}).click();await region('Vendor contribution').getByText('Refresh failed.',{exact:false}).waitFor({timeout:60000});
+ mode='error';await goto(url(['CC']));await region('Selected category').getByRole('alert').waitFor({timeout:60000});mode='success';await region('Selected category').getByRole('button',{name:'Retry',exact:true}).click();await region('Selected category').getByText('10.125',{exact:true}).waitFor();
+ mode='vendor-error';await region('Vendor contribution').getByRole('button',{name:'Refresh vendors',exact:true}).click();await region('Vendor contribution').getByText('Refresh failed',{exact:true}).waitFor({timeout:60000});
  assert.ok(await region('Vendor contribution').getByText('Synthetic vendor 1',{exact:true}).count());mode='success';await region('Vendor contribution').getByRole('button',{name:'Try again',exact:true}).click();
  mode='empty';await goto(url(['EE']));await region('Vendor contribution').getByText('No matching vendor contributions',{exact:true}).waitFor();
  mode='missing';await goto(url(['DD']));await region('Selected category').getByText('No data',{exact:true}).first().waitFor();
- mode='success';delay=1500;await goto(url(['HH']));await region('Selected category').locator('[aria-busy="true"]').first().waitFor();
+ mode='success';delay=1500;await goto(url(['HH']));await region('Selected category').locator('.ax-skel-group').first().waitFor();
+ assert.doesNotMatch(await region('Selected category').innerText(),/₹0(?![.\d])/,'the loading shell never shows a zero');
  await region('Selected category').getByText('10.125',{exact:true}).waitFor();delay=0;
+ /* Phone layout (owner, 24-Sep-2026: "Mobile me UI ache se align nahi hai"): the category
+    report at 360 / 390 / 430 on a touch screen, as opened and with the monthly and showroom
+    breakdowns and the raw lines shown (web/test/helpers/mobile-probe.mjs). */
+ {
+  const touch=await browser.newContext({reducedMotion:'reduce',hasTouch:true});
+  await touch.addInitScript(user=>{localStorage.setItem('sunaar.token','synthetic-fixture');localStorage.setItem('sunaar.user',JSON.stringify(user));},user);
+  await touch.route('**/*',handleRoute);
+  const phone=await touch.newPage();phone.on('pageerror',error=>evidence.errors.push(`phone: ${error.message}`));
+  const phoneRegion=name=>phone.getByRole('region',{name,exact:true});
+  const openReport=async()=>{await phone.goto(url(),{waitUntil:'domcontentloaded',timeout:60000});
+   await phoneRegion('Selected category').getByText('10.125',{exact:true}).waitFor();
+   await phoneRegion('Vendor contribution').getByText('Synthetic vendor 1',{exact:true}).filter({visible:true}).waitFor();};
+  evidence.phoneLayout=[];
+  await sweepPhoneLayout(phone,'/sales/gold-plain',{results:evidence.phoneLayout,open:openReport});
+  await sweepPhoneLayout(phone,'/sales/gold-plain expanded',{results:evidence.phoneLayout,open:async()=>{
+   await openReport();
+   await phoneRegion('Monthly cadence').getByRole('button',{name:'Show monthly breakdown',exact:true}).click();
+   await phoneRegion('Showroom cadence').getByRole('button',{name:'Show showroom breakdown',exact:true}).click();
+   await phoneRegion('Showroom cadence').getByText('Registered · trading date not set',{exact:true}).filter({visible:true}).waitFor();
+   await phoneRegion('Raw sales lines').getByRole('button',{name:'Show raw sales lines',exact:true}).click();
+   await phoneRegion('Raw sales lines').getByText('T-0',{exact:false}).filter({visible:true}).first().waitFor();
+  }});
+  await touch.close();
+ }
  evidence.checks=['eight-width geometry','source exact/null values','fixed50 entity/raw pagination','null-gap/signed charts','registered/missing/zero roster','keyboard expansion','lazy raw drill','complete scoped CSV','category/showroom/RSO origin navigation','invalid selection','initial error/retry','cached refresh failure','empty contributions','unavailable amounts','loading shell','exact large raw decimal tooltip'];
  }
  assert.deepEqual(evidence.errors,[]);evidence.passed=true;await context.close();

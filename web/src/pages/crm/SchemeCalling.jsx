@@ -1651,14 +1651,21 @@ export default function SchemeCalling() {
                       }}
                       items={rows.map((row) => {
                         const card = mobileCard(row);
-                        const expandable = hasValue(row.task_id);
+                        /* SCH-01 (restored 25-Sep-2026): an account's profile
+                           (its detail read, call form and history) mounts only
+                           while its card is open, as the old expanded row did.
+                           RecordList keeps every card body in the document, so
+                           mounting it for all 50 rows fired 50 detail reads on
+                           each open, filter change and auto-refresh. The draft
+                           registry keeps an unsaved note across the unmount. */
+                        const profileOpen = hasValue(row.task_id) && openRowId != null && String(openRowId) === String(rowKey(row));
                         return {
                           id: String(rowKey(row)),
                           title: card.title,
                           meta: card.meta,
                           figure: <CallStatusCell row={row} />,
                           facts: card.fields.map((f) => ({ k: f.label, v: f.value })),
-                          detail: expandable ? (
+                          detail: profileOpen ? (
                             <SchemeCallingProfile
                               row={row}
                               onSaved={afterSave}

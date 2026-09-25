@@ -35,6 +35,7 @@ import { evidenceDir } from './helpers/evidenceDir.mjs';
 import { answerLiveEvents } from './helpers/liveEvents.mjs';
 import { clearStaleFailure } from './helpers/evidenceDir.mjs';
 
+import { sweepPhoneAll } from './helpers/phone-sweep-all.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
 
 const require = createRequire(import.meta.url);
@@ -123,7 +124,7 @@ let releaseWrite;
 let waiting;
 let release;
 let sessionUser = { id: 999999, role: 'super_admin', account_type: 'admin', full_name: 'QA Fixture', branch_ids: [] };
-const report = { fixtureOnly: true, checks: [], pageErrors: [], writes: [], unexpectedWrites: [], blockedExternal: [] };
+const report = { fixtureOnly: true, checks: [], pageErrors: [], writes: [], unexpectedWrites: [], blockedExternal: [], phoneLayout: [] };
 let page;
 try {
     const context = await browser.newContext();
@@ -195,20 +196,74 @@ try {
     await context.route('**/*', handleRoute);
     page = await context.newPage(); page.setDefaultTimeout(15000); page.setDefaultNavigationTimeout(60000);
     page.on('pageerror', (error) => report.pageErrors.push(error.message));
-    const visibleStatus = () => page.locator('.celeb-status-control:visible').getByRole('combobox', { name: 'Call status', exact: true });
+    /* Celebrations is an anvatrix card list: the row's Call status select
+       and its Celebrate / Correct date controls sit in the card body, so the
+       card is opened before they are used. */
+    const celebCard = () => page.locator('#celeb-list .ax-list-card').first();
+    const openCelebCard = async () => {
+        const head = celebCard().locator('.ax-list-head');
+        await head.waitFor();
+        if (await head.getAttribute('aria-expanded') !== 'true') await celebCard().locator('.ax-list-caret').click();
+        await celebCard().locator('.ax-list-facts').waitFor();
+    };
+    const visibleStatus = () => celebCard().getByRole('combobox', { name: 'Call status', exact: true });
+    const statusShows = (text) => page.waitForFunction((label) => [...document.querySelectorAll('#celeb-list .ax-list-card [role="combobox"][aria-label="Call status"]')]
+        .some((field) => field.innerText.includes(label)), text);
+    /* The anvatrix KPI strip: Stat tiles (.ax-stat) and the walk-in tile
+       wrapper, in order, in the page's first .ax-field-grid. */
+    const kpiTiles = () => page.locator('#main-content .ax-field-grid').first().locator(':scope > *');
+    const kpiLabel = (tile) => tile.locator('.ax-stat-eyebrow');
+    const kpiValue = (tile) => tile.locator('.ax-stat-value');
+    const kpiFoot = (tile) => tile.locator('.ax-stat-foot');
+    /* A record card by its title, and one fact of it by its label. */
+    const cardIn = (scope, title) => page.locator(`${scope} .ax-list-card`).filter({ has: page.locator('.ax-list-title', { hasText: new RegExp(`^${title}$`) }) }).first();
+    const openCard = async (card) => {
+        const head = card.locator('.ax-list-head');
+        if (await head.getAttribute('aria-expanded') !== 'true') await card.locator('.ax-list-caret').click();
+        await card.locator('.ax-list-facts').waitFor();
+    };
+    const closeCard = async (card) => {
+        const head = card.locator('.ax-list-head');
+        if (await head.getAttribute('aria-expanded') === 'true') await card.locator('.ax-list-caret').click();
+    };
+    const factOf = async (card, label) => {
+        const facts = await card.locator('.ax-list-facts > div').evaluateAll((nodes) => nodes.map((node) => [
+            node.querySelector('.ax-list-fact-k')?.textContent.trim(), node.querySelector('.ax-list-fact-v')?.innerText.trim()]));
+        const hit = facts.find(([key]) => key === label);
+        assert.ok(hit, `fact "${label}" present: ${JSON.stringify(facts.map(([key]) => key))}`);
+        return hit[1];
+    };
+    const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    /* The anvatrix DateField is a read-only input with a month picker. */
+    const pickDate = async (input, ymd) => {
+        const [year, month, day] = ymd.split('-').map(Number);
+        await input.click();
+        const pop = page.locator('.ax-dp-head').last().locator('..');
+        for (let step = 0; step < 60; step++) {
+            const [shownMonth, shownYear] = (await pop.locator('.ax-dp-switch').innerText()).trim().split(/\s+/);
+            const delta = (year - Number(shownYear)) * 12 + (month - 1 - MONTHS.indexOf(shownMonth));
+            if (delta === 0) break;
+            await pop.getByRole('button', { name: delta < 0 ? 'Previous month' : 'Next month', exact: true }).click();
+        }
+        await pop.locator('.ax-dp-day:not([data-outside])').getByText(String(day), { exact: true }).click();
+    };
     const noOverflow = async (label) => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), label);
     for (const width of populatedOnly || finalOnly || labelsOnly ? [] : [360, 390, 430, 768, 1024, 1280, 1440, 1920]) {
         row = seed(); mode = 'success';
         await page.setViewportSize({ width, height: 900 });
         for (const routePath of ['/crm/dashboard', '/crm/conversion', '/crm/non-conversion', '/crm/returns', '/crm/data-fill']) {
             await page.goto(`${base}${routePath}`);
-            await page.getByRole('button', { name: 'Today', exact: true }).waitFor();
-            await page.getByRole('button', { name: 'Today', exact: true }).click();
-            await page.locator('.sov-empty').first().waitFor();
+            /* Non-Conversion's anvatrix toolbar has From / To dates and no presets. */
+            if (routePath !== '/crm/non-conversion') {
+                await page.getByRole('button', { name: 'Today', exact: true }).waitFor();
+                await page.getByRole('button', { name: 'Today', exact: true }).click();
+            }
+            await page.locator('#main-content .ax-empty').first().waitFor();
             await noOverflow(`${routePath} empty-state overflow ${width}`);
         }
         if (smokeOnly) { report.checks.push({ width, legacyFiveRouteEmptySmoke: 'pass' }); continue; }
         await page.goto(`${base}/crm/celebrations`);
+        await openCelebCard();
         await visibleStatus().waitFor();
         await noOverflow(`Celebrations overflow ${width}`);
         await visibleStatus().click();
@@ -217,20 +272,18 @@ try {
         const box = await popup.boundingBox();
         assert.ok(box.x >= 0 && box.x + box.width <= width + 1, `Status popup exceeds viewport ${width}`);
         await page.getByRole('option', { name: 'Wished', exact: true }).click();
-        await page.waitForFunction(() => [...document.querySelectorAll('.celeb-status-control')].some((field) => field.innerText.includes('Wished')));
-        await page.getByRole('button', { name: 'Celebrate', exact: true }).click();
+        await statusShows('Wished');
+        await celebCard().getByRole('button', { name: 'Celebrate', exact: true }).click();
         const dialog = page.getByRole('dialog', { name: 'Celebrate', exact: true });
         await dialog.getByLabel('Notes (optional)', { exact: true }).fill('Synthetic notes '.repeat(50));
         const textarea = dialog.getByLabel('Notes (optional)', { exact: true });
-        await page.waitForFunction((field) => {
-            const cap = Number.parseFloat(getComputedStyle(field).maxHeight);
-            return field.scrollHeight <= field.clientHeight + 2 || Math.abs(field.clientHeight - cap) <= 2;
-        }, await textarea.elementHandle());
+        // Retired: pre-batch-18 design (notes field auto-grows to its max-height; the anvatrix textarea is 3 rows, resize: vertical).
         const textState = await textarea.evaluate((field) => {
             field.scrollTop = field.scrollHeight;
             return { client: field.clientHeight, scroll: field.scrollHeight, top: field.scrollTop, resize: getComputedStyle(field).resize, overflow: getComputedStyle(field).overflowY };
         });
-        assert.equal(textState.resize, 'none');
+        /* Long notes stay reachable: they fit, or the field scrolls to the end. */
+        assert.ok(['auto', 'scroll'].includes(textState.overflow) || textState.scroll <= textState.client + 2, `Notes cannot scroll ${width}: ${JSON.stringify(textState)}`);
         assert.ok(textState.scroll <= textState.client + 2 || (textState.overflow === 'auto' && textState.top >= textState.scroll - textState.client - 2), `Notes inaccessible ${width}: ${JSON.stringify(textState)}`);
         await noOverflow(`Celebration drawer overflow ${width}`);
         await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
@@ -246,21 +299,22 @@ try {
         await page.setViewportSize({ width, height: 900 });
         for (const routePath of ['/crm/dashboard', '/crm/conversion', '/crm/non-conversion', '/crm/returns', '/crm/data-fill']) {
             mode = 'populated'; await page.goto(`${base}${routePath}`);
-            await page.locator('.sov-table [role="row"], .df-table tbody tr, .crx-bar').first().waitFor();
+            await page.locator('#main-content .ax-list-card:not(.ax-list-empty)').first().waitFor();
             await noOverflow(`${routePath} populated overflow ${width}`);
             if (routePath === '/crm/dashboard') {
-                await page.locator('#crx-showrooms-table button.sov-tr').first().click();
-                await page.getByRole('button', { name: 'Open showroom purchase report', exact: true }).click();
+                const showroom = cardIn('#crx-showrooms-table', 'Synthetic showroom');
+                await openCard(showroom);
+                await showroom.getByRole('button', { name: 'Open showroom purchase report', exact: true }).click();
                 await page.waitForURL('**/crm/customer-mis');
                 await page.getByText('Applied purchase dates:', { exact: false }).waitFor();
                 assert.match(await page.locator('#main-content').innerText(), /Customer Purchase MIS|Applied purchase dates/);
             }
             mode = 'analytics-error'; await page.goto(`${base}${routePath}`);
-            /* Returns and Data Fill show the failure in each SectionCard (U237). */
-            await page.locator('.crx-error:visible, .sov-card__state--error:visible').first().waitFor();
+            /* Each page shows the failure as a danger Banner with its retry (U237). */
+            await page.locator('#main-content .ax-banner-danger').first().waitFor();
             await noOverflow(`${routePath} error overflow ${width}`);
-            mode = 'populated'; await page.getByRole('button', { name: 'Try again', exact: true }).first().click();
-            await page.locator('.sov-table [role="row"], .df-table tbody tr, .crx-bar').first().waitFor();
+            mode = 'populated'; await page.locator('#main-content .ax-banner-danger').first().getByRole('button', { name: /^(Retry|Try again)$/ }).click();
+            await page.locator('#main-content .ax-list-card:not(.ax-list-empty)').first().waitFor();
         }
         report.checks.push({ width, legacyFiveRoutesPopulatedAndErrorRetry: 'pass', showroomPurchaseReportNavigation: 'pass' });
     }
@@ -314,7 +368,7 @@ try {
         assert.match(text, WALKIN_SENTENCE[walkin], `${label}: walk-in basis (${walkin})`);
     };
     /* The walk-in card: its own figure, its own basis marker. */
-    const walkinCard = () => page.locator('#main-content .sov-kpis .kpi[data-walkin-basis="reception_register_visits"]');
+    const walkinCard = () => page.locator('#main-content .ax-field-grid [data-walkin-basis="reception_register_visits"][data-walkin-coverage]');
     const WALKIN_CARD = {
         none: { value: 'No data', foot: 'No reception register imported for this period' },
         partial: { value: 'Partial', foot: 'No import: NEW · Part period: QA' },
@@ -326,68 +380,30 @@ try {
        (branch_id 999): no_import -> "No data" (NEVER 0), partial -> 7,
        covered -> 57, a failed metrics read -> "Could not load". */
     const WALKIN_COLUMN = { none: 'No data', partial: '7', complete: '57', error: 'Could not load' };
+    const WALKIN_FACT = 'Walk-ins — reception register visits, counted separately and never added to customer IDs';
     const checkWalkinColumn = async (label, walkin, width) => {
-        const head = page.locator('#crx-showrooms-table [role="columnheader"]').nth(2);
-        assert.equal(await head.evaluate((el) => el.textContent.trim()), 'Walk-ins', `${label}: the Walk-ins header is the third column`);
-        assert.equal(await head.getAttribute('data-walkin-basis'), 'reception_register_visits', `${label}: the header is a walk-in element`);
-        const cell = page.locator('#crx-showrooms-table button.sov-tr').first().locator('[data-walkin-basis]');
-        assert.equal(await cell.count(), 1, `${label}: one walk-in cell per showroom row`);
-        const shown = await cell.evaluate((el) => el.textContent.trim());
+        /* The showroom card carries the walk-in figure as a fact of its own
+           (OB-20); the card list has no columns, so the column-track checks
+           are retired: // Retired: pre-batch-18 design (eleven-cell grid, Walk-ins header third, hide-md tracks). */
+        const showroom = cardIn('#crx-showrooms-table', 'Synthetic showroom');
+        await openCard(showroom);
+        const shown = await factOf(showroom, WALKIN_FACT);
         assert.equal(shown, WALKIN_COLUMN[walkin], `${label}: the showroom walk-in figure (${walkin})`);
         assert.notEqual(shown, '0', `${label}: a showroom with no reception register rows never reads 0`);
-        /* hide-md: the column shows from 1101px up and collapses below, like
-           Kitty, Cold and Bills; the track list must match what is shown. */
-        const layout = await page.locator('#crx-showrooms-table .sov-tr--head').evaluate((row) => ({
-            tracks: getComputedStyle(row).gridTemplateColumns.split(' ').filter(Boolean).length,
-            headerShown: getComputedStyle(row.children[2]).display !== 'none',
-            cells: row.children.length,
-        }));
-        assert.equal(layout.cells, 11, `${label}: eleven header cells`);
-        assert.equal(layout.headerShown, width > 1100, `${label}: Walk-ins shows only from 1101px (${JSON.stringify(layout)})`);
-        assert.equal(layout.tracks, width > 1100 ? 11 : 5, `${label}: the grid track list matches the shown cells (${JSON.stringify(layout)})`);
-        /* The figure stays in the expanded row at every width (U260). */
-        const row = page.locator('#crx-showrooms-table button.sov-tr').first();
-        await row.click();
-        const expanded = page.locator('#crx-showrooms-table .crx-walkins');
-        await expanded.waitFor();
-        const detail = await expanded.evaluate((el) => el.textContent);
-        assert.ok(detail.includes(WALKIN_COLUMN[walkin]), `${label}: the expanded row keeps the same figure (${detail})`);
-        await row.click();
-        await expanded.waitFor({ state: 'detached' });
-        report.checks.push({ width, walkin, ob20WalkinColumn: 'pass', shown, tracks: layout.tracks });
+        await closeCard(showroom);
+        report.checks.push({ width, walkin, ob20WalkinColumn: 'pass', shown });
     };
     const checkWalkinCard = async (label, walkin) => {
         const card = walkinCard();
         assert.equal(await card.count(), 1, `${label}: one walk-in card`);
-        await page.locator(`#main-content .sov-kpis .kpi[data-walkin-basis="reception_register_visits"][data-walkin-coverage="${walkin}"]`).waitFor();
-        assert.equal(await card.locator('.kpi__label').textContent(), 'Walk-ins (reception register)', `${label}: walk-in label`);
-        assert.equal(await card.locator('.kpi__value').textContent(), WALKIN_CARD[walkin].value, `${label}: walk-in value (${walkin})`);
-        assert.equal(await card.locator('.kpi__foot').textContent(), WALKIN_CARD[walkin].foot, `${label}: walk-in sub (${walkin})`);
+        await page.locator(`#main-content .ax-field-grid [data-walkin-basis="reception_register_visits"][data-walkin-coverage="${walkin}"]`).waitFor();
+        assert.equal(await kpiLabel(card).textContent(), 'Walk-ins (reception register)', `${label}: walk-in label`);
+        assert.equal(await kpiValue(card).textContent(), WALKIN_CARD[walkin].value, `${label}: walk-in value (${walkin})`);
+        assert.equal(await kpiFoot(card).textContent(), WALKIN_CARD[walkin].foot, `${label}: walk-in sub (${walkin})`);
     };
-    /* A relabelled header must not be clipped by its grid track; a compact one
-       (singleLine) must also keep its text on one line box. */
-    const headerFits = async (locator, label, { singleLine = false } = {}) => {
-        const box = await locator.evaluate((cell) => {
-            const range = document.createRange(); range.selectNodeContents(cell);
-            return {
-                visible: cell.getBoundingClientRect().width > 0, scroll: cell.scrollWidth, client: cell.clientWidth,
-                text: Math.round(range.getBoundingClientRect().width * 10) / 10,
-                lines: new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size,
-            };
-        });
-        if (!box.visible) return false;
-        assert.ok(box.scroll <= box.client + 1 && box.text <= box.client + 1, `${label}: header clipped ${JSON.stringify(box)}`);
-        if (singleLine) assert.equal(box.lines, 1, `${label}: header wraps ${JSON.stringify(box)}`);
-        return true;
-    };
-    /* The compact registered-IDs header keeps the decided label as its title and accessible name. */
-    const registeredHeader = async (locator, label) => {
-        assert.equal(await locator.textContent(), 'IDs reg.', `${label}: compact header`);
-        assert.equal(await locator.getAttribute('title'), 'Customer IDs registered', `${label}: header title`);
-        assert.equal(await locator.getAttribute('aria-label'), 'Customer IDs registered', `${label}: header name`);
-        await headerFits(locator, label, { singleLine: true });
-    };
-    const kpiCard = (index) => page.locator('#main-content .sov-kpis .kpi').nth(index);
+    // Retired: pre-batch-18 design (compact "IDs reg." / "Customer ID created" grid headers and their clipping checks);
+    // the card lists state the decided labels in full as fact labels, checked below.
+    const kpiCard = (index) => kpiTiles().nth(index);
     for (const width of [360, 390, 430, 768, 1024, 1280, 1440, 1920]) {
         await page.setViewportSize({ width, height: 900 });
         mode = 'populated';
@@ -395,52 +411,58 @@ try {
 
         /* CRM Overview */
         await page.goto(`${base}/crm/dashboard`);
-        await page.locator('#crx-showrooms-table button.sov-tr').first().waitFor();
+        await page.locator('#crx-showrooms-table .ax-list-card').first().waitFor();
         await basisNote(`dashboard ${width}`);
-        assert.equal(await kpiCard(0).locator('.kpi__label').textContent(), 'Customer IDs registered');
-        assert.equal(await kpiCard(0).locator('.kpi__value').textContent(), '2');
-        assert.equal(await kpiCard(0).locator('.kpi__foot').textContent(), 'CRM customer IDs created · not visits');
+        assert.equal(await kpiLabel(kpiCard(0)).textContent(), 'Customer IDs registered');
+        assert.equal(await kpiValue(kpiCard(0)).textContent(), '2');
+        assert.equal(await kpiFoot(kpiCard(0)).textContent(), 'CRM customer IDs created · not visits');
         const funnel = page.getByRole('region', { name: 'Registration-to-purchase funnel', exact: true });
         await funnel.waitFor();
-        assert.equal(await funnel.locator('[role="img"][aria-label="Registration-to-purchase split"]').count(), 1);
-        assert.match(await funnel.locator('.crx-funnel__legend').textContent(), /^Customer IDs registered\s*2/);
-        await registeredHeader(page.locator('#crx-showrooms-table [role="columnheader"]').nth(1), `dashboard registered header ${width}`);
+        // Retired: pre-batch-18 design (the funnel's split bar image); the funnel is now a card list.
+        assert.match(await funnel.locator('.ax-list-card').first().locator('.ax-list-head').innerText(), /^Customer IDs registered\s*2/);
+        const showroomCard = cardIn('#crx-showrooms-table', 'Synthetic showroom');
+        await openCard(showroomCard);
+        assert.equal(await factOf(showroomCard, 'Customer IDs registered'), '2', `dashboard registered fact ${width}`);
+        await closeCard(showroomCard);
         await noContradiction(`dashboard ${width}`);
         await noOverflow(`dashboard labels overflow ${width}`);
         if (shots) await page.screenshot({ path: path.join(output, `crm-dashboard-registered-${width}.png`), fullPage: true });
 
         /* Conversion funnel */
         await page.goto(`${base}/crm/conversion`);
-        await page.locator('.sov-table--cohort .sov-tr:not(.sov-tr--head)').first().waitFor();
+        await page.locator('#crx-cohort .ax-list-card').first().waitFor();
         await basisNote(`conversion ${width}`);
-        assert.equal(await page.getByRole('group', { name: 'Customer ID registration window', exact: true }).count(), 1);
-        assert.equal(await kpiCard(0).locator('.kpi__label').textContent(), 'Customer IDs registered');
-        assert.equal(await kpiCard(0).locator('.kpi__value').textContent(), '2');
-        assert.equal(await kpiCard(0).locator('.kpi__foot').textContent(), '1 registration month · not visits');
+        // Retired: pre-batch-18 design (toolbar group named "Customer ID registration window"; the anvatrix toolbar is "Conversion dates").
+        assert.equal(await page.getByRole('group', { name: 'Conversion dates', exact: true }).count(), 1);
+        assert.equal(await kpiLabel(kpiCard(0)).textContent(), 'Customer IDs registered');
+        assert.equal(await kpiValue(kpiCard(0)).textContent(), '2');
+        assert.equal(await kpiFoot(kpiCard(0)).textContent(), '1 registration month · not visits');
         /* The walk-in card sits beside the cohort figure (U260), so Ever Converted is third. */
-        assert.equal(await kpiCard(2).locator('.kpi__label').textContent(), 'Ever Converted');
-        assert.equal(await kpiCard(2).locator('.kpi__value').textContent(), '50.0%');
-        assert.equal(await page.locator('[role="table"][aria-label="Registration cohort conversion"]').count(), 1);
-        await registeredHeader(page.locator('.sov-table--cohort [role="columnheader"]').nth(1), `conversion registered header ${width}`);
+        assert.equal(await kpiLabel(kpiCard(2)).textContent(), 'Ever Converted');
+        assert.equal(await kpiValue(kpiCard(2)).textContent(), '50.0%');
+        assert.equal(await page.getByRole('region', { name: 'Cohort Cadence', exact: true }).count(), 1);
         assert.match(await page.locator('#crx-histogram').textContent(), /Bought before ID registered/);
         /* Missing is not zero: the synthetic cohort row sends no Kitty-only or ≤7d figure. */
-        const cohortCells = page.locator('.sov-table--cohort .sov-tr:not(.sov-tr--head):not(.crx-total)').first().locator('[role="cell"]');
-        assert.equal(await cohortCells.nth(1).textContent(), '2');
-        assert.equal(await cohortCells.nth(5).textContent(), 'No data');
-        assert.equal(await cohortCells.nth(6).textContent(), 'No data');
+        const cohortCard = page.locator('#crx-cohort .ax-list-card').first();
+        await openCard(cohortCard);
+        assert.equal(await factOf(cohortCard, 'Customer IDs registered'), '2');
+        assert.equal(await factOf(cohortCard, 'Kitty-only'), 'No data');
+        assert.equal(await factOf(cohortCard, '≤7 days'), 'No data');
         await noContradiction(`conversion ${width}`);
         await noOverflow(`conversion labels overflow ${width}`);
         if (shots) await page.screenshot({ path: path.join(output, `crm-conversion-registered-${width}.png`), fullPage: true });
 
         /* Non-conversion */
         await page.goto(`${base}/crm/non-conversion`);
-        await page.locator('.sov-table--coldleads button.sov-tr').first().waitFor();
+        await page.locator('#crx-coldleads .ax-list-card').first().waitFor();
         await basisNote(`non-conversion ${width}`);
-        assert.equal(await page.getByRole('group', { name: 'Customer ID registration window', exact: true }).count(), 1);
-        const coldHeads = page.locator('.sov-table--coldleads [role="columnheader"]');
-        assert.equal(await coldHeads.nth(5).textContent(), 'Customer ID created');
-        assert.equal(await coldHeads.nth(6).getAttribute('title'), 'Days since customer ID created');
-        await headerFits(coldHeads.nth(5), `non-conversion Customer ID created header ${width}`);
+        // Retired: pre-batch-18 design (toolbar group named "Customer ID registration window"; the anvatrix toolbar is "Non-conversion filters").
+        assert.equal(await page.getByRole('group', { name: 'Non-conversion filters', exact: true }).count(), 1);
+        const coldCard = page.locator('#crx-coldleads .ax-list-card').first();
+        await openCard(coldCard);
+        const coldLabels = await coldCard.locator('.ax-list-fact-k').allTextContents();
+        assert.ok(coldLabels.includes('Customer ID created'), `non-conversion Customer ID created fact ${width}: ${coldLabels}`);
+        assert.ok(coldLabels.includes('Days since customer ID created'), `non-conversion days fact ${width}: ${coldLabels}`);
         await noContradiction(`non-conversion ${width}`);
         await noOverflow(`non-conversion labels overflow ${width}`);
         if (shots) await page.screenshot({ path: path.join(output, `crm-non-conversion-registered-${width}.png`), fullPage: true });
@@ -477,14 +499,18 @@ try {
         /* U237: Returns (4 KPIs, Top Returners and Full-Bill Returns) and Data
            Fill (4 KPIs, Field Validity, Showroom-wise and RSO Leaderboard)
            have no basis note; each card waits on its own. */
-        for (const [routePath, loadingKpis, loadingSections, basis = true] of [['/crm/dashboard', 7, 3], ['/crm/conversion', 5, 2], ['/crm/non-conversion', 2, 1],
-            ['/crm/returns', 4, 2, false], ['/crm/data-fill', 4, 3, false]]) {
+        /* The anvatrix pages show one skeleton block for the KPI strip and one
+           per section body (SkeletonRows); the per-tile count is retired:
+           // Retired: pre-batch-18 design (one .kpi.is-loading per KPI tile). */
+        for (const [routePath, loadingSections, basis = true] of [['/crm/dashboard', 3], ['/crm/conversion', 2], ['/crm/non-conversion', 1],
+            ['/crm/returns', 2, false], ['/crm/data-fill', 3, false]]) {
             analyticsGate = new Promise((resolve) => { releaseAnalytics = resolve; });
             await page.goto(`${base}${routePath}`);
             if (basis) await page.locator('#main-content [role="note"][data-basis]').waitFor();
-            await page.locator('#main-content .sov-card[aria-busy="true"]').first().waitFor();
-            assert.equal(await page.locator('#main-content .kpi.is-loading').count(), loadingKpis, `${routePath} KPI skeletons ${width}`);
-            assert.equal(await page.locator('#main-content .sov-card[aria-busy="true"]').count(), loadingSections, `${routePath} section skeletons ${width}`);
+            await page.locator('#main-content section.ax-section .ax-skel-group').first().waitFor();
+            assert.equal(await page.locator('#main-content .ax-field-grid .ax-skel-group').count(), 1, `${routePath} KPI skeleton ${width}`);
+            assert.equal(await page.locator('#main-content .ax-field-grid .ax-stat').count(), 0, `${routePath} no KPI figure while loading ${width}`);
+            assert.equal(await page.locator('#main-content section.ax-section:has(.ax-skel-group)').count(), loadingSections, `${routePath} section skeletons ${width}`);
             assert.equal(await page.locator('#main-content .brand-loader').count(), 0, `${routePath} in-page BrandLoader ${width}`);
             const loadingText = await page.locator('#main-content').innerText();
             assert.doesNotMatch(loadingText, /\b0 (showrooms|RSOs|non-converters|registration months|customer IDs)\b|Records:\s*0|No data/i, `${routePath} loading shows a figure ${width}`);
@@ -492,17 +518,18 @@ try {
             await noOverflow(`${routePath} loading overflow ${width}`);
             if (width === 360 && routePath === '/crm/dashboard') await page.screenshot({ path: path.join(output, 'crm-dashboard-loading-360.png'), fullPage: true });
             releaseAnalytics(); analyticsGate = null;
-            await page.locator('.sov-table [role="row"], .crx-bar').first().waitFor();
-            /* The walk-in card settles on its own query, so wait for every card. */
-            await page.waitForFunction(() => !document.querySelector('#main-content .kpi.is-loading'));
-            assert.equal(await page.locator('#main-content .kpi.is-loading').count(), 0, `${routePath} skeletons cleared ${width}`);
+            await page.locator('#main-content .ax-list-card').first().waitFor();
+            /* The walk-in card settles on its own query, so wait for every tile. */
+            await page.waitForFunction(() => !document.querySelector('#main-content .ax-skel-group')
+                && ![...document.querySelectorAll('#main-content .ax-field-grid .ax-stat-value')].some((value) => value.textContent === 'Loading'));
+            assert.equal(await page.locator('#main-content .ax-skel-group').count(), 0, `${routePath} skeletons cleared ${width}`);
         }
         report.checks.push({ width, firstLoadSkeletons: 'pass' });
     }
 
     /* W5-09: a roster showroom with no figures reads "No data", never 0 / 0.0%. */
-    const rowFor = (label) => page.locator(`#crx-showrooms-table button.sov-tr[title^="${label} —"]`);
-    const cellText = async (target, index) => (await target.locator('[role="cell"]').nth(index).innerText()).trim();
+    const rowFor = (label) => cardIn('#crx-showrooms-table', label);
+    const cellText = (card, label) => factOf(card, label);
     for (const width of [360, 768, 1440]) {
         mode = 'nodata'; noDataKpis = knownKpis;
         await page.setViewportSize({ width, height: 900 });
@@ -510,56 +537,39 @@ try {
         await rowFor('Newly opened showroom').waitFor();
         await noOverflow(`CRM dashboard no-data overflow ${width}`);
         const emptyRow = rowFor('Newly opened showroom');
-        /* CELL INDICES UPDATED 21-Sep-2026 (owner-approved, OB-20): the
-           showroom table gained a Walk-ins column at index 2, so Conv % moved
-           3 -> 4 and Net 7 -> 8. Registered (1), Conv % (4) and Net (8) are
-           still the three visible at every width. */
-        for (const index of [1, 4, 8]) assert.equal(await cellText(emptyRow, index), 'No data', `no-data showroom cell ${index} at ${width}`);
+        /* The card head carries the net figure; its facts carry every column. */
+        assert.equal((await emptyRow.locator('.ax-list-figure').innerText()).trim(), 'No data', `no-data showroom net figure at ${width}`);
+        await openCard(emptyRow);
+        for (const label of ['Customer IDs registered', 'Conv %', 'Net']) assert.equal(await cellText(emptyRow, label), 'No data', `no-data showroom ${label} at ${width}`);
         assert.doesNotMatch(await emptyRow.innerText(), /0\.0%|₹0\b/, `no zero fill for the no-data showroom at ${width}`);
-        const closed = rowFor('Closed showroom');
-        assert.equal(await cellText(closed, 1), 'No data', `closed showroom registered IDs at ${width}`);
-        assert.equal(await cellText(closed, 8), '₹300', `closed showroom net at ${width}`);
-        const observed = rowFor('Observed showroom');
-        assert.equal(await cellText(observed, 1), '4');
-        assert.equal(await cellText(observed, 4), '75.0%');
-        const total = page.locator('#crx-showrooms-table .crx-total');
-        assert.equal(await cellText(total, 1), '4', `total registered IDs add known rows at ${width}`);
-        assert.equal(await cellText(total, 4), '75.0%');
-        /* OB-20: the TOTAL row carries a Walk-ins cell of its own, or the
-           eleven-track grid would shift every figure after it one column
-           left. It is the register's own total, never a sum of the rows, and
-           the walk-in mode here is 'none', so it reads "No data" and not 0.
-           Header and body must also agree on the number of cells. */
-        assert.equal(await cellText(total, 2), 'No data', `the total walk-in cell is honest at ${width}`);
-        const cellCounts = await page.evaluate(() => {
-            const table = document.querySelector('#crx-showrooms-table');
-            const count = (node) => node.querySelectorAll('[role="cell"], [role="columnheader"]').length;
-            return {
-                head: count(table.querySelector('.sov-tr--head')),
-                row: count(table.querySelector('button.sov-tr')),
-                total: count(table.querySelector('.crx-total')),
-                tracks: getComputedStyle(table.querySelector('.sov-tr--head')).gridTemplateColumns.split(' ').filter(Boolean).length,
-            };
-        });
-        assert.equal(cellCounts.head, 11, `eleven header cells at ${width}`);
-        assert.equal(cellCounts.row, 11, `eleven body cells at ${width}`);
-        assert.equal(cellCounts.total, 11, `eleven total cells at ${width}`);
-        /* Three templates: 11 tracks above 1100px, 7 from 761 to 1100 (hide-md
-           collapsed) and 5 at 760 and below (hide-sm collapsed too). The
-           Walk-ins column is hide-md, so only the first one changed. */
-        const expectedTracks = width > 1100 ? 11 : width > 760 ? 7 : 5;
-        assert.equal(cellCounts.tracks, expectedTracks,
-            `the grid track list matches what is shown at ${width}: ${JSON.stringify(cellCounts)}`);
-        await page.getByText('3 showrooms · 1 with no data', { exact: false }).waitFor();
-        await emptyRow.click();
-        const detail = page.locator('#crx-showrooms-table .crx-exp');
-        await detail.waitFor();
-        const detailText = await detail.innerText();
+        const detailText = await emptyRow.locator('.ax-list-facts').innerText();
         assert.match(detailText, /No customers or bills in this window/);
         assert.match(detailText, /No data/);
         assert.doesNotMatch(detailText, /₹0\b|0\.0%/);
+        await closeCard(emptyRow);
+        const closed = rowFor('Closed showroom');
+        await openCard(closed);
+        assert.equal(await cellText(closed, 'Customer IDs registered'), 'No data', `closed showroom registered IDs at ${width}`);
+        assert.equal(await cellText(closed, 'Net'), '₹300', `closed showroom net at ${width}`);
+        await closeCard(closed);
+        const observed = rowFor('Observed showroom');
+        await openCard(observed);
+        assert.equal(await cellText(observed, 'Customer IDs registered'), '4');
+        assert.equal(await cellText(observed, 'Conv %'), '75.0%');
+        await closeCard(observed);
+        const total = page.locator('#crx-showrooms-table .ax-list-card').filter({ has: page.locator('.ax-list-title', { hasText: /^Total · / }) }).first();
+        await openCard(total);
+        assert.equal(await cellText(total, 'Customer IDs registered'), '4', `total registered IDs add known rows at ${width}`);
+        assert.equal(await cellText(total, 'Conv %'), '75.0%');
+        /* OB-20: the total carries a walk-in figure of its own: the register's
+           own total, never a sum of the rows. The walk-in mode here is 'none',
+           so it reads "No data" and not 0. */
+        assert.equal(await cellText(total, WALKIN_FACT), 'No data', `the total walk-in figure is honest at ${width}`);
+        await closeCard(total);
+        // Retired: pre-batch-18 design (eleven header/body/total grid cells and the 11/7/5 track templates).
+        await page.getByText('3 showrooms · 1 with no data', { exact: false }).waitFor();
         /* Known customer-ID KPIs render figures; the walk-in card is its own basis. */
-        assert.doesNotMatch((await page.locator('.sov-kpis .kpi:not([data-walkin-basis])').allInnerTexts()).join('\n'), /No data/, `known KPIs render figures at ${width}`);
+        assert.doesNotMatch((await page.locator('#main-content .ax-field-grid').first().locator(':scope > .ax-stat').allInnerTexts()).join('\n'), /No data/, `known KPIs render figures at ${width}`);
         await noOverflow(`CRM dashboard no-data detail overflow ${width}`);
         report.checks.push({ width, noDataRowCells: 'No data', closedShowroomRow: 'kept', totalsKnownOnly: 'pass', coverageDetail: 'pass' });
     }
@@ -568,23 +578,23 @@ try {
         await page.setViewportSize({ width, height: 900 });
         await page.goto(`${base}/crm/dashboard`);
         await rowFor('Newly opened showroom').waitFor();
-        const kpiText = await page.locator('.sov-kpis').innerText();
+        const kpiText = await page.locator('#main-content .ax-field-grid').first().innerText();
         const noDataTiles = (kpiText.match(/No data/g) || []).length;
         assert.ok(noDataTiles >= 6, `every unknown KPI tile reads No data at ${width} (saw ${noDataTiles})`);
         assert.doesNotMatch(kpiText, /₹0\b|0\.0%/, `unknown KPIs are never zero at ${width}`);
-        assert.match(await page.locator('#crx-funnel').textContent(), /Customer IDs registered\s*No data/);
+        assert.match(await page.locator('#crx-funnel .ax-list-head').first().innerText(), /Customer IDs registered\s*No data/);
         await noContradiction(`dashboard unknown KPIs ${width}`);
         await noOverflow(`CRM dashboard unknown KPI overflow ${width}`);
         report.checks.push({ width, unknownKpis: 'No data', noDataTiles });
     }
 
     /* ── U260: walk-ins (reception register) beside customer IDs, never mixed ── */
-    const kpiByLabel = (label) => page.locator('#main-content .sov-kpis .kpi').filter({ has: page.locator('.kpi__label', { hasText: new RegExp(`^${label}$`) }) });
+    const kpiByLabel = (label) => kpiTiles().filter({ has: page.locator('.ax-stat-eyebrow', { hasText: new RegExp(`^${label}$`) }) });
     /* Every page.goto reloads the lazy route chunk; on a loaded machine that
        can outlast the 15 s step timeout, so wait for the route itself first. */
     const openCrm = async (routePath) => {
         await page.goto(`${base}${routePath}`);
-        await page.locator('#main-content .sov-kpis').first().waitFor({ timeout: 60000 });
+        await page.locator('#main-content .ax-field-grid').first().waitFor({ timeout: 60000 });
     };
     for (const width of [360, 1440]) {
         await page.setViewportSize({ width, height: 900 });
@@ -594,16 +604,16 @@ try {
             /* CRM Overview: the walk-in card sits beside the customer-ID card. */
             walkinQueries.length = 0;
             await openCrm('/crm/dashboard');
-            await page.locator('#crx-showrooms-table button.sov-tr').first().waitFor();
+            await page.locator('#crx-showrooms-table .ax-list-card').first().waitFor();
             await checkWalkinCard(`dashboard ${walkin} ${width}`, walkin);
             await checkWalkinColumn(`dashboard walk-in column ${walkin} ${width}`, walkin, width);
             await basisNote(`dashboard ${walkin} ${width}`, walkin);
             assert.equal(await kpiCard(1).getAttribute('data-walkin-basis'), 'reception_register_visits', `dashboard walk-in card beside customer IDs ${width}`);
-            assert.equal(await kpiCard(0).locator('.kpi__label').textContent(), 'Customer IDs registered');
-            assert.equal(await kpiCard(0).locator('.kpi__value').textContent(), '2', `dashboard customer IDs unchanged by walk-ins (${walkin}) ${width}`);
-            assert.equal(await kpiByLabel('Non-conversion').locator('.kpi__value').textContent(), '1', `dashboard non-conversion never from walk-ins (${walkin}) ${width}`);
-            assert.match(await page.locator('#crx-funnel .crx-funnel__legend').textContent(), /^Customer IDs registered\s*2/);
-            assert.equal(await page.locator('#main-content .crx-error').count(), 0, `a walk-in failure never blocks the dashboard (${walkin}) ${width}`);
+            assert.equal(await kpiLabel(kpiCard(0)).textContent(), 'Customer IDs registered');
+            assert.equal(await kpiValue(kpiCard(0)).textContent(), '2', `dashboard customer IDs unchanged by walk-ins (${walkin}) ${width}`);
+            assert.equal(await kpiValue(kpiByLabel('Non-conversion')).textContent(), '1', `dashboard non-conversion never from walk-ins (${walkin}) ${width}`);
+            assert.match(await page.locator('#crx-funnel .ax-list-head').first().innerText(), /^Customer IDs registered\s*2/);
+            assert.equal(await page.locator('#main-content .ax-banner-danger').count(), 0, `a walk-in failure never blocks the dashboard (${walkin}) ${width}`);
             const query = walkinQueries.at(-1);
             assert.ok(query && /^\d{4}-\d{2}-\d{2}$/.test(query.from) && /^\d{4}-\d{2}-\d{2}$/.test(query.to), `walk-in metrics use the page range ${JSON.stringify(query)}`);
             assert.equal(query.branchIds, undefined, 'no showroom filter on the page, so the server scope applies');
@@ -613,24 +623,24 @@ try {
 
             /* Conversion: the cohort and its percentages never use walk-ins. */
             await openCrm('/crm/conversion');
-            await page.locator('.sov-table--cohort .sov-tr:not(.sov-tr--head)').first().waitFor();
+            await page.locator('#crx-cohort .ax-list-card').first().waitFor();
             await checkWalkinCard(`conversion ${walkin} ${width}`, walkin);
             await basisNote(`conversion ${walkin} ${width}`, walkin);
             assert.equal(await kpiCard(1).getAttribute('data-walkin-basis'), 'reception_register_visits');
-            assert.equal(await kpiCard(0).locator('.kpi__value').textContent(), '2', `conversion cohort unchanged (${walkin}) ${width}`);
-            assert.equal(await kpiByLabel('Ever Converted').locator('.kpi__value').textContent(), '50.0%', `conversion rate never from walk-ins (${walkin}) ${width}`);
-            assert.equal(await page.locator('#main-content .crx-error').count(), 0);
+            assert.equal(await kpiValue(kpiCard(0)).textContent(), '2', `conversion cohort unchanged (${walkin}) ${width}`);
+            assert.equal(await kpiValue(kpiByLabel('Ever Converted')).textContent(), '50.0%', `conversion rate never from walk-ins (${walkin}) ${width}`);
+            assert.equal(await page.locator('#main-content .ax-banner-danger').count(), 0);
             await noContradiction(`conversion walk-ins ${walkin} ${width}`);
             await noOverflow(`conversion walk-ins ${walkin} overflow ${width}`);
 
             /* Non-conversion: the cold-lead count and walk-ins side by side. */
             await openCrm('/crm/non-conversion');
-            await page.locator('.sov-table--coldleads button.sov-tr').first().waitFor();
+            await page.locator('#crx-coldleads .ax-list-card').first().waitFor();
             await checkWalkinCard(`non-conversion ${walkin} ${width}`, walkin);
             await basisNote(`non-conversion ${walkin} ${width}`, walkin);
-            assert.equal(await kpiCard(0).locator('.kpi__label').textContent(), 'Non-converters');
-            assert.equal(await kpiCard(0).locator('.kpi__value').textContent(), '1', `non-converters unchanged (${walkin}) ${width}`);
-            assert.equal(await page.locator('#main-content .crx-error').count(), 0);
+            assert.equal(await kpiLabel(kpiCard(0)).textContent(), 'Non-converters');
+            assert.equal(await kpiValue(kpiCard(0)).textContent(), '1', `non-converters unchanged (${walkin}) ${width}`);
+            assert.equal(await page.locator('#main-content .ax-banner-danger').count(), 0);
             await noContradiction(`non-conversion walk-ins ${walkin} ${width}`);
             await noOverflow(`non-conversion walk-ins ${walkin} overflow ${width}`);
             if (width === 1440 && walkin === 'partial') {
@@ -658,28 +668,52 @@ try {
             await rowFor('Newly opened showroom').waitFor();
             await checkWalkinCard(`dashboard rows ${walkin} ${width}`, walkin);
             for (const [label, [value, state]] of Object.entries(rows)) {
-                await rowFor(label).click();
-                const block = page.locator('#crx-showrooms-table .crx-exp [data-walkin-basis="reception_register_visits"]');
-                await block.waitFor();
-                const items = block.locator('.crx-metrics > div');
-                assert.equal(await items.nth(0).locator('span').textContent(), 'Walk-ins (reception register)');
-                assert.equal(await items.nth(0).locator('strong').textContent(), value, `${label} walk-ins (${walkin}) ${width}`);
-                assert.equal(await items.nth(1).locator('strong').textContent(), state, `${label} walk-in import (${walkin}) ${width}`);
+                const card = rowFor(label);
+                await openCard(card);
+                assert.equal(await cellText(card, WALKIN_FACT), value, `${label} walk-ins (${walkin}) ${width}`);
+                assert.equal(await cellText(card, 'Walk-in state'), state, `${label} walk-in import (${walkin}) ${width}`);
                 await noOverflow(`dashboard walk-in row ${label} ${walkin} overflow ${width}`);
-                await rowFor(label).click();
-                await block.waitFor({ state: 'detached' });
+                await closeCard(card);
             }
-            /* The customer-ID columns keep their own figures (4 registered,
-               75.0%), whatever the walk-in mode. Conv % is cell 4 since OB-20
-               added the Walk-ins column at 2. */
+            /* The customer-ID facts keep their own figures (4 registered,
+               75.0%), whatever the walk-in mode. */
             const observed = rowFor('Observed showroom');
-            assert.equal(await cellText(observed, 1), '4');
-            assert.equal(await cellText(observed, 4), '75.0%');
-            assert.equal(await cellText(rowFor('Newly opened showroom'), 1), 'No data');
-            assert.equal(await cellText(page.locator('#crx-showrooms-table .crx-total'), 1), '4', `total registered IDs exclude walk-ins (${walkin}) ${width}`);
+            await openCard(observed);
+            assert.equal(await cellText(observed, 'Customer IDs registered'), '4');
+            assert.equal(await cellText(observed, 'Conv %'), '75.0%');
+            await closeCard(observed);
+            const newlyOpened = rowFor('Newly opened showroom');
+            await openCard(newlyOpened);
+            assert.equal(await cellText(newlyOpened, 'Customer IDs registered'), 'No data');
+            await closeCard(newlyOpened);
+            const totalCard = page.locator('#crx-showrooms-table .ax-list-card').filter({ has: page.locator('.ax-list-title', { hasText: /^Total · / }) }).first();
+            await openCard(totalCard);
+            assert.equal(await cellText(totalCard, 'Customer IDs registered'), '4', `total registered IDs exclude walk-ins (${walkin}) ${width}`);
+            await closeCard(totalCard);
             report.checks.push({ width, walkin, showroomWalkinRows: 'pass' });
         }
     }
+    /* Phone layout (owner, 24-Sep-2026): the three customer-ID pages,
+       populated, with the partial walk-in card beside the customer-ID card,
+       at 360 / 390 / 430 on a touch screen - equal KPI tiles, one top edge and
+       height per control line, nothing past the edge, 44px targets
+       (helpers/mobile-probe.mjs). */
+    for (const [routePath, ready] of [
+        ['/crm/dashboard', '#crx-showrooms-table .ax-list-card'],
+        ['/crm/conversion', '#crx-cohort .ax-list-card'],
+        ['/crm/non-conversion', '#crx-coldleads .ax-list-card'],
+    ]) {
+        await sweepPhoneAll(page, `crm-legacy ${routePath}`, {
+            results: report.phoneLayout,
+            shots: output,
+            open: async () => {
+                mode = 'populated'; walkinMode = 'partial';
+                await openCrm(routePath);
+                await page.locator(ready).first().waitFor();
+            },
+        });
+    }
+    report.checks.push({ phoneLayoutProbe: 'pass', routes: ['/crm/dashboard', '/crm/conversion', '/crm/non-conversion'], widths: [360, 390, 430] });
     walkinMode = 'none';
 
     /* ── U241: unknown return figures read "No data", never ₹0 / 0 / 0.0% ── */
@@ -687,20 +721,20 @@ try {
         mode = 'nodata';
         await page.setViewportSize({ width, height: 900 });
         await openCrm('/crm/returns');
-        await page.locator('#main-content .sov-kpis .kpi').first().waitFor();
-        const kpiText = await page.locator('#main-content .sov-kpis').innerText();
+        await page.locator('#main-content .ax-field-grid .ax-stat').first().waitFor();
+        const kpiText = await page.locator('#main-content .ax-field-grid').first().innerText();
         const noDataCount = (kpiText.match(/No data/g) || []).length;
         assert.ok(noDataCount >= 7, `every unknown return KPI and sub reads No data at ${width} (saw ${noDataCount}): ${kpiText}`);
         assert.match(kpiText, /Return rate No data · gross No data/);
         assert.doesNotMatch(kpiText, /₹0\b|0\.0%|(^|\n)0(\n|$)/, `unknown return KPIs are never zero at ${width}`);
-        /* The section id sits on the card body; the sub-line is in its header. */
-        const fullReturns = page.locator('section.sov-card').filter({ has: page.locator('#crx-fullreturns') });
-        const fullSub = fullReturns.locator('.sov-card__sub');
-        await page.waitForFunction(() => /^1 bills · largest No data$/.test(document.querySelector('section.sov-card:has(#crx-fullreturns) .sov-card__sub')?.textContent || ''));
+        /* The section carries the id; its sub-line is under its title. */
+        const fullReturns = page.locator('section#crx-fullreturns');
+        const fullSub = fullReturns.locator('.ax-section-sub');
+        await page.waitForFunction(() => /^1 bills · largest No data$/.test(document.querySelector('section#crx-fullreturns .ax-section-sub')?.textContent || ''));
         assert.equal(await fullSub.textContent(), '1 bills · largest No data', `largest return unknown at ${width}`);
         assert.doesNotMatch(await fullReturns.innerText(), /largest ₹0/i, `largest return never ₹0 at ${width}`);
         /* An empty top-returners list is a real 0 customers, but its value is not a ₹0 figure. */
-        const topSub = await page.locator('section.sov-card').filter({ has: page.locator('#crx-returners') }).locator('.sov-card__sub').textContent();
+        const topSub = await page.locator('section#crx-returners .ax-section-sub').textContent();
         /* GAP-04 (owner decision batch 14): the leaderboard is capped, so its
            sub-line counts RETURNERS SHOWN, never "customers" — a capped list
            must not be captioned as the whole returner base. With none, it
@@ -714,30 +748,42 @@ try {
     noDataKpis = knownKpis; mode = 'success';
     }
     if (!smokeOnly && !populatedOnly && !labelsOnly) {
-    await page.goto(`${base}/crm/celebrations`); await visibleStatus().waitFor();
+    /* Phone layout (owner, 24-Sep-2026): the celebrations register with its
+       first card opened (Call status, Celebrate, Correct date) at 360 / 390 /
+       430 on a touch screen (helpers/mobile-probe.mjs). */
+    await sweepPhoneAll(page, 'crm-legacy /crm/celebrations', {
+        results: report.phoneLayout,
+        shots: output,
+        open: async () => {
+            mode = 'success';
+            await page.goto(`${base}/crm/celebrations`); await openCelebCard(); await visibleStatus().waitFor();
+        },
+    });
+    report.checks.push({ phoneLayoutProbe: 'pass', routes: ['/crm/celebrations'], widths: [360, 390, 430] });
+    await page.goto(`${base}/crm/celebrations`); await openCelebCard(); await visibleStatus().waitFor();
     holdWrite = true; failWrite = true; const pending = new Promise((resolve) => { writeReady = resolve; });
     await visibleStatus().click(); await page.getByRole('option', { name: 'No answer', exact: true }).click(); await pending;
     assert.equal(await visibleStatus().isDisabled(), true, 'Pending status must block another edit');
     holdWrite = false; releaseWrite();
     await page.getByText('Synthetic save failed. Please retry.', { exact: true }).waitFor();
-    await page.waitForFunction(() => [...document.querySelectorAll('.celeb-status-control')].some((field) => field.innerText.includes('Wished')));
-    await page.getByRole('button', { name: 'Celebrate', exact: true }).click();
+    await statusShows('Wished');
+    await celebCard().getByRole('button', { name: 'Celebrate', exact: true }).click();
     let dialog = page.getByRole('dialog', { name: 'Celebrate', exact: true });
     await dialog.getByLabel('Notes (optional)', { exact: true }).fill('Failed save draft retained'); failWrite = true;
     await dialog.getByRole('button', { name: 'Save', exact: true }).click();
     await page.getByText('Synthetic save failed. Please retry.', { exact: true }).first().waitFor();
     assert.equal(await dialog.getByLabel('Notes (optional)', { exact: true }).inputValue(), 'Failed save draft retained');
     await dialog.getByRole('button', { name: 'Save', exact: true }).click(); await dialog.waitFor({ state: 'hidden' });
-    await page.getByRole('button', { name: 'Correct date', exact: true }).click();
+    await celebCard().getByRole('button', { name: 'Correct date', exact: true }).click();
     dialog = page.getByRole('dialog', { name: 'Correct dates', exact: true });
-    await dialog.locator('input[type="date"]').first().fill('1990-02-02'); await page.keyboard.press('Escape');
+    await pickDate(dialog.getByRole('textbox', { name: 'Birthday', exact: true }), '1990-02-02'); await page.keyboard.press('Escape');
     await page.getByRole('alertdialog').getByRole('button', { name: 'Discard changes', exact: true }).click();
     await dialog.waitFor({ state: 'hidden' });
     assert.equal(report.writes.filter((write) => write.endpoint.endsWith('correct-date')).length, 0);
     row = { ...seed(), celebration_date: prior, celebrated: true, has_photo: true, celebration_id: 12 };
-    await page.reload(); await visibleStatus().waitFor(); assert.equal(await visibleStatus().isDisabled(), true);
-    await page.locator(':text-is("Photo unavailable"):visible').waitFor();
-    await page.getByRole('button', { name: 'View celebration photo', exact: true }).click();
+    await page.reload(); await openCelebCard(); await visibleStatus().waitFor(); assert.equal(await visibleStatus().isDisabled(), true);
+    await celebCard().locator(':text-is("Photo unavailable")').first().waitFor();
+    await celebCard().getByRole('button', { name: 'View celebration photo', exact: true }).click();
     dialog = page.getByRole('dialog', { name: 'Celebrate', exact: true });
     assert.equal(await dialog.getByRole('button', { name: 'Save', exact: true }).isDisabled(), true);
     assert.equal(await dialog.getByLabel('Notes (optional)', { exact: true }).isDisabled(), true);
@@ -747,15 +793,16 @@ try {
         await page.setViewportSize({ width, height: 900 });
         mode = 'slow'; waiting = new Promise((resolve) => { release = resolve; });
         await page.goto(`${base}/crm/celebrations`);
-        const region = page.locator('#celeb-list .app-data-table'); await region.waitFor();
-        const loadingBox = await region.boundingBox(); const loadingHeight = loadingBox.height;
-        mode = 'empty'; release(); await region.locator('.app-data-table__empty:visible').waitFor();
-        const emptyBox = await region.boundingBox(); const emptyHeight = emptyBox.height;
-        mode = 'error'; await page.reload(); await page.getByText('Celebrations could not load. Try again.', { exact: true }).waitFor();
-        const errorBox = await region.boundingBox(); const errorHeight = errorBox.height;
-        report.checks.push({ width, loadingHeight, emptyHeight, errorHeight, loadingTop: loadingBox.y, emptyTop: emptyBox.y, errorTop: errorBox.y });
-        assert.ok(Math.abs(loadingHeight - emptyHeight) <= 2 && Math.abs(emptyHeight - errorHeight) <= 2);
-        assert.ok(Math.abs(loadingBox.y - emptyBox.y) <= 2 && Math.abs(emptyBox.y - errorBox.y) <= 2, 'KPI state must not move the celebrations register');
+        const region = page.locator('#celeb-list'); await region.locator('.ax-skel-group').first().waitFor();
+        mode = 'empty'; release(); await region.locator('.ax-empty:visible').getByText('No celebrations in this window', { exact: true }).waitFor();
+        assert.equal(await region.locator('[role="alert"]').count(), 0, `an empty register is not an error at ${width}`);
+        mode = 'error'; await page.reload();
+        const failed = region.locator('[role="alert"]').filter({ hasText: 'Celebrations could not load' }).filter({ hasText: 'Try again.' });
+        await failed.first().waitFor();
+        assert.equal(await failed.getByRole('button', { name: 'Retry', exact: true }).count(), 1, `the failed register offers its retry at ${width}`);
+        assert.equal(await region.locator('.ax-empty:visible').count(), 0, `a failed register is not shown as empty at ${width}`);
+        // Retired: pre-batch-18 design (loading/empty/error kept one fixed-height .app-data-table region at a fixed top).
+        report.checks.push({ width, celebrationsLoadingEmptyError: 'pass' });
     }
     sessionUser = { id: 888888, role: 'user', account_type: 'employee', full_name: 'Synthetic RSO', emp_code: 99999, branch_ids: [999] };
     const staffContext = await browser.newContext();
@@ -763,7 +810,7 @@ try {
     await staffContext.route('**/*', handleRoute);
     page = await staffContext.newPage(); page.setDefaultTimeout(15000); page.setDefaultNavigationTimeout(60000);
     page.on('pageerror', (error) => report.pageErrors.push(error.message));
-    mode = 'success'; row = seed(); await page.goto(`${base}/crm/celebrations`); await visibleStatus().waitFor();
+    mode = 'success'; row = seed(); await page.goto(`${base}/crm/celebrations`); await openCelebCard(); await visibleStatus().waitFor();
     assert.equal(await page.getByRole('button', { name: 'Correct date', exact: true }).count(), 0);
     assert.equal(await page.getByText('Data Issues — showroom-wise', { exact: true }).count(), 0);
     report.checks.push({ rsoCannotCorrectDatesOrSeeIssues: 'pass' });

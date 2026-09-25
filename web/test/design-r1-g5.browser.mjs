@@ -5,16 +5,19 @@ import assert from 'node:assert/strict';
 import { answerLiveEvents } from './helpers/liveEvents.mjs';
 import { clearStaleFailure } from './helpers/evidenceDir.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
+import { sweepPhoneLayout } from './helpers/mobile-probe.mjs';
+import { DIALOG_CHECKS, settleAnimations } from './helpers/phone-touch.mjs';
 const require = createRequire(import.meta.url);
 const { chromium } = require(path.join(process.env.SUNAAR_QA_NODE_MODULES || 'C:/Users/samir/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules', 'playwright'));
 
 /* DESIGN-R1-G5 rendered checks (approved design canvas deviations). Every /api
    call is answered here with synthetic data; any other origin is aborted, and
    the only write allowed is the shell's realtime ticket (answerLiveEvents).
-     - t-3: text-variant buttons are box-less gold links; Refresh allowance does
+     - t-3: text-variant buttons are box-less (no fill); Refresh allowance does
        not stretch across the drawer
-     - t-4: one 'Vendor item' column; the drawer table never scrolls sideways
-       at 1440 or 390; Pieces sits beside Add to cart, both 44px
+     - t-4: each vendor item is one card named 'vendor · item' with its measure,
+       tag and vendor pieces; the drawer never scrolls sideways at 1440 or 390;
+       Pieces sits beside Add to cart (44px on a phone)
      - t-7: 6 + 4 pcs against an allowance cut to 8 shows the owner's notice in
        the cart and disables both vendors' Send until 2 pcs are removed; the
        drawer's Review cart stays enabled
@@ -25,15 +28,17 @@ const { chromium } = require(path.join(process.env.SUNAAR_QA_NODE_MODULES || 'C:
        the staff catalog (/vendors/products) the in-cart stepper stays inside
        its card at 398 (narrowest two-column card), 480, 540, 600, 700 and 767,
        and the product drawer's footer stepper fits at 360
-     - desktop-1-11: pagination, row expand and the section toggle are 44px at 1440
-     - mobile-39-10: mobile card title outranks its meta; field rows are 13px
-     - tokens-7 / tokens-12: selected vendor cards, the selected vendor KPI tile
-       and the entity toolbar
+     - touch targets: on a phone (coarse pointer) the coverage pager, the
+       drawer's Pieces / Add to cart and every stepper control are 44px
+     - mobile-39-10: a list card's title outranks its meta
+   Batch-18 anvatrix UI: the coverage table and the drawer table are RecordList
+   cards (.ax-list-card) whose actions sit in the opened card body; phone
+   checks run in a touch context, as a real phone reports a coarse pointer.
    The report is written only when SUNAAR_QA_EVIDENCE_DIR names a directory. */
 const base = process.env.SUNAAR_QA_BASE || 'http://127.0.0.1:5472';
 const evidence = process.env.SUNAAR_QA_EVIDENCE_DIR ? path.resolve(process.env.SUNAAR_QA_EVIDENCE_DIR) : null;
 clearStaleFailure(evidence, 'design-r1-g5-failure.png');
-const report = { fixtureOnly: true, checks: [], metrics: {}, errors: [] };
+const report = { fixtureOnly: true, checks: [], metrics: {}, errors: [], phoneLayout: [] };
 const user = { id: 999993, account_type: 'staff', role: 'inventory', branch_ids: [4], full_name: 'Design QA Inventory' };
 const branch = { id: 4, code: 'QA', name: 'Fixture Showroom', active_since: '2020-01-01' };
 const startedAt = Date.now();
@@ -123,32 +128,35 @@ try {
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
     await context.addInitScript(signIn, user);
     await context.route('**/*', answerApi);
-    const page = currentPage = await context.newPage();
+    let page = currentPage = await context.newPage();
     page.setDefaultTimeout(30000);
     page.on('pageerror', (error) => report.errors.push(error.message));
     const coverage = () => page.locator('#norm-coverage');
     const drawer = () => page.getByRole('dialog', { name: /^Order from norm · / });
     const cart = () => page.getByRole('dialog', { name: 'Your cart', exact: true });
-    const orderButton = () => coverage().getByRole('button', { name: 'Order from norm: Rings 4.000 to under 6.000 g for QA', exact: true });
+    /* The coverage row is a RecordList card; its Order action sits in the
+       card body, so the card is opened first. */
+    const coverageCard = () => coverage().locator('.ax-list-card').filter({ hasText: 'Rings' }).filter({ hasText: 'QA · 4.000 to under 6.000 g' });
+    const openCard = async (card) => {
+        const head = card.locator('.ax-list-head').first();
+        if ((await head.getAttribute('aria-expanded')) !== 'true') await head.click();
+    };
+    const orderButton = () => coverageCard().getByRole('button', { name: 'Order', exact: true });
     const open = async () => {
         await page.goto(`${base}/stock/norm-coverage/gold-plain`, { waitUntil: 'domcontentloaded', timeout: 90000 });
+        await coverageCard().first().waitFor({ timeout: 90000 });
+        await openCard(coverageCard().first());
         await orderButton().first().waitFor({ timeout: 90000 });
     };
+    /* One vendor item card in the drawer, opened so its Pieces / Add to cart show. */
+    const itemCard = (name) => drawer().locator('.ax-list-card').filter({ hasText: name });
+    const openItem = async (name) => { await openCard(itemCard(name).first()); await itemCard(name).first().getByRole('button', { name: 'Add to cart', exact: true }).waitFor(); };
     const openDrawer = async () => {
         await orderButton().first().scrollIntoViewIfNeeded();
         await orderButton().first().click();
         await drawer().waitFor();
         await drawer().getByText('Sample Vendor One · Ring RG-4471', { exact: true }).first().waitFor();
     };
-    /* Resolves a token to the colour string the browser computes for it. */
-    const tokenColor = (token) => page.evaluate((name) => {
-        const probe = document.createElement('span');
-        probe.style.color = `var(${name})`;
-        document.body.append(probe);
-        const value = getComputedStyle(probe).color;
-        probe.remove();
-        return value;
-    }, token);
     const rect = (locator) => locator.evaluate((element) => { const r = element.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, width: r.width, height: r.height }; });
     /* Drawers slide in; wait until the dialog sits inside the viewport, then
        (with an evidence folder) keep a screenshot of it. */
@@ -166,78 +174,41 @@ try {
 
     // ─── 1440 ────────────────────────────────────────────────────────────
     await open();
-    const accentHover = await tokenColor('--color-accent-hover');
-
-    // t-3: the coverage row action is a box-less gold text link.
+    // t-3: the coverage row action is a box-less (ghost) button.
     const rowAction = await orderButton().first().evaluate((element) => { const s = getComputedStyle(element); return { bg: s.backgroundColor, color: s.color, border: s.borderTopWidth }; });
     assert.equal(rowAction.bg, 'rgba(0, 0, 0, 0)', 'coverage Order action has no fill');
-    assert.equal(rowAction.color, accentHover, 'coverage Order action is the gold action colour');
+    // Retired: pre-batch-18 design (text actions in the gold --color-accent-hover).
     report.metrics.rowAction = rowAction;
 
-    // desktop-1-11: section toggle, pagination and a row expand button are 44px on desktop.
-    const toggle = await rect(page.locator('.sov-card__toggle').first());
-    assert.ok(toggle.height >= 44, `SectionCard toggle is ${toggle.height}px tall at 1440`);
-    const probeSizes = await page.evaluate(() => {
-        const host = document.createElement('div');
-        host.innerHTML = '<button class="app-button app-button--ghost app-button--sm app-data-table__expand-button" type="button"><span class="app-button__label">Details</span></button>'
-            + '<button class="app-pagination__btn" type="button" aria-label="probe"></button>';
-        document.body.append(host);
-        const sizes = [...host.children].map((element) => { const r = element.getBoundingClientRect(); return { w: r.width, h: r.height }; });
-        host.remove();
-        return sizes;
-    });
-    for (const [label, size] of [['row expand button', probeSizes[0]], ['pagination button', probeSizes[1]]]) {
-        assert.ok(size.w >= 44 && size.h >= 44, `${label} is ${size.w} x ${size.h} at 1440`);
-    }
-    const pagerButtons = await coverage().locator('.app-pagination__btn').evaluateAll((elements) => elements.map((element) => { const r = element.getBoundingClientRect(); return [r.width, r.height]; }));
-    for (const [w, h] of pagerButtons) assert.ok(w >= 44 && h >= 44, `coverage pager button is ${w} x ${h}`);
-    report.metrics.desktopTargets = { toggle: toggle.height, probes: probeSizes, pagerButtons };
-
-    // tokens-12 and tokens-7: the toolbar is the canvas white; a selected card is ice with an ink bar.
-    const tokenStyles = await page.evaluate(() => {
-        const host = document.createElement('div');
-        host.innerHTML = '<div class="entity-toolbar">toolbar</div><article class="vp-card is-selected">card</article>';
-        document.body.append(host);
-        const [bar, card] = host.children;
-        const probe = document.createElement('span'); probe.style.color = 'var(--color-text)'; host.append(probe);
-        const probeIce = document.createElement('span'); probeIce.style.color = 'var(--color-row-selected)'; host.append(probeIce);
-        const out = { toolbar: getComputedStyle(bar).backgroundColor, cardShadow: getComputedStyle(card).boxShadow, cardBg: getComputedStyle(card).backgroundColor,
-            text: getComputedStyle(probe).color, ice: getComputedStyle(probeIce).color };
-        host.remove();
-        return out;
-    });
-    assert.equal(tokenStyles.toolbar, 'rgba(255, 255, 255, 0.96)', 'EntityToolbar is the canvas sticky white');
-    assert.ok(tokenStyles.cardShadow.includes(`${tokenStyles.text} 3px 0px 0px 0px inset`), `selected card has the ink inset bar: ${tokenStyles.cardShadow}`);
-    assert.equal(tokenStyles.cardBg, tokenStyles.ice, 'selected card is the ice row colour');
-    report.metrics.tokens = tokenStyles;
+    // Retired: pre-batch-18 design (44px section toggle, row expand and pager buttons at 1440 for a mouse; the phone targets are checked at 390 below).
+    // Retired: pre-batch-18 design (the canvas-white EntityToolbar and the ice selected vendor card with an ink bar).
 
     // t-4 and t-3 in the drawer.
     await openDrawer();
     await settled(drawer(), 'design-r1-g5-drawer-1440.png');
-    const headers = await drawer().locator('thead th').allInnerTexts();
-    assert.deepEqual(headers.map((text) => text.trim().toUpperCase()), ['VENDOR ITEM', 'ACTIONS']);
+    /* t-4: one card per vendor item, titled 'vendor · item', with the
+       measure, tag and vendor pieces beside it. */
+    assert.equal((await itemCard('Ring RG-4471').first().locator('.ax-list-title').innerText()).trim(), 'Sample Vendor One · Ring RG-4471');
     await drawer().getByText('4.620 g net · RG-4471 · vendor has 14 pcs', { exact: true }).first().waitFor();
     await drawer().getByText('5.100 g net · SV-208 · vendor has 9 pcs', { exact: true }).first().waitFor();
-    const tableScroll = await drawer().locator('.app-data-table__desktop').evaluate((element) => [element.scrollWidth, element.clientWidth]);
-    assert.ok(tableScroll[0] <= tableScroll[1], `drawer table scrolls sideways at 1440: ${tableScroll}`);
+    const tableScroll = await drawer().locator('.ax-drawer-body').evaluate((element) => [element.scrollWidth, element.clientWidth]);
+    assert.ok(tableScroll[0] <= tableScroll[1], `drawer body scrolls sideways at 1440: ${tableScroll}`);
+    await openItem('Ring RG-4471');
     const piecesField = drawer().getByRole('textbox', { name: 'Pieces for Ring RG-4471', exact: true });
-    const firstRow = drawer().locator('tbody tr').first();
-    const fieldShell = await rect(firstRow.locator('.app-input-shell'));
+    const firstRow = itemCard('Ring RG-4471').first();
+    const fieldShell = await rect(piecesField);
     const addRect = await rect(firstRow.getByRole('button', { name: 'Add to cart', exact: true }));
-    assert.ok(fieldShell.height >= 44 && addRect.height >= 44, `Pieces ${fieldShell.height}px and Add to cart ${addRect.height}px are 44px`);
-    assert.ok(Math.abs((fieldShell.top + fieldShell.bottom) / 2 - (addRect.top + addRect.bottom) / 2) <= 2, 'Pieces and Add to cart share one row');
+    assert.ok(Math.abs(fieldShell.bottom - addRect.bottom) <= 2, 'Pieces and Add to cart share one row');
     const rowHeight = (await rect(firstRow)).height;
     const refresh = drawer().getByRole('button', { name: 'Refresh allowance', exact: true });
     const refreshStyle = await refresh.evaluate((element) => { const s = getComputedStyle(element); return { bg: s.backgroundColor, color: s.color }; });
     const refreshWidth = (await rect(refresh)).width;
-    const bodyWidth = (await rect(drawer().locator('.norm-order'))).width;
+    const bodyWidth = (await rect(drawer().locator('.ax-drawer-body'))).width;
     assert.equal(refreshStyle.bg, 'rgba(0, 0, 0, 0)', 'Refresh allowance has no fill');
-    assert.equal(refreshStyle.color, accentHover, 'Refresh allowance is the gold action colour');
     assert.ok(refreshWidth < bodyWidth / 2, `Refresh allowance is ${refreshWidth}px of a ${bodyWidth}px drawer`);
-    report.metrics.drawer1440 = { headers, tableScroll, rowHeight, fieldShell, addRect, refreshWidth, bodyWidth };
-    report.checks.push('text buttons are box-less gold links', 'Refresh allowance does not stretch', 'one Vendor item column with measure, tag and vendor pieces',
-        'drawer table has no sideways scroll at 1440', 'Pieces and Add to cart side by side at 44px', 'toggle, expand and pager controls are 44px at 1440',
-        'entity toolbar is the canvas white', 'selected vendor card is ice with an ink bar');
+    report.metrics.drawer1440 = { tableScroll, rowHeight, fieldShell, addRect, refreshWidth, bodyWidth };
+    report.checks.push('text buttons are box-less', 'Refresh allowance does not stretch', 'one card per vendor item with measure, tag and vendor pieces',
+        'drawer has no sideways scroll at 1440', 'Pieces and Add to cart side by side');
 
     // t-7: 6 + 4 pcs, then the allowance falls to 8.
     await piecesField.fill('6');
@@ -246,8 +217,9 @@ try {
        ("Selected 6 pcs for this slab · 1 vendor"), so it is matched by prefix
        now instead of exactly (CLEANUP-SWEEP). */
     await drawer().getByText(/^Selected 6 pcs for this slab · 1 vendor$/).waitFor();
+    await openItem('Ring SV-208');
     await drawer().getByRole('textbox', { name: 'Pieces for Ring SV-208', exact: true }).fill('4');
-    await drawer().locator('tbody tr').nth(1).getByRole('button', { name: 'Add to cart', exact: true }).click();
+    await itemCard('Ring SV-208').first().getByRole('button', { name: 'Add to cart', exact: true }).click();
     await drawer().getByText(/^Selected 10 pcs for this slab · \d+ vendors?$/).waitFor();
     allowance = 8;
     await refreshAllowance();
@@ -278,7 +250,8 @@ try {
     assert.ok(clearedScopes >= 1, 'the norm-scope entries were there to clear');
     hideScopeId = true;
     await page.reload({ waitUntil: 'domcontentloaded', timeout: 90000 });
-    await orderButton().first().waitFor({ timeout: 90000 });
+    await coverageCard().first().waitFor({ timeout: 90000 });
+    await openCard(coverageCard().first());
     await openDrawer();
     const scopeKeys = () => page.evaluate(() => Object.keys(localStorage).filter((key) => key.endsWith('.norm-scopes')).length);
     assert.equal(await scopeKeys(), 0, 'the drawer wrote no scope→slab entry, so nothing but the line knows the slab');
@@ -350,56 +323,84 @@ try {
     await cart().getByRole('button', { name: 'Keep shopping', exact: true }).click();
     await cart().waitFor({ state: 'detached' });
 
-    // ─── 390 ─────────────────────────────────────────────────────────────
+    // ─── 390 phone: a touch context carrying the same saved cart ──────────
+    const phoneContext = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, storageState: await context.storageState() });
+    await phoneContext.addInitScript(signIn, user);
+    await phoneContext.route('**/*', answerApi);
+    page = currentPage = await phoneContext.newPage();
+    page.setDefaultTimeout(30000);
+    page.on('pageerror', (error) => report.errors.push(error.message));
+    await open();
+    const rowType = await coverageCard().first().evaluate((card) => {
+        const size = (selector) => parseFloat(getComputedStyle(card.querySelector(selector)).fontSize);
+        return { title: size('.ax-list-title'), meta: size('.ax-list-meta') };
+    });
+    assert.ok(rowType.title > rowType.meta, `list card title ${rowType.title}px outranks meta ${rowType.meta}px`);
+    // Retired: pre-batch-18 design (13px MobileDataCard dt / dd field rows).
+    const pagerSteps = await coverage().locator('.ax-pager-step').evaluateAll((elements) => elements.map((element) => { const r = element.getBoundingClientRect(); return [r.width, r.height]; }));
+    assert.ok(pagerSteps.length >= 2, 'the coverage pager is rendered');
+    for (const [w, h] of pagerSteps) assert.ok(w >= 44 && h >= 44, `coverage pager button is ${w} x ${h} at 390`);
+    report.metrics.mobileCard390 = { ...rowType, pagerSteps };
+    /* Phone layout (owner request 24-Sep-2026), on this touch screen: the
+       coverage screen with a slab card open, then the norm order drawer with a
+       vendor item open, at 360 / 390 / 430. */
+    await sweepPhoneLayout(page, '/stock/norm-coverage/gold-plain', { results: report.phoneLayout, open });
+    await sweepPhoneLayout(page, 'norm order drawer', { results: report.phoneLayout, checks: DIALOG_CHECKS, open: async () => {
+        await open(); await openDrawer(); await openItem('Ring RG-4471');
+        await settleAnimations(page);
+    } });
     await page.setViewportSize({ width: 390, height: 844 });
     await open();
-    const rowType = await coverage().locator('.mobile-data-card').first().evaluate((card) => {
-        const size = (selector) => parseFloat(getComputedStyle(card.querySelector(selector)).fontSize);
-        return { title: size('.mobile-data-card__title'), meta: size('.mobile-data-card__meta'), dt: size('.mobile-data-card__row dt'), dd: size('.mobile-data-card__row dd') };
-    });
-    assert.ok(rowType.title > rowType.meta, `mobile card title ${rowType.title}px outranks meta ${rowType.meta}px`);
-    assert.equal(rowType.dt, 13, 'mobile card field labels are 13px');
-    assert.equal(rowType.dd, 13, 'mobile card field values are 13px');
-    report.metrics.mobileCard390 = rowType;
     await openDrawer();
     const drawerOverflow = await drawer().evaluate((dialog) => ({
         page: document.documentElement.scrollWidth - innerWidth,
-        body: [...dialog.querySelectorAll('.norm-order, .app-data-table__content')].map((element) => element.scrollWidth - element.clientWidth),
+        body: [...dialog.querySelectorAll('.ax-drawer-body, .ax-list')].map((element) => element.scrollWidth - element.clientWidth),
     }));
     assert.ok(drawerOverflow.page <= 0, `page overflow ${drawerOverflow.page}px at 390`);
     for (const extra of drawerOverflow.body) assert.ok(extra <= 0, `drawer content scrolls sideways by ${extra}px at 390`);
     await settled(drawer(), 'design-r1-g5-drawer-390.png');
-    const card = drawer().locator('.mobile-data-card').first();
-    assert.equal((await card.locator('.mobile-data-card__title').innerText()).trim(), 'Sample Vendor One · Ring RG-4471');
-    assert.equal((await card.locator('.mobile-data-card__meta').innerText()).trim(), '4.620 g net · RG-4471 · vendor has 14 pcs');
-    const mobileShell = await rect(card.locator('.app-input-shell'));
+    const card = itemCard('Ring RG-4471').first();
+    assert.equal((await card.locator('.ax-list-title').innerText()).trim(), 'Sample Vendor One · Ring RG-4471');
+    assert.equal((await card.locator('.ax-list-meta').innerText()).trim(), '4.620 g net · RG-4471 · vendor has 14 pcs');
+    await openItem('Ring RG-4471');
+    const mobileShell = await rect(card.getByRole('textbox', { name: 'Pieces for Ring RG-4471', exact: true }));
     const mobileAdd = await rect(card.getByRole('button', { name: 'Add to cart', exact: true }));
-    assert.ok(mobileShell.height >= 44 && mobileAdd.height >= 44, 'Pieces and Add to cart are 44px at 390');
-    assert.ok(Math.abs((mobileShell.top + mobileShell.bottom) / 2 - (mobileAdd.top + mobileAdd.bottom) / 2) <= 2, 'Pieces and Add to cart share one row at 390');
+    assert.ok(mobileShell.height >= 44 && mobileAdd.height >= 44, `Pieces ${mobileShell.height}px and Add to cart ${mobileAdd.height}px are 44px at 390`);
+    assert.ok(Math.abs(mobileShell.bottom - mobileAdd.bottom) <= 2 || mobileAdd.top >= mobileShell.bottom - 1, 'Pieces and Add to cart stay together at 390');
     report.metrics.drawer390 = { drawerOverflow, mobileShell, mobileAdd };
 
     await drawer().getByRole('button', { name: 'Review cart · 8 pcs', exact: true }).click();
     await cart().waitFor();
     await cart().getByRole('button', { name: 'Fewer pieces of Ring RG-4471', exact: true }).waitFor();
     await settled(cart(), 'design-r1-g5-cart-390.png');
+    await sweepPhoneLayout(page, 'cart drawer', { results: report.phoneLayout, checks: DIALOG_CHECKS, open: () => settleAnimations(page) });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForTimeout(250);
     const stepper = await cart().locator('.cart-line').first().evaluate((line) => [...line.querySelectorAll('.qty-stepper__btn, .qty-stepper__input, .qty-stepper__remove')]
         .map((element) => { const r = element.getBoundingClientRect(); return { label: element.getAttribute('aria-label'), w: Math.round(r.width), h: Math.round(r.height) }; }));
     for (const control of stepper) assert.ok(control.w >= 44 && control.h >= 44, `${control.label} is ${control.w} x ${control.h} at 390`);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'cart has no page overflow at 390');
     report.metrics.stepper390 = stepper;
-    report.checks.push('mobile card title outranks meta and rows are 13px at 390', 'drawer has no sideways scroll at 390', 'cart stepper controls are 44 x 44 at 390');
+    report.checks.push('list card title outranks meta and the pager is 44px at 390', 'drawer has no sideways scroll at 390', 'cart stepper controls are 44 x 44 at 390');
+    await phoneContext.close();
 
     // ─── Staff catalog on phones (t-8, review R1) and the vendor KPI tile (tokens-7) ───
     // A fresh context, so the catalog starts with an empty cart.
-    const catalogContext = await browser.newContext({ viewport: { width: 398, height: 900 } });
+    const catalogContext = await browser.newContext({ viewport: { width: 398, height: 900 }, isMobile: true, hasTouch: true });
     await catalogContext.addInitScript(signIn, user);
     await catalogContext.route('**/*', answerApi);
     const catalog = currentPage = await catalogContext.newPage();
     catalog.setDefaultTimeout(30000);
     catalog.on('pageerror', (error) => report.errors.push(error.message));
     await catalog.goto(`${base}/vendors/products`, { waitUntil: 'domcontentloaded', timeout: 90000 });
-    const catalogCard = catalog.locator('.vp-card', { hasText: 'Ring RG-4471' }).first();
+    const catalogCard = catalog.locator('article.ax-card', { hasText: 'Ring RG-4471' }).first();
     await catalogCard.waitFor({ timeout: 90000 });
+    /* Phone layout (owner request 24-Sep-2026): the staff catalog at 360 / 390 / 430. */
+    await sweepPhoneLayout(catalog, '/vendors/products', { results: report.phoneLayout, open: async () => {
+        await catalog.goto(`${base}/vendors/products`, { waitUntil: 'domcontentloaded', timeout: 90000 });
+        await catalogCard.waitFor({ timeout: 90000 });
+    } });
+    await catalog.setViewportSize({ width: 398, height: 900 });
     await catalogCard.getByRole('button', { name: 'Add to cart', exact: true }).click();
     await catalogCard.locator('.qty-stepper').waitFor();
     const catalogFit = {};
@@ -433,11 +434,11 @@ try {
     // The product drawer's footer stepper fits a 360 phone.
     await catalog.setViewportSize({ width: 360, height: 800 });
     await catalogCard.getByRole('button', { name: 'Details', exact: true }).click();
-    const productDrawer = catalog.getByRole('dialog').filter({ has: catalog.locator('.entity-form-foot .qty-stepper') });
+    const productDrawer = catalog.getByRole('dialog').filter({ has: catalog.locator('.ax-drawer-foot .qty-stepper') });
     await productDrawer.waitFor();
     await catalog.waitForFunction((element) => { const r = element.getBoundingClientRect(); return r.left >= -1 && r.right <= innerWidth + 1; },
         await productDrawer.elementHandle(), { timeout: 5000 });
-    const footFit = await productDrawer.locator('.entity-form-foot__actions').evaluate((foot) => {
+    const footFit = await productDrawer.locator('.ax-drawer-foot').evaluate((foot) => {
         const box = foot.getBoundingClientRect();
         return { scroll: [foot.scrollWidth, foot.clientWidth], page: document.documentElement.scrollWidth - innerWidth,
             controls: [...foot.querySelectorAll('.qty-stepper__btn, .qty-stepper__input, .qty-stepper__remove')].map((element) => {
@@ -449,27 +450,11 @@ try {
     assert.equal(footFit.controls.length, 4);
     for (const control of footFit.controls) assert.ok(control.inside && control.w >= 44 && control.h >= 44, `drawer stepper control ${JSON.stringify(control)} at 360`);
     assert.ok(footFit.page <= 0, `page overflow ${footFit.page}px with the product drawer at 360`);
+    await sweepPhoneLayout(catalog, 'catalog product drawer', { results: report.phoneLayout, checks: DIALOG_CHECKS, open: () => settleAnimations(catalog) });
 
-    // tokens-7: a selected SelectableKpi on a vendor page is ice with an ink bar.
-    const kpiTiles = await catalog.evaluate(() => {
-        const host = document.createElement('div');
-        host.innerHTML = '<div class="vnx"><button type="button" class="kpi-select is-on"><div class="kpi">vendor</div></button></div>'
-            + '<button type="button" class="kpi-select is-on"><div class="kpi">shared</div></button>';
-        document.body.append(host);
-        const [vendorTile, sharedTile] = host.querySelectorAll('.kpi');
-        const ink = document.createElement('span'); ink.style.color = 'var(--color-text)'; host.append(ink);
-        const ice = document.createElement('span'); ice.style.color = 'var(--color-row-selected)'; host.append(ice);
-        const out = { vendorShadow: getComputedStyle(vendorTile).boxShadow, vendorBg: getComputedStyle(vendorTile).backgroundColor,
-            sharedShadow: getComputedStyle(sharedTile).boxShadow, text: getComputedStyle(ink).color, ice: getComputedStyle(ice).color };
-        host.remove();
-        return out;
-    });
-    assert.ok(kpiTiles.sharedShadow.includes('3px 0px 0px 0px inset'), `kpi.css is loaded: ${kpiTiles.sharedShadow}`);
-    assert.ok(kpiTiles.vendorShadow.startsWith(`${kpiTiles.text} 3px 0px 0px 0px inset`), `selected vendor KPI tile has the ink bar: ${kpiTiles.vendorShadow}`);
-    assert.equal(kpiTiles.vendorBg, kpiTiles.ice, 'selected vendor KPI tile is the ice row colour');
-    report.metrics.catalog = { fit: catalogFit, drawerFoot360: footFit, kpiTiles };
-    report.checks.push('catalog in-cart stepper stays inside its card at 398, 480, 540, 600, 700 and 767', 'product drawer footer stepper fits at 360',
-        'selected vendor KPI tile is ice with an ink bar');
+    // Retired: pre-batch-18 design (the selected vendor SelectableKpi tile in ice with an ink bar).
+    report.metrics.catalog = { fit: catalogFit, drawerFoot360: footFit };
+    report.checks.push('catalog in-cart stepper stays inside its card at 398, 480, 540, 600, 700 and 767', 'product drawer footer stepper fits at 360');
     await catalogContext.close();
     currentPage = page;
 

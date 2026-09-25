@@ -36,6 +36,12 @@ const WALKIN_NON_FIGURES = new Set(['No data', 'Loading', 'Could not load', 'Par
 const moneyText = (value) => (known(value) ? fmtRs(value) : NO_DATA);
 const moneyTitle = (value) => (known(value) ? fmtRsFull(value) : NO_DATA);
 const lossText = (value) => (known(value) ? fmtRsLoss(value) : NO_DATA);
+/* CRMD-01 (restored 25-Sep-2026): a compact figure (₹17k) carries its exact
+   rupees (₹17,000) as a tooltip, as every money figure did before batch 18.
+   A missing figure stays the plain "No data" word with no tooltip. */
+const exactMoney = (value, text) => (known(value) ? <span title={moneyTitle(value)}>{text}</span> : text);
+const money = (value) => exactMoney(value, moneyText(value));
+const loss = (value) => exactMoney(value, lossText(value));
 const coldOf = (registered, converted) => (known(registered) && known(converted)
     ? Math.max(Number(registered) - Number(converted), 0)
     : null);
@@ -236,7 +242,7 @@ export default function CrmDashboard() {
             id: key,
             title: label,
             meta: code,
-            figure: moneyText(row.net_value),
+            figure: money(row.net_value),
             facts: [
                 { k: REGISTERED_LABEL, v: countText(registered) },
                 { k: WALKIN_COLUMN_TITLE, v: walkin.value },
@@ -245,11 +251,11 @@ export default function CrmDashboard() {
                 { k: 'Kitty', v: countText(row.kitty_count) },
                 { k: 'Non-conversion', v: countText(cold) },
                 { k: 'Bills', v: countText(row.bills) },
-                { k: 'Net', v: moneyText(row.net_value) },
+                { k: 'Net', v: money(row.net_value) },
                 { k: 'Ret %', v: pctText(retPct) },
                 { k: 'Coverage', v: coverage },
-                { k: 'Gross purchase', v: moneyText(row.gross_value) },
-                { k: 'Return value', v: lossText(row.return_value) },
+                { k: 'Gross purchase', v: money(row.gross_value) },
+                { k: 'Return value', v: loss(row.return_value) },
                 { k: 'Bills with return', v: countText(row.bills_with_return) },
                 { k: 'Walk-in state', v: walkin.state },
             ],
@@ -277,7 +283,7 @@ export default function CrmDashboard() {
         branchItems.push({
             id: 'branch-total',
             title: `Total · ${branchPager.filtered.length} showrooms`,
-            figure: moneyText(totals.net_value),
+            figure: money(totals.net_value),
             facts: [
                 { k: REGISTERED_LABEL, v: countText(totals.walked_in) },
                 { k: WALKIN_COLUMN_TITLE, v: walkinTotal.value },
@@ -286,7 +292,7 @@ export default function CrmDashboard() {
                 { k: 'Kitty', v: countText(totals.kitty_count) },
                 { k: 'Non-conversion', v: countText(totalCold) },
                 { k: 'Bills', v: countText(totals.bills) },
-                { k: 'Net', v: moneyText(totals.net_value) },
+                { k: 'Net', v: money(totals.net_value) },
                 { k: 'Ret %', v: pctText(totalRetPct) },
                 { k: 'Walk-in total state', v: walkinTotal.state },
             ],
@@ -307,14 +313,14 @@ export default function CrmDashboard() {
             id: key,
             title: row.rso_name || row.rso_emp_code || 'RSO',
             meta: row.rso_emp_code || '—',
-            figure: moneyText(net),
+            figure: money(net),
             facts: [
-                { k: 'Net', v: moneyText(net) },
-                { k: 'Returns', v: lossText(returns) },
+                { k: 'Net', v: money(net) },
+                { k: 'Returns', v: loss(returns) },
                 { k: 'Bills', v: countText(bills) },
                 { k: 'With return', v: countText(withRet) },
                 { k: 'Customers', v: countText(customers) },
-                { k: 'Avg ticket', v: moneyText(avgTicket) },
+                { k: 'Avg ticket', v: money(avgTicket) },
                 { k: 'Ret %', v: pctText(retPct) },
                 {
                     k: 'Avg bills/customer',
@@ -330,17 +336,17 @@ export default function CrmDashboard() {
             title: rsoTotals.complete
                 ? `Total · ${fmtN(rsoTotals.rsos)} RSOs`
                 : `Total of the ${fmtN(rsoTotals.rsos)} matching RSOs`,
-            figure: moneyText(rsoTotals.net),
+            figure: money(rsoTotals.net),
             facts: [
-                { k: 'Net', v: moneyText(rsoTotals.net) },
-                { k: 'Returns', v: lossText(rsoTotals.returns) },
+                { k: 'Net', v: money(rsoTotals.net) },
+                { k: 'Returns', v: loss(rsoTotals.returns) },
                 { k: 'Bills', v: countText(rsoTotals.bills) },
                 { k: 'With return', v: countText(rsoTotals.withRet) },
                 {
                     k: 'Customers',
                     v: rsoTotals.customersFromServer ? countText(rsoTotals.customers) : NO_DATA,
                 },
-                { k: 'Avg ticket', v: moneyText(rsoTotalAvgTicket) },
+                { k: 'Avg ticket', v: money(rsoTotalAvgTicket) },
                 { k: 'Ret %', v: pctText(rsoTotalRetPct) },
             ],
         });
@@ -426,13 +432,13 @@ export default function CrmDashboard() {
                                     />
                                     <Stat
                                         label="Net Purchase"
-                                        value={moneyText(kpis.net_purchase_value)}
+                                        value={money(kpis.net_purchase_value)}
                                         missing={!known(kpis.net_purchase_value) ? MISSING.noData : undefined}
                                         caption={`gross ${moneyText(kpis.gross_purchase_value)} · ${countText(kpis.bills)} bills`}
                                     />
                                     <Stat
                                         label="Return Value"
-                                        value={lossText(kpis.return_value)}
+                                        value={loss(kpis.return_value)}
                                         missing={!known(kpis.return_value) ? MISSING.noData : undefined}
                                         caption={`${returnPct === null ? `Return rate ${NO_DATA}` : `${returnPct.toFixed(1)}% of gross`} · ${countText(kpis.bills_with_return)} bills`}
                                     />

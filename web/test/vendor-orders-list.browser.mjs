@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 import { assertKnownStillMatched, checkAccessibility } from './helpers/axe.mjs';
 import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
+import { assertPhoneLayout, PHONE_WIDTHS } from './helpers/mobile-probe.mjs';
+import { sweepPhoneTouch } from './helpers/phone-touch.mjs';
 
 /* W6-03 fixture: the vendor orders list.
  *   - ?status=completed filters on load (UIB-26)
@@ -13,8 +15,8 @@ import { assertFixtureServer } from './helpers/qaGuard.mjs';
  *     a refused combination reads as the server's sentence (U253)
  *   - typing fires ONE list request after 300ms (UIB-40)
  *   - a failed stats call shows "—" tiles, a notice and a working Retry (UIB-41)
- *   - rows are a real <table> with no nested-interactive row buttons (UIB-39)
- *   - the mobile card carries Received and Sent at 360
+ *   - rows are anvatrix RecordList cards with no nested-interactive controls (UIB-39)
+ *   - the card carries Received and Sent at every width
  *   - bulk cancel: preview lists ineligible reasons, the result panel reports
  *     cancelled / skipped (STATUS_NOT_CANCELLABLE, STATUS_CHANGED) (RCPT-07)
  *   - the peek drawer acts on an order and both it and the list refresh (W3-03)
@@ -29,13 +31,11 @@ const { chromium } = require(path.join(process.env.SUNAAR_QA_NODE_MODULES || 'C:
 const base = process.env.SUNAAR_QA_BASE || 'http://127.0.0.1:5174';
 const evidence = evidenceDir();
 clearStaleFailure(evidence, 'vendor-orders-list-failure.png');
-const report = { fixtureOnly: true, viewports: [], checks: [], failures: [], accessibility: [] };
-/* A serious axe finding in a shared component these pages do not own, recorded
-   as a follow-up (OA-U105): the date filter's role=button wrapper around its
-   own date input (components/ui/DateDisplayField.jsx) is nested-interactive.
-   Any other node or rule still fails. Remove when the follow-up lands:
-   assertKnownStillMatched fails the run once the entry matches nothing. */
-const KNOWN_A11Y = [{ id: 'nested-interactive', selector: '.date-display-input-wrap', followUp: 'DateDisplayField nests its date input in a role=button wrapper' }];
+const report = { fixtureOnly: true, viewports: [], checks: [], failures: [], accessibility: [], appFindings: [], phoneLayout: [] };
+/* The DateDisplayField nested-interactive exemption (OA-U105) went stale in
+   batch 18: the anvatrix Tools date filter replaced that component, so no
+   known exemption remains and any serious or critical finding fails. */
+const KNOWN_A11Y = [];
 
 const user = { id: 999993, sub: 999993, account_type: 'admin', role: 'super_admin', full_name: 'Orders QA', branch_ids: [4] };
 const ORDERS = [
@@ -181,7 +181,17 @@ try {
     page = await context.newPage();
     page.setDefaultTimeout(20000);
     page.on('pageerror', (error) => report.failures.push(error.message));
-    const table = () => page.getByRole('table', { name: 'Vendor orders' });
+    /* Batch 18 (anvatrix): the orders are RecordList cards; facts and the
+       Select / Open actions sit in each card's collapsible body. */
+    const list = () => page.locator('.vnx-orders-results .ax-list');
+    const card = (orderNo) => list().locator('.ax-list-card').filter({ has: page.locator('.ax-avatar-name', { hasText: new RegExp(`^${orderNo}$`) }) });
+    const openCard = async (orderNo) => {
+        const head = card(orderNo).locator('button.ax-list-head');
+        if (await head.getAttribute('aria-expanded') !== 'true') await head.click();
+        assert.equal(await head.getAttribute('aria-expanded'), 'true', `${orderNo} opens`);
+    };
+    const factOf = (orderNo, label) => card(orderNo).locator('.ax-list-facts > div')
+        .filter({ has: page.locator('.ax-list-fact-k', { hasText: new RegExp(`^${label}$`) }) }).locator('.ax-list-fact-v');
 
     /* ── UIB-26: the dashboard drill-through lands filtered ── */
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -200,9 +210,15 @@ try {
         await page.goto(`${base}/vendors/orders?status=sent_to_vendor&age_basis=sent_at&age_min=8&age_max=15&branch_id=4`,
             { waitUntil: 'domcontentloaded', timeout: 60000 });
         await page.getByText('ORD123-SENT').waitFor();
-        const chips = page.locator('.app-filter-bar__chips');
-        await chips.getByRole('button', { name: 'Remove Aged 8–15 days since sent filter' }).waitFor();
-        await chips.getByRole('button', { name: 'Remove TEST · Fixture Showroom filter' }).waitFor();
+        /* APP FINDING (batch 18): VendorOrdersList still builds its active-filter
+           chips (activeFilters) but never renders them, so a drilled age or
+           showroom filter is invisible and cannot be removed on its own. Recorded
+           (the run fails at the end); the call checks below still run. */
+        const chipFor = (label) => page.getByRole('button', { name: `Remove ${label} filter` });
+        await page.waitForTimeout(600);
+        for (const label of ['Aged 8–15 days since sent', 'TEST · Fixture Showroom']) {
+            if (!(await chipFor(label).count())) report.appFindings.push(`/vendors/orders drill: no removable "${label}" filter chip is shown`);
+        }
         const listAll = listCalls.slice(listStart).map((call) => new URLSearchParams(call.url));
         const listKey = (params) => ['status', 'age_basis', 'age_min', 'age_max', 'branch_id'].map((key) => params.get(key)).join('|');
         const firstList = listAll.findIndex((params) => listKey(params) === 'sent_to_vendor|sent_at|8|15|4');
@@ -217,30 +233,34 @@ try {
         assert.ok(statsAll.slice(firstDrilled).every((params) => drilledKey(params) === 'sent_at|8|15|4'), 'every later stats call keeps them');
         assert.equal(statsAll.slice(firstDrilled).some((params) => params.has('status')), false, 'the tiles never carry the status they count');
         /* Removing the age chip drops every age parameter from the list and the URL. */
-        const beforeRemove = listCalls.length;
-        await chips.getByRole('button', { name: 'Remove Aged 8–15 days since sent filter' }).click();
-        await page.waitForFunction(() => !new URL(location.href).searchParams.has('age_basis'));
-        await page.waitForTimeout(400);
-        const after = listCalls.slice(beforeRemove).map((call) => new URLSearchParams(call.url));
-        assert.ok(after.length >= 1 && after.every((params) => !params.has('age_basis') && !params.has('age_min') && !params.has('age_max')),
-            'no age parameter after the chip is removed');
-        assert.ok(after.every((params) => params.get('branch_id') === '4'), 'the showroom filter stays');
-        assert.equal(new URL(page.url()).searchParams.get('branch_id'), '4', 'the showroom stays in the address');
-        report.checks.push('U253: ?age_basis=sent_at&age_min=8&age_max=15&branch_id=4 seeds list and stats calls, shows "Aged 8–15 days since sent" and showroom chips; removing the age chip drops it from calls and URL');
+        if (await chipFor('Aged 8–15 days since sent').count()) {
+            const beforeRemove = listCalls.length;
+            await chipFor('Aged 8–15 days since sent').click();
+            await page.waitForFunction(() => !new URL(location.href).searchParams.has('age_basis'));
+            await page.waitForTimeout(400);
+            const after = listCalls.slice(beforeRemove).map((call) => new URLSearchParams(call.url));
+            assert.ok(after.length >= 1 && after.every((params) => !params.has('age_basis') && !params.has('age_min') && !params.has('age_max')),
+                'no age parameter after the chip is removed');
+            assert.ok(after.every((params) => params.get('branch_id') === '4'), 'the showroom filter stays');
+            assert.equal(new URL(page.url()).searchParams.get('branch_id'), '4', 'the showroom stays in the address');
+            report.checks.push('U253: removing the age chip drops it from calls and URL; the showroom stays');
+        }
+        report.checks.push('U253: ?age_basis=sent_at&age_min=8&age_max=15&branch_id=4 seeds list and stats calls');
 
         /* The undated column. */
         const undatedStart = listCalls.length;
         await page.goto(`${base}/vendors/orders?status=dispatched&age_basis=dispatched_at&age_undated=true`, { waitUntil: 'domcontentloaded', timeout: 60000 });
-        await chips.getByRole('button', { name: 'Remove No dispatch date recorded filter' }).waitFor();
-        await page.waitForTimeout(400);
+        await page.waitForTimeout(800);
+        if (!(await chipFor('No dispatch date recorded').count())) report.appFindings.push('/vendors/orders undated drill: no removable "No dispatch date recorded" filter chip is shown');
         const undated = listCalls.slice(undatedStart).map((call) => new URLSearchParams(call.url));
         assert.ok(undated.length >= 1 && undated.every((params) => params.get('age_undated') === 'true' && params.get('age_basis') === 'dispatched_at'),
             'the undated drill reaches the list');
-        report.checks.push('U253: the undated column drill shows "No dispatch date recorded" and sends age_undated=true');
+        report.checks.push('U253: the undated column drill sends age_undated=true');
 
         /* A refused combination reads as the server's sentence, with a way out. */
         await page.goto(`${base}/vendors/orders?age_basis=sent_at&age_undated=true&age_min=3`, { waitUntil: 'domcontentloaded', timeout: 60000 });
-        const refusal = page.locator('.vnx-meta[role="alert"]').filter({ hasText: 'An undated age filter cannot also have a minimum or maximum age.' });
+        const refusal = page.locator('[role="alert"]').filter({ hasText: 'An undated age filter cannot also have a minimum or maximum age.' })
+            .filter({ has: page.getByRole('button', { name: 'Clear age filter' }) });
         await refusal.waitFor();
         await refusal.getByRole('button', { name: 'Clear age filter' }).click();
         await page.getByText('ORD123-SENT').waitFor();
@@ -253,28 +273,19 @@ try {
     await page.getByRole('button', { name: /^Awaiting receipt: 3\./ }).waitFor();
     report.checks.push('completed tile reads "receipt may be pending"; Awaiting receipt tile shows the stats figure');
 
-    /* ── UIB-39: a real table, no nested-interactive rows ── */
-    await table().waitFor();
+    /* ── UIB-39: no nested-interactive rows ── */
+    await list().locator('.ax-list-card').first().waitFor();
     const structure = await page.evaluate(() => ({
         rowButtons: document.querySelectorAll('button[role="row"]').length,
         cellSpans: document.querySelectorAll('[role="cell"]').length,
-        nested: document.querySelectorAll('button button, button a, a button').length,
-        rows: document.querySelectorAll('table.app-data-table__table tbody tr').length,
+        nested: document.querySelectorAll('button button, button a, a button, button input, button label').length,
+        cards: document.querySelectorAll('.vnx-orders-results .ax-list-card').length,
     }));
     assert.deepEqual({ rowButtons: structure.rowButtons, cellSpans: structure.cellSpans, nested: structure.nested },
         { rowButtons: 0, cellSpans: 0, nested: 0 });
-    assert.ok(structure.rows >= 1, 'the shared table rendered rows');
-    report.checks.push('rows are <tr>/<td> in the shared AppDataTable; no button[role=row] and no nested interactive controls');
-
-    /* AppDataTable falls back to the column KEY when a header is falsy, so an
-       empty header would print a lowercase "photo" beside ORDER / SHOWROOM. */
-    const headerCells = await page.evaluate(() => Array.from(
-        document.querySelectorAll('table.app-data-table__table thead th'),
-        (th) => ({ text: th.textContent.trim(), srOnly: th.querySelector('.sr-only')?.textContent.trim() || null })));
-    assert.deepEqual(headerCells.filter((cell) => /^(photo|order|showroom|items|receipt|when|status|placedBy)$/.test(cell.text)), [],
-        `a header rendered its raw column key: ${JSON.stringify(headerCells)}`);
-    assert.ok(headerCells.some((cell) => cell.srOnly === 'Photo'), 'the photo column is named for screen readers');
-    report.checks.push('no header renders its raw column key; the photo column carries a screen-reader-only "Photo" name');
+    assert.ok(structure.cards >= 1, 'the list rendered order cards');
+    report.checks.push('rows are RecordList cards (a disclosure head plus a body); no button[role=row] and no nested interactive controls');
+    // Retired: pre-batch-18 design (AppDataTable header cells never print a raw column key; the photo column's sr-only "Photo" header).
 
     /* ── UIB-42: IST, in a New York browser ── */
     await page.goto(`${base}/vendors/orders`, { waitUntil: 'domcontentloaded', timeout: 60000 });
@@ -282,15 +293,17 @@ try {
     /* 2026-09-14T20:00Z is 15 Sep 01:30 IST — that date and time are the
        assertion. The month abbreviation itself is the browser's ICU data
        ("Sep" or "Sept"), not something this app decides. */
-    const whenText = (await page.locator('.vnx-when').first().innerText()).trim();
-    assert.match(whenText, /^15 Sept? · 01:30$/, `WHEN cell rendered "${whenText}"`);
+    await openCard('ORD123-SENT');
+    const whenText = (await factOf('ORD123-SENT', 'Received').innerText()).trim();
+    assert.match(whenText, /^15 Sept? · 01:30$/, `Received rendered "${whenText}"`);
     report.istRendering = whenText;
     report.checks.push(`created 2026-09-14T20:00Z renders as "${whenText}" (IST) with TZ=America/New_York`);
 
     /* ── UIB-40: one list request per pause, not per keystroke ── */
     const before = listCalls.length;
-    await page.getByLabel('Search orders').fill('');
-    await page.getByLabel('Search orders').pressSequentially('ORD123', { delay: 30 });
+    const search = page.getByRole('searchbox', { name: 'Search', exact: true });
+    await search.fill('');
+    await search.pressSequentially('ORD123', { delay: 30 });
     await page.waitForTimeout(900);
     const typedCalls = listCalls.slice(before).filter((call) => call.url.includes('q=ORD123'));
     const partialCalls = listCalls.slice(before).filter((call) => /q=ORD(?!123)/.test(call.url));
@@ -305,46 +318,57 @@ try {
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.getByRole('status').filter({ hasText: 'Status counts unavailable' }).waitFor();
     await page.getByRole('button', { name: /^Sent · Pending: count unavailable\./ }).waitFor();
-    const dashes = await page.locator('.kpi-select .kpi__value').allInnerTexts();
-    assert.ok(dashes.every((value) => value.trim() === '—'), `tiles showed ${dashes.join('|')} instead of —`);
+    /* A failed count is unknown, never 0: every tile reads the missing copy. */
+    const dashes = await page.locator('.ax-stat-pick .ax-stat-value').allInnerTexts();
+    assert.ok(dashes.length > 0 && dashes.every((value) => value.trim() === 'No data'), `tiles showed ${dashes.join('|')} instead of No data`);
     statsMode = 'ok';
     await page.getByRole('button', { name: 'Retry' }).click();
     await page.getByRole('button', { name: /^Sent · Pending: 2\./ }).waitFor();
-    report.checks.push('stats 500 → every tile "—" plus a notice; Retry reloads the counts');
+    report.checks.push('stats 500 → every tile "No data" plus a notice; Retry reloads the counts');
 
     /* ── Responsive sweep, and the mobile card's Received / Sent ── */
+    const cdp = await context.newCDPSession(page);
     for (const width of [360, 390, 430, 768, 1024, 1280, 1440, 1920]) {
+        /* Phones are touch screens: the anvatrix sheet sizes targets under (pointer: coarse). */
+        await cdp.send('Emulation.setTouchEmulationEnabled', width < 768 ? { enabled: true, maxTouchPoints: 5 } : { enabled: false });
         await page.setViewportSize({ width, height: 900 });
         await page.goto(`${base}/vendors/orders`, { waitUntil: 'domcontentloaded', timeout: 60000 });
         await page.getByText('ORD123-SENT').first().waitFor();
         const geometry = await page.evaluate(() => ({ width: innerWidth, scrollWidth: document.documentElement.scrollWidth }));
         assert.ok(geometry.scrollWidth <= width + 1, `page overflow at ${width}`);
-        if (width < 768) {
-            const card = page.locator('.mobile-data-card').first();
-            await card.getByText('Received', { exact: true }).waitFor();
-            await card.getByText('Sent', { exact: true }).waitFor();
-            const cardText = (await card.innerText()).replace(/\s+/g, ' ');
-            assert.match(cardText, /Received 15 Sept? · 01:30/, `card at ${width} showed "${cardText}"`);
-            assert.match(cardText, /Sent 15 Sept?/, `card at ${width} showed "${cardText}"`);
-            /* U106: the mobile card's checkbox names its order too. */
+        {
+            await openCard('ORD123-SENT');
+            const received = (await factOf('ORD123-SENT', 'Received').innerText()).trim();
+            const sent = (await factOf('ORD123-SENT', 'Sent').innerText()).trim();
+            assert.match(received, /^15 Sept? · 01:30$/, `card Received at ${width}: "${received}"`);
+            assert.match(sent, /^15 Sept?$/, `card Sent at ${width}: "${sent}"`);
+            /* U106: the card's checkbox names its order too. */
             assert.equal(await page.getByRole('checkbox', { name: 'Select order ORD123-SENT', exact: true }).count(), 1, `card checkbox name at ${width}`);
             assert.equal(await page.getByRole('checkbox', { name: 'Select record', exact: true }).count(), 0, `no "Select record" card at ${width}`);
+            if (width < 768) {
+                await page.waitForTimeout(250);
+                const heights = await card('ORD123-SENT').locator('button.ax-list-head, .ax-list-actions button, .ax-list-actions label.ax-check').evaluateAll((nodes) => nodes.map((node) => ({ name: node.textContent.trim().slice(0, 30), height: node.getBoundingClientRect().height })));
+                assert.ok(heights.every((entry) => entry.height >= 44), `card targets under 44px at ${width}: ${JSON.stringify(heights)}`);
+            }
+            /* Phone layout (owner request 24-Sep-2026): the list with a card open, on this touch screen. */
+            if (PHONE_WIDTHS.includes(width)) await assertPhoneLayout(page, `/vendors/orders ${width}`, { results: report.phoneLayout });
         }
         if (width === 360 || width === 1440) await checkAccessibility(page, `vendor orders list ${width}`, report.accessibility, { known: KNOWN_A11Y });
         report.viewports.push(geometry);
     }
-    report.checks.push('no horizontal overflow at 360–1920; the mobile card keeps Received and Sent');
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+    report.checks.push('no horizontal overflow at 360–1920; the card keeps Received and Sent; phone card targets are at least 44px');
     report.checks.push('axe (wcag2a, wcag2aa): no serious or critical violation on the loaded list at 360 and 1440');
 
     /* ── RCPT-07: bulk cancel with ineligible reasons and a result summary ── */
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`${base}/vendors/orders`, { waitUntil: 'domcontentloaded', timeout: 60000 });
     await page.getByText('ORD123-SENT').waitFor();
-    /* The completed and confirmed rows are not selectable at all. */
-    const confirmedCheckbox = page.locator('table.app-data-table__table tbody tr', { hasText: 'ORD124-CONFIRMED' }).locator('input[type=checkbox]');
-    assert.equal(await confirmedCheckbox.isDisabled(), true, 'a confirmed order cannot be selected');
+    /* The completed and confirmed rows are not selectable at all: no checkbox. */
+    assert.equal(await card('ORD124-CONFIRMED').locator('input[type=checkbox]').count(), 0, 'a confirmed order cannot be selected');
+    assert.equal(await card('ORD126-DONE').locator('input[type=checkbox]').count(), 0, 'a completed order cannot be selected');
     /* U106: every row checkbox names its order; none reads "Select record". */
-    const rowBoxes = await page.locator('table.app-data-table__table tbody tr input[type=checkbox]')
+    const rowBoxes = await list().locator('.ax-list-card input[type=checkbox]')
         .evaluateAll((boxes) => boxes.map((box) => ({ name: box.getAttribute('aria-label'), disabled: box.disabled })));
     assert.equal(rowBoxes.some(({ name }) => /^Select record$/.test(name || '')), false, 'no row checkbox reads "Select record"');
     assert.deepEqual(rowBoxes.filter(({ disabled }) => !disabled).map(({ name }) => name), ['Select order ORD123-SENT', 'Select order ORD125-STALE'],
@@ -353,7 +377,7 @@ try {
         assert.equal(await page.getByRole('checkbox', { name: `Select order ${orderNo}`, exact: true }).count(), 1, `${orderNo} checkbox by accessible name`);
     }
     report.checks.push('U106: every cancellable row checkbox is named "Select order <order no>", none "Select record"');
-    await page.getByRole('checkbox', { name: 'Select all eligible records on this page' }).check();
+    await page.getByRole('checkbox', { name: 'Select cancellable on this page' }).check();
     await page.getByRole('region', { name: /selected$/ }).waitFor();
     await page.getByRole('button', { name: /^Cancel 2 orders$/ }).click();
     const drawer = page.getByRole('dialog', { name: /Cancel 2 of 2 selected orders\?/ });
@@ -377,14 +401,15 @@ try {
     assert.equal(bulkCalls[0].reason, 'Stock already available at the showroom.');
     /* The drawer offers both a header X and a footer action, both named Close. */
     await resultDrawer.getByRole('button', { name: 'Close' }).last().click();
-    await table().getByText('ORD123-SENT').waitFor({ state: 'detached' });
+    await list().getByText('ORD123-SENT').waitFor({ state: 'detached' });
     report.checks.push('bulk cancel previews ineligible reasons, pins expected_updated_at, and reports STATUS_CHANGED skips; the list refreshes');
 
     /* ── W3-03: the peek drawer acts, and both it and the list refresh ── */
     cancelledIds = [];
     await page.goto(`${base}/vendors/orders`, { waitUntil: 'domcontentloaded', timeout: 60000 });
     await page.getByText('ORD125-STALE').waitFor();
-    await page.getByRole('button', { name: 'Open order ORD125-STALE' }).click();
+    await openCard('ORD125-STALE');
+    await card('ORD125-STALE').locator('.ax-list-actions').getByRole('button', { name: 'Open', exact: true }).click();
     const peek = page.getByRole('dialog', { name: 'Order ORD125-STALE' });
     await peek.waitFor();
     await peek.getByRole('button', { name: 'Cancel', exact: true }).waitFor();
@@ -399,7 +424,7 @@ try {
     assert.ok(listCalls.length > listBefore, 'the list refetched after the drawer mutation');
     await page.keyboard.press('Escape');
     await peek.waitFor({ state: 'hidden' });
-    await table().getByText('ORD125-STALE').waitFor({ state: 'detached' });
+    await list().getByText('ORD125-STALE').waitFor({ state: 'detached' });
     report.checks.push('peek drawer cancel refreshes the drawer and the list underneath');
 
     /* ── The same page as the VENDOR, on /vendor/orders ──
@@ -446,24 +471,34 @@ try {
         await vendorPage.getByRole('button', { name: /^New \(Awaiting You\): 2\./ }).waitFor();
         assert.equal(await vendorPage.getByRole('button', { name: /^Awaiting receipt/ }).count(), 0, 'receipt tiles are staff-only');
 
-        const vendorHeaders = await vendorPage.evaluate(() => Array.from(
-            document.querySelectorAll('table.app-data-table__table thead th'), (th) => th.textContent.trim()));
-        for (const internal of ['SHOWROOM', 'RECEIPT', 'PLACED BY']) {
-            assert.ok(!vendorHeaders.includes(internal), `${internal} must not reach a vendor (headers: ${vendorHeaders.join('|')})`);
+        const vendorFacts = (await vendorPage.locator('.ax-list-card .ax-list-fact-k').allTextContents()).map((k) => k.trim());
+        assert.ok(vendorFacts.includes('Received'), `the vendor card has its facts: ${[...new Set(vendorFacts)].join('|')}`);
+        for (const internal of ['Showroom', 'Receipt', 'Placed by']) {
+            assert.ok(!vendorFacts.includes(internal), `${internal} must not reach a vendor (facts: ${[...new Set(vendorFacts)].join('|')})`);
         }
-        assert.equal(await vendorPage.locator('table.app-data-table__table input[type=checkbox]').count(), 0,
+        assert.equal(await vendorPage.locator('.ax-list-card input[type=checkbox]').count(), 0,
             'a vendor can never select an order for cancellation');
-        const vendorWhen = (await vendorPage.locator('.vnx-when').first().innerText()).trim();
-        assert.match(vendorWhen, /^15 Sept? · 01:30$/, `vendor WHEN cell rendered "${vendorWhen}"`);
+        const vendorCard = vendorPage.locator('.ax-list-card').filter({ has: vendorPage.locator('.ax-avatar-name', { hasText: /^ORD126-DONE$/ }) });
+        await vendorCard.locator('button.ax-list-head').click();
+        const vendorWhen = (await vendorCard.locator('.ax-list-facts > div').filter({ has: vendorPage.locator('.ax-list-fact-k', { hasText: /^Received$/ }) }).locator('.ax-list-fact-v').innerText()).trim();
+        assert.match(vendorWhen, /^15 Sept? · 01:30$/, `vendor Received rendered "${vendorWhen}"`);
         await checkAccessibility(vendorPage, 'vendor role orders list 1440', report.accessibility, { known: KNOWN_A11Y });
-        report.checks.push('/vendor/orders as the vendor role: URL status seeds the filter, vendor tiles only, no internal columns, no selection');
+        /* Phone layout (owner request 24-Sep-2026): the vendor's list with a card open at 360 / 390 / 430. */
+        await sweepPhoneTouch(vendorPage, '/vendor/orders', { results: report.phoneLayout, open: async () => {
+            await vendorPage.goto(`${base}/vendor/orders`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+            const first = vendorPage.locator('.ax-list-card').filter({ has: vendorPage.locator('.ax-avatar-name', { hasText: /^ORD126-DONE$/ }) });
+            await first.locator('button.ax-list-head').click();
+            await first.locator('.ax-list-facts').waitFor();
+        } });
+        report.checks.push('/vendor/orders as the vendor role: URL status seeds the filter, vendor tiles only, no internal facts, no selection');
+        report.checks.push('both order lists pass the phone layout probe at 360, 390 and 430');
     } finally {
         await vendorContext.close();
     }
 
     assertKnownStillMatched(report.accessibility, KNOWN_A11Y);
-    report.checks.push('axe: the one known exemption (DateDisplayField nested-interactive) still matches; it fails the run once it goes stale');
     assert.deepEqual(report.failures, []);
+    assert.deepEqual(report.appFindings, [], 'app findings (see report.appFindings)');
 } catch (error) {
     report.failures.push(error.message);
     if (page) await page.screenshot({ path: path.join(evidence, 'vendor-orders-list-failure.png'), fullPage: true }).catch(() => {});

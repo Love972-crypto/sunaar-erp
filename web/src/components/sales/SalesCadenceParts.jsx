@@ -295,11 +295,14 @@ export const SalesTrendLineChart = ({
     return (
         <div ref={containerRef} className="sales-trend-line-chart">
             <div className="sales-trend-line-chart__head">
-                <strong>{headTitle}</strong>
+                {/* The space keeps the title off its figures where the head is
+                    not a flex row ("Daily net saleMin ₹500"); a flex head drops it. */}
+                <strong>{headTitle}</strong>{' '}
                 <span>
-                    {stats ? <>Min <b title={chartFullRs(stats.min)}>{fmtRs(stats.min)}</b>
-                    {' · '}Max <b title={chartFullRs(stats.max)}>{fmtRs(stats.max)}</b>
-                    {' · '}Avg <b title={chartFullRs(stats.avg)}>{fmtRs(stats.avg)}</b></> : 'No observed amounts'}
+                    {/* Each "Min ₹…" stays whole, so a phone never leaves "Avg ₹62" alone on a line of its own. */}
+                    {stats ? <><span className="sales-trend-line-chart__stat">Min <b title={chartFullRs(stats.min)}>{fmtRs(stats.min)}</b></span>
+                    {' · '}<span className="sales-trend-line-chart__stat">Max <b title={chartFullRs(stats.max)}>{fmtRs(stats.max)}</b></span>
+                    {' · '}<span className="sales-trend-line-chart__stat">Avg <b title={chartFullRs(stats.avg)}>{fmtRs(stats.avg)}</b></span></> : 'No observed amounts'}
                 </span>
             </div>
             {preserveMissing && <ul className="sr-only" aria-label={`${headTitle} values`}>

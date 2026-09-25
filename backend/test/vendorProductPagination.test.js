@@ -7,6 +7,7 @@ import {
     listMine as listMyVendorProducts,
 } from '../src/controllers/vendorProduct.controller.js';
 import * as vendorProductSvc from '../src/services/vendorProduct.service.js';
+import { PAGINATION_PAGE_SIZE } from '../src/utils/pagination.js';
 
 const responseHarness = () => {
     const state = { status: 200, body: null };
@@ -36,7 +37,7 @@ const installPoolStub = (calls, total = 125) => {
 const dataCallFrom = (calls) => calls.find(({ sql }) =>
     /ORDER BY p\.created_at DESC, p\.id DESC/i.test(sql));
 
-test('vendor product operational controllers force requests to 50 records', async () => {
+test('vendor product operational controllers force requests to the fixed PAGINATION_PAGE_SIZE records', async () => {
     const originalQuery = pool.query;
 
     try {
@@ -66,11 +67,11 @@ test('vendor product operational controllers force requests to 50 records', asyn
                 assert.equal(state.status, 200);
                 assert.deepEqual(state.body.pagination, {
                     page: 2,
-                    perPage: 50,
+                    perPage: PAGINATION_PAGE_SIZE,
                     total: 125,
-                    pages: 3,
+                    pages: Math.ceil(125 / PAGINATION_PAGE_SIZE),
                 });
-                assert.deepEqual(dataCallFrom(calls)?.params.slice(-2), [50, 50]);
+                assert.deepEqual(dataCallFrom(calls)?.params.slice(-2), [PAGINATION_PAGE_SIZE, PAGINATION_PAGE_SIZE]);
             }
         }
     } finally {
@@ -78,19 +79,19 @@ test('vendor product operational controllers force requests to 50 records', asyn
     }
 });
 
-test('vendor product services default direct list calls to 50 records', async () => {
+test('vendor product services default direct list calls to the fixed PAGINATION_PAGE_SIZE records', async () => {
     const originalQuery = pool.query;
 
     try {
         const vendorCalls = [];
         installPoolStub(vendorCalls, 0);
         await vendorProductSvc.listVendorProducts({ vendorId: 7 });
-        assert.deepEqual(dataCallFrom(vendorCalls)?.params.slice(-2), [50, 0]);
+        assert.deepEqual(dataCallFrom(vendorCalls)?.params.slice(-2), [PAGINATION_PAGE_SIZE, 0]);
 
         const staffCalls = [];
         installPoolStub(staffCalls, 0);
         await vendorProductSvc.listAllVendorProducts({ actorRole: 'admin' });
-        assert.deepEqual(dataCallFrom(staffCalls)?.params.slice(-2), [50, 0]);
+        assert.deepEqual(dataCallFrom(staffCalls)?.params.slice(-2), [PAGINATION_PAGE_SIZE, 0]);
     } finally {
         pool.query = originalQuery;
     }

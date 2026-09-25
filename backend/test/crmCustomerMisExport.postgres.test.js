@@ -1,25 +1,26 @@
-﻿/* GAP-07 â€” Customer MIS "Export CSV" must be able to finish.
+/* GAP-07 — Customer MIS "Export CSV" must be able to finish.
  *
- * The screen list is the operational fixed 50. The export is not: this report's
+ * The screen list is the operational fixed PAGINATION_PAGE_SIZE. The export is not: this report's
  * page read rebuilds every customer's history over ALL available history plus
  * the reconciliation summary, the no-purchase split, the history dates and the
  * whole showroom roster (8.7 s for all showrooms on 50,000 customers,
- * docs/implementation/customer-mis-contract.md). Looping it fifty rows at a
- * time repeated that aggregate once per fifty customers, so the customer
+ * docs/implementation/customer-mis-contract.md). Looping it one screen page at a
+ * time repeated that aggregate once per page of customers, so the customer
  * purchase report could never leave the app as a file.
  *
- * What this proves against a real PostgreSQL planner, on 120 synthetic
- * customers:
- *   1. The SCREEN read still returns EXACTLY 50 rows and pages at 50 â€” the
+ * What this proves against a real PostgreSQL planner, on 2 x PAGINATION_PAGE_SIZE
+ * + 10 synthetic customers (40 at a page of 15), so every count below follows
+ * the one shared page-size constant:
+ *   1. The SCREEN read still returns EXACTLY one fixed page and pages at it — the
  *      operational contract is untouched.
- *   2. An EXPORT read returns all 120 in ONE request, and reports perPage /
+ *   2. An EXPORT read returns every customer in ONE request, and reports perPage /
  *      pages consistent with what it returned, so fetchAllPages stops after
- *      one round trip instead of three (or 1,000 on a real base).
+ *      one round trip instead of three (or thousands on a real base).
  *   3. An export request larger than the bound is CLAMPED, never unbounded.
  *   4. A later export page carries its ROWS ONLY: the report-wide figures are
  *      null, not an empty object that would read as zeros, and the statement
  *      it runs no longer contains the summary, no-purchase, history or
- *      showroom-roster subqueries â€” so the all-history aggregate is built once
+ *      showroom-roster subqueries — so the all-history aggregate is built once
  *      per export, not six ways per page.
  *   5. Every export page returns the same rows the screen would, in the same
  *      order, with no row lost or repeated across the page boundary.
@@ -42,9 +43,12 @@ const disposable = await requireDisposableUrl('CRM_MIS_EXPORT_TEST_URL', /^sunaa
 after(() => disposable.close());
 
 const SCOPE = { user: { role: 'super_admin' }, from: '2024-06-01', to: '2024-06-30' };
-const CUSTOMERS = 120;
+/* Three screen pages (the last one partial), whatever the shared page size is. */
+const CUSTOMERS = 2 * PAGINATION_PAGE_SIZE + 10;
+/* A caller-chosen export page that splits the customers into exactly two pages. */
+const SMALL_EXPORT_PAGE = Math.ceil(CUSTOMERS / 2) + 5;
 
-/* 40 customers of one showroom, each with exactly one qualifying bill in the
+/* CUSTOMERS customers of one showroom, each with exactly one qualifying bill in the
    period, so the report's own row order (last purchase newest first, then the
    customer key) is fully determined by the bill dates below. */
 const FIXTURE_SQL = `
@@ -81,7 +85,7 @@ const FIXTURE_SQL = `
       FROM generate_series(1, ${CUSTOMERS}) AS n;
 `;
 
-test('GAP-07: the Customer MIS export reads bounded pages while the screen keeps the fixed 50',
+test('GAP-07: the Customer MIS export reads bounded pages while the screen keeps the fixed page',
     { skip: disposable.skip, timeout: 120000 }, async () => {
         const db = disposable.pool;
         const originalQuery = pool.query;
@@ -107,12 +111,12 @@ test('GAP-07: the Customer MIS export reads bounded pages while the screen keeps
             assert.deepEqual([exportRequested('0'), exportRequested('false'), exportRequested(undefined), exportRequested('')],
                 [false, false, false, false], 'query text is read as text, never as truthiness');
 
-            /* 1) The screen read is untouched: exactly 50 rows, paged at 50. */
+            /* 1) The screen read is untouched: exactly one fixed page of rows. */
             const screen = await customerMis({ ...SCOPE });
             assert.equal(screen.total, CUSTOMERS);
-            assert.equal(screen.rows.length, PAGINATION_PAGE_SIZE, 'the operational list contract stays the fixed 50');
+            assert.equal(screen.rows.length, PAGINATION_PAGE_SIZE, 'the operational list contract stays the fixed PAGINATION_PAGE_SIZE');
             assert.equal(screen.perPage, PAGINATION_PAGE_SIZE);
-            assert.equal(screen.pages, Math.ceil(CUSTOMERS / PAGINATION_PAGE_SIZE));           // 3 with 120 customers
+            assert.equal(screen.pages, Math.ceil(CUSTOMERS / PAGINATION_PAGE_SIZE));           // 3
             assert.equal(screen.export, false);
             assert.equal(screen.page_scope, 'whole_report');
             assert.equal(screen.summary.eligible_bills, CUSTOMERS, 'the screen still gets the whole-report figures');
@@ -121,7 +125,7 @@ test('GAP-07: the Customer MIS export reads bounded pages while the screen keeps
             /* 2) One export request carries every customer. */
             executed.length = 0;
             const exported = await customerMis({ ...SCOPE, export: '1' });
-            assert.equal(exported.rows.length, CUSTOMERS, 'the export page holds far more than 50 rows');
+            assert.equal(exported.rows.length, CUSTOMERS, 'the export page holds far more than one screen page');
             assert.ok(exported.rows.length > PAGINATION_PAGE_SIZE);
             assert.equal(exported.perPage, EXPORT_PAGE_SIZE);
             assert.equal(exported.pages, 1, 'fetchAllPages stops after ONE round trip, not 3 (or 3,334 on a real base)');
@@ -140,19 +144,19 @@ test('GAP-07: the Customer MIS export reads bounded pages while the screen keeps
 
             /* 4) A later export page is rows only, and does not rebuild the
                   whole-report aggregates six ways. */
-            const firstSmall = await customerMis({ ...SCOPE, export: '1', perPage: '25' });
-            assert.equal(firstSmall.perPage, 25);
-            assert.equal(firstSmall.rows.length, 25);
+            const firstSmall = await customerMis({ ...SCOPE, export: '1', perPage: String(SMALL_EXPORT_PAGE) });
+            assert.equal(firstSmall.perPage, SMALL_EXPORT_PAGE);
+            assert.equal(firstSmall.rows.length, SMALL_EXPORT_PAGE);
             assert.equal(firstSmall.pages, 2);
             assert.equal(firstSmall.page_scope, 'whole_report');
 
             executed.length = 0;
-            const secondSmall = await customerMis({ ...SCOPE, export: '1', perPage: '25', page: '2' });
+            const secondSmall = await customerMis({ ...SCOPE, export: '1', perPage: String(SMALL_EXPORT_PAGE), page: '2' });
             assert.equal(secondSmall.page, 2);
-            assert.equal(secondSmall.rows.length, CUSTOMERS - 25);
+            assert.equal(secondSmall.rows.length, CUSTOMERS - SMALL_EXPORT_PAGE);
             assert.equal(secondSmall.total, CUSTOMERS, 'the total still comes with every page, so the loop can check it');
             assert.equal(secondSmall.page_scope, 'rows_only');
-            assert.equal(secondSmall.summary, null, 'a later page carries no summary â€” never an empty object reading as zeros');
+            assert.equal(secondSmall.summary, null, 'a later page carries no summary — never an empty object reading as zeros');
             assert.equal(secondSmall.showrooms, null);
             const laterStatement = executed.find((sql) => sql.trim().startsWith('WITH'));
             assert.ok(laterStatement, 'the later page ran its data statement');

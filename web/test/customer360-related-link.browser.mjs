@@ -26,6 +26,7 @@ import assert from 'node:assert/strict';
 import { answerLiveEvents } from './helpers/liveEvents.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
 import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
+import { sweepPhoneAll } from './helpers/phone-sweep-all.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.SUNAAR_QA_NODE_MODULES ? path.join(process.env.SUNAAR_QA_NODE_MODULES, 'playwright') : 'playwright');
@@ -38,7 +39,7 @@ const KEY = '999/00012';
 const NAME = 'Synthetic Related Records Customer';
 const LINK_TEXT = '2 possible related records · same mobile, not merged';
 const user = { id: 999999, role: 'super_admin', account_type: 'admin', full_name: 'QA Fixture', role_display: 'Super Admin', branch_ids: [] };
-const report = { fixtureOnly: true, checks: [], pageErrors: [], blockedExternal: [], unexpectedWrites: [], requests: [] };
+const report = { fixtureOnly: true, checks: [], pageErrors: [], blockedExternal: [], unexpectedWrites: [], requests: [], phoneLayout: [] };
 /* The count the profile sends, and whether that part failed. */
 const state = { sharedMobile: 2, sharedMobileFailed: false };
 const envelope = (rows, extra = {}) => ({ rows, total: rows.length, pages: rows.length ? 1 : 0, page: 1, perPage: 15, status: 'ok', ...extra });
@@ -168,7 +169,7 @@ try {
 
     const identityCard = () => page.getByRole('region', { name: 'Customer Identity', exact: true });
     const relatedCard = () => page.getByRole('region', { name: 'Possible Related Records', exact: true });
-    const relatedToggle = () => relatedCard().locator('.sov-card__toggle').first();
+    const relatedToggle = () => relatedCard().locator('.ax-section-toggle').first();
     const relatedLink = () => identityCard().getByRole('button', { name: /possible related record/ });
     const records = () => page.getByRole('region', { name: 'Customer records', exact: true });
     const sharedRequests = () => report.requests.filter((request) => request.kind === 'records' && request.section === 'shared_mobile').length;
@@ -202,8 +203,8 @@ try {
         await records().getByRole('tab', { name: /^Overview$/ }).click();
         await page.getByRole('tabpanel', { name: /^Overview$/ }).waitFor();
         await relatedLink().click();
-        await page.waitForFunction(() => document.activeElement?.classList.contains('sov-card__toggle')
-            && document.activeElement.closest('section')?.querySelector('.sov-card__title')?.textContent === 'Possible Related Records');
+        await page.waitForFunction(() => document.activeElement?.classList.contains('ax-section-toggle')
+            && document.activeElement.textContent.trim() === 'Possible Related Records');
         assert.equal(await records().getByRole('tab', { name: /^Bills(\s\d+)?$/ }).getAttribute('aria-selected'), 'true', 'Bills is the selected tab');
         assert.equal(await relatedToggle().getAttribute('aria-expanded'), 'true', 'the section is open');
         const list = relatedCard();
@@ -236,6 +237,22 @@ try {
             report.checks.push({ width, state: label, headerLink: 'absent', sectionStillOpens: 'pass' });
         }
     }
+
+    /* 4. Phone layout (owner, 24-Sep-2026): the Bills tab with Possible
+       Related Records opened, at 360 / 390 / 430 on a touch screen
+       (helpers/mobile-probe.mjs). */
+    await sweepPhoneAll(page, 'customer360-related-link bills', {
+        results: report.phoneLayout,
+        shots: output,
+        open: async () => {
+            state.sharedMobile = 2; state.sharedMobileFailed = false;
+            await page.goto(`${base}/crm/customer/${KEY}`);
+            await identityCard().getByText('Source record', { exact: true }).waitFor({ timeout: 45000 });
+            await relatedLink().click();
+            await relatedCard().getByRole('link', { name: 'Synthetic Family Member', exact: true }).first().waitFor();
+        },
+    });
+    report.checks.push({ phoneLayoutProbe: 'pass', widths: [360, 390, 430] });
     report.confirmCalls = await page.evaluate(() => window.__confirmCalls || 0);
     assert.equal(report.confirmCalls, 0, 'window.confirm is never used');
     assert.deepEqual(report.pageErrors, []);

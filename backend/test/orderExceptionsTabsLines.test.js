@@ -1,4 +1,4 @@
-﻿/* Order exceptions: owner tab names and order-line facts (DESIGN-R2-G5).
+/* Order exceptions: owner tab names and order-line facts (DESIGN-R2-G5).
 
    Owner answers of 19-Sep-2026 (design-qa owner-answers.md, OWNER_DECISIONS
    ninth batch):
@@ -34,7 +34,7 @@ const ALL_SOURCES = Object.freeze({ commitments: true, receipts: true, scopes: t
 const ADMIN = Object.freeze({ sub: 1, account_type: 'admin', role: 'admin', branch_ids: [] });
 const approverView = { approver: true, branchIds: null, orderBranchIds: null };
 
-/* â”€â”€â”€ VO-7: names and tabs â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ─── VO-7: names and tabs ─────────────────────────────────────────────── */
 
 test('VO-7: every type carries the owner tab name as its label, set once in the meta', () => {
     const labels = Object.fromEntries(EXCEPTION_TYPES.map((type) => [type, EXCEPTION_TYPE_META[type].label]));
@@ -92,7 +92,7 @@ test('VO-7: tabs fold the per-type summary with server sums; a partly configured
     assert.deepEqual(byKey.receipt_issues.types, ['receipt_exception', 'receipt_awaiting_verification'], 'one tab sends both type keys');
     assert.deepEqual([byKey.receipt_issues.label, byKey.receipt_issues.count, byKey.receipt_issues.impact_pcs, byKey.receipt_issues.oldest_age_days],
         ['Receipt issues', 3, 9, 6]);
-    assert.deepEqual([byKey.receipt_issues.overdue, byKey.receipt_issues.sla_days], [1, 2], 'the verify deadline is the tabâ€™s only SLA');
+    assert.deepEqual([byKey.receipt_issues.overdue, byKey.receipt_issues.sla_days], [1, 2], 'the verify deadline is the tab’s only SLA');
     assert.equal(byKey.no_verified_receipt.overdue, null, 'no SLA: no overdue figure, never 0');
     assert.deepEqual([byKey.waiting_for_stock_fetch.count, byKey.waiting_for_stock_fetch.impact_pcs], [0, 0], 'a configured empty tab counts 0');
     assert.deepEqual([byKey.waiting_for_stock_fetch.sla_days, byKey.waiting_for_stock_fetch.overdue], [2, 0],
@@ -123,7 +123,7 @@ test('VO-7: tabs fold the per-type summary with server sums; a partly configured
     assert.deepEqual(overdueTabs.map((tab) => tab.sla_days), [2, 2, 2, 15], 'every overdue-view tab reports one deadline');
 });
 
-/* â”€â”€â”€ VO-8: order-line facts â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ─── VO-8: order-line facts ───────────────────────────────────────────── */
 
 test('VO-8: one statement still: shared line-number and scope-fact reads, no LATERAL, the same UNION ALL parts', () => {
     const all = buildExceptionStatement({ filters: normalizeExceptionFilters({}), viewer: approverView, sources: ALL_SOURCES, now: NOW });
@@ -227,7 +227,7 @@ test('VO-7/VO-8: summary returns tabs; the export keeps its rows, names tabs onc
     }
 });
 
-/* â”€â”€â”€ Actual PostgreSQL â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ─── Actual PostgreSQL ───────────────────────────────────────────────── */
 
 const disposable = await requireDisposableUrl('ORDER_EXCEPTION_LINES_TEST_URL', /^sunaar_exceptionlines_test_[a-z0-9_]+$/, { appPool: pool });
 after(async () => {

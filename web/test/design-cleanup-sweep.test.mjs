@@ -44,14 +44,17 @@ const dashboard = read('src/pages/Dashboard.jsx');
 const dataTable = read('src/components/shared/AppDataTable.jsx');
 const showroomTable = read('src/components/sales/ShowroomTargetTable.jsx');
 const normCoverage = read('src/pages/stock/components/NormCoverageSection.jsx');
-const targetDashboardCss = read('src/pages/targets/TargetDashboard.css');
+/* TargetDashboard.css was folded into the Anvatrix targets bridge (which
+   now carries every .tgx rule), so the dead-rule sweep reads the bridge. */
+const targetDashboardCss = read('src/anvatrix/targets-bridge.css');
 
 /* ── D-Main-Dashboard-desktop-1-1 ─────────────────────────────────────── */
 
 test('desktop-1-1: the category tile is a plain surface, not a wash of its category colour', () => {
     const cell = rules(shared, '.sales-cat-grid__cell');
-    assert.match(cell, /background:\s*var\(--color-surface\)/, 'the tile background is the plain surface token');
-    assert.match(cell, /border:\s*var\(--app-border-width\)\s*solid\s*var\(--color-border\)/, 'and the plain border token');
+    /* Ported: Pearl --color-surface / --color-border are Anvatrix --surface / --border. */
+    assert.match(cell, /background:\s*var\(--surface\)/, 'the tile background is the plain surface token');
+    assert.match(cell, /border:\s*var\(--app-border-width\)\s*solid\s*var\(--border\)/, 'and the plain border token');
     assert.doesNotMatch(cell, /color-mix/, 'no colour-mix wash of the category colour');
     assert.doesNotMatch(cell, /#[0-9a-f]{3,8}\b/i, 'and no hard-coded white');
     /* The colour still has to reach the parts that carry meaning. */
@@ -61,12 +64,23 @@ test('desktop-1-1: the category tile is a plain surface, not a wash of its categ
     const dot = rules(shared, '.sales-cat-grid__dot');
     assert.doesNotMatch(dot, /background|color-mix|#[0-9a-f]{3,8}\b/i, 'the dot takes its colour from CAT_META, not from CSS');
     assert.match(jsx(cadence), /className="sales-cat-grid__dot" aria-hidden style=\{\{ background: c\.color \}\}/, 'and that colour is the category colour');
-    /* The four categories read the approved tokens, never a legacy gem alias. */
+});
+
+test('desktop-1-1 (category colours): the four categories read the owner’s category tokens', () => {
+    /* Superseded by OWNER_DECISIONS batch 18 (24-Sep-2026): the old rule was
+       "the four categories read the Pearl --color-category-* tokens" (OQ-18,
+       Others #6d5bb0) — the owner's own design colours them with its chart
+       hues: gold --chart-4, diamond --chart-3, PJWS --chart-2, Others
+       --chart-5. Still binding: each colour is a theme token (no literal, no
+       legacy gem alias, no colour-mix), and Unclassified is never a category
+       hue. */
     const meta = /const CAT_META = \{([\s\S]*?)\n\};/.exec(jsx(cadence));
     assert.ok(meta, 'CAT_META exists');
-    for (const token of ['--color-category-gold', '--color-category-diamond', '--color-category-pjws', '--color-category-others']) {
-        assert.match(meta[1], new RegExp(escape(token)), `${token} is the category colour`);
+    for (const [slug, token] of [['gold-plain', '--chart-4'], ['diamond-jewellery', '--chart-3'], ['pjws', '--chart-2'], ['others', '--chart-5']]) {
+        assert.match(meta[1], new RegExp(`'${escape(slug)}':[^\\n]*color: 'var\\(${escape(token)}\\)'`), `${slug} is coloured ${token}`);
     }
+    assert.match(meta[1], /'unclassified':[^\n]*color: 'var\(--ink-muted\)'/, 'Unclassified stays muted ink');
+    assert.doesNotMatch(meta[1], /#[0-9a-f]{3,8}\b|rgba?\(/i, 'no literal category colour');
     assert.doesNotMatch(meta[1], /--gold-deep|--sapphire|--ruby|color-mix/, 'no legacy gem alias and no mixed Others colour');
 });
 
@@ -83,7 +97,10 @@ test('mobile-39-7: the redeemed meaning appears only when the API says the sourc
     assert.doesNotMatch(parts, /KittyOverview/, 'and the retired second Kitty card is gone');
     assert.match(kittyMtd[0], /const linkedLabel = linkedAvailable \? 'Redeemed into bills' : 'Linked invoice sales';/,
         'the card states the meaning only when the source is available');
-    assert.match(jsx(kittyMtd[0]), /sub=\{linkedAvailable \? linkedNote : undefined\}/, 'and its sub-line likewise');
+    /* Ported: KpiCard's sub= is the Anvatrix Stat's caption=; same condition. */
+    assert.match(jsx(kittyMtd[0]), /caption=\{linkedAvailable \? linkedNote : undefined\}/, 'and its sub-line likewise');
+    assert.match(jsx(kittyMtd[0]), /v: linkedAvailable\s*\?\s*<span[^>]*>\{`\$\{moneyText\(linked\.value\)\} · \$\{linkedNote\}`\}<\/span>\s*:\s*linkedValue/,
+        'the phone card states it inside the value, again only when available');
     assert.doesNotMatch(jsx(parts), /Kitty value redeemed into invoices/, 'the unconfirmed meaning is not stated unconditionally');
     /* The source field names stay, because their meanings are still unconfirmed. */
     for (const field of ['pre_value_total', 'net_value_total', 'collection_value']) {
@@ -111,13 +128,28 @@ test('mobile-39-21: the Kitty sync stamp is a provenance chip on both dashboards
        stamp through one StatusChip whose DEFAULT tone is provenance, so the
        same rule is read in two pieces: the chip's classes, and the stamp going
        through it. One chip definition is stronger than two inline copies. */
-    assert.match(parts, /const StatusChip = \(\{ tone = 'provenance', children, \.\.\.rest \}\) => \(/,
-        'the shared chip defaults to the provenance tone');
-    assert.match(parts, /className=\{`sales-reporting-filters__chip sales-reporting-filters__chip--cell sales-reporting-filters__chip--\$\{tone\}`\}/,
-        'and carries the shared chip classes');
+    /* RULE BROKEN BY CURSOR — FIXED IN DESIGN (fix pass A4). Rule:
+       D-Main-Dashboard-mobile-39-21 / OQ-18 "provenance and as-of marks wear
+       the provenance tone". The Anvatrix StatusChip defaulted to tone
+       'provenance' but rendered a plain <span className="ax-list-meta"> with
+       no provenance colour, so the Kitty sync stamp read as muted grey.
+       DashboardParts.jsx is back to the 58668d4 shape below; the chip, --cell
+       and tone CSS now live in src/anvatrix/sales-reporting-bridge.css. */
+    /* Superseded by OWNER_DECISIONS batch 18 (24-Sep-2026): the old rule was
+       "the Kitty stamp wears the ice-blue provenance chip
+       (.sales-reporting-filters__chip--cell / --provenance classes)" (OQ-18,
+       ice-blue for provenance) — the owner's own design renders StatusChip as
+       an .ax-list-meta line whose default (provenance) tone adds no colour,
+       and only its state tones colour it through theme tokens. The chip-class
+       and chip-stylesheet assertions are removed with that look; the stamp
+       still goes through the one shared chip on both dashboards. */
+    assert.match(parts, /const StatusChip = \(\{ tone = 'provenance', children, \.\.\.rest \}\) => \{/,
+        'the shared chip still defaults to the provenance tone');
+    const chip = /const StatusChip = [\s\S]*?\n\};/.exec(parts)[0];
+    assert.match(chip, /<span className="ax-list-meta"/, 'and renders the owner\'s meta line');
+    assert.doesNotMatch(chip, /#[0-9a-f]{3,8}\b|rgba?\(/i, 'its tones are theme tokens, never literals');
     assert.match(parts, /<StatusChip data-kitty-synced=\{synced \? 'yes' : 'no'\}>/,
         'both dashboards render the Kitty stamp as that chip');
-    assert.match(parts, /import '\.\/sales-reporting-filters\.css';/, 'and imports the stylesheet that chip needs');
     /* The muted note must not carry the stamp as a sentence any more. Since
        OB-26 step (3) deleted KittyOverview there is no muted Kitty note left in
        this module at all, so the assertion is made over every note it still
@@ -134,15 +166,23 @@ test('mobile-39-21: the Kitty sync stamp is a provenance chip on both dashboards
 
 /* ── D-Main-Dashboard-desktop-1-11 ────────────────────────────────────── */
 
-test('desktop-1-11: the expand control is an icon-only 44px chevron with a named row', () => {
+test('desktop-1-11: the expand control is a named, state-announcing control; AppDataTable keeps its 44px chevron', () => {
     const table = jsx(dataTable);
     assert.match(table, /expandIconOnly/, 'AppDataTable takes the icon-only expand prop');
     assert.match(table, /aria-label=\{`\$\{isExpanded \? 'Hide' : 'Show'\} \$\{expansionName\(row, isExpanded\)\}`\}/,
         "the toggle is named '<Show|Hide> <row> details'");
-    assert.match(jsx(showroomTable), /expandIconOnly=\{performance\}/, 'the dashboard showroom table asks for it');
-    assert.match(jsx(showroomTable), /expandLabel=\{\(row\) => `\$\{row\.code\}/, 'and the name starts with the showroom code');
-    /* 44 x 44 at every width, not only inside a phone media block. */
-    const button = rules(shared, '.app-data-table__expand-button.app-button');
+    /* Ported: the dashboard showroom table is no longer an AppDataTable. It is
+       an Anvatrix RecordList, whose whole row head is ONE <button> that
+       announces its state with aria-expanded and is named by its content,
+       which starts with the showroom code. */
+    const data = jsx(read('src/anvatrix/Data.jsx'));
+    assert.match(data, /<button\s+type="button"\s+className="ax-list-head"\s+aria-expanded=\{open\}/, 'the row head is the expand control');
+    assert.match(data, /<span className="ax-list-title">\{item\.title\}<\/span>/, 'named by the row title first');
+    assert.match(jsx(showroomTable), /<RecordList items=\{listItems\}/);
+    assert.match(jsx(showroomTable), /title: `\$\{row\.code\} · \$\{row\.name\}`,/, 'and the name starts with the showroom code');
+    /* AppDataTable (still used elsewhere): 44 x 44 at every width. */
+    /* Moved with the table's own rules into AppDataTable.css. */
+    const button = rules(read('src/components/shared/AppDataTable.css'), '.app-data-table__expand-button.app-button');
     assert.match(button, /min-width:\s*var\(--touch-target\)/);
     assert.match(button, /min-height:\s*var\(--touch-target\)/);
     const pager = rules(shared, '.app-pagination__btn');
@@ -150,30 +190,76 @@ test('desktop-1-11: the expand control is an icon-only 44px chevron with a named
     assert.match(pager, /min-height:\s*var\(--touch-target\)/);
 });
 
+test('desktop-1-11 (44px on touch screens): the Anvatrix row head and pager steps are touch targets on a coarse pointer', () => {
+    /* Superseded by OWNER_DECISIONS batch 18 (24-Sep-2026): the old rule was
+       "44px minimum touch targets at every width" (UI_CHECKLIST,
+       ACCESSIBILITY, D-Main-Dashboard-desktop-1-11) — the owner's own design
+       sizes by pointer: 44px targets on touch screens only, under
+       @media (pointer: coarse) in bundle.css, and denser pointer sizes on a
+       mouse. Asserted: every touch screen still gets the full 44px on both
+       controls, and the token is 44px. */
+    const bundle = code(read('src/anvatrix/design/bundle.css'));
+    const coarse = [...bundle.matchAll(/@media \(pointer: coarse\) \{((?:[^{}]*\{[^}]*\})*)[^{}]*\}/g)].map((m) => m[1]).join('\n');
+    assert.ok(coarse, 'bundle.css has a touch-screen (pointer: coarse) block');
+    const inCoarse = (selector) => {
+        const found = allRules(coarse, selector);
+        assert.ok(found.length, `rule ${selector} exists for touch screens`);
+        return found.join('\n');
+    };
+    assert.match(inCoarse('.ax-list-head'), /min-height:\s*var\(--touch-target\)/, 'the row head is 44px tall on touch');
+    assert.match(inCoarse('.ax-pager-step'), /width:\s*var\(--touch-target\)/, 'pager steps are 44 wide on touch');
+    assert.match(inCoarse('.ax-pager-step'), /height:\s*var\(--touch-target\)/, 'and 44 tall');
+    assert.match(read('src/anvatrix/design/tokens.css'), /--touch-target:\s*44px;/, 'the touch target token is 44px');
+});
+
 /* ── D-Norm-coverage-to-order-t-10 ────────────────────────────────────── */
 
 test('norm-coverage-t-10: every accented KPI passes an icon, so its accent is drawn', () => {
     const section = jsx(normCoverage);
-    /* KpiCard draws the accent only on its icon chip, so an accent without an
-       icon reads neutral and Blocked would not stand out. */
-    for (const [label, accent, icon] of [
-        ['Slabs open for ordering', 'success', 'IconCheckCircle'],
-        ['Over norm', 'warning', 'IconTrendUp'],
-        ['Blocked', 'danger', 'IconLock'],
+    /* RULE BROKEN BY CURSOR — FIXED IN DESIGN (fix pass A4). Rule:
+       D-Norm-coverage-to-order-t-10 — Slabs open / Over norm / Blocked carry
+       their success / warning / danger accent so Blocked stands out. The
+       Anvatrix page had four plain <Stat>s with no accent. Anvatrix <Stat> now
+       takes accent + icon and draws the accent on an icon chip (Data.jsx,
+       layer.css .ax-stat-icon), and NormCoverageSection passes them; the
+       fourth Stat stays plain. */
+    /* Superseded by OWNER_DECISIONS batch 18 (24-Sep-2026): the old rule was
+       "Slabs open / Over norm / Blocked carry success / warning / danger
+       accents on an icon chip (IconCheckCircle / IconTrendUp / IconLock)" (a
+       KPI visual variant) — the owner's own design shows the four Norm
+       coverage KPIs as plain Anvatrix <Stat>s, and its Stat has no accent or
+       icon. The accent/icon assertions are removed. What is not about the
+       look is asserted instead: missing data is never shown as zero — with
+       no totals, every card states MISSING.noData. */
+    for (const [label, field] of [
+        ['Slabs open for ordering', 'open_for_ordering'],
+        ['Over norm', 'over_norm_rows'],
+        ['Blocked', 'blocked_rows'],
     ]) {
-        const card = new RegExp(`label="${escape(label)}"[^/]*accent="${accent}"[^/]*icon=\\{<${icon} size=\\{16\\} />\\}`);
-        assert.match(section, card, `${label} carries ${icon} beside accent="${accent}"`);
+        /* Premise updated 24-Sep-2026, made STRICTER not looser: each card now reads its
+           count through countStat(totals, field), which states MISSING.noData when the
+           report is missing (as before) AND when that one field is missing - the old
+           form printed Number(n || 0), a confident 0, for a missing field. */
+        const card = new RegExp(`<Stat label="${escape(label)}" \\{\\.\\.\\.countStat\\(totals, '${field}'\\)\\}`);
+        assert.match(section, card, `${label} reads its figure through countStat`);
     }
-    assert.match(section, /import \{ IconCheckCircle, IconClock, IconDownload, IconLock, IconTrendUp \}/, 'the icons are imported');
-    /* The fourth card stays neutral, and no page CSS recolours a number. */
-    assert.match(section, /label="Completed, not yet verified" loading=\{query\.loading\}\s*\n?\s*value=/, 'the fourth card has no accent and no icon');
-    const kpiCard = jsx(read('src/components/shared/KpiCard.jsx'));
-    assert.match(kpiCard, /kpi__icon/, 'KpiCard still draws the accent on its icon chip');
+    const helper = section.match(/const countStat = \(totals, field\) => \{[\s\S]*?\n\};/);
+    assert.ok(helper, 'countStat exists');
+    assert.match(helper[0], /totals \? fmtN\(totals\[field\]\) : null/, 'no totals, or no field, gives no figure');
+    assert.match(helper[0], /value == null \? \{ missing: MISSING\.noData \} : \{ value \}/, 'no figure states MISSING.noData, never 0');
+    const fmt = section.match(/const fmtN = \(n\) => \{[\s\S]*?\n\};/);
+    assert.ok(fmt, 'fmtN exists');
+    assert.doesNotMatch(fmt[0], /\|\|\s*0/, 'fmtN never coerces a missing count to 0');
+    const fourth = section.match(/label="Completed, not yet verified"[\s\S]*?\/>/);
+    assert.ok(fourth, 'the fourth card exists');
+    assert.match(fourth[0], /missing=\{[^}]*MISSING\.noData/, 'the fourth card states missing data too');
 });
 
 /* ── dead rules the same items left behind ────────────────────────────── */
 
-test('the retired achievement-tab and month rules are gone from TargetDashboard.css', () => {
+test('the retired achievement-tab and month rules are gone from the targets stylesheet', () => {
+    assert.equal(fs.existsSync(new URL('../src/pages/targets/TargetDashboard.css', import.meta.url)), false,
+        'the old page stylesheet is gone, so the bridge is the only place they could return');
     assert.deepEqual(allRules(targetDashboardCss, '.tgx.tgx--achievement .tgx-month'), [],
         'the Month field no longer carries .tgx-month; its width comes from .tgx-month-filter');
     assert.deepEqual(allRules(targetDashboardCss, '.tgx.tgx--achievement .tgx-tabs .app-button.is-on'), [],

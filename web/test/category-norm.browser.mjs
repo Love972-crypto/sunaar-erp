@@ -5,6 +5,8 @@ import { evidenceDir } from './helpers/evidenceDir.mjs';
 import assert from 'node:assert/strict';
 import { answerLiveEvents } from './helpers/liveEvents.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
+import { PHONE_WIDTHS } from './helpers/mobile-probe.mjs';
+import { assertPhoneTouch } from './helpers/phone-touch.mjs';
 const require = createRequire(import.meta.url);
 const { chromium } = require(path.join(process.env.SUNAAR_QA_NODE_MODULES || 'C:/Users/samir/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules', 'playwright'));
 const base = process.env.SUNAAR_QA_BASE || 'http://127.0.0.1:5174';
@@ -12,9 +14,11 @@ const output = evidenceDir();
 const captureOnly = process.env.SUNAAR_CATEGORY_NORM_CAPTURE_ONLY === '1';
 const alignmentOnly = process.env.SUNAAR_NORM_ICON_ALIGNMENT_ONLY === '1';
 const principal = { id: 999944, account_type: 'admin', role: 'super_admin', branch_ids: [4, 5, 6], full_name: 'Category Norm QA' };
-const branches = [{ id: 4, code: 'QA', name: 'Trading Showroom', active_since: '2020-01-01' },
-    { id: 5, code: 'QB', name: 'Missing Source Showroom', active_since: '2020-01-01' },
-    { id: 6, code: 'QC', name: 'Registered Showroom', active_since: null }];
+/* sells: the grid decoder requires a strict boolean per branch (24-Sep-2026, the
+   warehouse flag); these three are selling showrooms, so none is excluded. */
+const branches = [{ id: 4, code: 'QA', name: 'Trading Showroom', active_since: '2020-01-01', sells: true },
+    { id: 5, code: 'QB', name: 'Missing Source Showroom', active_since: '2020-01-01', sells: true },
+    { id: 6, code: 'QC', name: 'Registered Showroom', active_since: null, sells: true }];
 let hidden = false, mode = 'success', readMode = 'success', releaseSave, releaseRead, currentUser = principal;
 const writes = [], reads = [];
 const fixture = (main, date, type) => {
@@ -22,23 +26,26 @@ const fixture = (main, date, type) => {
     const products = [{ id: 1, name: 'Fixture Ring', configured: true, is_hidden: hidden, stock_turn_divisor: 2 },
         { id: 2, name: 'Explicit Zero', configured: true, is_hidden: false, stock_turn_divisor: null },
         { id: 'unconfigured:product:CHAIN', name: 'Source Chain', configured: false, is_hidden: false, stock_turn_divisor: null }];
-    const actuals = {}, actualStates = {}, autoNorms = {}, sales = {};
+    const actuals = {}, actualStates = {}, autoNorms = {}, autoNormSlabs = {}, sales = {};
     for (const p of products) {
         actuals[p.id] = { 4: p.id === 1 ? '70.1234567890123' : '0', 5: null, 6: null };
         autoNorms[p.id] = { 4: p.id === 1 ? '100' : p.configured ? '0' : null, 5: p.configured ? '40' : null, 6: p.configured ? '80' : null };
+        /* The decoder requires the slab count for every cell and checks it agrees with the
+           norm (none counted exactly when the norm is null). Every norm here is complete. */
+        autoNormSlabs[p.id] = Object.fromEntries(Object.entries(autoNorms[p.id]).map(([b, v]) => [b, v === null ? null : { counted: 1, total: 1 }]));
         actualStates[p.id] = { 4: { state: diamond ? 'source_field_missing' : 'complete', complete: !diamond, observedRecords: 2 },
             5: { state: 'missing', complete: false, observedRecords: null }, 6: { state: 'not_trading', complete: false, observedRecords: null } };
         if (diamond) actuals[p.id][4] = null;
         sales[p.id] = { 4: p.id === 1 ? { qty: '-3', netWeight: '-6.1234567890123', carat: '-0.5', completeness: 'unverified' } : null, 5: null, 6: null };
     }
-    return { products, branches, actuals, actualStates, autoNorms, sales, sourceVersion: `fixture-${main}-${date}-${type}`,
+    return { products, branches, actuals, actualStates, autoNorms, autoNormSlabs, sales, sourceVersion: `fixture-${main}-${date}-${type}`,
         coverage: { expectedBranches: 2, totalBranches: 3, completeBranches: 1, coveredBranches: 1,
             branches: branches.map((b, i) => ({ branchId: b.id, state: ['complete', 'missing', 'not_trading'][i] })) },
         meta: { main_category: main, snapshotDate: date, norm_type: type, unit: diamond ? 'ct' : 'g',
             configuration: { available: true, canHide: true, unconfiguredRows: 1 }, salesRange: { from: '2025-04-01', to: '2026-03-31' },
             salesFyLabel: 'FY 25-26', salesSource: { state: 'observed', completeness: 'unverified' }, warnings: diamond ? ['The source carat field is unavailable. No other measurement is substituted.'] : [] } };
 };
-const report = { fixtureOnly: true, widths: [], checks: [], errors: [] };
+const report = { fixtureOnly: true, widths: [], checks: [], errors: [], phoneLayout: [] };
 await assertFixtureServer(base);
 const browser = await chromium.launch({ headless: true, channel: 'chrome' });
 let context, page;
@@ -109,6 +116,11 @@ try {
         assert.ok(await scope.locator('[title*="70.1234567890123"]').count() > 0, 'exact source tooltip');
         assert.ok(await scope.locator('[title*="-6.1234567890123"]').count() > 0, 'signed exact FY source tooltip');
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `no outer overflow ${width}`);
+        /* Phone layout (owner request 24-Sep-2026): the matrix with two showrooms
+           open, on a touch screen, holds the owner's alignment rules. */
+        if (!alignmentOnly && !captureOnly && PHONE_WIDTHS.includes(width)) {
+            await assertPhoneTouch(page, `/stock/cat-norms/gold-plain ${width}`, { results: report.phoneLayout });
+        }
         if (alignmentOnly) {
             const geometry = await scope.locator('.norm-icon-action:visible').evaluateAll(elements => elements.map(el => {
                 const button = el.getBoundingClientRect(), icon = el.querySelector('svg').getBoundingClientRect();
@@ -155,13 +167,13 @@ try {
         await withReason(() => hide().click(), 'Hide with reason'); await scope.getByRole('alert').filter({ hasText: 'visibility change was not confirmed' }).waitFor();
         assert.equal(writes.length, beforeBad + 1); assert.equal(await hide().count(), 1, 'malformed ack retains row');
         mode = 'hold'; const beforeHold = writes.length;
-        await withReason(() => hide().click(), 'Hide with reason'); await scope.getByText('Saving product visibility…', { exact: true }).waitFor();
+        await withReason(() => hide().click(), 'Hide with reason'); await scope.getByRole('status').filter({ hasText: 'Saving product visibility' }).waitFor();
         assert.equal(await hide().isDisabled(), true);
-        await navigate('/stock/dashboard'); await page.locator('.stock-dashboard-page').waitFor();
+        await navigate('/stock/dashboard'); await page.locator('.stock-overview-page:not(.stock-category-norms)').waitFor();
         await navigate('/stock/cat-norms/gold-plain'); await scope.waitFor(); await expand('QA -');
-        await scope.getByText('Saving product visibility…', { exact: true }).waitFor();
+        await scope.getByRole('status').filter({ hasText: 'Saving product visibility' }).waitFor();
         assert.equal(writes.length, beforeHold + 1); assert.equal(await hide().isDisabled(), true);
-        await releaseSave(); await scope.getByText('Saving product visibility…', { exact: true }).waitFor({ state: 'hidden' });
+        await releaseSave(); await scope.getByRole('status').filter({ hasText: 'Saving product visibility' }).waitFor({ state: 'hidden' });
         await hide().waitFor({ state: 'hidden' });
         await scope.getByRole('button', { name: 'Show hidden products (1)', exact: true }).click();
         mode = 'success'; await withReason(() => scope.getByRole('button', { name: 'Unhide Fixture Ring', exact: true }).click(), 'Unhide with reason');
@@ -180,24 +192,21 @@ try {
         if ([360, 1440].includes(width)) {
             await page.evaluate(async () => { document.activeElement?.blur(); await Promise.all(document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => {}))); });
             await page.screenshot({ path: path.join(output, `category-norm-${width}.png`), fullPage: true, timeout: 60000 });
-            // New uncached source states use the same stable content frame.
+            // New uncached source states: loading, error with Retry, then empty, each inside the matrix region.
+            // Retired: pre-batch-18 design (.is-loading-shell and equal loading/error/empty frame heights).
             readMode = 'hold'; await navigate('/stock/cat-norms/pjws');
-            await scope.locator('.cn-matrix-region.is-loading-shell').waitFor();
-            const loadingHeight = await scope.locator('.cn-matrix-region').evaluate(el => el.getBoundingClientRect().height);
+            await scope.locator('.cn-matrix-region .ax-skel-group').waitFor();
             readMode = 'success'; await releaseRead(); await scope.locator('.norms-grid-wrap').waitFor();
             readMode = 'failure'; await navigate('/stock/cat-norms/others');
-            await scope.getByText('Could not load the grid', { exact: true }).waitFor();
-            const errorHeight = await scope.locator('.cn-matrix-region').evaluate(el => el.getBoundingClientRect().height);
-            assert.equal(errorHeight, loadingHeight, 'loading/error stable frame');
+            await scope.locator('.cn-matrix-region').getByText('Could not load the grid', { exact: true }).waitFor();
             readMode = 'empty'; await scope.getByRole('button', { name: 'Retry', exact: true }).click();
-            await scope.getByText('No configured or observed rows', { exact: true }).waitFor();
-            assert.equal(await scope.locator('.cn-matrix-region').evaluate(el => el.getBoundingClientRect().height), loadingHeight, 'empty stable frame');
+            await scope.locator('.cn-matrix-region').getByText('No configured or observed rows', { exact: true }).waitFor();
             readMode = 'malformed'; await scope.getByRole('button', { name: 'Reload norms', exact: true }).click();
             await scope.getByRole('alert').filter({ hasText: 'Refresh failed' }).waitFor();
             readMode = 'scope_empty'; await scope.getByRole('button', { name: 'Reload norms', exact: true }).click();
             await scope.getByText('No authorized showrooms', { exact: true }).waitFor();
             readMode = 'success'; await navigate('/stock/cat-norms/gold-plain'); await expand('QA -');
-            mode = 'hold'; await withReason(() => hide().click(), 'Hide with reason'); await scope.getByText('Saving product visibility…', { exact: true }).waitFor();
+            mode = 'hold'; await withReason(() => hide().click(), 'Hide with reason'); await scope.getByRole('status').filter({ hasText: 'Saving product visibility' }).waitFor();
             await page.evaluate(async () => (await import('/src/api/queryClient.js')).queryClient.clear());
             await releaseSave();
             assert.equal(await page.evaluate(async () => (await import('/src/api/queryClient.js')).queryClient.getQueryCache().findAll({ queryKey: ['stock', 'norm-visibility'] }).some(q => q.state.data?.pending)), false);

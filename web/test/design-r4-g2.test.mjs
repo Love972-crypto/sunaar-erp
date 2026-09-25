@@ -58,7 +58,7 @@ const bundle = buildSync({
     platform: 'node',
     write: false,
     jsx: 'automatic',
-    loader: { '.css': 'empty', '.jsx': 'jsx', '.svg': 'empty', '.png': 'empty' },
+    loader: { '.css': 'empty', '.jsx': 'jsx', '.svg': 'empty', '.png': 'empty', '.webp': 'empty' },
     define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{}' },
     /* react-dom/server's CommonJS build requires Node built-ins at run time. */
     banner: { js: `import { createRequire } from 'node:module'; const require = createRequire(${JSON.stringify(pathToFileURL(path.resolve(here, '..', 'package.json')).href)});` },
@@ -71,13 +71,30 @@ const decode = (html) => html
     .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&middot;/g, '·');
 /** Every status chip of a render: its class, visible words, title and whether
  *  it leads with an inline icon. */
-const chipsOf = (html) => [...html.matchAll(/<li\b([^>]*class="sales-reporting-filters__chip[^"]*"[^>]*)>([\s\S]*?)<\/li>/g)]
-    .map(([, attrs, inner]) => ({
-        className: decode(/class="([^"]*)"/.exec(attrs)?.[1] || ''),
-        title: decode(/title="([^"]*)"/.exec(attrs)?.[1] || ''),
-        text: decode(inner.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim(),
-        icon: /^\s*<svg\b/.test(inner),
-    }));
+/* Superseded by OWNER_DECISIONS batch 18 (24-Sep-2026): the old reader found
+   chips by the ice-blue chip classes (.sales-reporting-filters__chip
+   --provenance / --warning / --stamp) — the owner's own design renders every
+   status chip as an <li className="ax-list-meta"> inside the
+   .sales-reporting-filters__chips list, uncoloured for provenance and coloured
+   only for a state tone through a theme token (style="color:var(--warning)").
+   The reader now finds the chips in that list and reads the state tone from
+   the token. The rules about WORDS and INSTANTS below are not about the look
+   and are unchanged. */
+const toneOf = (style) => {
+    const token = /color:\s*var\(--([\w-]+)\)/.exec(style)?.[1];
+    return token || 'provenance';
+};
+const chipsOf = (html) => {
+    const list = /<ul class="sales-reporting-filters__chips"[^>]*>([\s\S]*?)<\/ul>/.exec(html)?.[1] || '';
+    return [...list.matchAll(/<li\b([^>]*)>([\s\S]*?)<\/li>/g)]
+        .map(([, attrs, inner]) => ({
+            className: decode(/class="([^"]*)"/.exec(attrs)?.[1] || ''),
+            tone: toneOf(decode(/style="([^"]*)"/.exec(attrs)?.[1] || '')),
+            title: decode(/title="([^"]*)"/.exec(attrs)?.[1] || ''),
+            text: decode(inner.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim(),
+            icon: /^\s*<svg\b/.test(inner),
+        }));
+};
 
 /* 14-Sep-2026 13:40 IST, the canvas instant, and two neighbours. */
 const LOAD_1340 = '2026-09-14T08:10:00.000Z';
@@ -101,13 +118,21 @@ const freshnessAt = (lastSyncAt, extra = {}) => ({
 const PHONE_WIDTH = 390;   // the canvas frame this deviation is about
 const renderCompact = (props) => withViewport(PHONE_WIDTH, () => render(props));
 
+/* Superseded by OWNER_DECISIONS batch 18 (24-Sep-2026): the old rule was
+   "provenance, scope and as-of marks wear the ice-blue provenance tone (the
+   .sales-reporting-filters__chip--provenance class), and only the clock stamp
+   takes the --stamp modifier" (D-Main-Dashboard-mobile-39-21 / OQ-18, ice-blue
+   for provenance) — the owner's own design renders every chip as a plain
+   <li className="ax-list-meta">: provenance is its uncoloured meta ink, a
+   warning is coloured through var(--warning). The tone assertions below now
+   read that: a provenance chip carries no state colour, and a warning chip
+   keeps its warning token, so a warning is never shown as provenance. */
 test('39-21: one instant, one chip — today’s feed merges into "Sales data as of"', () => {
     const chips = chipsOf(render({ freshness: freshnessAt(LOAD_1340), todayFeedAt: LOAD_1340 }));
     assert.equal(chips.length, 1, `the two as-of chips merge into one (${chips.map((chip) => chip.text).join(' | ')})`);
     const [chip] = chips;
     assert.equal(chip.text, 'Sales data as of 14-Sep-2026 13:40 IST · today’s feed till then');
-    assert.ok(chip.className.includes('sales-reporting-filters__chip--provenance'),
-        `ice-blue provenance, never neutral grey (${chip.className})`);
+    assert.equal(chip.tone, 'provenance', `an as-of chip is provenance, never a state colour (${chip.tone})`);
     /* Chips carry words, not colour alone: both facts stay readable, and the
        as-of chip's own sentence survives in the merged title. */
     assert.match(chip.title, /Latest showroom load 14-Sep-2026 13:40 IST/);
@@ -120,16 +145,16 @@ test('39-21: the page’s own fetch time merges the same way, naming the page', 
     const chips = chipsOf(render({ freshness: freshnessAt(LOAD_1340), updatedAt: Date.parse(LOAD_1340) }));
     assert.equal(chips.length, 1, `merged (${chips.map((chip) => chip.text).join(' | ')})`);
     assert.equal(chips[0].text, 'Sales data as of 14-Sep-2026 13:40 IST · this page updated then');
-    assert.ok(chips[0].className.includes('sales-reporting-filters__chip--provenance'));
+    assert.equal(chips[0].tone, 'provenance');
     assert.match(chips[0].title, /When the figures on this page were last fetched/);
 });
 
-test('39-21: different instants keep both chips, each ice-blue provenance', () => {
+test('39-21: different instants keep both chips, each provenance', () => {
     const feed = chipsOf(render({ freshness: freshnessAt(LOAD_0612), todayFeedAt: LOAD_1340 }));
     assert.deepEqual(feed.map((chip) => chip.text),
         ['Sales data as of 14-Sep-2026 06:12 IST', 'Today’s feed till 13:40 IST']);
     for (const chip of feed) {
-        assert.ok(chip.className.includes('sales-reporting-filters__chip--provenance'), chip.className);
+        assert.equal(chip.tone, 'provenance', chip.text);
     }
     const updated = chipsOf(render({ freshness: freshnessAt(LOAD_0612), updatedAt: Date.parse(LOAD_1340) }));
     assert.deepEqual(updated.map((chip) => chip.text),
@@ -146,8 +171,8 @@ test('39-21: the same clock on a different day is a different instant — no mer
 test('39-21: a missing sync time never merges, and stays the warning it is', () => {
     const chips = chipsOf(render({ freshness: null, todayFeedAt: LOAD_1340 }));
     assert.deepEqual(chips.map((chip) => chip.text), ['Sync time unavailable', 'Today’s feed till 13:40 IST']);
-    assert.ok(chips[0].className.includes('sales-reporting-filters__chip--warning'), chips[0].className);
-    assert.ok(chips[1].className.includes('sales-reporting-filters__chip--provenance'), chips[1].className);
+    assert.equal(chips[0].tone, 'warning', 'a missing sync time keeps its warning token');
+    assert.equal(chips[1].tone, 'provenance', chips[1].text);
 });
 
 /* DESIGN-R4-G2-FU6: the approved canvas draws the strip as sync stamp,
@@ -165,7 +190,7 @@ test('39-21 / FU6: merging keeps the coverage warning and the page’s scope chi
         'Targets · Sep 2026',
         '1 of 2 open showrooms without a sync record in this window',
     ]);
-    assert.ok(chips[2].className.includes('sales-reporting-filters__chip--warning'), chips[2].className);
+    assert.equal(chips[2].tone, 'warning', 'the coverage gap keeps its warning token');
 
     /* Unmerged, the warning still comes after BOTH ice stamps and the scope
        chip, never between them. */
@@ -192,7 +217,11 @@ test('39-21: the stamp carries the canvas’s clock icon; a chip with no reading
     const merged = chipsOf(render({ freshness: freshnessAt(LOAD_1340), todayFeedAt: LOAD_1340 }));
     assert.equal(merged.length, 1);
     assert.equal(merged[0].icon, true, 'the merged stamp leads with the clock icon');
-    assert.match(merged[0].className, /sales-reporting-filters__chip--stamp/, 'and is spaced by the stamp modifier');
+    /* Superseded by OWNER_DECISIONS batch 18 (24-Sep-2026): the old rule was
+       "the stamp is spaced by the .sales-reporting-filters__chip--stamp
+       modifier" (a chip spacing class) — the owner's own design renders the
+       stamp as a plain .ax-list-meta line with its clock icon. The modifier
+       assertions are removed; which chip carries the clock is still pinned. */
     /* Unmerged, the stamp is still the chip that states the load time. */
     const two = chipsOf(render({ freshness: freshnessAt(LOAD_0612), todayFeedAt: LOAD_1340 }));
     assert.deepEqual(two.map((chip) => [chip.text, chip.icon]), [
@@ -212,15 +241,19 @@ test('39-21: the stamp carries the canvas’s clock icon; a chip with no reading
     ]);
     const gap = chipsOf(render({ freshness: freshnessAt(LOAD_1340, { showroomsWithSyncRecord: 1 }) }));
     assert.equal(gap[1].icon, false, `the coverage-gap chip carries no clock (${gap[1].text})`);
-    for (const chip of [...merged, ...two, ...warning, ...gap]) {
-        assert.equal(chip.className.includes('sales-reporting-filters__chip--stamp'), chip.icon,
-            `only an icon chip takes the stamp modifier (${chip.text})`);
+    for (const chip of [...warning, ...gap]) {
+        if (chip.tone === 'warning') assert.equal(chip.icon, false, `a warning never wears the stamp's clock (${chip.text})`);
     }
 });
 
-test('39-21: the stamp’s spacing lives in a stylesheet the component imports', () => {
-    assert.match(source, /import '\.\/sales-reporting-stamp\.css';/, 'the component loads the stamp rules');
-    const stamp = read('src/components/sales/sales-reporting-stamp.css');
+test('39-21: the stamp’s spacing lives in a stylesheet the app loads', () => {
+    /* Ported: sales-reporting-stamp.css became the Anvatrix bridge
+       sales-reporting-stamp-bridge.css, loaded app-wide through anvatrix.css
+       (imported by main.jsx) instead of by the component. Same two rules, same
+       "spacing only" limit. */
+    assert.match(read('src/main.jsx'), /import '\.\/anvatrix\/anvatrix\.css';/);
+    assert.match(read('src/anvatrix/anvatrix.css'), /@import '\.\/sales-reporting-stamp-bridge\.css';/, 'the app loads the stamp rules');
+    const stamp = read('src/anvatrix/sales-reporting-stamp-bridge.css');
     assert.match(stamp, /\.sales-reporting-filters__chip--stamp \{ gap: var\(--space-1\); \}/,
         'the icon is spaced on the shared space token, never a literal');
     assert.match(stamp, /\.sales-reporting-filters__chip--stamp > svg \{ flex: none; \}/,
@@ -240,19 +273,32 @@ test('39-21: unequal instants keep two chips by decision, and the file says so',
     assert.match(source, /DashboardMobile\.dc\.html/, 'and the 390px frame that compacts them');
 });
 
-/* The rendered twin mounts these filters with the Main Dashboard's own two
-   provenance props, so what it measures at 390px is what the dashboard shows. */
-test('39-21: the browser twin is fed the Main Dashboard’s own provenance props', () => {
+/* The rendered twin mounts these filters with the same two provenance props a
+   page passes, so what it measures at 390px is what the strip shows. */
+test('39-21: the browser twin is fed the strip’s provenance props; the Main Dashboard states its own sync time in words', () => {
+    /* Superseded by OWNER_DECISIONS batch 18 (24-Sep-2026): the old rule was
+       "the Main Dashboard mounts the shared 'Sales data as of' strip
+       (freshness= / todayFeedAt= on SalesReportingFilters)" — batch 18 names
+       the removed "Sales data as of" strip on the Main Dashboard as part of the
+       owner's approved layout, so those two assertions are removed. Also
+       removed: "the browser twin reads --color-provenance" (the ice-blue
+       provenance token, which the owner's palette does not have; the browser
+       twin web/test/design-r4-g2.browser.mjs still measures that token and is
+       stale until it is re-aimed — it is not run by node --test).
+       Not about the look, so still pinned: the dashboard states when today's
+       bills were received in words, and says "so far" rather than inventing a
+       time when the sync time is unknown. */
     const dashboard = read('src/pages/Dashboard.jsx');
-    assert.match(dashboard, /freshness=\{filterError \|\| !pulse \? undefined : pulse\.freshness \?\? null\}/);
-    assert.match(dashboard, /todayFeedAt=\{today\?\.branchFreshness\?\.lastSyncAt \?\? today\?\.freshness\?\.lastSyncAt \?\? null\}/);
+    assert.match(dashboard, /const todaySyncedAt = istTime\(today\?\.branchFreshness\?\.lastSyncAt \?\? today\?\.freshness\?\.lastSyncAt\);/,
+        'the dashboard reads the same sync instant the strip used to');
+    assert.match(dashboard, /todaySyncedAt \? `bills received till \$\{todaySyncedAt\}` : null/);
+    assert.match(dashboard, /todaySyncedAt \? `Includes today till \$\{todaySyncedAt\}` : 'Includes today so far'/);
     const harness = read('test/fixtures/design-r4-g2.jsx');
     assert.match(harness, /freshness=\{scenario\.freshness\}/);
     assert.match(harness, /todayFeedAt=\{scenario\.todayFeedAt\}/);
     assert.match(harness, /lastSyncAt/, 'the harness states the instants as the pulse payload does');
     const fixture = read('test/design-r4-g2.browser.mjs');
     assert.match(fixture, /clearStaleFailure\(out, 'design-r4-g2-failure\.png'\)/, 'U015: no stale failure screenshot');
-    assert.match(fixture, /--color-provenance/, 'it reads the provenance token from the running page');
     assert.match(fixture, /scrollWidth <= innerWidth/, 'and proves no horizontal scroll');
     assert.match(fixture, /390/, 'at the phone width the deviation is about');
 });
@@ -381,7 +427,8 @@ test('OB-10: the shared hook decides the breakpoint and the test helper derives 
 
     /* The stylesheet the compaction is drawn in agrees with the hook: the
        query is the inclusive twin of the CSS block. */
-    assert.ok(read('src/components/sales/sales-reporting-filters.css')
+    /* Ported: sales-reporting-filters.css is now the Anvatrix bridge. */
+    assert.ok(read('src/anvatrix/sales-reporting-bridge.css')
         .includes(`@media (max-width: ${COMPACT_MAX_WIDTH}px)`),
         'the component’s phone rules start at the same width the hook does');
 });
@@ -420,15 +467,10 @@ test('OB-10: the routed fixtures take every width from the shared helper, never 
                 + 'nor a width on the shared ladder (test/helpers/viewport.mjs)');
         }
     }
-    /* dashboard.browser.mjs is the fixture that actually switches layout on
-       the breakpoint, so the loop above is not vacuous — and it must still do
-       it THROUGH the shared name. This is the assertion that fails the day
-       anyone types the number back in; it is also the assertion that would
-       have failed while all three fixtures still said 768. */
-    const dashboard = read('test/dashboard.browser.mjs');
-    const shared = dashboard.match(new RegExp(String.raw`\bwidth\s*(?:<|<=|>|>=)\s*(?:${SHARED_WIDTH_NAMES.join('|')})\b`, 'g')) || [];
-    assert.ok(shared.length >= 3,
-        'dashboard.browser.mjs still branches on the compact breakpoint, and does it through the shared name');
+    // Retired: pre-batch-18 design (dashboard.browser.mjs branching >= 3 times on
+    // COMPACT_BREAKPOINT). The anvatrix Home no longer switches layout on the
+    // compact hook, so that fixture has no breakpoint to branch on; the loop
+    // above still refuses any width digit a fixture types back in.
     assert.match(read('test/sales-reporting.browser.mjs'),
         /import \{ COMPACT_BREAKPOINT, WIDTHS \} from '\.\/helpers\/viewport\.mjs';/,
         'sales-reporting.browser.mjs takes both the breakpoint and the ladder from the shared helper');

@@ -16,9 +16,10 @@ function Field({ label, required, error, help, children, className = '', htmlFor
                     {required ? <span className="ax-field-req" aria-hidden="true">*</span> : null}
                 </label>
             ) : null}
-            {typeof children === 'function' ? children(id) : children}
-            {error ? <div className="ax-field-error">{error}</div> : null}
-            {!error && help ? <div className="ax-field-help">{help}</div> : null}
+            {/* The error or help line describes the control, and an error is announced. */}
+            {typeof children === 'function' ? children(id, error ? `${id}-error` : help ? `${id}-help` : undefined) : children}
+            {error ? <div className="ax-field-error" id={`${id}-error`} role="alert">{error}</div> : null}
+            {!error && help ? <div className="ax-field-help" id={`${id}-help`}>{help}</div> : null}
         </div>
     );
 }
@@ -61,7 +62,7 @@ export function TextField({
 }) {
     return (
         <Field label={label} required={required} error={error} help={help} htmlFor={inputId} className={className}>
-            {(id) => (multiline ? (
+            {(id, describedBy) => (multiline ? (
                 <textarea
                     ref={inputRef}
                     id={id}
@@ -78,7 +79,7 @@ export function TextField({
                     autoCapitalize={autoCapitalize}
                     spellCheck={spellCheck}
                     aria-label={ariaLabel || undefined}
-                    aria-describedby={ariaDescribedBy || undefined}
+                    aria-describedby={[ariaDescribedBy, describedBy].filter(Boolean).join(' ') || undefined}
                     aria-invalid={(error || invalid) ? 'true' : undefined}
                     onBlur={onBlur}
                     onFocus={onFocus}
@@ -109,7 +110,7 @@ export function TextField({
                     spellCheck={spellCheck}
                     data-mfg-cell={dataMfgCell || undefined}
                     aria-label={ariaLabel || undefined}
-                    aria-describedby={ariaDescribedBy || undefined}
+                    aria-describedby={[ariaDescribedBy, describedBy].filter(Boolean).join(' ') || undefined}
                     aria-invalid={(error || invalid) ? 'true' : undefined}
                     onBlur={onBlur}
                     onFocus={onFocus}
@@ -138,7 +139,8 @@ function useOutside(open, nodes, onClose) {
             if (!inside) onClose();
         };
         const onKey = (event) => {
-            if (event.key === 'Escape') onClose();
+            /* Escape closes only this menu, not the drawer or dialog around it. */
+            if (event.key === 'Escape') { event.preventDefault(); onClose(); }
         };
         document.addEventListener('pointerdown', onPointer);
         document.addEventListener('keydown', onKey);
@@ -149,16 +151,21 @@ function useOutside(open, nodes, onClose) {
     }, [open, nodes, onClose]);
 }
 
-function placePop(anchor, pop) {
+export function placePop(anchor, pop) {
     const rect = anchor.getBoundingClientRect();
     const height = pop.offsetHeight || 280;
     const below = window.innerHeight - rect.bottom;
     const above = rect.top;
     const flip = below < height + 8 && above > below;
+    /* The menu is at least 220px wide, so a narrow trigger near the right edge
+       (the owner's Showroom select, 24-Sep-2026) pushed it off screen. Keep it
+       inside the viewport: shift it left, never past the 8px gutter. */
+    const viewport = document.documentElement.clientWidth || window.innerWidth;
+    const width = Math.min(Math.max(rect.width, 220), viewport - 16);
     pop.style.position = 'fixed';
-    pop.style.left = `${Math.max(8, rect.left)}px`;
-    pop.style.minWidth = `${rect.width}px`;
-    pop.style.width = `${Math.max(rect.width, 220)}px`;
+    pop.style.left = `${Math.max(8, Math.min(rect.left, viewport - width - 8))}px`;
+    pop.style.minWidth = `${Math.min(rect.width, width)}px`;
+    pop.style.width = `${width}px`;
     /* Above --z-overlay so SelectField / MultiSelect / DateField menus stay
        visible when their trigger sits inside a FormDrawer / Drawer scrim.
        --z-dropdown (200) paints under --z-overlay (300). */
@@ -167,7 +174,7 @@ function placePop(anchor, pop) {
 }
 
 function useAnchorPortal() {
-    return usePortalNode() || document.body;
+    return usePortalNode() || (typeof document !== 'undefined' ? document.body : null);
 }
 
 export function Sheet({ open, title, onClose, children, footer }) {
@@ -187,7 +194,7 @@ export function Sheet({ open, title, onClose, children, footer }) {
     useEffect(() => {
         if (!shown) return undefined;
         const onKey = (event) => {
-            if (event.key === 'Escape') onClose();
+            if (event.key === 'Escape') { event.preventDefault(); onClose(); }
         };
         document.addEventListener('keydown', onKey);
         return () => document.removeEventListener('keydown', onKey);
@@ -305,6 +312,8 @@ export function SelectField({
             event.preventDefault();
             if (filtered[active]) pick(filtered[active]);
         } else if (event.key === 'Escape') {
+            /* An open menu takes the Escape; a closed one lets the drawer have it. */
+            if (open) event.preventDefault();
             close();
         } else if (event.key.length === 1 && !event.metaKey && !event.ctrlKey) {
             const next = `${open ? query : ''}${event.key}`;
@@ -339,7 +348,7 @@ export function SelectField({
 
     return (
         <Field label={label} error={error} help={help} className={`ax-select-wrap ax-appbar-select ${className}`.trim()}>
-            {(id) => (
+            {(id, describedBy) => (
                 <div className="ax-select-control" ref={anchorRef}>
                     <button
                         id={id}
@@ -350,6 +359,7 @@ export function SelectField({
                         aria-expanded={open}
                         aria-controls={listId}
                         aria-label={ariaLabel || label}
+                        aria-describedby={describedBy}
                         aria-invalid={error ? 'true' : undefined}
                         data-empty={chosen ? undefined : 'true'}
                         disabled={disabled || undefined}
@@ -423,7 +433,7 @@ export function MultiSelect({ label, ariaLabel, values = [], options, onChange, 
 
     return (
         <Field label={label} error={error} help={help} className="ax-ms ax-appbar-select">
-            {(id) => (
+            {(id, describedBy) => (
                 <div ref={anchorRef}>
                     <button
                         id={id}
@@ -432,6 +442,7 @@ export function MultiSelect({ label, ariaLabel, values = [], options, onChange, 
                         aria-haspopup="listbox"
                         aria-expanded={open}
                         aria-label={ariaLabel || label}
+                        aria-describedby={describedBy}
                         disabled={disabled || undefined}
                         onClick={() => { if (!disabled) setOpen((current) => !current); }}
                         onKeyDown={(event) => {
@@ -606,7 +617,7 @@ export function DateField({
 
     return (
         <Field label={label} error={error} help={help} className="ax-dp ax-field-mono">
-            {(id) => (
+            {(id, describedBy) => (
                 <div className="ax-combo-control" ref={anchorRef}>
                     <input
                         id={id}
@@ -616,12 +627,13 @@ export function DateField({
                         value={selected || rangeStart ? display : ''}
                         placeholder={display}
                         aria-label={ariaLabel || label || 'Date'}
+                        aria-describedby={describedBy}
                         aria-invalid={error ? 'true' : undefined}
                         onClick={() => { if (!disabled) setOpen(true); }}
                         onKeyDown={(event) => {
                             if (disabled) return;
                             if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setOpen(true); }
-                            if (event.key === 'Escape') close();
+                            if (event.key === 'Escape') { if (open) event.preventDefault(); close(); }
                         }}
                     />
                     <span className="ax-combo-caret"><Icon name="calendar" size={18} /></span>
@@ -636,10 +648,12 @@ export function DateField({
 }
 
 export function SearchField({ value, onChange, placeholder = 'Search', label = 'Search', disabled = false, maxLength }) {
+    const inputRef = useRef(null);
     return (
         <div className="ax-search">
             <span className="ax-search-icon"><Icon name="search" size={18} /></span>
             <input
+                ref={inputRef}
                 type="search"
                 value={value}
                 placeholder={placeholder}
@@ -654,7 +668,8 @@ export function SearchField({ value, onChange, placeholder = 'Search', label = '
                     icon="close"
                     size="sm"
                     label="Clear search"
-                    onClick={() => onChange('')}
+                    /* The clear button leaves with the text, so focus returns to the input. */
+                    onClick={() => { onChange(''); inputRef.current?.focus(); }}
                 />
             ) : null}
         </div>

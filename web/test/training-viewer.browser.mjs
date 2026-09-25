@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { answerLiveEvents } from './helpers/liveEvents.mjs';
 import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
+import { phoneSweep } from './helpers/phone-sweep.mjs';
 // Run against a Vite started with SUNAAR_QA_FIXTURE=1 (dead proxy, see web/vite.config.js):
 // the viewer's keepalive /end beacon is not interceptable by context.route, so
 // the fixture refuses to launch a browser unless GET /__sunaar_qa_mode confirms it.
@@ -44,7 +45,7 @@ await assertFixtureServer(base);
 const browser = await chromium.launch({ channel: 'chrome', headless: true }); let page;
 try {
  const context = await browser.newContext({ reducedMotion: 'reduce' });
- await context.addInitScript(actor => {
+ const initScript = actor => {
     localStorage.setItem('sunaar.token', 'synthetic-viewer-token'); localStorage.setItem('sunaar.user', JSON.stringify(actor));
     const qa = { calls: [], gates: [], holdPage: null, failPage: null, mediaErrors: [] };
     document.addEventListener('error', event => {
@@ -70,8 +71,9 @@ try {
         };
     };
     window.__trainingPdfQA = qa;
- }, actor);
- await context.route('**/*', async route => {
+ };
+ await context.addInitScript(initScript, actor);
+ const routeHandler = async route => {
     const request = route.request(), url = new URL(request.url()), endpoint = url.pathname;
     if (url.origin !== new URL(base).origin) { evidence.blockedExternal.push(url.origin); return route.abort(); }
     if (endpoint === '/src/pages/training/TrainingPdfViewer.jsx') {
@@ -133,10 +135,12 @@ try {
             ...(closed ? { status: 'ended', endedAt: new Date().toISOString(), endReason: body.endReason || 'navigation' } : {}) };
         sessions.set(Number(pulse[1]), data); return route.fulfill({ json: { data } });
     }
-    if (endpoint === '/api/training/resources') return route.fulfill({ json: { data: [resource(1)], pagination: { page: 1, perPage: 15, total: 1, pages: 1 } } });
+    /* PAGINATION_PAGE_SIZE is 50; the library rejects a page that echoes another size. */
+    if (endpoint === '/api/training/resources') return route.fulfill({ json: { data: [resource(1)], pagination: { page: 1, perPage: 50, total: 1, pages: 1 } } });
     if (request.method() !== 'GET') evidence.unexpectedWrites.push(endpoint);
     return route.fulfill({ status: 503, json: { message: 'Synthetic unrelated source unavailable' } });
- });
+ };
+ await context.route('**/*', routeHandler);
  page = await context.newPage(); page.setDefaultTimeout(15000); page.setDefaultNavigationTimeout(60000);
  // The viewer defers destroying a PDF load until its bytes settle, so a
  // cancelled load never terminates the pdf.js worker mid-fetch. Every page
@@ -144,14 +148,17 @@ try {
  page.on('pageerror', error => { evidence.pageErrors.push(error.message); });
  const button = name => page.getByRole('button', { name, exact: true }).filter({ visible: true });
  const ready = (number = 1) => page.getByRole('img', { name: `Page ${number} of 2: Synthetic resource 1 with a longer training title`, exact: true }).waitFor();
- const stageHeight = () => page.locator('.training-viewer-stage').evaluate(node => node.getBoundingClientRect().height);
+ const stageHeight = () => page.locator('.ax-training-viewer__stage').evaluate(node => node.getBoundingClientRect().height);
+ const loadFailure = () => page.locator('.ax-training-viewer__error .ax-banner-title', { hasText: /^Could not load resource$/ });
+ const title = () => page.locator('.ax-training-viewer').getByRole('heading', { level: 1 });
+ const captionsNote = () => page.locator('.ax-training-viewer .ax-banner').filter({ has: page.locator('.ax-banner-title', { hasText: /^Captions$/ }) });
  const turn = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
  const navigate = route => page.evaluate(route => { history.pushState({}, '', route); dispatchEvent(new PopStateEvent('popstate')); }, route);
  for (const width of (finalOnly ? [] : [360, 390, 430, 768, 1024, 1280, 1440, 1920])) {
     console.log(`Viewer/PDF ${width}`); await page.setViewportSize({ width, height: 900 });
     metadataMode = 'hold'; metadataGate = deferred(); metadataReached = deferred();
     await page.goto(`${base}/training/1?qa=${width}`); await metadataReached.promise;
-    await page.locator('.training-viewer-skeleton').waitFor(); const loading = await stageHeight();
+    await page.locator('.ax-training-viewer__skeleton').waitFor(); const loading = await stageHeight();
     metadataMode = 'success'; metadataGate.resolve(); await ready();
     assert.equal(await stageHeight(), loading);
     await button('Next page').click(); await ready(2);
@@ -166,8 +173,8 @@ try {
     const failed = await stageHeight(); assert.equal(failed, loading); assert.equal(await button('Next page').isDisabled(), true);
     assert.equal(await page.locator('.training-pdf-viewer__canvas').evaluate(node => getComputedStyle(node).display), 'none');
     documentMode = 'success'; await button('Try again').evaluate(node => { node.click(); node.click(); }); await ready();
-    const targets = await page.locator('.training-viewer-page .app-button').filter({ visible: true }).evaluateAll(nodes => nodes.map(node => ({ label: node.getAttribute('aria-label') || node.textContent.trim(), height: node.getBoundingClientRect().height })));
-    if (width <= 430) assert.ok(targets.every(node => node.height >= 44), `44px controls ${width}: ${JSON.stringify(targets)}`);
+    const targets = await page.locator('.ax-training-viewer .ax-btn').filter({ visible: true }).evaluateAll(nodes => nodes.map(node => ({ label: node.getAttribute('aria-label') || node.textContent.trim(), height: node.getBoundingClientRect().height })));
+    // The >=44px touch-target rule is asserted below on a touch-emulating phone (anvatrix controls grow on a coarse pointer).
     await page.evaluate(async () => { await document.fonts.ready; scrollTo(0, 0); });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `page overflow ${width}`);
     if ([360, 1440].includes(width)) {
@@ -221,18 +228,18 @@ try {
  await page.locator('video').evaluate(video => video.dispatchEvent(new Event('canplay')));
  await page.getByText('Buffering video', { exact: true }).waitFor({ state: 'hidden' });
  await page.locator('video').evaluate(video => video.dispatchEvent(new Event('error')));
- await page.getByRole('heading', { name: 'Could not load resource', exact: true }).waitFor(); assert.equal(await stageHeight(), videoHeight);
+ await loadFailure().waitFor(); assert.equal(await stageHeight(), videoHeight);
  resourceType = 'pdf'; await button('Try again').click(); await ready();
  for (const invalid of ['malformed', 'foreign']) {
     metadataMode = invalid; const previous = evidence.simulatedSessionWrites.length;
-    await page.goto(`${base}/training/1?invalid=${invalid}`); await page.getByRole('heading', { name: 'Could not load resource', exact: true }).waitFor();
+    await page.goto(`${base}/training/1?invalid=${invalid}`); await loadFailure().waitFor();
     assert.equal(await page.locator('canvas').count(), 0); assert.equal(evidence.simulatedSessionWrites.length, previous);
  }
  metadataMode = 'success'; await page.goto(`${base}/training/1`); await ready();
  // Account scope refresh remounts the source and removes the old document at once.
  metadataMode = 'hold'; metadataGate = deferred(); metadataReached = deferred(); actor.branch_ids = [8];
  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await metadataReached.promise;
- await page.locator('.training-viewer-skeleton').waitFor(); assert.equal(await page.locator('canvas').count(), 0);
+ await page.locator('.ax-training-viewer__skeleton').waitFor(); assert.equal(await page.locator('canvas').count(), 0);
  metadataMode = 'success'; metadataGate.resolve(); await ready();
  documentMode = 'hold'; documentGate = deferred(); documentReached = deferred(); await button('Reload resource').click(); await documentReached.promise;
  const heldDocument = documentGate; documentMode = 'success'; await navigate('/training/5');
@@ -240,19 +247,19 @@ try {
  // Release the held bytes so the cancelled load settles and its deferred destroy runs.
  heldDocument.resolve(); await turn(); await turn();
  assert.deepEqual(evidence.pageErrors.filter(message => /Worker was terminated/.test(message)), [], 'a cancelled PDF load never terminates the worker mid-fetch');
- assert.equal(await page.getByRole('heading', { level: 1 }).textContent(), resource(5).title);
+ assert.equal(await title().textContent(), resource(5).title);
  await navigate('/training/1'); await ready();
  // Late metadata and late ticket cannot resurrect an old route.
  metadataMode = 'hold'; metadataGate = deferred(); metadataReached = deferred(); await button('Reload resource').click(); await metadataReached.promise;
  const heldMetadata = metadataGate; metadataMode = 'success'; await navigate('/training/2');
  await page.getByRole('img', { name: /Page 1 of 2: Synthetic resource 2/ }).waitFor(); heldMetadata.resolve(); await turn();
- assert.equal(await page.getByRole('heading', { level: 1 }).textContent(), resource(2).title);
+ assert.equal(await title().textContent(), resource(2).title);
  resourceType = 'video'; ticketMode = 'hold'; ticketGate = deferred(); ticketReached = deferred(); await navigate('/training/3'); await ticketReached.promise;
  const heldTicket = ticketGate; resourceType = 'pdf'; ticketMode = 'success'; await navigate('/training/4');
  await page.getByRole('img', { name: /Page 1 of 2: Synthetic resource 4/ }).waitFor(); heldTicket.resolve(); await turn(); assert.equal(await page.locator('video').count(), 0);
  for (const invalid of ['foreign', 'expired']) {
     resourceType = 'video'; ticketMode = invalid; await page.goto(`${base}/training/1?ticket=${invalid}`);
-    await page.getByRole('heading', { name: 'Could not load resource', exact: true }).waitFor(); assert.equal(await page.locator('video').count(), 0);
+    await loadFailure().waitFor(); assert.equal(await page.locator('video').count(), 0);
  }
  /* Captions (W10-05, U228). The owner decided no subtitles for now (U229), so this only guards the
     existing frontend wiring: a ticket caption URL becomes a default English track whose WebVTT cue
@@ -264,18 +271,52 @@ try {
     { kind: 'captions', src: '/api/training/media/synthetic-caption-token', srclang: 'en', label: 'English', default: true });
  await page.waitForFunction(() => { const node = document.querySelector('video track'); return node?.readyState === 2 && node.track.cues?.length === 1; }, null, { timeout: 15000 });
  assert.deepEqual(await captionTrack.evaluate(node => ({ mode: node.track.mode, text: node.track.cues[0].text })), { mode: 'showing', text: 'Synthetic caption cue' });
- await page.getByRole('note', { name: 'Captions', exact: true }).getByText('English captions are available and shown by default. Use the CC control in the player to turn them off.', { exact: true }).waitFor();
+ await captionsNote().getByText('English captions are available and shown by default. Use the CC control in the player to turn them off.', { exact: true }).waitFor();
  assert.ok(captionReads >= 1, 'the caption file is read through the ticketed media endpoint');
  captionsMode = 'none'; await page.goto(`${base}/training/7`); await page.locator('video').waitFor();
  assert.equal(await page.locator('video track').count(), 0, 'no track without a caption URL');
- await page.getByRole('note', { name: 'Captions', exact: true }).getByText('Captions are not available for this video.', { exact: true }).waitFor();
+ await captionsNote().getByText('Captions are not available for this video.', { exact: true }).waitFor();
  evidence.checks.push('a ticket caption URL renders a default English track with a showing cue; without one the not-available note shows');
  ticketMode = 'success'; resourceType = 'pdf'; metadataMode = 'success';
- await page.goto(`${base}/training?q=gold&type=pdf#resources`); await page.getByRole('link', { name: `Open ${resource(1).title}`, exact: true }).click(); await ready();
+ /* Library rows are record cards; Open sits in the card's disclosed body. */
+ await page.goto(`${base}/training?q=gold&type=pdf#resources`);
+ const libraryCard = page.locator('.training-library .ax-list-card').filter({ hasText: resource(1).title });
+ await libraryCard.locator('button.ax-list-head').click(); await libraryCard.getByRole('button', { name: 'Open', exact: true }).click(); await ready();
  await button('Back to resources').click(); await page.waitForURL(url => url.pathname === '/training' && url.searchParams.get('q') === 'gold' && url.searchParams.get('type') === 'pdf' && url.hash === '#resources');
  evidence.checks.push('requested page/resize hides previous canvas until completed', 'page render failure/retry', 'invalid PDF failure/retry', 'foreign/missing metadata starts no session',
     'same-account changed branch scope reloads media', 'late metadata, PDF bytes and media ticket cannot revive prior resource', 'foreign/expired video tickets rejected', 'Library return filters/hash preserved',
     { realSyntheticVideoBytes: videoBytes.length, loadingBufferingErrorRetry: true, stableVideoHeight: videoHeight });
+ // >=44px touch targets on a phone (coarse pointer): every visible viewer action.
+ { const touch = await browser.newContext({ viewport: { width: 360, height: 900 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+   await touch.addInitScript(initScript, actor); await touch.route('**/*', routeHandler);
+   try {
+     const phone = await touch.newPage(); phone.setDefaultTimeout(15000); phone.setDefaultNavigationTimeout(60000); phone.on('pageerror', error => { evidence.pageErrors.push(error.message); });
+     await phone.goto(`${base}/training/1?touch=360`);
+     await phone.getByRole('img', { name: `Page 1 of 2: ${resource(1).title}`, exact: true }).waitFor();
+     const touchTargets = await phone.locator('.ax-training-viewer .ax-btn').filter({ visible: true }).evaluateAll(nodes => nodes.map(node => ({ label: node.getAttribute('aria-label') || node.textContent.trim(), height: node.getBoundingClientRect().height })));
+     assert.ok(touchTargets.length >= 5, `touch controls found ${JSON.stringify(touchTargets)}`);
+     assert.ok(touchTargets.every(node => node.height >= 44), `44px controls 360 touch: ${JSON.stringify(touchTargets)}`);
+     evidence.checks.push({ touchTargets360: touchTargets });
+   } finally { await touch.close(); } }
+ // Phone layout (owner 24-Sep-2026): a PDF and a video in the viewer on a touch phone at 360 / 390 / 430.
+ evidence.phoneLayout = [];
+ await phoneSweep(browser, { name: 'training-viewer', output, results: evidence.phoneLayout,
+   prepare: async phoneContext => { await phoneContext.addInitScript(initScript, actor); await phoneContext.route('**/*', routeHandler); },
+   onPage: phone => phone.on('pageerror', error => { evidence.pageErrors.push(error.message); }),
+   states: [
+     { label: 'pdf', open: async (phone, width) => {
+       resourceType = 'pdf'; metadataMode = 'success'; documentMode = 'success';
+       await phone.goto(`${base}/training/1?phone=${width}`);
+       await phone.getByRole('img', { name: `Page 1 of 2: ${resource(1).title}`, exact: true }).waitFor();
+     } },
+     { label: 'video', open: async (phone, width) => {
+       resourceType = 'video'; ticketMode = 'success'; videoMode = 'success'; captionsMode = 'none';
+       await phone.goto(`${base}/training/2?phone=${width}`);
+       await phone.locator('.ax-training-viewer video').waitFor();
+     } },
+   ] });
+ resourceType = 'pdf';
+ evidence.checks.push({ phoneLayoutProbe: 'pass', widths: [360, 390, 430] });
  assert.deepEqual(evidence.pageErrors, []); assert.deepEqual(evidence.unexpectedWrites, []);
 } catch (error) {
  evidence.failure = error.message;

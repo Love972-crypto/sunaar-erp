@@ -1,4 +1,4 @@
-﻿import test, { after } from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { pool } from '../src/config/db.js';
@@ -121,7 +121,7 @@ test('every authorized sending role receives the same stale-product rejection', 
     }
 });
 
-/* â”€â”€â”€ Transition matrix (W1-02) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+/* ─── Transition matrix (W1-02) ───────────────────────────────────────────
    The expectations below are the plan written out by hand. They are NOT
    derived from ORDER_TRANSITIONS, so an edit that loosens the matrix fails
    here instead of silently agreeing with itself. */
@@ -229,7 +229,7 @@ test('the matrix covers exactly the planned statuses, actions and receivable sta
     for (const entry of ORDER_TRANSITIONS) {
         assert.ok(['check', 'create', 'retain', 'cancel_unreceived'].includes(entry.commitment), entry.action);
         for (const statuses of Object.values(entry.roles)) {
-            for (const status of statuses) assert.ok(entry.from.includes(status), `${entry.action} role subset âŠ† from`);
+            for (const status of statuses) assert.ok(entry.from.includes(status), `${entry.action} role subset ⊆ from`);
         }
         assert.ok(Object.isFrozen(entry) && Object.isFrozen(entry.from) && Object.isFrozen(entry.roles));
         assert.equal(entry.line, LINE_ACTIONS.includes(entry.action), `${entry.action} line flag`);
@@ -243,7 +243,7 @@ test('the matrix covers exactly the planned statuses, actions and receivable sta
     assert.deepEqual([line.cancel_lines.commitment, line.request.commitment, line.decide_cancellation.commitment], ['cancel_unreceived', 'retain', 'cancel_unreceived']);
 });
 
-test('role Ã— status Ã— action Ã— request state: the rules permit exactly the plan; allowedActions and allowedLineActions agree', () => {
+test('role × status × action × request state: the rules permit exactly the plan; allowedActions and allowedLineActions agree', () => {
     let checked = 0;
     for (const pending of [false, true]) {
         for (const role of ROLES) {
@@ -341,10 +341,10 @@ const SEND_REPLAY = ['pending_approval', 'sent_to_vendor', 'confirmed_by_vendor'
 
 /* dispatchOrder does not fit this uniform (id, {actor}) sweep: it also takes a
    dispatch reference and date, and answers a vendor with 404 for an order that
-   was never sent. Its service behaviour â€” the role refusal before a connection,
-   the replay, the reference/date rules and on-behalf dispatch â€” is covered in
+   was never sent. Its service behaviour — the role refusal before a connection,
+   the replay, the reference/date rules and on-behalf dispatch — is covered in
    orderExceptions.test.js. The rules matrix above still covers every
-   role Ã— status for vendor_dispatch. The line actions have their own sweeps
+   role × status for vendor_dispatch. The line actions have their own sweeps
    below: they move no status unless OQ-10 closes the order, and their
    refusals are audited as capacity rejections. */
 const SERVICE_ACTIONS = HEADER_ACTIONS.filter((action) => SERVICE[action]);
@@ -375,7 +375,7 @@ const withMatrixDatabase = async (status, run) => {
     try { await run(calls); } finally { pool.query = originalQuery; pool.connect = originalConnect; }
 };
 
-test('service: every forbidden role Ã— status Ã— action throws before any UPDATE or commitment write', async () => {
+test('service: every forbidden role × status × action throws before any UPDATE or commitment write', async () => {
     assert.deepEqual(ACTIONS.filter((action) => !SERVICE[action]), ['vendor_dispatch'],
         'every action but vendor_dispatch is swept here; add new ones to SERVICE');
     let forbidden = 0;
@@ -429,7 +429,7 @@ test('service: every permitted combination reaches exactly one guarded status UP
     }
 });
 
-/* â”€â”€â”€ Line actions through the service (U192) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+/* ─── Line actions through the service (U192) ─────────────────────────────
    One order line (71, 1 pc, nothing received). A request is only ever
    pending after confirmation, so the request state varies there only. */
 const PRE_CONFIRMATION_STATUSES = ['draft_cart', 'pending_approval', 'sent_to_vendor'];
@@ -529,11 +529,11 @@ test('service: every permitted line action passes the gate; the status stays unl
             }
         }
     }
-    /* cancel_lines: 6 statuses Ã— approvers + 2 Ã— showroom; request: 3 Ã— 6; decide: 3 Ã— approvers. */
+    /* cancel_lines: 6 statuses × approvers + 2 × showroom; request: 3 × 6; decide: 3 × approvers. */
     assert.equal(checked, 6 * APPROVER.length + 2 * SHOWROOM.length + 3 * (APPROVER.length + SHOWROOM.length) + 3 * APPROVER.length);
 });
 
-/* â”€â”€â”€ Vendor availability: a catalog product is a quantity SKU (W9-06) â”€â”€â”€â”€
+/* ─── Vendor availability: a catalog product is a quantity SKU (W9-06) ────
    Owner decision OQ-11 (sixth batch): open orders in pending, sent and
    confirmed states use up a product's vendor piece count across ALL
    showrooms, so the same pieces are never ordered twice; enforced
@@ -598,7 +598,7 @@ test('a line asks for its open pieces: ordered less cancelled, and a fully cance
     const line = { product_id: 3, snapshot_name: 'Ring', snapshot_master_category: 'gold-plain', snapshot_net_weight: 20, snapshot_gross_weight: 20, snapshot_diamond_carat: null };
     await withDatabase({ product: { stock_pcs: 1 }, lines: [{ ...line, quantity: 4, cancelled_qty: 3 }] }, async (calls) => {
         await sendOrderToVendor(7, { actor });
-        assert.ok(calls.some(({ sql }) => /UPDATE vendors\.orders/.test(sql)), '4 ordered, 3 cancelled â†’ 1 asked of 1 in stock');
+        assert.ok(calls.some(({ sql }) => /UPDATE vendors\.orders/.test(sql)), '4 ordered, 3 cancelled → 1 asked of 1 in stock');
         assert.match(calls.find(({ sql }) => /SELECT product_id, quantity,/.test(sql)).sql, /cancelled_qty/);
     });
     await withDatabase({ product: { stock_pcs: 1 }, lines: [{ ...line, quantity: 4, cancelled_qty: 0 }] }, async () => {
@@ -635,7 +635,7 @@ test('approval warnings name pieces held by other open orders, in one grouped re
     }
 });
 
-test('the catalog shows available = stock âˆ’ open across showrooms; an unknown count stays unknown', async () => {
+test('the catalog shows available = stock − open across showrooms; an unknown count stays unknown', async () => {
     const originalQuery = pool.query;
     const calls = [];
     pool.query = async (sql, params = []) => {
@@ -665,7 +665,7 @@ test('the catalog shows available = stock âˆ’ open across showrooms; an unkn
     }
 });
 
-/* â”€â”€â”€ Product removal and bulk reject (W8-01, W5-05) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ─── Product removal and bulk reject (W8-01, W5-05) ───────────────────── */
 
 test('a completed order line a reviewer disposed (OQ-07) no longer blocks removing its product', async () => {
     const originalConnect = pool.connect;
@@ -734,7 +734,7 @@ test('bulk reject is set-based: one locking read, one UPDATE and one history INS
     ]);
 });
 
-/* â”€â”€â”€ Order photo URLs follow the product and the viewer (W6-03) â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ─── Order photo URLs follow the product and the viewer (W6-03) ───────── */
 
 test('order photo URLs: a signed link for every photo (OQ-17, U244) on the viewer own route, whatever the product status (U254(b))', () => {
     const STAFF_41 = /^\/api\/vendors\/products\/photos\/41(\?exp=\d+&sig=[\w-]{43})?$/;
@@ -745,7 +745,7 @@ test('order photo URLs: a signed link for every photo (OQ-17, U244) on the viewe
     assert.match(orderPhotoUrl(41, { productStatus: 'ordered', viewer: 'vendor' }), VENDOR_41);
     /* U254(b): an old order keeps the photo of a product that has left the
        catalog. The showroom role gets the same signed, photo-scoped staff link
-       an approver gets â€” it opens that one photo, not the catalog. */
+       an approver gets — it opens that one photo, not the catalog. */
     assert.match(orderPhotoUrl(42, { productStatus: 'cancelled', viewer: 'staff', actorRole: 'branch_manager' }), STAFF_42);
     assert.match(orderPhotoUrl(42, { productStatus: 'cancelled', viewer: 'staff' }), STAFF_42,
         'the link no longer depends on the actor role at all');
@@ -756,7 +756,7 @@ test('order photo URLs: a signed link for every photo (OQ-17, U244) on the viewe
 
 /* U254(b) end to end: the link a showroom role is handed for a REMOVED
    product's photo is one the signed-link route actually serves, and the
-   signature is what makes it work â€” not the role and not the status. The route
+   signature is what makes it work — not the role and not the status. The route
    handler is exercised directly (no HTTP), with the photo read stubbed. */
 test('U254(b): the branch_manager link for a cancelled product photo serves the bytes, and only with its signature', async () => {
     /* Signing needs a usable JWT_SECRET (32+ characters, as server.js demands);
@@ -896,13 +896,13 @@ test('U244: a line or cover with no current photo gets no URL, never an unsigned
     assert.doesNotMatch(source, /uploadUrlFor/, 'order screens never build an unsigned upload URL');
 });
 
-/* â”€â”€â”€ Real PostgreSQL: two sends of the same pieces, one wins â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ─── Real PostgreSQL: two sends of the same pieces, one wins ───────────── */
 
 // Loopback only, sunaar_vendor_availability_test_* only, and still empty.
 const availabilityDb = await requireDisposableUrl('VENDOR_AVAILABILITY_TEST_URL', /^sunaar_vendor_availability_test_[a-z0-9_]+$/);
 after(async () => { await availabilityDb.close(); });
 
-test('real PostgreSQL: concurrent sends of 5 against a stock of 5 â€” one wins; cancelling it frees the pieces', {
+test('real PostgreSQL: concurrent sends of 5 against a stock of 5 — one wins; cancelling it frees the pieces', {
     skip: availabilityDb.skip,
     timeout: 60000,
 }, async () => {
@@ -929,8 +929,8 @@ test('real PostgreSQL: concurrent sends of 5 against a stock of 5 â€” one w
     };
     try {
         await db.query(`CREATE SCHEMA core; CREATE SCHEMA hr; CREATE SCHEMA vendors;
-            CREATE TABLE core.branches(id INTEGER PRIMARY KEY, code TEXT, is_active BOOLEAN, active_since DATE);
-            CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.is_active, b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no is_active filter
+            CREATE TABLE core.branches(id INTEGER PRIMARY KEY, code TEXT, is_active BOOLEAN, active_since DATE, sells BOOLEAN NOT NULL DEFAULT TRUE);
+            CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.is_active, b.active_since, b.sells FROM core.branches b; -- production shape: no is_active filter, sells exposed
             CREATE TABLE hr.employees(id INTEGER PRIMARY KEY, branch_id INTEGER);`);
         const schema = await readFile(new URL('../db/vendors-schema.sql', import.meta.url), 'utf8');
         await db.query(schema);
@@ -966,7 +966,7 @@ test('real PostgreSQL: concurrent sends of 5 against a stock of 5 â€” one w
         assert.deepEqual((await db.query('SELECT id, status FROM vendors.orders ORDER BY id')).rows.map((row) => [row.id, row.status]),
             [[101, 'pending_approval'], [102, 'draft_cart'], [103, 'draft_cart']]);
 
-        // Pieces cancelled from A's line are released: 2 cancelled â†’ 2 free for C.
+        // Pieces cancelled from A's line are released: 2 cancelled → 2 free for C.
         await db.query(`UPDATE vendors.order_items SET cancelled_qty = 2 WHERE order_id = 101`);
         assert.equal(await send(103, 2), 103);
         await assert.rejects(send(102, 1), (error) => error.code === 'VENDOR_AVAILABILITY_EXHAUSTED' && error.details.open_pcs === 5);

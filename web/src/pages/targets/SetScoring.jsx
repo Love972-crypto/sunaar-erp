@@ -5,9 +5,10 @@ import toast from 'react-hot-toast';
 import { targetsApi } from '../../api/targets.js';
 import { queryClient } from '../../api/queryClient.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
-import { FieldGrid, TextField, SelectField } from '../../anvatrix/Fields.jsx';
+import { TextField, SelectField } from '../../anvatrix/Fields.jsx';
 import { MISSING } from '../../anvatrix/format.js';
-import { Button } from '../../anvatrix/Button.jsx';
+import { Badge, Button } from '../../anvatrix/Button.jsx';
+import { Banner } from '../../anvatrix/Data.jsx';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
 import { ConfirmWithReasonDialog } from '../../components/ui/ConfirmWithReasonDialog.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
@@ -15,9 +16,10 @@ import { prettyMonth } from '../../utils/numberFormat.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import {
   LEAVE_WHILE_SAVING, TargetLoadFailure, TargetLoadingState, activeWeightTotal, buildScoringConfig, currentMonthKey, fieldId,
-  isStaleSave, nextCustomParamKey, reviewDialogMessage, reviewDialogTitle, reviewScoring, savedRowNotes,
+  isBlankValue, isStaleSave, nextCustomParamKey, payoutTiersForSave, payoutTiersInOrder, reviewDialogMessage, reviewDialogTitle, reviewScoring, savedRowNotes,
   reasonRefusal, scoringFieldForServerError, scoringFingerprint, seedScoring, useLeaveGuard, useReasonPrompt } from
 './targetEditorModel.js';
+import { EditedBadge, MonthStatus, ReadValue, SummaryStrip, TargetCard, plainNumber } from './TargetCards.jsx';
 import { TargetMonthFilter } from './TargetMonthFilter.jsx';
 import { EntityHistoryPanel } from '../org/EntityHistoryPanel.jsx';
 
@@ -198,11 +200,11 @@ function ScoringEditor({ month, staffClass, onMonthChange, onClassChange }) {
     focusField.current = id;
   };
 
-  const persist = async () => {
-    if (!editing || !draft || !begin('save')) return;
+  const persist = async (config = draft) => {
+    if (!editing || !config || !begin('save')) return;
     try {
       await queryClient.cancelQueries({ queryKey: configKey, exact: true });
-      const reply = await targetsApi.saveScoring(month, staffClass, buildScoringConfig(draft, loadedFrom));
+      const reply = await targetsApi.saveScoring(month, staffClass, buildScoringConfig(config, loadedFrom));
       toast.success('Scoring saved');
       setRowNotes(savedRowNotes(reply));
       await refresh();
@@ -223,18 +225,23 @@ function ScoringEditor({ month, staffClass, onMonthChange, onClassChange }) {
   };
   const onSave = () => {
     if (!editing || !draft || pending.current || serverChanged) return;
-    const review = reviewScoring(draft, branches);
+    /* Owner decision (24-Sep-2026): the save stores every ladder in threshold
+       order, so the draft is put in that order first — the review, the payload
+       and a server error's row then name the rung the screen shows. */
+    const next = { ...draft, slabs: payoutTiersForSave(draft.slabs) };
+    if (scoringFingerprint(next) !== scoringFingerprint(draft)) setDraft(next);
+    const review = reviewScoring(next, branches);
     setErrors(review.errors);setFailure('');
     const first = Object.keys(review.errors)[0];
     if (first) {focusOn(first);return;}
     if (review.warnings.length) {
       const firstWarning = review.warnings.find((warning) => warning.id)?.id;
       setConfirm({ title: reviewDialogTitle(review.warnings), message: reviewDialogMessage(review.warnings),
-        label: 'Save anyway', cancelLabel: 'Go back', tone: 'primary', action: persist,
+        label: 'Save anyway', cancelLabel: 'Go back', tone: 'primary', action: () => persist(next),
         onCancel: () => focusOn(firstWarning) });
       return;
     }
-    persist();
+    persist(next);
   };
   /* Unlock is recorded in the target change history with a required reason;
      a lock may carry one (W9-01). null: did not start; a string: the server
@@ -282,7 +289,7 @@ function ScoringEditor({ month, staffClass, onMonthChange, onClassChange }) {
   const numberField = (id, label, value, onChange, placeholder) =>
   <TextField
     id={id}
-    label={label}
+    aria-label={label}
     type="number"
     inputMode="decimal"
     step="any"
@@ -290,10 +297,112 @@ function ScoringEditor({ month, staffClass, onMonthChange, onClassChange }) {
     value={value ?? ''}
     disabled={ro}
     error={errors[id]}
-    help={!editing && (value === '' || value == null) ? MISSING.target : undefined}
     onChange={(next) => {clearError(id);onChange(next);}} />;
 
+  const startEditing = () => {setErrors({});setEditing(true);};
+  const baselineParam = (key) => (baseline?.params || []).find((item) => item.param_key === key) || null;
+  const paramChanged = (p) => {
+    if (!editing) return false;
+    const was = baselineParam(p.param_key);
+    return !was || scoringFingerprint({ params: [p] }) !== scoringFingerprint({ params: [was] });
+  };
+  const targetText = (p) => {
+    if (isBlankValue(p.target_value)) return MISSING.target;
+    const suffix = targetSuffix(p);
+    return suffix === '%' ? `${plainNumber(p.target_value)}%` : suffix ? `${plainNumber(p.target_value)} ${suffix}` : plainNumber(p.target_value);
+  };
+  const activeParams = (draft?.params || []).filter((p) => p.is_active);
+  const onCount = branches.filter((b) => isOn(b.id)).length;
 
+  /* One parameter: name, target, weightage, source and whether it counts. */
+  const paramCard = ({ p, i }) => {
+    const labelId = fieldId('score', 'p', i, 'label');
+    const targetId = fieldId('score', 'p', i, 'target');
+    const weightId = fieldId('score', 'p', i, 'weight');
+    const name = p.label || `Parameter ${i + 1}`;
+    const edited = paramChanged(p);
+    const suffix = targetSuffix(p);
+    return (
+      <TargetCard
+        key={p.param_key || `new-${i}`}
+        id={`tgs-score-p-${fieldId(p.param_key || `new-${i}`)}`}
+        className={`${edited ? 'is-edited' : ''}${p.is_active ? '' : ' is-off'}`}
+        title={name}
+        meta={p.source === 'manual' ? 'Manual value per showroom' : `Auto${p.source_key ? ` · ${p.source_key}` : ''}`}
+        headlineLabel="Weightage"
+        headline={isBlankValue(p.weightage) ? 'Not set' : plainNumber(p.weightage)}
+        headlineMissing={isBlankValue(p.weightage)}
+        badges={
+        <>
+            <Badge label={p.is_active ? 'Active' : 'Off'} tone={p.is_active ? 'success' : 'neutral'} />
+            <EditedBadge edited={edited} />
+          </>
+        }>
+        {editing ?
+        <>
+            <div className="tgs-fields">
+              <TextField
+              id={labelId}
+              label="Parameter"
+              value={p.label}
+              disabled={ro}
+              placeholder="Parameter name"
+              error={errors[labelId]}
+              onChange={(value) => {clearError(labelId);setP(i, { label: value });}} />
+              <TextField
+              id={targetId}
+              label={`Target${suffix ? ` (${suffix.trim()})` : ''}`}
+              type="number"
+              inputMode="decimal"
+              step="any"
+              value={p.target_value}
+              disabled={ro}
+              placeholder={MISSING.target}
+              error={errors[targetId]}
+              onChange={(value) => {clearError(targetId);setP(i, { target_value: value });}} />
+              <TextField
+              id={weightId}
+              label="Weightage"
+              aria-label={`${name} weightage`}
+              type="number"
+              inputMode="decimal"
+              step="any"
+              value={p.weightage ?? ''}
+              disabled={ro}
+              placeholder={MISSING.target}
+              error={errors[weightId]}
+              onChange={(value) => {clearError(weightId);setP(i, { weightage: value });}} />
+              <SelectField
+              label={`Source for ${name}`}
+              value={p.source}
+              disabled={ro}
+              options={[{ value: 'auto', label: 'Auto' }, { value: 'manual', label: 'Manual' }]}
+              onChange={(value) => setP(i, { source: value })} />
+            </div>
+            <div className="tgs-block__head">
+              <label className="ax-check tgs-active" data-disabled={ro || undefined}>
+                <span className="ax-check-box">
+                  <input
+                  type="checkbox"
+                  checked={!!p.is_active}
+                  disabled={ro}
+                  aria-label={`Active: ${name}`}
+                  onChange={(event) => setP(i, { is_active: event.target.checked })} />
+                  <span className="ax-check-mark" aria-hidden="true">✓</span>
+                </span>
+                <span className="ax-check-text">Active this month</span>
+              </label>
+              {!ro ? <Button label={`Remove ${name}`} variant="ghost" size="sm" onClick={() => rmP(i)} /> : null}
+            </div>
+          </> :
+        <div className="tgs-fields">
+            <ReadValue label="Target" missing={isBlankValue(p.target_value)}>{targetText(p)}</ReadValue>
+            <ReadValue label="Source">{p.source === 'manual' ? 'Manual' : 'Auto'}</ReadValue>
+          </div>
+        }
+      </TargetCard>);
+
+  };
 
   const renderSection = (section, title) => {
     const idxRows = (draft.params || []).map((p, i) => ({ p, i })).filter((x) => Number(x.p.section) === section);
@@ -303,288 +412,268 @@ function ScoringEditor({ month, staffClass, onMonthChange, onClassChange }) {
         title={title}
         sub={`${idxRows.length} parameter${idxRows.length === 1 ? '' : 's'}`}
         right={!ro && <Button label="Add parameter" variant="secondary" size="sm" onClick={() => addP(section)} />}>
-        
-                {!idxRows.length ?
-        <p className="tva-empty">Add a parameter to score {activeLabel} on this section.</p> :
-        idxRows.map(({ p, i }) => {
-          const labelId = fieldId('score', 'p', i, 'label');
-          const targetId = fieldId('score', 'p', i, 'target');
-          const weightId = fieldId('score', 'p', i, 'weight');
-          const name = p.label || `Parameter ${i + 1}`;
-          return (
-            <div key={p.param_key || `new-${i}`} className="tgx-score-param" style={{ marginBottom: 'var(--space-4)' }}>
-                            <FieldGrid>
-                                <TextField
-                  id={labelId}
-                  label="Parameter"
-                  value={p.label}
-                  disabled={ro}
-                  placeholder="Parameter name"
-                  error={errors[labelId]}
-                  onChange={(value) => {clearError(labelId);setP(i, { label: value });}} />
-                
-                                <TextField
-                  id={targetId}
-                  label={`Target${targetSuffix(p) ? ` (${targetSuffix(p).trim()})` : ''}`}
-                  type="number"
-                  inputMode="decimal"
-                  step="any"
-                  value={p.target_value}
-                  disabled={ro}
-                  placeholder={MISSING.target}
-                  error={errors[targetId]}
-                  help={!editing && (p.target_value === '' || p.target_value == null) ? MISSING.target : undefined}
-                  onChange={(value) => {clearError(targetId);setP(i, { target_value: value });}} />
-                
-                                {numberField(weightId, `${name} weightage`, p.weightage, (value) => setP(i, { weightage: value }))}
-                                <SelectField
-                  label={`Source for ${name}`}
-                  value={p.source}
-                  disabled={ro}
-                  options={[{ value: 'auto', label: 'Auto' }, { value: 'manual', label: 'Manual' }]}
-                  onChange={(value) => setP(i, { source: value })} />
-                
-                                <label className="ax-check ax-check-inline tgx-check-cell" data-disabled={ro || undefined}>
-                                    <span className="ax-check-box">
-                                        <input
-                                            type="checkbox"
-                                            checked={!!p.is_active}
-                                            disabled={ro}
-                                            aria-label={`Active: ${name}`}
-                                            onChange={(event) => setP(i, { is_active: event.target.checked })}
-                                        />
-                                        <span className="ax-check-mark" aria-hidden="true">✓</span>
-                                    </span>
-                                </label>
-                            </FieldGrid>
-                            {!ro ?
-              <Button label={`Remove ${name}`} variant="ghost" size="sm" onClick={() => rmP(i)} /> :
-              null}
-                        </div>);
-
-        })}
-            </Section>);
+        {!idxRows.length ?
+        <p className="tgs-empty">Add a parameter to score {activeLabel} on this section.</p> :
+        <div className="tgs-grid">{idxRows.map(paramCard)}</div>}
+      </Section>);
 
   };
 
+  const manualParams = loaded ? (draft.params || []).filter((p) => p.source === 'manual' && p.is_active) : [];
+  const onBranches = branches.filter((b) => isOn(b.id));
+  const slabs = loaded ? draft.slabs || [] : [];
+
   return (
-    <Surface className="tgx" themeControl={false}>
-            <PageHeader
-              title="Set Scoring"
-              subtitle="RSO / Showroom Manager / Floor Manager scorecard — parameters, target, weightage, payout slabs. Edit, save, lock per month."
-            />
-            <div className="tva-toolbar">
-                <TargetMonthFilter month={month} max={currentMonthKey()} disabled={busy}
-        onChange={(value) => {const next = value || currentMonthKey();if (next !== month) requestLeave(() => onMonthChange(next));}} />
-                <div className="tgx-toolbar-status">
-                    {scheme && (
-                      <span
-                        className="ax-list-meta"
-                        style={{ color: isLocked ? 'var(--success)' : 'var(--warning)' }}
-                      >
-                        {isLocked ? 'Locked' : 'Draft'} · {prettyMonth(month)}
-                      </span>
-                    )}
-                    {source && source !== 'saved' && (
-                      <span className="ax-list-meta" style={{ color: 'var(--warning)' }}>
-                        {source === 'last_month' ? 'from last month' : 'template'}
-                      </span>
-                    )}
-                    {loaded && (
-                      <span
-                        className="ax-list-meta"
-                        style={{ color: activeWeight === 100 ? 'var(--success)' : 'var(--warning)' }}
-                      >
-                        Σ weightage {activeWeight} / 100
-                      </span>
-                    )}
-                    {dirty && (
-                      <span className="ax-list-meta" style={{ color: 'var(--warning)' }} role="status">
-                        Unsaved changes
-                      </span>
-                    )}
-                </div>
-                <span className="tva-toolbar__spacer" />
-                <Button label="Incentive" variant="ghost" size="sm" onClick={() => leaveTo(`/targets/incentive?month=${month}`)} />
-                {isAdmin && !editing && <span ref={editRef}><Button label="Edit" variant="primary" size="sm" onClick={() => {setErrors({});setEditing(true);}} disabled={!loaded || busy} /></span>}
-                {isAdmin && !editing && <Button label={isLocked ? 'Unlock' : 'Lock month'} variant={isLocked ? 'secondary' : 'ghost'} size="sm" onClick={onLock} disabled={!data || busy || operation === 'lock'} />}
-            </div>
+    <Surface className={`tgx tgs${editing ? '' : ' tgs-readonly'}`} themeControl={false}>
+      <PageHeader
+        title="Set Scoring"
+        subtitle="RSO, Showroom Manager and Floor Manager scorecard — parameters, targets, weightage and payout tiers for the month."
+        primary={isAdmin && !editing ?
+        <span ref={editRef}><Button label="Edit" onClick={startEditing} disabled={!loaded || busy} /></span> :
+        null}
+        secondary={<Button label="Incentive" variant="ghost" onClick={() => leaveTo(`/targets/incentive?month=${month}`)} />} />
+      <TargetMonthFilter month={month} max={currentMonthKey()} disabled={busy}
+      onChange={(value) => {const next = value || currentMonthKey();if (next !== month) requestLeave(() => onMonthChange(next));}} />
 
-            {/* staff-class tabs */}
-            <div className="tva-tabs" role="tablist" aria-label="Scoring class">
-                {CLASSES.map((c, index) => <span
+      <div className="tgs-top">
+        <MonthStatus scheme={scheme} isLocked={isLocked}>
+          {source && source !== 'saved' ? <Badge label={source === 'last_month' ? 'From last month' : 'Template'} tone="warning" /> : null}
+          {dirty ? <span role="status"><Badge label="Unsaved changes" tone="warning" /></span> : null}
+        </MonthStatus>
+        {isAdmin && !editing ?
+        <div className="tgs-actions" data-phone-row="">
+            <Button label={isLocked ? 'Unlock' : 'Lock month'} variant="secondary" size="sm" onClick={onLock} disabled={!data || busy || operation === 'lock'} />
+          </div> :
+        null}
+      </div>
 
-          ref={(node) => {tabRefs.current[c.v] = node;}}><Button label={
-
-
-
-
-
-          c.label} key={c.v} role="tab" id={`scoring-tab-${c.v}`} aria-selected={staffClass === c.v} tabIndex={staffClass === c.v ? 0 : -1} variant={staffClass === c.v ? 'secondary' : 'ghost'} size="sm" onKeyDown={onTabKeyDown(index)} onClick={() => {if (staffClass !== c.v) requestLeave(() => onClassChange(c.v));}} disabled={busy} /></span>
-
+      {/* staff-class tabs */}
+      <div className="tva-tabs" role="tablist" aria-label="Scoring class" data-phone-row="">
+        {CLASSES.map((c, index) =>
+        <Button
+          key={c.v}
+          ref={(node) => {tabRefs.current[c.v] = node;}}
+          label={c.label}
+          role="tab"
+          id={`scoring-tab-${c.v}`}
+          aria-selected={staffClass === c.v}
+          aria-controls="scoring-panel"
+          tabIndex={staffClass === c.v ? 0 : -1}
+          variant={staffClass === c.v ? 'secondary' : 'ghost'}
+          size="sm"
+          onKeyDown={onTabKeyDown(index)}
+          onClick={() => {if (staffClass !== c.v) requestLeave(() => onClassChange(c.v));}}
+          disabled={busy} />
         )}
-            </div>
+      </div>
 
-            <div className="tva-tabpanel" role="tabpanel" id="scoring-panel" aria-labelledby={`scoring-tab-${staffClass}`}>
-            {failure && <p ref={failureRef} className="tgx-feedback" role="alert" tabIndex={-1}>{failure}</p>}
-            {hold && <p className="tgx-status-note" role="status">{hold}</p>}
-            {rowNotes.length > 0 &&
+      <div className="tva-tabpanel" role="tabpanel" id="scoring-panel" aria-labelledby={`scoring-tab-${staffClass}`}>
+        {loaded ?
+        <SummaryStrip
+          label={`${activeLabel} scoring summary · ${prettyMonth(month)}`}
+          items={[
+          { key: 'weight', label: 'Σ active weightage', short: 'Σ weightage', value: `${activeWeight} / 100`, caption: activeWeight === 100 ? 'Totals 100' : 'Should total 100' },
+          { key: 'params', label: 'Active parameters', short: 'Active params', value: String(activeParams.length), caption: `of ${(draft.params || []).length}` },
+          { key: 'showrooms', label: 'Showrooms scored', short: 'Showrooms on', value: String(onCount), caption: `of ${branches.length}` },
+          { key: 'tiers', label: 'Payout tiers', value: String(slabs.length), missing: slabs.length ? undefined : 'None' }]
+          } /> :
+        null}
+        {failure && <p ref={failureRef} className="tgx-feedback" role="alert" tabIndex={-1}>{failure}</p>}
+        {hold && <p className="tgx-status-note" role="status">{hold}</p>}
+        {rowNotes.length > 0 &&
         <div className="tgx-status-note tgx-rows-note" role="status">
-                    <div className="tgx-rows-note__head">
-                        <strong>{rowNotes.length} row{rowNotes.length === 1 ? '' : 's'} were not saved exactly as sent</strong>
-                        <Button label="Dismiss" variant="ghost" size="sm" onClick={() => setRowNotes([])} />
-                    </div>
-                    <ul>{rowNotes.map((line, index) => <li key={index}>{line}</li>)}</ul>
-                </div>
+            <div className="tgx-rows-note__head">
+              <strong>{rowNotes.length} row{rowNotes.length === 1 ? '' : 's'} were not saved exactly as sent</strong>
+              <Button label="Dismiss" variant="ghost" size="sm" onClick={() => setRowNotes([])} />
+            </div>
+            <ul>{rowNotes.map((line, index) => <li key={index}>{line}</li>)}</ul>
+          </div>
         }
-            {serverChanged &&
+        {serverChanged &&
         <div className="tgx-feedback" role="alert">
-                    <p>Saved {activeLabel} scoring changed while you were editing. Your draft is kept; Save stays off until you load the latest scoring.</p>
-                    <Button label="Load latest" variant="secondary" size="sm"
+            <p>Saved {activeLabel} scoring changed while you were editing. Your draft is kept; Save stays off until you load the latest scoring.</p>
+            <Button label="Load latest" variant="secondary" size="sm"
           onClick={() => requestLeave(discard, { title: 'Load the latest scoring?', message: `Your unsaved ${activeLabel} scoring changes for ${prettyMonth(month)} will be replaced by the saved scoring.`, label: 'Discard and load latest' })} disabled={busy} />
-
-          
-                </div>
+          </div>
         }
-            {data && cfgQ.backgroundError &&
+        {data && cfgQ.backgroundError &&
         <p className="tgx-status-note" role="status">Refresh failed. The scoring shown is the last loaded copy{editing ? ', and your draft is kept' : ''}.</p>
         }
-            {sourceLabel && <div className="tva-note tva-note--info">{sourceLabel}</div>}
-            {isLocked &&
-        <div className="tva-note">This month is <strong>locked</strong>. {isAdmin ? 'You can still amend as an admin (Edit).' : 'Ask an admin to unlock.'}</div>
-        }
+        {sourceLabel && <Banner tone="info" title={sourceLabel} />}
+        {isLocked && <Banner tone="info" title="This month is locked" body={isAdmin ? 'You can still amend as an admin (Edit).' : 'Ask an admin to unlock.'} />}
 
-            {!loaded ?
+        {!loaded ?
         <Section id="tgx-score-showrooms" title={`${activeLabel} · Scoring configuration`} sub={prettyMonth(month)}>
-                    {loadFailed ?
+            {loadFailed ?
           <TargetLoadFailure title={`Could not load ${activeLabel} scoring configuration`} message={loadMessage}>
-                            <Button label="Try again" variant="secondary" onClick={() => cfgQ.refetch()} disabled={cfgQ.isFetching} />
-                        </TargetLoadFailure> :
+                <Button label="Try again" variant="secondary" onClick={() => cfgQ.refetch()} disabled={cfgQ.isFetching} />
+              </TargetLoadFailure> :
           <TargetLoadingState label={`Loading ${activeLabel} scoring configuration`} rows={8} />}
-                </Section> :
-
+          </Section> :
         <>
-                    <Section
+            <Section
             id="tgx-score-showrooms"
             title={`${activeLabel} · Scoring applies to showrooms`}
-            sub={`${branches.filter((b) => isOn(b.id)).length} of ${branches.length} on`}>
-            
-                        {branches.length === 0 ? <div className="tva-empty">No showrooms are set up for scoring.</div> :
-            <div className="tva-store-grid">
-                                {branches.map((b) =>
-              <label key={b.id} className={`tva-head-box tgx-check-box${ro ? ' is-readonly' : ''}${isOn(b.id) ? '' : ' is-off'}`}>
-                                        {/* Inline: the card label around it is already the clickable target. */}
-                                        <span className="ax-check ax-check-inline" data-disabled={ro || undefined}>
-                                            <span className="ax-check-box">
-                                                <input
-                                                    type="checkbox"
-                                                    checked={isOn(b.id)}
-                                                    disabled={ro}
-                                                    aria-label={`Scoring for ${b.code}`}
-                                                    onChange={() => toggleShowroom(b.id)}
-                                                />
-                                                <span className="ax-check-mark" aria-hidden="true">✓</span>
-                                            </span>
-                                        </span>
-                                        <span className="tva-head-box__title">{b.code}<span className="tva-resolved">{b.name || ''}</span></span>
-                                        <span
-                                          className="ax-list-meta"
-                                          style={{ color: isOn(b.id) ? 'var(--success)' : 'var(--warning)' }}
-                                        >
-                                          {isOn(b.id) ? 'On' : 'Off'}
-                                        </span>
-                                    </label>
+            sub={`${onCount} of ${branches.length} on`}>
+              {branches.length === 0 ? <p className="tgs-empty">No showrooms are set up for scoring.</p> :
+            <div className="tgs-onoff">
+                  {branches.map((b) => editing ?
+              <label key={b.id} className={`tgs-onoff__item${ro ? ' is-readonly' : ''}${isOn(b.id) ? '' : ' is-off'}`}>
+                      {/* Inline: the chip label around it is already the clickable target. */}
+                      <span className="ax-check ax-check-inline" data-disabled={ro || undefined}>
+                        <span className="ax-check-box">
+                          <input
+                        type="checkbox"
+                        checked={isOn(b.id)}
+                        disabled={ro}
+                        aria-label={`Scoring for ${b.code}`}
+                        onChange={() => toggleShowroom(b.id)} />
+                          <span className="ax-check-mark" aria-hidden="true">✓</span>
+                        </span>
+                      </span>
+                      <span className="tgs-onoff__name">{b.code}<small>{b.name || ''}</small></span>
+                      <Badge label={isOn(b.id) ? 'On' : 'Off'} tone={isOn(b.id) ? 'success' : 'neutral'} />
+                    </label> :
+              <div key={b.id} className={`tgs-onoff__item is-readonly${isOn(b.id) ? '' : ' is-off'}`}>
+                      <span className="tgs-onoff__name">{b.code}<small>{b.name || ''}</small></span>
+                      <Badge label={isOn(b.id) ? 'On' : 'Off'} tone={isOn(b.id) ? 'success' : 'neutral'} />
+                    </div>
               )}
-                            </div>
+                </div>
             }
-                        <p className="tva-card__hint">
-                            Only “On” showrooms’ {activeLabel} enter staff scoring/payout — an “Off” showroom is excluded from scoring entirely. Each role tab has its own on/off; copy-last-month carries it forward.
-                        </p>
-                    </Section>
+              <p className="tgs-note">
+                Only “On” showrooms’ {activeLabel} enter staff scoring/payout — an “Off” showroom is excluded from scoring entirely. Each role tab has its own on/off; copy-last-month carries it forward.
+              </p>
+            </Section>
 
-                    {renderSection(1, `${activeLabel} · Section 1 — Percentage-based parameters`)}
-                    {renderSection(2, `${activeLabel} · Section 2 — Value-based parameters`)}
+            {renderSection(1, `${activeLabel} · Section 1 — Percentage-based parameters`)}
+            {renderSection(2, `${activeLabel} · Section 2 — Value-based parameters`)}
 
-                    {(() => {
-            const manualParams = (draft.params || []).filter((p) => p.source === 'manual' && p.is_active);
-            if (!manualParams.length) return null;
-            const onBranches = branches.filter((b) => isOn(b.id));
-            return (
-              <Section id="tgx-score-manual"
-              title={`${activeLabel} · Manual achievements (showroom-wise)`}
-              sub={`${manualParams.length} manual param${manualParams.length === 1 ? '' : 's'} · ${prettyMonth(month)}`}>
-                                {manualParams.map((p) =>
-                <div className="tgx-manual-group" key={p.param_key || p.label}>
-                                        <div className="tva-head-box__title tgx-manual-group__title">
-                                            {p.label || 'Unnamed parameter'} <span className="tva-resolved">(target {p.target_value}{Number(p.section) === 1 ? '%' : ''})</span>
-                                        </div>
-                                        <div className="tva-store-grid">
-                                            {onBranches.map((b) => {
+            {manualParams.length ?
+          <Section id="tgx-score-manual"
+          title={`${activeLabel} · Manual achievements (showroom-wise)`}
+          sub={`${manualParams.length} manual param${manualParams.length === 1 ? '' : 's'} · ${prettyMonth(month)}`}>
+                <div className="tgs-grid">
+                  {manualParams.map((p) =>
+              <TargetCard
+                key={p.param_key || p.label}
+                id={`tgs-score-m-${fieldId(p.param_key || p.label)}`}
+
+                title={p.label || 'Unnamed parameter'}
+                headlineLabel="Target"
+                headline={targetText(p)}
+                headlineMissing={isBlankValue(p.target_value)}>
+                      {onBranches.length === 0 ? <p className="tgs-empty">No showroom is on for scoring.</p> :
+                <table className="tgs-tiers tgs-tiers--keep">
+                          <caption className="ax-sr">{`${p.label || 'Manual value'} by showroom`}</caption>
+                          <thead><tr><th scope="col">Showroom</th><th scope="col">Value</th></tr></thead>
+                          <tbody>
+                            {onBranches.map((b) => {
                       const id = fieldId('score', 'm', p.param_key, b.id);
+                      const value = manualVal(p.param_key, b.id);
                       return (
-                        <TextField key={b.id} id={id} label={`${b.code} — ${p.label || 'manual value'}`}
-                        type="number" inputMode="decimal" step="any" placeholder="—"
-                        value={manualVal(p.param_key, b.id)} disabled={ro} error={errors[id]}
-                        onChange={(value) => {clearError(id);setManual(p.param_key, b.id, value);}} />);
+                        <tr key={b.id}>
+                                  <th scope="row" className="tgs-tiers__head">{b.code}</th>
+                                  <td>
+                                    {editing ?
+                            <TextField id={id} aria-label={`${b.code} — ${p.label || 'manual value'}`}
+                            type="number" inputMode="decimal" step="any" placeholder="—"
+                            value={value} disabled={ro} error={errors[id]}
+                            onChange={(next) => {clearError(id);setManual(p.param_key, b.id, next);}} /> :
+                            isBlankValue(value) ? <span className="tgs-empty">{MISSING.noData}</span> : <span className="tgs-tiers__fig">{plainNumber(value)}</span>}
+                                  </td>
+                                </tr>);
 
                     })}
-                                        </div>
-                                    </div>
-                )}
-                                <p className="tva-card__hint">
-                                    Manual number per showroom (e.g. Mystery Audit %). Only “On” showrooms are listed. The value applies to every {activeLabel} in that showroom. Update it every month.
-                                </p>
-                            </Section>);
+                          </tbody>
+                        </table>
+                }
+                    </TargetCard>
+              )}
+                </div>
+                <p className="tgs-note">
+                  Manual number per showroom (e.g. Mystery Audit %). Only “On” showrooms are listed. The value applies to every {activeLabel} in that showroom. Update it every month.
+                </p>
+              </Section> :
+          null}
 
-          })()}
-
-                    <Section
+            <Section
             id="tgx-score-slabs"
             title="Incentive slab (Total Score % → payout %)"
-            sub={`${(draft.slabs || []).length} tier${(draft.slabs || []).length === 1 ? '' : 's'}`}
+            sub={`${slabs.length} tier${slabs.length === 1 ? '' : 's'}`}
             right={!ro && <Button label="Add tier" variant="secondary" size="sm" onClick={addSl} />}>
-            
-                        {!(draft.slabs || []).length ?
-            <p className="tva-empty">Add a tier to turn a total score into a payout percentage.</p> :
-            (draft.slabs || []).map((s, i) => {
-              const upToId = fieldId('score', 'slab', i, 'upto');
-              const payoutId = fieldId('score', 'slab', i, 'payout');
-              return (
-                <div key={i} style={{ marginBottom: 'var(--space-3)' }}>
-                                    <FieldGrid>
-                                        {numberField(upToId, `Payout tier ${i + 1} total score up to (%)`, s.up_to_pct, (value) => setSl(i, { up_to_pct: value }), '∞ (top)')}
-                                        {numberField(payoutId, `Payout tier ${i + 1} payout (%)`, s.payout_pct, (value) => setSl(i, { payout_pct: value }))}
-                                    </FieldGrid>
-                                    {!ro ?
-                  <Button label={`Remove payout tier ${i + 1}`} variant="ghost" size="sm" onClick={() => rmSl(i)} /> :
-                  null}
-                                </div>);
+              {!slabs.length ?
+            <p className="tgs-empty">Add a tier to turn a total score into a payout percentage.</p> :
+            <div className="tgs-grid tgs-grid--wide"><div className="tgs-card tgs-card--flat">
+                  <div className="tgs-card__body">
+                    {/* Editing, a narrow card stacks each tier (its two inputs as
+                        labelled halves): as a table at 360 the "Total score up
+                        to %" header ran over "Payout %" and the inputs cut 120
+                        to "12". Read mode stays a table. */}
+                    <table className={editing ? 'tgs-tiers' : 'tgs-tiers tgs-tiers--keep'}>
+                      <caption className="ax-sr">Payout tiers</caption>
+                      <thead>
+                        <tr>
+                          <th scope="col" className="tgs-tiers__n">Tier</th>
+                          <th scope="col">Total score up to %</th>
+                          <th scope="col">Payout %</th>
+                          {editing ? <th scope="col" className="tgs-tiers__act"><span className="ax-sr">Remove</span></th> : null}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(editing ? slabs.map((row, index) => ({ row, index })) : payoutTiersInOrder(slabs)).map(({ row: s, index: i }, rank) => {
+                      const upToId = fieldId('score', 'slab', i, 'upto');
+                      const payoutId = fieldId('score', 'slab', i, 'payout');
+                      return (
+                        <tr key={i}>
+                              <td className="tgs-tiers__n">{`Tier ${(editing ? i : rank) + 1}`}</td>
+                              <td data-label="Total score up to %">
+                                {editing ?
+                            numberField(upToId, `Payout tier ${i + 1} total score up to (%)`, s.up_to_pct, (value) => setSl(i, { up_to_pct: value }), '∞ (top)') :
+                            <span className="tgs-tiers__fig">{isBlankValue(s.up_to_pct) ? '∞ (top band)' : `≤ ${plainNumber(s.up_to_pct)}%`}</span>}
+                              </td>
+                              <td data-label="Payout %">
+                                {editing ?
+                            numberField(payoutId, `Payout tier ${i + 1} payout (%)`, s.payout_pct, (value) => setSl(i, { payout_pct: value })) :
+                            <span className="tgs-tiers__fig">{isBlankValue(s.payout_pct) ? MISSING.target : `${plainNumber(s.payout_pct)}%`}</span>}
+                              </td>
+                              {editing ?
+                          <td className="tgs-tiers__act">
+                                  {!ro ? <Button label="Remove" aria-label={`Remove payout tier ${i + 1}`} variant="ghost" size="sm" onClick={() => rmSl(i)} /> : null}
+                                </td> :
+                          null}
+                            </tr>);
 
-            })}
-                        <p className="tva-card__hint">
-                            A Total Score % at or below a tier's “up to %” earns that payout %; leave the last “up to” blank for the top band (∞). Example: ≤90 → 90%, ≤100.99 → 100%, ≤124.99 → 110%, ∞ → 120%.
-                        </p>
-                    </Section>
+                    })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div></div>
+            }
+              <p className="tgs-note">
+                Tiers are read lowest “up to %” first{editing ? ', and are put in that order when you save' : ''}. A Total Score % at or below a tier's “up to %” earns that payout %; leave the last “up to” blank for the top band (∞). Example: ≤90 → 90%, ≤100.99 → 100%, ≤124.99 → 110%, ∞ → 120%.
+              </p>
+            </Section>
 
-                    <div className="tva-note">
-                        Weightage 0 + Active off = that parameter is off for the month. Active weightages should total <strong>100</strong> (currently {activeWeight}); Save asks you to confirm any other total. Scores flow automatically into payout: Ach% → Score → Total Score % → payout %.
-                    </div>
-                </>
+            <p className="tgs-note">
+              Weightage 0 + Active off = that parameter is off for the month. Active weightages should total <strong>100</strong> (currently {activeWeight}); Save asks you to confirm any other total. Scores flow automatically into payout: Ach% → Score → Total Score % → payout %.
+            </p>
+          </>
         }
-            </div>
+      </div>
 
-            {isAdmin && editing &&
+      {isAdmin && editing &&
       <div className="tgx-savebar">
-                    <span className="tgx-savebar__state" role="status">
-                        {serverChanged ? 'Saved scoring changed · load the latest before saving' :
+          <span className="tgx-savebar__state" role="status">
+            {serverChanged ? 'Saved scoring changed · load the latest before saving' :
           dirty ? `Unsaved ${activeLabel} scoring changes` : 'No changes yet'}
-                    </span>
-                    <Button label="Cancel" variant="secondary" size="sm" onClick={() => requestLeave(discard)} disabled={busy} />
-                    <Button label="Save activeLabel" variant="primary" size="sm" onClick={onSave} disabled={busy || serverChanged || operation === 'save'} />
-                </div>
+          </span>
+          <Button label="Cancel" variant="secondary" size="sm" onClick={() => requestLeave(discard)} disabled={busy} />
+          <Button label={`Save ${activeLabel}`} variant="primary" size="sm" onClick={onSave} disabled={busy || serverChanged || operation === 'save'} />
+        </div>
       }
 
-            <ConfirmDialog
+      <ConfirmDialog
         open={Boolean(confirm)}
         title={confirm?.title}
         message={confirm?.message}
@@ -594,13 +683,13 @@ function ScoringEditor({ month, staffClass, onMonthChange, onClassChange }) {
         fallbackFocusRef={editRef}
         onCancel={() => {const current = confirm;setConfirm(null);current?.onCancel?.();}}
         onConfirm={() => {const action = confirm?.action;setConfirm(null);action?.();}} />
-      
-            <ConfirmWithReasonDialog {...reasonPrompt.dialogProps} busy={busy} />
-            {/* OB-28 (owner decision, thirteenth batch, ref CLEANUP-R3-G3-FU3): who
+
+      <ConfirmWithReasonDialog {...reasonPrompt.dialogProps} busy={busy} />
+      {/* OB-28 (owner decision, thirteenth batch, ref CLEANUP-R3-G3-FU3): who
         changed this month's figures and when, from audit.entity_change_events.
         Same admin scope as this screen (TARGET_SET_ROLES); the panel checks that
         again itself and shows nothing while the month has no saved record. */}
-            <EntityHistoryPanel entityType="scoring_config" entityId={scheme?.id} recordLabel="this month’s scoring scheme" />
-        </Surface>);
+      <EntityHistoryPanel entityType="scoring_config" entityId={scheme?.id} recordLabel="this month’s scoring scheme" />
+    </Surface>);
 
 }

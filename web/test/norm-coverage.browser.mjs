@@ -23,6 +23,9 @@
  *     Exposure.
  *   - an earlier stock date shows the current-orders notice and
  *     "Unknown — earlier stock date" for incoming, never a zero.
+ *   - SKC-05: each report's totals line, labelled "partial: stock for N of M
+ *     showrooms" when stock coverage is incomplete and "Total for this
+ *     search" once a search is applied.
  *   - the 'user' (RSO) role is denied and makes no coverage or capacity read.
  *
  * Run from the repository root against a fixture-mode Vite:
@@ -34,6 +37,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { answerLiveEvents } from './helpers/liveEvents.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
+import { sweepPhoneTouch } from './helpers/phone-touch.mjs';
 import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
 
 const require = createRequire(import.meta.url);
@@ -44,7 +48,7 @@ const output = evidenceDir();
 clearStaleFailure(output, 'norm-coverage-failure.png');
 await assertFixtureServer(base);
 
-const report = { fixtureOnly: true, base, checks: [], errors: [], consoleErrors: [] };
+const report = { fixtureOnly: true, base, checks: [], errors: [], consoleErrors: [], phoneLayout: [] };
 const admin = { id: 999504, account_type: 'admin', role: 'admin', branch_ids: [], full_name: 'Coverage QA' };
 const rso = { id: 999505, account_type: 'employee', role: 'user', branch_ids: [4], full_name: 'User QA' };
 const product = { id: 6, name: 'RING', main_category: 'gold-plain', norm_type: 'product', slab_count: 2, norm_total: 110, actual_total: 73, actual_state: 'complete', configured: true };
@@ -132,6 +136,10 @@ const overages = { ...varianceBase, total: 2, commitmentsAvailable: true, commit
 const earlierOverages = { ...overages, total: 1, commitmentsIncluded: false,
     summary: { ...overages.summary, affectedCells: 1, affectedProducts: 1, commitmentsPcs: null, commitmentsUnknownCells: 1, exposurePcs: 2 },
     rows: [overages.rows[1]] };
+/* One of two eligible showrooms has no stock for the date (SKC-05 partial totals). */
+const partialVarianceCoverage = { eligibleShowrooms: 2, coveredShowrooms: 1, unknownMeasurementCells: 0, complete: false,
+    missingShowrooms: [{ branchId: 5, branchCode: 'N18', branchName: 'Opens later' }] };
+const withVarianceCoverage = (body) => (state.partialCoverage ? { ...body, coverage: partialVarianceCoverage } : body);
 /* StockCategory's other sections, shaped as web/test/stock-reporting.browser.mjs serves them. */
 const age = Object.fromEntries(['normal', 'monitor', 'push', 'clearance', 'dead']
     .map((key) => [key, { pieces: key === 'dead' ? 1 : 0, weight: key === 'dead' ? '1.2' : '0', value: null, pct: key === 'dead' ? 50 : 0 }]));
@@ -143,7 +151,7 @@ const stockCoverage = { totalBranches: 1, expectedBranches: 1, coveredBranches: 
 const readiness = () => ({ read_only: true, generated_at: new Date().toISOString(), snapshot_date: new Date().toISOString().slice(0, 10),
     certification: 'sunaar.stock.v1', ordering_enabled: true, active_mappings: 1, unattributed_legacy_orders: 0, branches: [], not_trading_branches: [] });
 
-const state = { capacityMode: 'ready', overagesEarlier: false };
+const state = { capacityMode: 'ready', overagesEarlier: false, partialCoverage: false };
 const reads = [];
 const writes = [];
 let viewer = admin;
@@ -179,8 +187,8 @@ const route = async (routeRequest) => {
     }
     if (['/api/vendors/orders/capacity/readiness', '/api/vendors/orders/capacity/readiness/mine'].includes(p)) return routeRequest.fulfill({ json: readiness() });
     const envelope = { date: url.searchParams.get('date'), coverage: stockCoverage, page: 1, perPage: 15, pages: 1, total: 1 };
-    if (p.startsWith('/api/stock/norm-shortages/')) return routeRequest.fulfill({ json: { ...shortages, date: envelope.date } });
-    if (p.startsWith('/api/stock/norm-overages/')) return routeRequest.fulfill({ json: { ...(state.overagesEarlier ? earlierOverages : overages), date: envelope.date } });
+    if (p.startsWith('/api/stock/norm-shortages/')) return routeRequest.fulfill({ json: withVarianceCoverage({ ...shortages, date: envelope.date }) });
+    if (p.startsWith('/api/stock/norm-overages/')) return routeRequest.fulfill({ json: withVarianceCoverage({ ...(state.overagesEarlier ? earlierOverages : overages), date: envelope.date }) });
     if (p.includes('/insights/')) {
         return routeRequest.fulfill({ json: { ...envelope, category: 'gold-plain', unit: 'g',
             totals: { ...metric, branches: 1, vendors: 1, unknownAgePieces: 0 }, age, alerts: [], branches: stockRows } });
@@ -316,8 +324,17 @@ try {
     await visible('Incoming PCS').waitFor();
     await visible('10 over').waitFor();
     assert.equal(await page.locator('text="Shortage PCS" >> visible=true').count(), 0, 'the old Shortage PCS label is gone');
+    /* SKC-05 (restored 25-Sep-2026): each report's totals line from the
+       server summary, with the stock-only exposure qualifier. */
+    const totalsLine = async (mode) => (await page.locator(`[data-norm-totals="${mode}"]`).innerText()).replace(/\s+/g, ' ').trim();
+    await page.waitForFunction(() => /^Total: \d/.test(document.querySelector('[data-norm-totals="above"]')?.textContent || ''));
+    assert.equal(await totalsLine('below'), 'Total: 1 slab · 30 PCS physical gap');
+    assert.equal(await totalsLine('above'), 'Total: 2 slabs · 2 PCS over · 12 PCS exposure (1 slab counts stock only)');
+    assert.equal(await page.locator('[data-norm-totals="above"] span[title="12 PCS exposure = stock + incoming − norm (1 slab counts stock only)"]').count(), 1,
+        'the exposure total says what it is in its title');
     await noOverflow('category norm reports');
     report.checks.push('Below Product Norm labels the metric Physical gap PCS (norm − stock) with the not-orderable helper; Above Product Norm carries Incoming PCS and Exposure PCS');
+    report.checks.push('SKC-05: Below / Above Product Norm show their totals line (slabs · gap or over PCS · exposure PCS, stock-only qualifier)');
 
     /* 8. The above-norm report carries Incoming and Exposure, so it refetches
           after order actions just like the below-norm report. */
@@ -339,9 +356,43 @@ try {
     await page.locator('#stx-above-product-norm').locator('text="Unknown — earlier stock date" >> visible=true').first().waitFor();
     const aboveText = await page.locator('#stx-above-product-norm').innerText();
     assert.doesNotMatch(aboveText, /Incoming PCS\s*0\b/, 'unknown incoming is never read as zero');
+    await page.waitForFunction(() => /^Total: 1 slab/.test(document.querySelector('[data-norm-totals="above"]')?.textContent || ''));
+    assert.equal(await totalsLine('above'), 'Total: 1 slab · 2 PCS over · 2 PCS exposure (1 slab counts stock only)', 'the earlier-date totals count stock only');
     await noOverflow('earlier-date above-norm report');
     state.overagesEarlier = false;
     report.checks.push('an earlier stock date shows the current-orders notice and Unknown — earlier stock date for incoming, never 0');
+
+    /* 9b. SKC-05 wiring on the page: incomplete stock coverage names what the
+           totals cover, and an applied search relabels only that report's total. */
+    state.partialCoverage = true;
+    await go('/stock/gold-plain');
+    await visible('Above Product Norm').waitFor({ timeout: 90000 });
+    await page.waitForFunction(() => ['below', 'above'].every((mode) => /^Total: \d/.test(document.querySelector(`[data-norm-totals="${mode}"]`)?.textContent || '')));
+    assert.equal(await totalsLine('below'), 'Total: 1 slab · 30 PCS physical gap · partial: stock for 1 of 2 showrooms');
+    assert.equal(await totalsLine('above'), 'Total: 2 slabs · 2 PCS over · 12 PCS exposure (1 slab counts stock only) · partial: stock for 1 of 2 showrooms');
+    state.partialCoverage = false;
+    const belowSection = page.locator('#stx-below-product-norm');
+    await Promise.all([
+        page.waitForRequest((request) => request.url().includes('/api/stock/norm-shortages/gold-plain?') && new URL(request.url()).searchParams.get('q') === 'RING'),
+        belowSection.getByRole('searchbox', { name: 'Search', exact: true }).fill('RING'),
+    ]);
+    await page.waitForFunction(() => /^Total for this search: /.test(document.querySelector('[data-norm-totals="below"]')?.textContent || ''));
+    assert.equal(await totalsLine('below'), 'Total for this search: 1 slab · 30 PCS physical gap');
+    assert.match(await totalsLine('above'), /^Total: 2 slabs/, 'the unsearched report keeps its plain Total');
+    await noOverflow('category norm totals with a search');
+    report.checks.push('SKC-05: partial stock coverage adds "partial: stock for 1 of 2 showrooms" to both totals lines, and a search relabels that report "Total for this search"');
+
+    /* Phone layout (owner request 24-Sep-2026): the coverage screen and the
+       category page's below / above norm reports at 360 / 390 / 430 on a touch
+       screen hold the owner's alignment rules. */
+    for (const [pathname, ready] of [['/stock/norm-coverage/gold-plain', 'Slabs open for ordering'], ['/stock/gold-plain', 'Above Product Norm']]) {
+        await sweepPhoneTouch(page, pathname, { results: report.phoneLayout, open: async () => {
+            await go(pathname);
+            await visible(ready).waitFor({ timeout: 90000 });
+            await page.waitForFunction(() => !document.querySelector('.ax-skel-group'));
+        } });
+    }
+    report.checks.push('phone layout probe on the coverage screen and the category norm reports at 360, 390 and 430');
 
     /* 10. The bottom-tier ('user') role never requests or sees norm coverage.
            STOCK_VIEW_ROLES and NORM_COVERAGE_ROLES both exclude it. */

@@ -4,6 +4,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
 import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
+import { DIALOG_CHECKS, sweepPhoneAll } from './helpers/phone-sweep-all.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(path.join(process.env.SUNAAR_QA_NODE_MODULES, 'playwright'));
@@ -14,7 +15,7 @@ clearStaleFailure(output, 'crm-workflows-failure.png');
 /* Refuse to launch unless Vite runs with SUNAAR_QA_FIXTURE=1 (dead proxy). */
 await assertFixtureServer(base);
 const browser = await chromium.launch({ headless: true, channel: 'chrome' });
-const report = { fixtureOnly: true, checks: [], pageErrors: [], blockedExternal: [], writes: [], unexpectedWrites: [], listQueries: [], workQueries: [] };
+const report = { fixtureOnly: true, checks: [], pageErrors: [], blockedExternal: [], writes: [], unexpectedWrites: [], listQueries: [], workQueries: [], phoneLayout: [] };
 const customerName = 'Synthetic Customer With A Deliberately Long Display Name';
 const user = { id: 999999, role: 'super_admin', account_type: 'admin', full_name: 'QA Fixture', branch_ids: [] };
 let sessionUser = user;
@@ -253,7 +254,33 @@ try {
         const more = main().getByRole('button', { name: 'More filters', exact: true });
         if (await more.count() && await more.getAttribute('aria-expanded') === 'false') await more.click();
     };
-    const kpiValue = (label) => main().locator('.kpi').filter({ has: page.locator('.kpi__label', { hasText: new RegExp(`^${label}$`, 'i') }) }).locator('.kpi__value').innerText();
+    const kpiValue = (label) => main().locator('.ax-stat').filter({ has: page.locator('.ax-stat-eyebrow', { hasText: new RegExp(`^${label}$`, 'i') }) }).locator('.ax-stat-value').innerText();
+    /* Dates are the anvatrix DateField: a read-only input with a month
+       picker; step to the month and pick the day. The dates used are in the
+       next two months so the picker is a click or two away (2099 would be
+       ~870 month steps); any future date serves these checks. */
+    const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const pickDate = async (input, ymd) => {
+        const [year, month, day] = ymd.split('-').map(Number);
+        await input.click();
+        const pop = page.locator('.ax-dp-head').last().locator('..');
+        for (let step = 0; step < 60; step++) {
+            const [shownMonth, shownYear] = (await pop.locator('.ax-dp-switch').innerText()).trim().split(/\s+/);
+            const delta = (year - Number(shownYear)) * 12 + (month - 1 - MONTHS.indexOf(shownMonth));
+            if (delta === 0) break;
+            await pop.getByRole('button', { name: delta < 0 ? 'Previous month' : 'Next month', exact: true }).click();
+        }
+        await pop.locator('.ax-dp-day:not([data-outside])').getByText(String(day), { exact: true }).click();
+    };
+    const ymdAhead = (monthsAhead, day) => {
+        const date = new Date();
+        date.setDate(1);
+        date.setMonth(date.getMonth() + monthsAhead);
+        return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    };
+    const DUE_DATE = ymdAhead(1, 15);
+    const DUE_FROM = ymdAhead(1, 1);
+    const DUE_TO = ymdAhead(1, 28);
     for (const width of [360, 390, 430, 768, 1024, 1280, 1440, 1920]) {
         task = seed(); history = []; mode = 'success';
         await page.setViewportSize({ width, height: 900 });
@@ -280,7 +307,7 @@ try {
         await drawer.waitFor();
         await choose('Customer', `${customerName} · 00001 · QA`, drawer);
         await drawer.getByLabel('Reason for follow-up', { exact: false }).fill(`Synthetic create draft at ${width}`);
-        await drawer.locator('input[type="date"]').fill('2099-01-01');
+        await pickDate(drawer.getByRole('textbox', { name: 'Due date · IST', exact: true }), DUE_DATE);
         await drawer.getByLabel('Due time · IST', { exact: true }).fill('1030');
         assert.equal(await drawer.getByLabel('Due time · IST', { exact: true }).inputValue(), '10:30');
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Follow-up drawer overflow ${width}`);
@@ -295,20 +322,26 @@ try {
         assert.match(creates[1].body.dueAt, /\+05:30$/);
         assert.equal(creates[1].body.sourceType, 'manual');
         await page.goto(`${base}/crm/customer-mis`);
-        await page.getByRole('link', { name: customerName, exact: true }).waitFor();
+        /* The MIS card shows the customer link in its head and again in its facts. */
+        await page.getByRole('link', { name: customerName, exact: true }).first().waitFor();
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `MIS overflow ${width}`);
-        await page.getByRole('button', { name: `Show Eligible period bills for ${customerName}`, exact: true }).click();
-        await page.locator(':text-is("000001"):visible').first().waitFor();
+        /* Opening the customer's card shows their eligible period bills. */
+        const misCard = main().locator('.ax-list-card').filter({ has: page.locator(':scope > .ax-list-head').getByRole('link', { name: customerName, exact: true }) }).first();
+        await misCard.locator(':scope > .ax-list-head .ax-list-caret').click();
+        assert.equal(await misCard.locator(':scope > .ax-list-head').getAttribute('aria-expanded'), 'true');
+        await misCard.locator(':text-is("000001"):visible').first().waitFor();
         assert.match(await main().innerText(), /does not confirm a new customer/);
         assert.match(await main().innerText(), /registered not trading/);
-        if (width < 768) {
-            await page.getByRole('button', { name: 'Filters', exact: true }).click();
+        /* Below 600px the report filters open from the Filters button (anvatrix Tools). */
+        if (width < 600) {
+            await page.getByRole('button', { name: /^Filters/ }).click();
             const filters = page.getByRole('dialog', { name: 'Filters', exact: true });
-            await filters.getByRole('combobox', { name: 'Showrooms', exact: true }).click();
+            await filters.getByRole('button', { name: 'Showrooms', exact: true }).click();
             await page.keyboard.press('Escape');
             assert.equal(await filters.isVisible(), true);
-            await filters.getByRole('button', { name: 'Apply report', exact: true }).click();
+            await filters.getByRole('button', { name: 'Done', exact: true }).click();
             await filters.waitFor({ state: 'hidden' });
+            await page.getByRole('button', { name: 'Apply report', exact: true }).click();
         }
         if ([360, 1440].includes(width)) await page.screenshot({ path: path.join(output, `customer-mis-${width}.png`), fullPage: true });
         report.checks.push({ width, followUps: 'pass', createFailureRetry: 'pass', stableRequestKey: 'pass', manualEvidenceHonesty: 'pass', mis: 'pass', billDrilldown: 'pass' });
@@ -352,26 +385,38 @@ try {
     task = seed(); history = []; mode = 'success';
     await page.goto(`${base}/crm/follow-ups`);
     await main().getByText('2 other open', { exact: true }).waitFor();
-    await openMoreFilters();
-    await page.getByRole('combobox', { name: 'Task state', exact: true }).waitFor();
     const queueText = await queueOption().innerText();
     assert.match(queueText, /Manual follow up/);
     assert.match(queueText, /last busy · /i, 'the queue row names the last outcome');
-    await choose('Task state', 'Due today');
-    await page.getByRole('combobox', { name: 'Showrooms', exact: true }).click();
+    /* The queue filters are anvatrix Tools controls. At 1440 the queue column
+       is narrower than the Tools container breakpoint (600px), so they sit
+       behind the toolbar's own Filters button, which opens the Filters sheet. */
+    const desktopFilters = page.getByRole('group', { name: 'Follow-up queue filters', exact: true });
+    let filterScope = desktopFilters;
+    if (!await desktopFilters.getByRole('combobox', { name: 'Task state', exact: true }).isVisible()) {
+        await desktopFilters.getByRole('button', { name: /^Filters/ }).click();
+        filterScope = page.getByRole('dialog', { name: 'Filters', exact: true });
+    }
+    await choose('Task state', 'Due today', filterScope);
+    const showroomPicker = filterScope.getByRole('button', { name: 'Showrooms', exact: true });
+    await showroomPicker.click();
     await page.getByRole('option', { name: 'QA · Synthetic showroom', exact: true }).click();
-    await page.keyboard.press('Escape');
-    await choose('Assignee', 'Synthetic Agent · 0008');
-    await choose('Workflow', 'Thank you purchase');
-    await choose('Last call outcome', 'No answer');
-    await page.locator('input[type="date"][aria-label="Due from · IST"]').fill('2099-01-01');
-    await page.locator('input[type="date"][aria-label="Due to · IST"]').fill('2099-01-31');
+    await showroomPicker.click(); /* the picker's own button closes its list */
+    await choose('Assignee', 'Synthetic Agent · 0008', filterScope);
+    await choose('Workflow', 'Thank you purchase', filterScope);
+    await choose('Last call outcome', 'No answer', filterScope);
+    await pickDate(filterScope.getByRole('textbox', { name: 'Due from · IST', exact: true }), DUE_FROM);
+    await pickDate(filterScope.getByRole('textbox', { name: 'Due to · IST', exact: true }), DUE_TO);
+    if (filterScope !== desktopFilters) {
+        await filterScope.getByRole('button', { name: 'Done', exact: true }).click();
+        await filterScope.waitFor({ state: 'hidden' });
+    }
     await page.getByText('Filters changed. Apply filters to update the queue.', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Apply filters', exact: true }).first().click();
     await waitUntil(() => report.listQueries.at(-1)?.state === 'due_today', 'applied filters request');
     const applied = report.listQueries.at(-1);
     assert.deepEqual({ state: applied.state, branchIds: applied.branchIds, assigneeId: applied.assigneeId, workflow: applied.workflow, lastOutcome: applied.lastOutcome, dueFrom: applied.dueFrom, dueTo: applied.dueTo },
-        { state: 'due_today', branchIds: '999', assigneeId: '8', workflow: 'thank_you_purchase', lastOutcome: 'no_answer', dueFrom: '2099-01-01', dueTo: '2099-01-31' });
+        { state: 'due_today', branchIds: '999', assigneeId: '8', workflow: 'thank_you_purchase', lastOutcome: 'no_answer', dueFrom: DUE_FROM, dueTo: DUE_TO });
     /* Filter chips are a phone-width affordance (hidden on desktop by shared.css); the desktop reset button is the control here. */
     await page.getByRole('button', { name: 'Reset filters', exact: true }).first().click();
     await waitUntil(() => report.listQueries.at(-1)?.state === 'active' && !report.listQueries.at(-1)?.branchIds, 'reset filters request');
@@ -499,7 +544,7 @@ try {
     await page.getByRole('option', { name: 'Bill', exact: true }).waitFor();
     await page.getByRole('option', { name: 'Kitty account', exact: true }).click();
     await choose('Kitty account', 'A/C A1 · group G1', createDrawer);
-    await createDrawer.locator('input[type="date"]').fill('2099-01-01');
+    await pickDate(createDrawer.getByRole('textbox', { name: 'Due date · IST', exact: true }), DUE_DATE);
     await createDrawer.getByRole('button', { name: 'Create follow-up', exact: true }).click();
     await createDrawer.getByText('This customer already has an open follow-up.', { exact: true }).waitFor();
     await createDrawer.getByRole('button', { name: 'Create another follow-up', exact: true }).click();
@@ -525,10 +570,12 @@ try {
     await page.keyboard.press('ArrowRight');
     assert.equal(await page.getByRole('tab', { name: "Today's work", exact: true }).getAttribute('aria-selected'), 'true');
     assert.equal(await page.locator('[id="follow-ups-panel-work"]').getAttribute('role'), 'tabpanel');
-    await main().getByText('Kitty callback', { exact: true }).waitFor();
+    /* Each work item is a card; its head and its facts both name the work type
+       and carry its Open button (the same control), so the first is used. */
+    await main().getByText('Kitty callback', { exact: true }).first().waitFor();
     assert.equal(await page.getByRole('tab', { name: 'Due today · 3', exact: true }).getAttribute('aria-selected'), 'true');
     assert.match(await main().innerText(), /Occasion/);
-    await page.getByRole('button', { name: 'Open celebrations', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Open celebrations', exact: true }).first().waitFor();
     /* Counts by type for the selected queue, and the scheme month rule. */
     assert.deepEqual([await kpiValue('Follow-ups'), await kpiValue('Kitty callbacks'), await kpiValue('Occasions')], ['1', '1', '1']);
     assert.match(await main().innerText(), /Kitty callbacks come from this month's scheme calling register/);
@@ -541,17 +588,20 @@ try {
     await page.getByRole('tab', { name: 'Overdue · 1', exact: true }).waitFor();
     assert.equal(await page.getByRole('tab', { name: 'Overdue · 1', exact: true }).getAttribute('aria-selected'), 'true');
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'follow-ups-work-tab-overdue');
-    await main().getByRole('button', { name: 'Open scheme calling', exact: true }).waitFor();
-    assert.equal(await kpiValue('Occasions'), '—');
+    await main().getByRole('button', { name: 'Open scheme calling', exact: true }).first().waitFor();
+    /* Occasions are due on the day only, so the overdue queue gives no figure
+       for them (the missing mark: "—" before batch 18, "Unavailable" now), never 0. */
+    assert.match(await kpiValue('Occasions'), /^(—|Unavailable)$/);
+    await main().getByText('Due on the day only', { exact: true }).waitFor();
     assert.equal(await kpiValue('Follow-ups'), '0');
-    await page.getByRole('button', { name: 'Open scheme calling', exact: true }).click();
+    await page.getByRole('button', { name: 'Open scheme calling', exact: true }).first().click();
     await page.waitForURL(`${base}/crm/scheme-calling`);
     assert.deepEqual(await page.evaluate(() => window.history.state?.usr), { customerFocus: { customerId: '00001', branchId: 999 } });
     await page.goBack();
     await page.getByRole('tab', { name: "Today's work", exact: true }).click();
     /* The page keeps its chosen queue view across Back; return to today's queue. */
     await page.getByRole('tab', { name: 'Due today · 3', exact: true }).click();
-    await page.getByRole('button', { name: 'Open follow-up', exact: true }).click();
+    await page.getByRole('button', { name: 'Open follow-up', exact: true }).first().click();
     await page.getByRole('combobox', { name: 'More actions', exact: true }).waitFor();
     await waitUntil(() => report.listQueries.at(-1)?.state === 'all' && report.listQueries.at(-1)?.customerId === customer.unique_customer_id, 'focused task request');
     await waitUntil(() => true, 'settle');
@@ -561,9 +611,11 @@ try {
     await closeTask();
     await page.setViewportSize({ width: 390, height: 900 });
     await page.getByRole('tab', { name: "Today's work", exact: true }).click();
-    /* Phone width renders cards whose meta reads "Kitty callback · QA". */
-    await main().getByText('Kitty callback · QA', { exact: true }).first().waitFor();
-    await main().getByRole('button', { name: 'Open follow-up', exact: true }).waitFor();
+    /* Phone width renders cards: the head names the customer, the showroom and the work type. */
+    const kittyCard = main().locator('[id="follow-ups-work-queue-panel"] .ax-list-card').filter({ has: page.locator('.ax-list-head', { hasText: 'Kitty callback' }) }).first();
+    await kittyCard.waitFor();
+    assert.match(await kittyCard.locator('.ax-list-head').innerText(), /QA · ID 00001[\s\S]*Kitty callback/);
+    await main().getByRole('button', { name: 'Open follow-up', exact: true }).first().waitFor();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Work queue overflow 390');
     await page.screenshot({ path: path.join(output, 'customer-follow-ups-work-queue-390.png'), fullPage: true });
     report.checks.push({ todaysWorkTab: 'pass', deepLinks: 'pass', taskIntentCleared: 'pass', workCountsByType: 'pass', tabKeyboardAndPanels: 'pass', schemeMonthRuleLabelled: 'pass' });
@@ -572,21 +624,18 @@ try {
         await page.setViewportSize({ width, height: 900 });
         mode = 'slow'; waiting = new Promise((resolve) => { release = resolve; });
         await page.goto(`${base}${routePath}`);
-        /* Follow-ups: the queue panel's own states (DESIGN-R1-G3); the MIS keeps its table. */
+        /* Follow-ups: the queue panel's own states (DESIGN-R1-G3); the MIS its report section. */
         const queuePage = routePath.endsWith('follow-ups');
-        const table = queuePage ? page.locator('#follow-ups-queue-panel') : page.locator('.app-data-table').first();
-        await table.waitFor();
-        const loadingHeight = (await table.boundingBox()).height;
+        const table = queuePage ? page.locator('#follow-ups-queue-panel') : main();
+        await table.locator('.ax-skel-group').first().waitFor();
         mode = 'empty'; release();
-        await table.locator(queuePage ? ':text-is("No follow-ups in this queue"):visible' : '.app-data-table__empty:visible').waitFor();
-        const emptyHeight = (await table.boundingBox()).height;
+        await table.locator(queuePage ? ':text-is("No follow-ups in this queue"):visible' : '.ax-empty:visible').first().waitFor();
+        assert.equal(await table.locator('.ax-banner-danger').count(), 0, `${routePath} empty is not an error ${width}`);
         mode = 'error'; await page.reload();
         const errorText = queuePage ? 'Follow-ups could not load' : 'Customer report could not load.';
-        await table.locator(`:text-is("${errorText}"):visible`).waitFor();
-        const errorHeight = (await table.boundingBox()).height;
-        assert.ok(Math.abs(loadingHeight - emptyHeight) <= 2, `${routePath} loading/empty height ${width}`);
-        assert.ok(Math.abs(emptyHeight - errorHeight) <= 2, `${routePath} empty/error height ${width}`);
-        report.checks.push({ routePath, width, loadingHeight, emptyHeight, errorHeight });
+        await table.locator(`:text-is("${errorText}"):visible`).first().waitFor();
+        // Retired: pre-batch-18 design (loading/empty/error kept one fixed-height .app-data-table region).
+        report.checks.push({ routePath, width, loading: 'pass', empty: 'pass', error: 'pass' });
     }
     /* ─── U270 (OQ-15 "Admin can extend"): the call answer admin tab ─────
        Only POST /api/events/ticket and PUT /crm/follow-ups/dispositions may
@@ -622,7 +671,9 @@ try {
         await newGroup.getByLabel('Code', { exact: true }).fill('Asked_For_Catalogue');
         assert.equal(await newGroup.getByLabel('Code', { exact: true }).inputValue(), 'asked_for_catalogue', 'codes are lowercase');
         await newGroup.getByLabel('Label', { exact: true }).fill('Asked for catalogue');
-        await choose('Workflows', 'Thank you purchase', newGroup);
+        /* Workflows is an anvatrix MultiSelect: a button that opens its list. */
+        await newGroup.getByRole('button', { name: 'Workflows', exact: true }).click();
+        await page.getByRole('option', { name: 'Thank you purchase', exact: true }).click();
         await page.keyboard.press('Escape');
         await editor.waitFor();
         assert.equal(await page.getByRole('alertdialog').count(), 0, 'closing the list does not close the drawer');
@@ -677,6 +728,49 @@ try {
         report.checks.push({ width, callAnswersTab: 'pass', standardReadOnly: 'pass', retireNotRemove: 'pass', reasonRequired: 'pass', dirtyGuard: 'pass',
             retryKeepsRequestKey: 'pass', staleVersionReload: 'pass', onlyAllowedWrites: 'pass' });
     }
+    /* ─── Phone layout (owner, 24-Sep-2026) ─────────────────────────────
+       The follow-up queue, its call drawer and Add drawer, Today's work, the
+       call answer list and the Customer MIS with a card opened, at 360 / 390
+       / 430 on a touch screen: nothing past the edge, one top edge and height
+       per control line, 44px targets (helpers/mobile-probe.mjs). A drawer
+       covers the page on purpose, so its states skip the floating check. */
+    for (const [label, route, ready, checks] of [
+        ['follow-ups queue', '/crm/follow-ups', () => queueOption().waitFor(), undefined],
+        ['follow-ups call drawer', '/crm/follow-ups', async () => {
+            await expand();
+            await page.getByRole('radiogroup', { name: 'Call result', exact: true }).waitFor();
+        }, DIALOG_CHECKS],
+        ['follow-ups add drawer', '/crm/follow-ups', async () => {
+            await queueOption().waitFor();
+            await page.getByRole('button', { name: 'Add follow-up', exact: true }).click();
+            await page.getByRole('dialog', { name: 'Add Customer Follow-up', exact: true }).getByRole('button', { name: 'Create follow-up', exact: true }).waitFor();
+        }, DIALOG_CHECKS],
+        ["follow-ups today's work", '/crm/follow-ups', async () => {
+            await page.getByRole('tab', { name: "Today's work", exact: true }).click();
+            await main().getByRole('button', { name: 'Open follow-up', exact: true }).first().waitFor();
+        }, undefined],
+        ['follow-ups call answers', '/crm/follow-ups', async () => {
+            await page.getByRole('tab', { name: 'Call answers', exact: true }).click();
+            await page.locator('[id="follow-ups-panel-dispositions"]').getByText('Wants a home visit', { exact: true }).first().waitFor();
+        }, undefined],
+        ['customer-mis card', '/crm/customer-mis', async () => {
+            const misCard = main().locator('.ax-list-card').filter({ has: page.locator(':scope > .ax-list-head').getByRole('link', { name: customerName, exact: true }) }).first();
+            await misCard.locator(':scope > .ax-list-head .ax-list-caret').click();
+            await misCard.locator(':text-is("000001"):visible').first().waitFor();
+        }, undefined],
+    ]) {
+        await sweepPhoneAll(page, `crm-workflows ${label}`, {
+            results: report.phoneLayout,
+            shots: output,
+            ...(checks ? { checks } : {}),
+            open: async () => {
+                task = seed(); history = []; mode = 'success';
+                await page.goto(`${base}${route}`);
+                await ready();
+            },
+        });
+    }
+    report.checks.push({ phoneLayoutProbe: 'pass', widths: [360, 390, 430] });
     mode = 'success';
     sessionUser = { id: 8, role: 'user', account_type: 'employee', full_name: 'Synthetic Agent', emp_code: '0008', branch_ids: [999] };
     const staffContext = await browser.newContext({ viewport: { width: 390, height: 900 } });
@@ -704,11 +798,12 @@ try {
     await staffPage.keyboard.press('Escape');
     await staffPage.getByRole('alertdialog', { name: 'Discard Call Log Draft?', exact: true }).getByRole('button', { name: 'Discard draft', exact: true }).click();
     await taskScope(staffPage).waitFor({ state: 'detached' });
-    await staffPage.getByRole('button', { name: 'Filters', exact: true }).click();
+    await staffPage.getByRole('button', { name: /^Filters/ }).click();
     const staffFilters = staffPage.getByRole('dialog', { name: 'Filters', exact: true });
-    await staffFilters.getByRole('combobox', { name: 'Showrooms', exact: true }).waitFor();
+    await staffFilters.getByRole('button', { name: 'Showrooms', exact: true }).waitFor();
     assert.equal(await staffFilters.getByRole('combobox', { name: 'Assignee', exact: true }).count(), 0, 'staff have no assignee filter');
-    await staffFilters.getByRole('button', { name: 'Close', exact: true }).click();
+    await staffFilters.getByRole('button', { name: 'Done', exact: true }).click();
+    await staffFilters.waitFor({ state: 'hidden' });
     await staffPage.getByRole('button', { name: 'Add follow-up', exact: true }).click();
     const staffDrawer = staffPage.getByRole('dialog', { name: 'Add Customer Follow-up', exact: true });
     assert.equal(await staffDrawer.getByRole('combobox', { name: 'Assign to', exact: true }).count(), 0);

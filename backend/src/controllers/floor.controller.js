@@ -34,7 +34,8 @@ const send = async (req, res, run) => {
 
 export const showrooms = (req, res) => send(req, res, () => floor.listShowrooms(req.user));
 export const board = (req, res) => send(req, res, () => floor.getBoard(req.user, req.query.branch_id));
-export const roster = (req, res) => send(req, res, () => floor.saveRoster(req.user, req.body?.branch_id, req.body?.present_ids));
+export const roster = (req, res) => send(req, res, () => floor.saveRoster(req.user, req.body?.branch_id, req.body?.present_ids, req.body?.no_walking_ids));
+export const walkingBand = (req, res) => send(req, res, () => floor.setWalkingBand(req.user, req.body?.branch_id, req.body?.employee_id, req.body?.band));
 export const give = (req, res) => send(req, res, () => floor.giveWalking(req.user, req.body?.branch_id));
 export const queue = (req, res) => send(req, res, () => floor.queueWalking(req.user, req.body?.branch_id));
 export const personal = (req, res) => send(req, res, () => floor.handPersonal(req.user, req.body?.branch_id, req.body?.employee_id, req.body?.choice));

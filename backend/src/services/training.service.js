@@ -7,7 +7,7 @@ import {
 } from './trainingDrive.service.js';
 import { assertInternalTrainingActor } from './trainingMedia.service.js';
 import { withReportingSnapshot } from './reportingSnapshot.service.js';
-import { operationalPagination } from '../utils/pagination.js';
+import { operationalPagination, PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
 import { appendReportInfoSheet, exportNumericId } from '../utils/exportMeta.js';
 
 const ADMIN_ROLES = new Set(['super_admin', 'admin']);
@@ -149,7 +149,7 @@ export const listTrainingResources = async (query = {}, actor) => {
     assertInternalTrainingActor(actor);
     const admin = isTrainingAdmin(actor);
     const page = Math.max(1, Number(query.page) || 1);
-    const perPage = Math.min(100, Math.max(1, Number(query.perPage) || 20));
+    const perPage = Math.min(100, Math.max(1, Number(query.perPage) || PAGINATION_PAGE_SIZE));
     const params = [];
     const where = [];
 

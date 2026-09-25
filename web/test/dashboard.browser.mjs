@@ -9,11 +9,16 @@ import { assertFixtureServer } from './helpers/qaGuard.mjs';
    ladder from: it derives both from the app's own shared viewport hook
    (web/src/components/shared/useCompactView.js). OB-10 / CLEANUP-R4-G2-FU2. */
 import { COMPACT_BREAKPOINT, WIDTHS } from './helpers/viewport.mjs';
+import { sweepPhoneLayout } from './helpers/mobile-probe.mjs';
+import { assertOneLineLabels, wrappedLabels } from './helpers/label-lines.mjs';
 /* Main dashboard fixture. Synthetic data only; writes: answerLiveEvents
    answers the realtime ticket (POST /api/events/ticket) and any other write
    fails the run. Founder flows (W8-06 / U156) cover each unavailable reason
    from flowUnavailable in Dashboard.jsx: not available for the role, source
-   not configured, and one failed figure beside the trend and the other one. */
+   not configured, and one failed figure beside the trend and the other one.
+   Rewritten for the owner-approved Anvatrix Home (batch 18); features the
+   old Home showed and the new one does not are collected by gap() below and
+   fail the run at the end, listed by name, for the owner to restore or retire. */
 const require = createRequire(import.meta.url);
 const { chromium } = require(path.join(process.env.SUNAAR_QA_NODE_MODULES, 'playwright'));
 const base = process.env.SUNAAR_QA_BASE || 'http://127.0.0.1:5174';
@@ -86,6 +91,33 @@ const RSOS = [
     } },
 ];
 
+const CATEGORY_SLUGS = { gold_plain: 'gold-plain', diamond: 'diamond-jewellery', pjws: 'pjws', others: 'others' };
+const showroomRow = row => ({
+    _branch_id: row.branch_id, branch_code: row.branch_code, branch_name: row.branch_name,
+    coverage: row.coverage, coverage_state: row.coverage_state,
+    value: row.coverage ? row.heads.sale.actual : null, bills: row.coverage ? 2 : null, pieces: row.coverage ? 4 : null,
+    avg_ticket: row.coverage ? row.heads.sale.actual / 2 : null,
+    by_category: Object.entries(CATEGORY_SLUGS).map(([key, slug]) => ({ slug, value: row.category_actuals?.[key] ?? null, pieces: 1 })),
+});
+/* /sales/kitty-window (kittyWindow.service.js): Kitty is stored per month
+   (no day grain), so a range is answered by the whole month that covers it,
+   marked exact only when the range IS that month. */
+const kittyWindowFor = (from, to, rows, today) => {
+    const month = from.slice(0, 7);
+    const end = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).toISOString().slice(0, 10);
+    const window = { available: true, from: `${month}-01`, to: end < today ? end : today, exact: from === `${month}-01` && to === end,
+        soFar: end >= today, pieces: [{ month, kind: 'month', periodNos: [], start: `${month}-01`, end }] };
+    const stores = rows.map(row => ({ branch_id: row.branch_id, branch_code: row.branch_code,
+        status: row.coverage_state === 'registered' ? 'registered' : 'ok',
+        gross_new_value: row.kitty?.grossNewValue ?? null, new_accounts: row.kitty?.newAccounts ?? null }));
+    const observed = stores.filter(row => row.gross_new_value != null);
+    const sum = key => (observed.length ? observed.reduce((total, row) => total + Number(row[key] ?? 0), 0) : null);
+    return { range: { from, to }, today, selection: { branchCodes: [], valid: true },
+        kitty: { status: 'ok', window, stores, total: { gross_new_value: sum('gross_new_value'), new_accounts: sum('new_accounts'),
+            observedShowrooms: observed.length, eligibleShowrooms: stores.filter(row => row.status !== 'registered').length } },
+        collection: { status: 'ok', window, stores: [], total: { collection_value: rows.reduce((total, row) => total + Number(row.kitty?.collectionValue ?? 0), 0) || null,
+            observedShowrooms: observed.length, eligibleShowrooms: stores.filter(row => row.status !== 'registered').length } } };
+};
 const pad = n => String(n).padStart(2, '0');
 const shiftMonths = (ymd, months) => {
     const [year, month, day] = ymd.split('-').map(Number);
@@ -200,9 +232,9 @@ const waitUntil = async (predicate, label, timeout = 15000) => {
 await assertFixtureServer(base);
 const browser = await chromium.launch({ headless: true, channel: 'chrome' });
 let page;
-const openRole = async (role) => {
+const openRole = async (role, options = {}) => {
     const user = USERS[role];
-    const context = await browser.newContext({ timezoneId: 'America/Los_Angeles', acceptDownloads: true });
+    const context = await browser.newContext({ timezoneId: 'America/Los_Angeles', acceptDownloads: true, ...options });
     await context.addInitScript(saved => { localStorage.setItem('sunaar.token', 'isolated-fixture'); localStorage.setItem('sunaar.user', JSON.stringify(saved)); }, user);
     await context.route('**/*', async route => {
         const url = new URL(route.request().url());
@@ -232,10 +264,12 @@ const openRole = async (role) => {
             const from = url.searchParams.get('from'), to = url.searchParams.get('to');
             report.requests.push({ ...entry, from, to });
             if (state.mode === 'pulse-bg-error' && from === '2026-08-01') return route.fulfill({ status: 503, json: { message: 'Fixture pulse unavailable' } });
+            if (state.mode === 'pulse-error') return route.fulfill({ status: 503, json: { message: 'Fixture pulse unavailable' } });
             data = pulseFor(from, to, resolveSelection(role, branchCodes).selection);
         }
         if (endpoint === '/sales/day') {
             report.requests.push({ ...entry, date: url.searchParams.get('date') });
+            if (state.gates.day) await state.gates.day.promise;
             if (state.mode === 'sales-error') return route.fulfill({ status: 503, json: { message: 'Fixture sales unavailable' } });
             data = { date: url.searchParams.get('date'), selection: resolveSelection(role, branchCodes).selection,
                 totals: { value: 400, pieces: 2, bills: 1, avgTicket: 400 }, freshness: { refreshed: true, lastSyncAt: '2026-09-01T00:05:00.000Z' },
@@ -261,6 +295,31 @@ const openRole = async (role) => {
                 totals: { value: 400, bills, sourceLines: 9, avgTicket: 400, coverage: true,
                     rsos: 1, vendors: 1, discount: 0 },
                 byCategory: [], trend: [], trendTotals: {} };
+        }
+        /* Showroom performance on Home reads the APPLIED range from
+           /sales/showrooms-range (one row per selling showroom, its own
+           category split); targets stay whole-month from /targets/dashboard. */
+        if (endpoint === '/sales/showrooms-range') {
+            report.requests.push({ ...entry, from: url.searchParams.get('from'), to: url.searchParams.get('to') });
+            const chosen = resolveSelection(role, branchCodes).chosen;
+            const rows = STORES.filter(row => chosen.includes(row.branch_code)).map(showroomRow);
+            /* Its own coverage, for exactly the rows it sums (salesInsights
+               showroomsByRange), as the server sends it. */
+            const count = test => rows.filter(test).length;
+            const registered = count(row => row.coverage_state === 'registered');
+            const notOpen = count(row => row.coverage_state === 'not_open');
+            const observed = count(row => row.coverage === true);
+            const eligible = rows.length - registered - notOpen;
+            data = { rows, total: rows.length, page: 1, pages: 1, coverage: { basis: 'observed_records', showrooms: rows.length,
+                observedShowrooms: observed, eligibleShowrooms: eligible, missingShowrooms: eligible - observed,
+                registeredShowrooms: registered, notOpenShowrooms: notOpen } };
+        }
+        if (endpoint === '/sales/kitty-window') {
+            const from = url.searchParams.get('from'), to = url.searchParams.get('to');
+            report.requests.push({ ...entry, from, to });
+            if (state.mode === 'kitty-error') return route.fulfill({ status: 503, json: { message: 'Fixture Kitty unavailable' } });
+            const chosen = resolveSelection(role, branchCodes).chosen;
+            data = kittyWindowFor(from, to, STORES.filter(row => chosen.includes(row.branch_code)), '2026-09-01');
         }
         if (endpoint === '/sales/branches-trend') {
             report.requests.push({ ...entry, from: url.searchParams.get('from'), to: url.searchParams.get('to') });
@@ -288,17 +347,35 @@ const openRole = async (role) => {
     return { context, page: rolePage };
 };
 
-/* Round 2 replaced the Target-vs-Achievement KpiCard strip with 'Sales by
-   head' (#dbx-heads): one `[data-head-col="total"]` column for Total sales
-   plus one per SALES_HEADS entry, each carrying a `[data-head-target]` line
-   instead of a KpiCard sub-line. */
-const headCol = (target, slug) => target.locator(`#dbx-heads .dbx-headcol[data-head-col="${slug}"]`);
-const targetLine = (target, slug) => headCol(target, slug).locator('.dbx-headcol__target');
-const sectionOf = (target, id) => target.locator('section.sov-card', { has: target.locator(`#${id}`) });
+/* Batch 18 (owner-approved Anvatrix Home, web/src/pages/Dashboard.jsx): every
+   figure is an Anvatrix Stat (.ax-stat: eyebrow, value, foot). Sales by head
+   (#dbx-heads) is one [data-head-col="total"] Stat plus one per SALES_HEADS
+   entry, each foot carrying its target line; the period cards are
+   #dbx-periods; the comparisons are #dbx-compare; Showroom performance is a
+   RecordList of .ax-list-card disclosures; page-level notes are Banners. */
+const headCol = (target, slug) => target.locator(`#dbx-heads [data-head-col="${slug}"]`);
+const targetLine = (target, slug) => headCol(target, slug).locator('.ax-stat-foot');
+const headValue = async (target, slug) => (await headCol(target, slug).locator('.ax-stat-value').innerText()).trim();
+const statIn = (target, scope, label) => target.locator(`${scope} .ax-stat`)
+    .filter({ has: target.locator('.ax-stat-eyebrow', { hasText: label }) });
+const statValue = async (locator) => (await locator.locator('.ax-stat-value').innerText()).trim();
+const statFoot = async (locator) => (await locator.locator('.ax-stat-foot').innerText()).replace(/\s+/g, ' ').trim();
+const showroomCard = (target, code) => target.locator('#dbx-showrooms .ax-list-card')
+    .filter({ has: target.locator('.ax-list-title', { hasText: new RegExp(`^${code}$`) }) });
 const waitForSale = (target, text) => targetLine(target, 'total').filter({ hasText: text }).waitFor();
 const noOverflow = target => target.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 const requestsFor = endpoint => report.requests.filter(r => r.endpoint === endpoint);
 const check = name => report.checks.push(name);
+
+/* Features the pre-batch-18 Home showed that the approved Anvatrix Home does
+   not. Each entry runs the ORIGINAL business assertion against the page; a
+   miss is recorded (once) and fails the run at the very end, after every other
+   check has run, so the gap stays visible until the owner either restores the
+   feature or retires it. Nothing here is weakened to pass. */
+const gaps = new Map();
+const gap = async (name, fn) => {
+    try { await fn(); } catch (error) { if (!gaps.has(name)) gaps.set(name, String(error.message).split('\n')[0]); }
+};
 
 try {
     const admin = await openRole('super_admin');
@@ -308,97 +385,86 @@ try {
         await page.setViewportSize({ width, height: 900 });
         await page.goto(`${base}/dashboard?from=2026-08-01&to=2026-08-31`);
         await waitForSale(page, '87.5%');
-        /* Five columns: Total sales plus the four heads (SALES_HEADS). The
-           Kitty head is no longer one of them — it has its own section — so it
-           is asserted with #dbx-kitty below. */
-        assert.equal(await page.locator('#dbx-heads .dbx-headcol').count(), 5, 'Total sales and the four heads');
-        assert.equal(await page.locator('#dbx-heads .dbx-headcol:not([data-head-col="total"])').count(), 4,
+        /* Five columns: Total sales plus the four heads (SALES_HEADS). Kitty
+           has its own section (#dbx-kitty). */
+        assert.equal(await page.locator('#dbx-heads [data-head-col]').count(), 5, 'Total sales and the four heads');
+        assert.equal(await page.locator('#dbx-heads [data-head-col]:not([data-head-col="total"])').count(), 4,
             'Gold plain, Diamond, Antique / PJWS and Others');
-        assert.match(await targetLine(page, 'total').textContent(), /87\.5% of ₹400/,
-            'Σ actual ÷ Σ base target, not the 75% average');
-        assert.match(await targetLine(page, 'total').getAttribute('title'),
-            /₹350 ÷ ₹400 base-tier target · 2 of 3 targeted showrooms · 1 without actual records/,
-            'the rupees behind the percentage, and the excluded targeted showroom');
-        /* The ratio-target wording is no longer on this strip (HeadTarget shows
-           the achievement and the target only); it is still asserted on the
-           expanded showroom row's Diamond head below. */
-        assert.match(await headCol(page, 'diamond-jewellery').textContent(), /Diamond.*100\.0% of ₹/s);
-        assert.match(await headCol(page, 'pjws').textContent(), /Antique \/ PJWS.*80\.0% of ₹/s);
+        const totalLine = (await targetLine(page, 'total').innerText()).replace(/\s+/g, ' ');
+        assert.match(totalLine, /87\.5% of ₹400 target/, 'Σ actual ÷ Σ base target, not the 75% average');
+        /* The targeted showroom with no actual records (QA5, ₹200 target) is
+           left out of the ₹400 and said so, never silently dropped. */
+        assert.match(totalLine, /2 of 3 targeted showrooms · 1 without actual records/,
+            `the excluded targeted showroom is stated (${totalLine})`);
+        assert.match(await headCol(page, 'diamond-jewellery').innerText(), /Diamond.*100\.0% of ₹/is);
+        assert.match(await headCol(page, 'pjws').innerText(), /Antique \/ PJWS.*80\.0% of ₹/is);
+        assert.equal(await headValue(page, 'total'), '₹1K');
+        assert.equal(await headValue(page, 'gold-plain'), '₹500');
 
-        const headsText = await page.locator('#dbx-heads').textContent();
-        assert.equal((await headCol(page, 'total').locator('.dbx-headcol__value').textContent()).trim(), '₹1k');
-        assert.match(headsText, /\+15\.0%\s*vs LM 01-Jul–31-Jul-2026 · 1 showroom/);
-        assert.doesNotMatch(headsText, /999|888/, 'Headline deltas use the same-showroom comparison');
-        /* The applied reporting window moved behind 'About these figures'
-           (D-Main-Dashboard-mobile-39-16); it is one tap away, never gone. */
-        await page.getByRole('button', { name: /About these figures/ }).click();
-        assert.match(await page.locator('#dbx-about').innerText(), /Applied range · 01-Aug-2026 – 31-Aug-2026 · IST/);
-        await page.getByRole('button', { name: /Hide about these figures/ }).click();
-        const kpis = await page.locator('.dbx-kpis').textContent();
-        assert.doesNotMatch(kpis, /999|888/, 'Period cards carry no raw growth figures');
-        assert.match(kpis, /MTD · Month to date.*₹500.*01-Sep-2026/s);
-        assert.match(kpis, /Today.*₹400.*bills received till 05:40 IST/s, 'Today shows the selected showrooms’ own sync time');
-        /* The five reporting buckets are the head columns now; the RSO count the
-           old Selected-period card carried is not shown anywhere on this page,
-           so it is not asserted rather than matched against a looser string. */
-        assert.equal((await headCol(page, 'gold-plain').locator('.dbx-headcol__value').textContent()).trim(), '₹500');
-
-        /* The target window is stated once, in the showroom table's footnote
-           (D-Main-Dashboard-desktop-1-14). */
-        assert.match(await page.locator('#dbx-showrooms .showroom-target-table__footnote').textContent(),
-            /Targets · August 2026 \(whole month\) · actuals 01-Aug-2026 – 31-Aug-2026 · IST/);
-        assert.equal(await page.locator('.dbx-head').count(), 3, 'Missing and zero RSO target heads remain visible');
-        assert.match(await page.locator('.dbx-head').nth(0).textContent(), /No data.*₹100.*Not available/);
-        assert.match(await page.locator('.dbx-head').nth(1).textContent(), /₹0.*₹0.*Not available/);
-        assert.match(await page.locator('.dbx-head').nth(2).textContent(), /₹50.*Target not set.*Not available/);
-
-        const status = await page.locator('.sales-reporting-filters__chips').textContent();
-        /* Provenance stamps (DESIGN-R4-G2-FU5): the approved canvas draws TWO
-           ice chips at 768px and up (design-canvas/main.body.html:22) and ONE
-           compacted chip under it (DashboardMobile.dc.html:341). Neither width
-           loses a reading. This payload is the cross-day case: the sales load
-           is 31-Aug 13:40 IST while today's feed is 1-Sep 05:40 IST, so the
-           compacted label has to keep the load's day - a bare "13:40" beside
-           "today till 05:40" would read as a load from this morning, and a
-           phone can never open the title the full stamps live in. Both shapes
-           are asserted, not the looser union. */
-        const stamps = page.locator('.sales-reporting-filters__chip--provenance');
-        if (width < COMPACT_BREAKPOINT) {
-            const compactStamp = stamps.filter({ hasText: /Days synced/ });
-            assert.equal(await compactStamp.count(), 1, `${width}: one compact ice stamp`);
-            assert.equal((await compactStamp.innerText()).replace(/\s+/g, ' ').trim(),
-                'Days synced 31-Aug 13:40 · today till 05:40',
-                `${width}: the compacted stamp names the day of a load that is not today’s`);
-            const compactTitle = await compactStamp.getAttribute('title');
-            for (const reading of ['Sales data as of 31-Aug-2026 13:40 IST',
-                'oldest selected showroom load 31-Aug-2026 12:30 IST',
-                'Today’s feed till 05:40 IST']) {
-                assert.ok(compactTitle.includes(reading),
-                    `${width}: the compact stamp still carries "${reading}" (${compactTitle})`);
-            }
-            assert.equal(await stamps.filter({ hasText: /Today’s feed till/ }).count(), 0,
-                `${width}: the feed stamp is folded into the compact one, never printed twice`);
-        } else {
-            assert.match(status, /Sales data as of 31-Aug-2026 13:40 IST/);
-            /* The as-of stamp names today's feed, in the ice-blue provenance
-               tone (OQ-18); 'Updated HH:MM' is only the fallback for a page
-               with no feed instant. */
-            const feedChip = stamps.filter({ hasText: /Today’s feed till/ });
-            assert.equal(await feedChip.count(), 1, `${width}: one ice-blue today-feed stamp`);
-            assert.match(await feedChip.innerText(), /Today’s feed till \d{2}:\d{2} IST/);
+        /* The selected-period comparison is its own section now (#dbx-compare;
+           its wording is pinned in dashboard-comparisons.browser.mjs): the
+           same-showroom figure, never the raw growth numbers. */
+        const mom = page.locator('#dbx-compare [data-comparison="mom"]');
+        assert.equal(await statValue(mom), '+15.0%');
+        assert.match(await statFoot(mom), /1–31 Aug 2026 vs 1–31 Jul 2026 · ₹690 vs ₹600 · 1 showroom trading in both/);
+        for (const id of ['dbx-heads', 'dbx-compare', 'dbx-periods']) {
+            assert.doesNotMatch(await page.locator(`#${id}`).innerText(), /999|888/, `${id}: headline deltas use the same-showroom comparison`);
         }
-        assert.match(status, /Targets · Aug 2026/);
-        /* ONE coverage sentence, in words (D-Main-Dashboard-mobile-39-11).
-           PREMISE UPDATED 21-Sep-2026, owner-approved: OWNER_DECISIONS batch 10
-           says "the coverage note speaks for the applied filter window", so the
-           sentence now counts the PULSE coverage of the applied range
-           (showrooms 5 / observed 3 / registered 1 / not open 0 => 3 of 4, gap
-           1) and names that range instead of the target month. It states the
-           gap as a count, because the applied-range read carries no showroom
-           codes. The filter bar's own "without a sync record in this window"
-           chip is suppressed while the note states the same gap (syncGapChip). */
-        assert.doesNotMatch(status, /without a sync record in this window/, 'the note replaces the duplicate chip');
-        const coverageNote = page.locator('.dbx-note--warn[data-coverage-note="missing"]');
+        /* The applied reporting window is one tap away behind 'About these figures'. */
+        await page.getByRole('button', { name: 'About these figures', exact: true }).click();
+        assert.match(await page.locator('#dbx-about').innerText(), /Applied range · 01-Aug-2026 – 31-Aug-2026 · IST/);
+        await page.getByRole('button', { name: 'Hide about these figures', exact: true }).click();
+        const periods = (await page.locator('#dbx-periods').innerText()).replace(/\s+/g, ' ');
+        assert.match(periods, /MTD · Month to date.*₹500.*01-Sep-2026/is);
+        assert.match(periods, /Today.*₹400.*bills received till 05:40 IST/is, 'Today shows the selected showrooms’ own sync time');
+        assert.match(periods, /2 of 4 open showrooms sent bills so far/, 'Today says how many showrooms have reported');
+        if (width === 1440) {
+            /* HOME-09 / HOME-10 / HOME-11 / HOME-12 (restored): each period
+               card says how complete it is — the date, bills, average bill,
+               the showrooms that sent sales, days elapsed and the FTD against
+               the same date last month and last year, with both amounts. */
+            assert.equal(await statFoot(statIn(page, '#dbx-periods', 'Today')),
+                'Partial day · 01-Sep-2026 · bills received till 05:40 IST · 1 bill · 2 of 4 open showrooms sent bills so far');
+            assert.equal(await statFoot(statIn(page, '#dbx-periods', 'FTD')),
+                '31-Aug-2026 · IST · 4 bills · avg ₹250 · 3 of 4 open showrooms sent sales · +15.0% vs 31-Jul · 1 showroom · ₹690 vs ₹600 · −10.0% vs 31-Aug-2025 · 1 showroom · ₹900 vs ₹1K');
+            assert.match(await statFoot(statIn(page, '#dbx-periods', 'MTD')),
+                /Includes today till 05:40 IST · 87\.5% of ₹400 target · .* · 1 of 30 days elapsed · 3 showrooms with sales · 4 bills$/);
+            /* HOME-15 / HOME-16: the selected period's average bill; each head's
+               source lines (this payload reports no weight) and its share. */
+            assert.match(await statFoot(headCol(page, 'total')), /01-Aug-2026 – 31-Aug-2026 · IST · 4 bills · avg ₹250 · 87\.5% of ₹400 target/);
+            assert.match(await statFoot(headCol(page, 'gold-plain')), / · 6 source lines · 50\.0% of Total sales$/);
+            assert.match(await statFoot(headCol(page, 'diamond-jewellery')), / · 3 source lines · 30\.0% of Total sales$/);
+        }
+
+        /* The target window is stated on the showroom list itself. */
+        assert.match(await page.locator('#dbx-showrooms .ax-section-title').innerText(), /Showroom performance · Selected period/);
+        assert.match(await page.locator('#dbx-showrooms .ax-section-sub').innerText(),
+            /01-Aug-2026 – 31-Aug-2026 · IST · 5 selling showrooms · warehouses omitted · targets Aug 2026/);
+        /* The RSO's own heads stay visible when missing (No data) and when zero (₹0). */
+        const myHeads = page.locator('#dbx-my-targets .ax-stat');
+        assert.equal(await myHeads.count(), 3, 'Missing and zero RSO target heads remain visible');
+        assert.equal(await statValue(myHeads.nth(0)), 'No data');
+        assert.match(await statFoot(myHeads.nth(0)), /Not available of ₹100/);
+        assert.equal(await statValue(myHeads.nth(1)), '₹0');
+        assert.match(await statFoot(myHeads.nth(1)), /Not available of ₹0/);
+        assert.equal(await statValue(myHeads.nth(2)), '₹50');
+        assert.match(await statFoot(myHeads.nth(2)), /Target not set/);
+
+        /* HOME-01 (restored 25-Sep-2026): when the selected showrooms' sales
+           were loaded — the latest and the oldest load, in words, so a phone
+           reader has it too. */
+        const asOf = page.locator('[data-sales-asof]');
+        assert.equal((await asOf.innerText()).trim(),
+            'Sales data as of 31-Aug-2026 13:40 IST · oldest selected showroom load 31-Aug-2026 12:30 IST');
+        assert.equal(await asOf.getAttribute('title'),
+            'Latest showroom load 31-Aug-2026 13:40 IST · oldest selected showroom load 31-Aug-2026 12:30 IST');
+        assert.equal(await page.locator('[data-sync-gap]').count(), 0, 'the coverage note already states the gap');
+        /* …and when this page read them. */
+        assert.match(await page.locator('[data-updated-at]').textContent(), /^ · Updated \d{2}:\d{2} IST$/);
+        /* ONE coverage sentence, in words, for the applied range (OWNER_DECISIONS
+           batch 10): 3 of 4 open showrooms, gap 1, no borrowed target-month codes. */
+        const coverageNote = page.locator('.ax-banner').filter({ has: page.locator('.ax-banner-title', { hasText: /^Coverage$/ }) });
+        assert.equal(await coverageNote.count(), 1, 'one coverage note');
         const coverageText = await coverageNote.innerText();
         assert.match(coverageText,
             /3 of 4 open showrooms sent sales in 01-Aug-2026 . 31-Aug-2026 . IST\. 1 showroom has no records and is not counted as zero\./,
@@ -406,64 +472,92 @@ try {
         assert.doesNotMatch(coverageText, /Aug 2026\./, 'and never the target month alone');
         assert.doesNotMatch(coverageText, /QA5/, 'target-month showroom codes are not borrowed by an applied-range note');
 
-        /* Kitty (D-Main-Dashboard-desktop-1-5): the gross new value is the
-           headline — one KpiCard at 768px and up, one card on a phone — and the
-           JewelDB source fields sit behind a disclosure. */
-        const kittyHeadline = width < COMPACT_BREAKPOINT
-            ? page.locator('#dbx-kitty .dbx-kitty-card__value')
-            : page.locator('#dbx-kitty [data-kitty="gross"] .kpi__value');
-        assert.equal((await kittyHeadline.textContent()).trim(), '₹120');
-        const kittyText = await page.locator('#dbx-kitty').textContent();
-        assert.match(kittyText, /₹120.*80\.0%/s);
-        assert.match(await sectionOf(page, 'dbx-kitty').textContent(), /Not added to Total Sales/);
+        /* Kitty: the gross new value for the target month, beside and never
+           inside Total sales; FTD beside it never pro-rates a month into a day. */
+        const kittyGross = page.locator('#dbx-kitty [data-kitty="gross-month"]');
+        assert.equal(await statValue(kittyGross), '₹120');
+        assert.match(await statFoot(kittyGross), /80\.0% of ₹150 target · Aug 2026/);
+        const kittyFtd = page.locator('#dbx-kitty [data-kitty="gross-ftd"]');
+        assert.equal(await statValue(kittyFtd), 'FTD not available', '31-Aug was not recorded by day, so no FTD figure is invented');
+        assert.match(await statFoot(kittyFtd), /31-Aug-2026 · not recorded by day · 1–31 Aug 2026: ₹120 \(2 of 4 showrooms\)/);
+        const kittyText = await page.locator('#dbx-kitty').innerText();
+        assert.match(kittyText, /Not added to Total Sales/);
+        assert.equal(await statValue(page.locator('#dbx-kitty [data-kitty="linked"]')), 'Source not configured');
+        /* U216: the unconfirmed Kitty amounts read as recorded in JewelDB. */
+        const kittyCollection = page.locator('#dbx-kitty [data-kitty="collection-month"]');
+        assert.equal(await statValue(kittyCollection), '₹55');
+        assert.match(await statFoot(kittyCollection), /as recorded in JewelDB · meaning not yet confirmed/);
+        /* HOME-19 / HOME-20 / HOME-22 (restored): the Kitty sync time, the
+           JewelDB source fields behind their own disclosure, and a new account
+           queuing a thank-you call. */
         assert.match(kittyText, /Kitty synced 31-Aug-2026 06:12 IST/);
-        assert.match(kittyText, /Linked invoice sales.*Source not configured/s);
-        await page.getByRole('button', { name: /More Kitty fields|Show Kitty source fields/ }).click();
-        const kittySource = page.locator('#dbx-kitty-source');
-        const sourceText = await kittySource.innerText();
-        assert.match(sourceText, /Pre-matured · pre_value_total/);
-        /* U216: the unconfirmed Kitty amounts read as recorded in JewelDB (Scheme Calling / Customer 360 wording). */
-        assert.match(sourceText, /Kitty source fields\s*Amounts as recorded in JewelDB · meaning not yet confirmed/);
-        assert.match(await kittySource.locator('.mobile-data-card__row').filter({ hasText: 'net_value_total' }).locator('dd span').first().getAttribute('title'),
-            /net_value_total as recorded in JewelDB/);
-        await page.getByRole('button', { name: 'Hide Kitty source fields' }).click();
+        assert.match(await statFoot(page.locator('#dbx-kitty [data-kitty="accounts-month"]')), /each queues a thank-you call for the enrolling RSO/);
+        const sourceHead = page.locator('#dbx-kitty .ax-list-head', { hasText: 'Kitty source fields' });
+        assert.equal(await sourceHead.getAttribute('aria-expanded'), 'false', 'the source fields start closed');
+        await sourceHead.click();
+        const sourceFacts = (await page.locator('#dbx-kitty [data-kitty-source] .ax-list-facts').innerText()).replace(/\s+/g, ' ');
+        assert.match(sourceFacts, /Pre-matured ₹40 · pre_value_total Pre-matured accounts 4 · pre_acc_total Net ₹80 · net_value_total Net accounts 8 · net_acc_total With Kitty records 2 of 5 showrooms/, sourceFacts);
+        assert.match(await page.locator('#dbx-kitty [data-kitty-source]').innerText(), /Amounts as recorded in JewelDB · meaning not yet confirmed/);
 
         const insights = page.locator('#dbx-insights');
-        await insights.locator('svg[aria-label="Last 13 months sales trend"]').waitFor();
-        const insightsText = await insights.textContent();
-        /* The shortfall KpiCard states its own pace sentence now — 'Sale · Aug
-           2026 is closed' — and carries one line per other head
-           (Dashboard.jsx:1189-1207); 'month closed' was the retired shorthand.
-           Read the card itself so a shortfall going missing still fails. */
-        const shortfall = insights.locator('.kpi[data-insight="shortfall"]');
-        const shortfallText = (await shortfall.innerText()).replace(/\s+/g, ' ');
-        /* The KpiCard label is upper-cased by the shared type scale, so the
-           label match is case-insensitive; the figures are not. */
-        assert.match(shortfallText, /Target shortfall and run-rate ₹50 short Sale · Aug 2026 is closed/i);
-        assert.match(shortfallText, /Antique \/ PJWS: ₹20 short · Aug 2026 is closed/);
-        assert.match(shortfallText, /Kitty · gross new: ₹30 short · Aug 2026 is closed/);
-        /* The ratio is defined once, in the section footnote (Dashboard.jsx:1254). */
-        assert.match(insightsText, /Return ratio = return value ÷ gross sale value/);
-        assert.match(insightsText, /16\.7%/);
-        assert.match(insightsText, /Old gold received.*₹5k.*GEP payment documents 1.*Showrooms with payment records 1 of 5/s);
-        assert.match(insightsText, /never counted as sales/, 'the provenance is in the one footnote now');
-        assert.match(insightsText, /Customer ID conversion66\.7%.*Customer IDs registered 3.*Converted 2/s);
+        await insights.locator('.ax-list-card').first().waitFor();
+        const insightsText = await insights.innerText();
+        const shortfall = statIn(page, '#dbx-insights', 'Target shortfall and run-rate');
+        assert.equal(await statValue(shortfall), '₹50 short');
+        /* HOME-29 (restored): every head's shortfall, a met head says so, and
+           the closed month is stated once. */
+        assert.equal(await statFoot(shortfall),
+            'Sale · Aug 2026 is closed · Diamond: Target met · Antique / PJWS: ₹20 short · Kitty · gross new: ₹30 short · Aug 2026');
+        const returns = statIn(page, '#dbx-insights', 'Return ratio');
+        assert.equal(await statValue(returns), '16.7%');
+        /* HOME-31: the amounts behind the ratio, in full rupees. */
+        assert.equal(await statFoot(returns), 'Return value −₹200 of ₹1,200 gross · 1 return line · 01-Aug-2026 – 31-Aug-2026 · IST');
+        assert.equal(await returns.locator('.ax-stat-value').getAttribute('title'), '|₹200| ÷ ₹1,200');
+        /* HOME-34: one footnote with every definition (and OQ-03's walk-in line). */
+        const footnote = await page.locator('#dbx-insights [data-insights-footnote]').innerText();
+        assert.match(footnote, /Return ratio = return value ÷ gross sale value · 01-Aug-2026 – 31-Aug-2026/);
+        assert.match(footnote, /Target shortfall = base-tier target − actual .* · Aug 2026 is closed/);
+        assert.match(footnote, /Walk-in conversion from reception visits will appear alongside once visits are imported/);
+        const oldGold = statIn(page, '#dbx-insights', 'Old gold received');
+        assert.equal(await statValue(oldGold), '₹5K');
+        /* HOME-32: the documents and showrooms behind the figure. */
+        assert.equal(await statFoot(oldGold),
+            'Payments GEP · never a sales head · 01-Aug-2026 – 31-Aug-2026 · GEP payment documents 1 · Showrooms with payment records 1 of 5');
+        assert.equal(await statValue(statIn(page, '#dbx-insights', 'Customer ID conversion')), '66.7%');
+        /* HOME-33: registered and converted counts; never walk-ins (OQ-03). */
+        assert.equal(await statFoot(statIn(page, '#dbx-insights', 'Customer ID conversion')), 'Customer IDs registered 3 · Converted 2 · never walk-ins');
         assert.doesNotMatch(insightsText, /Source not configured/);
         assert.doesNotMatch(insightsText, /Walk-in conversion ·/, 'OQ-03: customer-ID figures are never titled as walk-ins');
+        /* The 13-month trend is a month list now. A month without records is a
+           gap, never ₹0. */
+        const months = insights.locator('.ax-list-card');
+        assert.ok(await months.count() >= 12, '13-month trend listed');
+        assert.equal(await months.filter({ has: page.locator('.ax-list-figure', { hasText: /^₹0$/ }) }).count(), 0, 'no month is shown as ₹0');
+        /* HOME-35 (restored): all 13 months stay; the month without records
+           (Feb 2026) is a gap, listed as No data, never dropped and never ₹0. */
+        assert.equal(await months.count(), 13, 'all 13 months are listed');
+        const february = months.filter({ has: page.locator('.ax-list-title', { hasText: 'Feb 2026' }) });
+        assert.equal(await february.count(), 1, 'the month without records is not dropped');
+        assert.equal((await february.locator('.ax-list-figure').innerText()).trim(), 'No data');
 
         assert.ok(await page.getByText('Synthetic Registered Showroom With No Target').count() > 0, 'Registered showroom stays listed');
-        assert.ok(await page.locator('.kpi-delta').evaluateAll(elements => elements.every(el => el.scrollWidth <= el.clientWidth + 1)), 'Comparison labels remain fully visible');
+        /* One-line labels (owner decision 25-Sep-2026, "UI bahut hi achha
+           ho"): on a phone no tile, field or card-fact label wraps. A label
+           too long for a half-width tile ("Gross new · Aug 2026", "Customer
+           ID conversion", "MTD · Month to date") takes its short phone form
+           (PhoneLabel.jsx) and keeps the full words for a screen reader.
+           Wider screens are recorded, not asserted. */
+        report.wrappedLabels = report.wrappedLabels || {};
+        report.wrappedLabels[width] = await wrappedLabels(page);
+        if (width < COMPACT_BREAKPOINT) assert.deepEqual(report.wrappedLabels[width], [], `${width}: every tile, field and fact label is one line`);
         assert.ok(await noOverflow(page), `Dashboard overflow ${width}`);
         if ([360, 1440].includes(width)) await page.screenshot({ path: path.join(out, `dashboard-${width}.png`), fullPage: true });
         report.viewports.push(width);
     }
-    check('head strip Σ/Σ at 8 widths without overflow');
+    check('head strip Σ/Σ with the excluded targeted showroom stated, at 8 widths without overflow');
     assert.ok(requestsFor('/sales/day').every(r => r.date === '2026-09-01'), 'Today uses India date rather than device date');
-    /* Targets are whole-month figures for the month the applied range ends in.
-       The MTD card always states THIS month's achievement, so when the range
-       ends in another month the current month's targets are read as a second,
-       separate whole-month request (Dashboard.jsx:525-530) — two months, never
-       a partial range. The exact set is asserted so a stray month still fails. */
+    /* Targets are whole-month figures for the month the applied range ends in;
+       the MTD card reads THIS month's targets as a second whole-month request. */
     const targetMonths = [...new Set(requestsFor('/targets/dashboard').map(r => r.month))].sort();
     assert.deepEqual(targetMonths, ['2026-08', '2026-09'],
         `whole-month targets: the selected period end, plus this month for the MTD card; saw ${targetMonths.join(', ')}`);
@@ -471,83 +565,137 @@ try {
     assert.ok(requestsFor('/sales/reporting-roster').length > 0, 'The picker reads the reporting roster');
     check('India date, target month, no /sales/insights, roster for picker');
 
+    /* Phone layout (owner, 24-Sep-2026: "Mobile me UI ache se align nahi
+       hai"): Home at 360 / 390 / 430 on a touch screen, with the showroom
+       cards closed and with one opened (web/test/helpers/mobile-probe.mjs):
+       no sideways scroll, nothing past the edge, one top edge and height per
+       control line, equal tiles, nothing pinned over the last control, 44px
+       targets. */
+    {
+        const phone = await openRole('super_admin', { hasTouch: true });
+        const openHome = async () => {
+            await phone.page.goto(`${base}/dashboard?from=2026-08-01&to=2026-08-31`);
+            await waitForSale(phone.page, '87.5%');
+            await phone.page.locator('#dbx-insights .ax-list-card').first().waitFor();
+            await assertOneLineLabels(phone.page, 'Home');
+        };
+        report.phoneLayout = [];
+        await sweepPhoneLayout(phone.page, '/dashboard', { results: report.phoneLayout, open: openHome });
+        await sweepPhoneLayout(phone.page, '/dashboard QA1 open', {
+            results: report.phoneLayout,
+            open: async () => {
+                await openHome();
+                await showroomCard(phone.page, 'QA1').locator('button.ax-list-head').click();
+                await showroomCard(phone.page, 'QA1').getByRole('button', { name: /Open .*bills/ }).waitFor();
+                await assertOneLineLabels(phone.page, 'Home, QA1 open');
+            },
+        });
+        await phone.context.close();
+        check('phone layout probe: Home at 360 / 390 / 430 on a touch screen, showroom card closed and open');
+    }
+
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`${base}/dashboard?from=2026-08-01&to=2026-08-31`);
     await waitForSale(page, '87.5%');
-    /* The Main Dashboard's table is variant="performance", whose expanded row
-       is the head-targets / periods / drill-down detail; the category buckets
-       are the row's own columns and Kitty has its own section, so the Kitty
-       detail card is not repeated here (its provenance is asserted against
-       #dbx-kitty-source above). */
-    const expand = page.getByRole('button', { name: 'Show QA1 head targets and drill-down' });
+    /* Each showroom row is a RecordList disclosure: keyboard opens it and it
+       says so (aria-expanded). */
+    const qa1 = showroomCard(page, 'QA1');
+    const expand = qa1.locator('button.ax-list-head');
     await expand.focus();
     await page.keyboard.press('Enter');
-    const detail = page.getByRole('region', { name: 'QA1 head targets and drill-down details' });
-    await detail.waitFor();
-    assert.equal(await detail.locator('.showroom-perf-detail__head').count(), 5,
-        'Gold plain, Diamond, Antique / PJWS, Others and Kitty gross new');
-    assert.match(await detail.locator('[data-head-row="diamond"]').textContent(), /10% of sale/);
-    assert.match(await detail.locator('[data-head-row="kitty"]').textContent(), /₹30.*₹60.*50\.0%/s);
-    /* QA1's OWN Gold plain actual (category_actuals.gold_plain = 20 above);
-       ₹500 is the page-wide Gold plain column, asserted on #dbx-heads. With no
-       head target the row says so instead of printing a 0% achievement. */
-    assert.match(await detail.locator('[data-head-row="gold_plain"]').textContent(),
-        /Gold plain.*₹20.*Target not set.*No achievement without a target/s,
-        'the category figure the old expanded grid carried, with no faked achievement');
-    const registeredRow = page.locator('.showroom-target-table tbody tr', { hasText: 'Synthetic Registered Showroom With No Target' });
-    assert.match(await registeredRow.textContent(), /Registered · not trading yet/);
-    /* The performance table expands through the icon-only toggle
-       (expandIconOnly, ShowroomTargetTable.jsx:1075), and AppDataTable renders
-       NO toggle at all for a row that cannot expand (AppDataTable.jsx:297) —
-       a registered showroom therefore offers none, rather than a disabled one. */
-    assert.equal(await registeredRow.getByRole('button', { name: /Show QA2/ }).count(), 0,
-        'Registered showroom cannot expand');
-    check('keyboard expansion with the five head rows and the ratio target; registered row not expandable');
+    await page.waitForFunction(() => [...document.querySelectorAll('#dbx-showrooms .ax-list-card')]
+        .some(card => card.querySelector('.ax-list-title')?.textContent === 'QA1'
+            && card.querySelector('button.ax-list-head')?.getAttribute('aria-expanded') === 'true'));
+    /* HOME-24: the open row reads its own Today, FTD and MTD (MTD on this
+       fixture's clock is 01-Sep only, so its bill count is the 1,234 the
+       one-day branch read returns). */
+    await qa1.locator('.ax-list-facts', { hasText: /MTD\s*₹400 · 1,234 bills/ }).waitFor();
+    const qa1Facts = (await qa1.locator('.ax-list-facts').innerText()).replace(/\s+/g, ' ');
+    /* QA1's OWN category split for the applied range (₹20 + ₹5 + ₹20 + ₹5 of
+       ₹50); ₹500 is the page-wide Gold plain column asserted on #dbx-heads. */
+    assert.match(qa1Facts, /Period 01-Aug-2026 – 31-Aug-2026 · IST Bills 2 Avg ticket ₹25/, qa1Facts);
+    assert.match(qa1Facts, /Gold plain ₹20 · 40\.0% Diamond ₹5 · 10\.0% Antique \/ PJWS ₹20 · 40\.0% Others ₹5 · 10\.0%/, qa1Facts);
+    assert.match(qa1Facts, /Sale target 50\.0% of ₹100 · Aug 2026 Kitty gross new ₹30 · 1–31 Aug 2026/, qa1Facts);
+    /* HOME-23 (restored): each head target of the month, actual of target,
+       the ratio and the achievement, with the tiers in the note below. */
+    assert.match(qa1Facts, /Diamond target ₹5 of ₹5 · 10% of sale · 100\.0% Antique \/ PJWS target ₹20 of ₹40 · 50\.0% Kitty target ₹30 of ₹60 · 50\.0%/, qa1Facts);
+    assert.match(qa1Facts, /Today ₹400 · 1,234 bills · partial day FTD · 31-Aug ₹400 · 7 bills MTD ₹400 · 1,234 bills Average bill · MTD ₹400/, qa1Facts);
+    assert.match(await qa1.locator('[data-head-targets-note]').innerText(),
+        /^Head targets · set separately from the ₹100 showroom target · Aug 2026 \(whole month\) · Diamond Tier 1: 10% of sale \(₹5\) \(base, current, met\)/);
+    /* …and every tier can be read at 1440: the note wraps, never cut to "…"
+       (innerText reads clipped text too, so the box is measured). */
+    assert.deepEqual(await qa1.locator('[data-head-targets-note]').evaluate(node => ({
+        whiteSpace: getComputedStyle(node).whiteSpace, clipped: node.scrollWidth > node.clientWidth + 1,
+    })), { whiteSpace: 'normal', clipped: false }, 'the tier list wraps in full');
+    /* HOME-26 (restored): the whole selection over every page, beside the
+       month target and Kitty; plain sums of what the rows show. */
+    const totals = page.locator('#dbx-showrooms [data-showroom-total] > .ax-stat');
+    assert.deepEqual((await totals.locator('.ax-stat-eyebrow').allInnerTexts()).map((label) => label.trim().toUpperCase()),
+        ['SELECTION TOTAL', 'SALE TARGET', 'KITTY GROSS NEW']);
+    assert.equal(await statValue(totals.nth(0)), '₹1.4K');
+    assert.equal(await totals.nth(0).locator('.ax-stat-value').getAttribute('title'), '₹1,350', 'the exact rupees behind ₹1.4K');
+    assert.equal(await statFoot(totals.nth(0)), 'Whole selection · every page · 6 bills · avg ₹225 · Partial: 3 of 4 open showrooms sent sales');
+    assert.equal(await statValue(totals.nth(1)), '87.5%');
+    assert.equal(await statFoot(totals.nth(1)), '₹350 of ₹400 base-tier target · Aug 2026 · 2 of 3 targeted showrooms · 1 without actual records');
+    assert.equal(await statValue(totals.nth(2)), '₹120');
+    assert.equal(await statFoot(totals.nth(2)), '1–31 Aug 2026 · not in Total sales · 2 of 4 showrooms with records');
+    /* HOME-17: the showroom list's footnote names the target left out. */
+    assert.match(await page.locator('#dbx-showrooms [data-showroom-footnote]').innerText(),
+        /Overall achievement = total actual ÷ total base-tier target .* never an average of percentages · QA5's ₹200 target stays out until its records arrive/);
+    const qa2 = showroomCard(page, 'QA2');
+    assert.match(await qa2.locator('.ax-list-meta').first().innerText(), /Registered/);
+    assert.equal((await qa2.locator('.ax-list-figure').innerText()).trim(), 'No data', 'a registered showroom is No data, never ₹0');
+    assert.doesNotMatch(await qa2.locator('.ax-list-facts').textContent(), /₹0/, 'no ₹0 anywhere in the registered row');
+    // Retired: pre-batch-18 design (a registered row offered no expand toggle; every RecordList card is a disclosure).
+    check('keyboard expansion with the head actuals; registered row reads No data, never ₹0');
 
-    /* ── OB-15: the "Open <n> MTD bills" drill link ──────────────────────── */
-    /* The owner asked for the Main Dashboard's expanded showroom row to open
-       that showroom's MTD bills. The count in the label is the one the period
-       block already fetched, so no second read is made; the link carries the
-       showroom AND the MTD window, and lands on the Bills section itself. */
-    const billsLink = detail.getByRole('button', { name: 'Open MTD bills for QA1' });
-    await billsLink.waitFor();
-    await page.waitForFunction(() => {
-        const node = document.querySelector('[data-drill="mtd-bills"]');
-        return node && /Open 1,234 MTD bills/.test(node.textContent || '');
-    }, null, { timeout: 20000 });
-    assert.match(await billsLink.textContent(), /Open 1,234 MTD bills/,
-        'the label carries the MTD bill count the period block already read');
-    /* The count came from the cached period read: the MTD window was requested
-       once for this showroom, not twice. */
-    const mtdReads = report.requests.filter(r => r.endpoint === '/sales/branch/QA1'
-        && r.from === '2026-09-01' && r.to === '2026-09-01');
-    assert.equal(mtdReads.length, 1, `the drill link reuses the cached MTD read; saw ${mtdReads.length}`);
-    await billsLink.click();
+    /* ── The expanded row opens that showroom's bills ──────────────────── */
+    /* Superseded OB-15 premise: the showroom rows follow the APPLIED range
+       now (see dashboard-comparisons.browser.mjs), so Open bills carries it.
+       HOME-25 (restored): the drill names its bill count, lands on the Bills
+       section, and the row also opens the month's achievement and, for an
+       admin, the head-target editor. */
+    assert.deepEqual((await qa1.locator('.ax-list-actions button').allInnerTexts()).map((label) => label.trim()),
+        ['Open 2 bills', 'Open achievement', 'Edit head targets']);
+    await qa1.getByRole('button', { name: 'Open 2 bills', exact: true }).click();
     await page.waitForURL(/\/sales\/branch\/QA1/, { timeout: 20000 });
     const drilled = new URL(page.url());
     assert.equal(drilled.pathname, '/sales/branch/QA1', 'the showroom is in the path');
-    assert.equal(drilled.searchParams.get('from'), '2026-09-01', 'and the MTD window in the URL, not the applied range');
-    assert.equal(drilled.searchParams.get('to'), '2026-09-01');
-    assert.equal(drilled.hash, '#branch-bills', 'the drill lands on the Bills section, not the top of the report');
+    assert.equal(drilled.searchParams.get('from'), '2026-08-01', 'and the applied window in the URL');
+    assert.equal(drilled.searchParams.get('to'), '2026-08-31');
+    assert.equal(drilled.searchParams.get('branches'), 'QA1');
+    assert.equal(drilled.hash, '#branch-bills', 'OB-15: the drill lands on the Bills section, not the top of the report');
     await page.goto(`${base}/dashboard?from=2026-08-01&to=2026-08-31`);
     await waitForSale(page, '87.5%');
-    check('OB-15: the expanded row opens "Open 1,234 MTD bills" on /sales/branch/QA1 with the MTD window and #branch-bills');
+    await showroomCard(page, 'QA1').locator('button.ax-list-head').click();
+    await showroomCard(page, 'QA1').getByRole('button', { name: 'Open achievement', exact: true }).click();
+    await page.waitForURL(/\/sales\/achievement\?month=2026-08/);
+    await page.goto(`${base}/dashboard?from=2026-08-01&to=2026-08-31`);
+    await waitForSale(page, '87.5%');
+    check('the expanded row opens /sales/branch/QA1 with the applied window');
 
     report.requests.length = 0;
     await page.goto(`${base}/dashboard?from=2026-08-01&to=2026-08-31&branches=QA3,QA1`);
     await waitForSale(page, '50.0%');
-    for (const endpoint of ['/sales/pulse', '/sales/day', '/sales/reporting-roster', '/targets/dashboard']) {
+    for (const endpoint of ['/sales/pulse', '/sales/day', '/sales/reporting-roster', '/targets/dashboard', '/sales/showrooms-range']) {
         assert.ok(requestsFor(endpoint).some(r => r.branchCodes === 'QA1,QA3'), `${endpoint} shares the normalized showroom scope`);
     }
-    assert.equal(await page.locator('.showroom-target-table tbody tr').count(), 2, 'Stores come server-scoped to the selection');
-    assert.match(await page.locator('.sales-reporting-filters__summary').textContent(), /2 showrooms: QA1, QA3/);
-    assert.match(await page.locator('.sales-reporting-filters__codes').getAttribute('title'), /QA1 · Synthetic Targeted Showroom, QA3 · Synthetic Untargeted Showroom/);
+    assert.equal(await page.locator('#dbx-showrooms .ax-list-card').count(), 2, 'Stores come server-scoped to the selection');
+    assert.equal((await page.locator('.ax-appbar-count').innerText()).trim(), '2 of 5 showrooms');
+    /* The applied codes are the checked options of the Showrooms picker. */
+    const showroomsPicker = page.getByRole('button', { name: 'Showrooms', exact: true });
+    assert.equal((await showroomsPicker.innerText()).trim(), '2 selected');
+    await showroomsPicker.click();
+    const checked = await page.getByRole('option', { selected: true }).allInnerTexts();
+    assert.deepEqual(checked.map(text => text.trim()).sort(),
+        ['QA1 · Synthetic Targeted Showroom', 'QA3 · Synthetic Untargeted Showroom With Recorded Sales']);
+    await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Export XLSX', exact: true }).click();
     await waitUntil(() => requestsFor('/sales/showrooms-range/export.xlsx').length > 0, 'export request');
     const exported = requestsFor('/sales/showrooms-range/export.xlsx')[0];
     assert.deepEqual({ from: exported.from, to: exported.to, branchCodes: exported.branchCodes }, { from: '2026-08-01', to: '2026-08-31', branchCodes: 'QA1,QA3' },
         'Export requests exactly the applied dates and showrooms');
-    check('server-scoped selection on every request; applied codes listed; export matches applied filters');
+    check('server-scoped selection on every request; applied codes checked in the picker; export matches applied filters');
 
     await page.goto(`${base}/dashboard?from=2026-08-01&to=2026-08-31`);
     await waitForSale(page, '87.5%');
@@ -555,20 +703,18 @@ try {
     await page.getByRole('option', { name: 'This financial year' }).click();
     await page.getByRole('button', { name: 'Apply filters', exact: true }).click();
     await page.waitForURL(/from=2026-04-01/);
-    /* Round 2 moved the selected-range comparison off the period cards and on
-       to the Total sales column's meta line (Dashboard.jsx:1086-1094), so the
-       refusal and the absent vs-LM pill are read there. The period cards are
-       checked as well, so a stray delta re-appearing on them still fails. */
-    const totalMeta = headCol(page, 'total').locator('.dbx-headcol__meta');
-    await totalMeta.getByText('Comparison unavailable for multi-month ranges').waitFor();
-    assert.doesNotMatch(await totalMeta.innerText(), /vs LM/, 'FY preset shows no vs LM pill');
-    assert.doesNotMatch((await page.locator('.dbx-kpis .kpi-delta').allTextContents()).join(' '), /vs LM/,
-        'the period cards carry no vs LM pill either');
+    /* A multi-month range refuses last month's comparison in words, and no
+       period card carries a vs-last-month figure. */
+    const fyMom = page.locator('#dbx-compare [data-comparison="mom"]');
+    await fyMom.locator('.ax-stat-value', { hasText: 'Not comparable' }).waitFor();
+    assert.match(await statFoot(fyMom), /month or longer/);
+    assert.doesNotMatch(await page.locator('#dbx-periods').innerText(), /vs last month|vs LM/, 'the period cards carry no vs LM figure');
     await waitForSale(page, '87.5%');
-    /* The scope and target-window notes belong to the page, not to one section
-       (OQ-18), so a slow or failed section can never hide them. */
-    assert.match(await page.locator('.dbx-report-note--warn').textContent(), /Selected period spans multiple months; targets cover Sep 2026 only\./);
-    check('FY preset hides vs LM and notes the multi-month target month');
+    /* The target-window note belongs to the page, not to one section. */
+    const multiMonth = page.locator('.ax-banner').filter({ hasText: 'Multi-month range' });
+    assert.equal(await multiMonth.evaluate(node => node.closest('section') === null), true, 'page-level note');
+    assert.match(await multiMonth.innerText(), /Selected period spans multiple months; targets cover Sep 2026 only\./);
+    check('FY preset refuses vs LM and notes the multi-month target month');
 
     await page.goto(`${base}/dashboard?from=2026-08-01&to=2026-08-31`);
     await waitForSale(page, '87.5%');
@@ -576,128 +722,215 @@ try {
     const rosterCalls = requestsFor('/sales/reporting-roster').length;
     await page.clock.fastForward(61_000);
     await waitUntil(() => requestsFor('/sales/reporting-roster').length > rosterCalls, 'background roster refetch');
-    /* Refresh is icon-only in the round-2 filter bar; its accessible name is
-       the aria-label 'Refresh figures' (Dashboard.jsx:960). */
-    assert.equal(await page.getByRole('button', { name: 'Refresh figures', exact: true }).getAttribute('aria-busy'), null,
-        'Refresh is not busy during a background refetch');
-    const picker = page.getByRole('combobox', { name: 'Showrooms', exact: true });
-    assert.notEqual(await picker.getAttribute('aria-disabled'), 'true', 'Showroom picker stays enabled during the refetch');
+    const refresh = page.getByRole('button', { name: 'Refresh', exact: true });
+    assert.equal(await refresh.isEnabled(), true, 'Refresh is not busy during a background refetch');
+    assert.equal(await refresh.getAttribute('aria-busy'), null);
+    const picker = page.getByRole('button', { name: 'Showrooms', exact: true });
+    assert.equal(await picker.isEnabled(), true, 'Showroom picker stays enabled during the refetch');
     await picker.click();
     const option = page.getByRole('option', { name: /Synthetic High Achiever/ });
     await option.waitFor();
     await option.click();
-    await page.locator('.sales-reporting-filters__summary').getByText('Changes not applied').waitFor();
-    await picker.press('Escape');
+    /* HOME-02 (restored): a picked-but-unapplied showroom is a draft. The page
+       says the changes are not applied and what the figures still show; the
+       count stays the APPLIED selection until Apply. */
+    const pendingNote = page.locator('.ax-banner', { hasText: 'Changes not applied' });
+    await pendingNote.waitFor();
+    assert.match(await pendingNote.innerText(), /The figures still show 01-Aug-2026 – 31-Aug-2026 · IST · all selling showrooms in scope\. Apply filters to update them\./);
+    assert.equal((await page.locator('.ax-appbar-count').innerText()).trim(), '5 of 5 showrooms', 'the count is the applied selection');
+    assert.equal(new URL(page.url()).searchParams.get('branches'), null, 'a picked showroom is a draft until Apply');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.getByRole('button', { name: 'Apply filters', exact: true }).isEnabled(), true, 'Apply is live while a change is pending');
     releaseGate('roster');
-    check('showroom dropdown usable during 60s refetch; Refresh not busy');
+    await page.goto(`${base}/dashboard?from=2026-08-01&to=2026-08-31`);
+    await waitForSale(page, '87.5%');
+    assert.equal(await page.getByRole('button', { name: 'Apply filters', exact: true }).isEnabled(), false, 'nothing pending, nothing to apply');
+    assert.equal(await pendingNote.count(), 0);
+    check('showroom picker usable during 60s refetch; Refresh not busy');
 
     hold('targets');
     await page.goto(`${base}/dashboard?from=2026-08-01&to=2026-08-31`);
-    await page.locator('.dbx-kpis .kpi__value', { hasText: '₹400' }).waitFor();
-    assert.equal(await sectionOf(page, 'dbx-kitty').getAttribute('aria-busy'), 'true', 'Target-fed section shows its own skeleton');
+    await statIn(page, '#dbx-periods', 'Today').locator('.ax-stat-value', { hasText: '₹400' }).waitFor();
+    const loadingGross = page.locator('#dbx-kitty [data-kitty="gross-month"]');
+    await loadingGross.waitFor();
+    assert.doesNotMatch(await loadingGross.innerText(), /₹/, 'no Kitty month figure before the targets arrive');
+    /* HOME-18 (restored): while targets load, the Kitty month figures say so —
+       never "No data" or "Target not set". So do the other target figures. */
+    assert.equal(await statValue(loadingGross), 'Loading…');
+    assert.equal(await statFoot(loadingGross), 'Loading target…');
+    assert.doesNotMatch(await page.locator('#dbx-kitty').innerText(), /No data|Target not set|Source not configured/);
+    assert.equal(await statValue(statIn(page, '#dbx-insights', 'Target shortfall and run-rate')), 'Loading…');
     releaseGate('targets');
     await waitForSale(page, '87.5%');
     check('KPIs render before slow targets');
 
     state.mode = 'target-error';
     await page.goto(`${base}/dashboard?from=2026-08-01&to=2026-08-31`);
-    await page.getByRole('button', { name: 'Retry targets', exact: true }).waitFor();
-    /* ONE red panel with ONE retry for ONE failed read
-       (D-Main-Dashboard-mobile-39-20): the alert is page-level, above the
-       period cards, and the sections that read the same query point at it. */
-    const targetsAlert = page.locator('.dbx-state--error[role="alert"]').filter({ hasText: 'Targets could not load' });
+    /* ONE red panel for ONE failed read (D-Main-Dashboard-mobile-39-20): the
+       alert is page-level, above the period cards, and the sections that read
+       the same query point at it. HOME-07 (restored): the alert carries its
+       own "Retry targets"; the page Refresh retries too. */
+    const targetsAlert = page.locator('.ax-banner[role="alert"]').filter({ hasText: 'Targets could not load' });
     await targetsAlert.waitFor();
     assert.equal(await targetsAlert.count(), 1, 'one alert, not one per section');
-    assert.equal(await targetsAlert.evaluate((node) => node.closest('section.sov-card') === null), true,
-        'the alert is not a section state');
-    assert.equal(await targetsAlert.evaluate((node) => Boolean(node.compareDocumentPosition(document.querySelector('.dbx-kpis'))
+    assert.equal(await targetsAlert.getByRole('button', { name: 'Retry targets', exact: true }).count(), 1, 'the alert offers its own retry');
+    assert.equal(await targetsAlert.evaluate(node => node.closest('section') === null), true, 'the alert is not a section state');
+    assert.equal(await targetsAlert.evaluate(node => Boolean(node.compareDocumentPosition(document.querySelector('#dbx-periods'))
         & Node.DOCUMENT_POSITION_FOLLOWING)), true, 'it sits above the period cards');
-    for (const id of ['dbx-kitty', 'dbx-showrooms']) {
-        assert.match(await page.locator(`#${id}`).textContent(), /Unavailable · targets could not load/, `${id} points at the one retry`);
-    }
-    await page.locator('.dbx-kpis .kpi__value', { hasText: '₹400' }).waitFor();
-    assert.match(await page.locator('#dbx-heads').textContent(), /₹1k/, 'Sales figures stay visible when targets fail');
-    assert.doesNotMatch(await page.locator('.dbx').textContent(), /Fixture targets unavailable|not available for your role/);
+    /* The Kitty month figures come from the failed read: they say so in the
+       words of every figure that reads it (Linked invoice sales beside them),
+       never "No data" (nothing recorded) and never ₹0. */
+    const failedGross = page.locator('#dbx-kitty [data-kitty="gross-month"]');
+    assert.equal(await statValue(failedGross), 'Unavailable · targets could not load');
+    assert.equal(await statFoot(failedGross), 'Uses the same target data · retry above');
+    assert.doesNotMatch(await page.locator('#dbx-kitty .ax-field-grid').innerText(), /No data|₹0/);
+    /* The showroom rows are sales figures and stay; their month target says
+       it is unavailable, never ₹0 or Target not set. */
+    const failedFacts = await showroomCard(page, 'QA1').locator('.ax-list-facts').textContent();
+    assert.match(failedFacts, /Sale targetTarget unavailable · Aug 2026/);
+    await statIn(page, '#dbx-periods', 'Today').locator('.ax-stat-value', { hasText: '₹400' }).waitFor();
+    assert.equal(await headValue(page, 'total'), '₹1K', 'Sales figures stay visible when targets fail');
+    assert.match(await targetLine(page, 'total').innerText(), /Target unavailable/);
+    assert.doesNotMatch(await page.locator('#main-content').innerText(), /Fixture targets unavailable|not available for your role/i);
     state.mode = 'success';
-    await page.getByRole('button', { name: 'Retry targets', exact: true }).click();
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click();
     await waitForSale(page, '87.5%');
-    check('targets 503 keeps KPIs with a danger alert and retry');
+    assert.equal(await targetsAlert.count(), 0, 'the alert clears on recovery');
+    check('targets 503 keeps KPIs with one page-level alert; Refresh recovers');
+
+    /* HOME-08 (restored): while the Today read is in flight the card says
+       so, never the "No data" of an empty day and never a figure. */
+    const todayStat = statIn(page, '#dbx-periods', 'Today');
+    hold('day');
+    await page.goto(`${base}/dashboard`);
+    await todayStat.locator('.ax-stat-value', { hasText: 'Loading…' }).waitFor();
+    assert.doesNotMatch(await todayStat.innerText(), /No data|₹/, 'in flight is neither missing data nor a figure');
+    releaseGate('day');
+    await todayStat.locator('.ax-stat-value', { hasText: '₹400' }).waitFor();
+    check('Today reads Loading… while its read is in flight');
 
     state.mode = 'sales-error';
+    /* HOME-05 (restored): a failed Today read says it could not load, under
+       ONE page alert with "Retry sales" — never the "No data" of an empty day
+       and never ₹0. */
+    const dayFailed = page.waitForResponse(response => response.url().includes('/api/sales/day') && response.status() === 503);
     await page.goto(`${base}/dashboard`);
-    await page.getByRole('button', { name: 'Retry sales' }).waitFor({ timeout: 30000 });
-    assert.match(await page.locator('.dbx-kpis .kpi').first().textContent(), /No data/);
-    assert.doesNotMatch(await page.locator('.dbx-kpis .kpi').first().textContent(), /₹0/);
+    await dayFailed;
+    await page.clock.runFor(2000);          // let the one retry fall due
+    await todayStat.locator('.ax-stat-value', { hasText: 'Not available · could not load' }).waitFor({ timeout: 30000 });
+    assert.doesNotMatch(await todayStat.innerText(), /₹0|No data/);
+    const salesAlert = page.locator('.ax-banner[role="alert"]').filter({ hasText: 'Some sales figures could not load' });
+    assert.equal(await salesAlert.count(), 1, 'one alert for the failed sales read');
+    assert.match(await salesAlert.innerText(), /nothing is shown as ₹0/);
     state.mode = 'success';
-    await page.getByRole('button', { name: 'Retry sales' }).click();
-    await page.waitForFunction(() => document.querySelector('.dbx-kpis .kpi__value')?.textContent === '₹400');
-    check('sales failure stays No data with independent retry');
+    await salesAlert.getByRole('button', { name: 'Retry sales', exact: true }).click();
+    await todayStat.locator('.ax-stat-value', { hasText: '₹400' }).waitFor();
+    assert.equal(await salesAlert.count(), 0, 'the alert clears once the read succeeds');
+    check('a failed Today read says it could not load under one alert; Retry sales recovers it');
+
+    /* HOME-26: the selection total's coverage is the range read's own, so a
+       failed pulse read never drops "Partial" from a total that is shown. */
+    state.mode = 'pulse-error';
+    await page.goto(`${base}/dashboard?from=2026-08-01&to=2026-08-31`);
+    const pulseFailedTotal = page.locator('#dbx-showrooms [data-showroom-total] > .ax-stat').nth(0);
+    await pulseFailedTotal.locator('.ax-stat-value', { hasText: '₹1.4K' }).waitFor();
+    assert.equal(await statFoot(pulseFailedTotal), 'Whole selection · every page · 6 bills · avg ₹225 · Partial: 3 of 4 open showrooms sent sales');
+    state.mode = 'success';
+    check('a failed pulse read leaves the selection total labelled Partial from its own coverage');
+
+    /* HOME-05: a failed Kitty FTD read says it could not load, never "No data". */
+    state.mode = 'kitty-error';
+    await page.goto(`${base}/dashboard?from=2026-08-01&to=2026-08-31`);
+    await page.clock.runFor(2000);          // let the one retry fall due
+    const failedKittyFtd = page.locator('#dbx-kitty [data-kitty="gross-ftd"]');
+    await failedKittyFtd.locator('.ax-stat-value', { hasText: 'Not available · could not load' }).waitFor({ timeout: 30000 });
+    assert.doesNotMatch(await failedKittyFtd.innerText(), /No data|₹/);
+    state.mode = 'success';
+    check('a failed Kitty FTD read says it could not load, never No data');
 
     await page.goto(`${base}/dashboard?from=2026-08-01&to=2026-08-31`);
     await waitForSale(page, '87.5%');
     state.mode = 'pulse-bg-error';
+    const appliedPulses = () => requestsFor('/sales/pulse').filter(r => r.from === '2026-08-01').length;
+    const pulseCalls = appliedPulses();
     await page.clock.fastForward(61_000);
-    await page.locator('.dbx-stale').filter({ hasText: /Refresh failed · showing sales figures from \d{2}:\d{2} IST/ }).waitFor({ timeout: 30000 });
-    assert.match(await page.locator('#dbx-heads').textContent(), /₹1k/, 'Stale figures stay visible');
+    await waitUntil(() => appliedPulses() > pulseCalls, 'background pulse refetch');
+    await page.waitForTimeout(500);
+    assert.equal(await headValue(page, 'total'), '₹1K', 'Stale figures stay visible');
+    /* HOME-06 (restored): and they say they are stale, with their time. */
+    await page.clock.runFor(2000);          // let the one retry fall due
+    const staleNote = page.locator('.ax-banner')
+        .filter({ has: page.locator('.ax-banner-title', { hasText: /^Refresh failed · showing sales figures from \d{2}:\d{2} IST$/ }) });
+    await staleNote.waitFor({ timeout: 15000 });
+    assert.equal(await headValue(page, 'total'), '₹1K', 'the last figures stay beside the note');
     state.mode = 'success';
-    check('failed background refresh shows a stale note');
+    await staleNote.getByRole('button', { name: 'Try again', exact: true }).click();
+    await staleNote.waitFor({ state: 'detached' });
+    check('failed background refresh keeps the last figures and says they are stale; Try again clears it');
+
+    /* HOME-01: no load time recorded reads "Sync time unavailable" in the
+       warning tone, never a made-up time. */
+    state.mode = 'no-freshness';
+    await page.goto(`${base}/dashboard?from=2026-08-01&to=2026-08-31`);
+    await waitForSale(page, '87.5%');
+    const noSync = page.locator('[data-sales-asof="unavailable"]');
+    await noSync.waitFor();
+    assert.equal((await noSync.innerText()).trim(), 'Sync time unavailable');
+    assert.equal(await noSync.locator('.ax-badge-warning').count(), 1, 'in the warning tone');
+    assert.doesNotMatch(await page.locator('.ax-pagehead-sub').innerText(), /Sales data as of/);
+    state.mode = 'success';
+    check('no sales load time reads Sync time unavailable');
 
     state.mode = 'zero';
     await page.goto(`${base}/dashboard?from=2026-08-01&to=2026-08-31`);
     await waitForSale(page, '0.0%');
-    /* The head column's amount is the pulse total; the ₹0 actual behind the
-       percentage is in the target line's own title. */
-    assert.match(await targetLine(page, 'total').textContent(), /0\.0% of ₹100/, '₹0 on a ₹100 target is 0.0%, not a dash');
-    assert.match(await targetLine(page, 'total').getAttribute('title'), /₹0 ÷ ₹100 base-tier target/);
+    assert.match(await targetLine(page, 'total').innerText(), /0\.0% of ₹100 target/, '₹0 on a ₹100 target is 0.0%, not a dash');
+    // Retired: pre-batch-18 design (the "₹0 ÷ ₹100 base-tier target" tooltip on the target line).
     state.mode = 'no-targets';
     await page.goto(`${base}/dashboard?from=2026-08-01&to=2026-08-31`);
-    /* No saved target anywhere: every target line says so in words. The old
-       'No showroom has both a target and reported actuals for Aug 2026.' empty
-       state no longer exists on this page, so the same fact is read where the
-       page does state it. */
+    /* No saved target anywhere: every target line says so in words. */
     await targetLine(page, 'total').filter({ hasText: 'Target not set' }).waitFor();
     assert.match(await page.locator('#dbx-showrooms').textContent(), /Target not set/);
-    state.mode = 'no-freshness';
-    await page.goto(`${base}/dashboard?from=2026-08-01&to=2026-08-31`);
-    await page.locator('.sales-reporting-filters__chips').getByText('Sync time unavailable').waitFor();
     state.mode = 'success';
-    check('zero vs missing achievement, no-target note, sync time unavailable');
+    check('zero vs missing achievement, no-target wording');
 
     /* Founder flows (W8-06 / U156): each reason a figure is missing has its
        own copy (flowUnavailable), never ₹0 or No data; one failed figure
        leaves the 13-month trend and the other figure in place. */
-    const insightsCard = slug => page.locator(`#dbx-insights .kpi[data-insight="${slug}"]`);
+    const insightsCard = label => statIn(page, '#dbx-insights', label);
+    const OLD_GOLD_FOOT = 'Payments GEP · never a sales head · 01-Aug-2026 – 31-Aug-2026';
     const loadFlows = async mode => {
         state.flows = mode;
         await page.goto(`${base}/dashboard?from=2026-08-01&to=2026-08-31`);
         await waitForSale(page, '87.5%');
-        await page.locator('#dbx-insights svg[aria-label="Last 13 months sales trend"]').waitFor();
-        return { oldGold: await insightsCard('old-gold').textContent(), conversion: await insightsCard('conversion').textContent() };
+        await page.locator('#dbx-insights .ax-list-card').first().waitFor();
+        return { oldGold: await insightsCard('Old gold received').innerText(), conversion: await insightsCard('Customer ID conversion').innerText() };
     };
     await page.setViewportSize({ width: 1440, height: 900 });
-    /* Round 2 states the reason ONCE, in the KpiCard's own value, with the
-       definition line beneath it; the retired three-row card repeated it in
-       every row. What must not change: the card names the reason and shows no
-       figure at all — not a rupee, not a percentage, not a count. */
-    const FLOW_SLUG = { oldGold: 'old-gold', conversion: 'conversion' };
-    const flowValue = async name => (await insightsCard(FLOW_SLUG[name]).locator('.kpi__value').innerText()).trim();
+    const FLOW_LABEL = { oldGold: 'Old gold received', conversion: 'Customer ID conversion' };
+    const flowValue = async name => statValue(insightsCard(FLOW_LABEL[name]));
+    /* The card names the reason and shows no figure at all — not a rupee, not
+       a percentage, not a count. Its foot is the fixed definition line (the
+       old gold one carries the applied dates, so it is pinned exactly). */
     const roleFlows = await loadFlows('role');
     for (const [name, cardText] of Object.entries(roleFlows)) {
         assert.equal(await flowValue(name), 'Not available for your role', `${name}: the value says the role cannot see it: ${cardText}`);
         assert.doesNotMatch(cardText, /₹|%|No data|Source not configured|Could not load/, `${name}: no figure and no other reason`);
-        assert.doesNotMatch(cardText, /\d/, `${name}: and no count is invented either: ${cardText}`);
+        assert.doesNotMatch(await flowValue(name), /\d/, `${name}: and no count is invented either: ${cardText}`);
     }
+    assert.equal(await statFoot(insightsCard('Old gold received')), OLD_GOLD_FOOT);
+    assert.doesNotMatch(roleFlows.conversion, /\d/, 'conversion: no count invented');
     const storageFlows = await loadFlows('storage');
     assert.equal(await flowValue('oldGold'), 'Source not configured', `Old gold: source not configured: ${storageFlows.oldGold}`);
     assert.doesNotMatch(storageFlows.oldGold, /₹0|No data|Could not load/);
-    assert.doesNotMatch(storageFlows.oldGold, /\d/, 'an unconfigured source invents no count');
-    assert.match(storageFlows.conversion, /Customer ID conversion66\.7%.*Customer IDs registered 3.*Converted 2/s, 'The other figure still shows');
+    assert.equal(await statFoot(insightsCard('Old gold received')), OLD_GOLD_FOOT, 'an unconfigured source invents no count');
+    assert.equal(await flowValue('conversion'), '66.7%', 'The other figure still shows');
     const errorFlows = await loadFlows('error');
     assert.equal(await flowValue('conversion'), 'Could not load · retry shortly', `Conversion: failed read: ${errorFlows.conversion}`);
     assert.doesNotMatch(errorFlows.conversion, /0\.0%|No data|Source not configured/, 'A failed read is never 0% or No data');
     assert.doesNotMatch(errorFlows.conversion, /\d/, 'a failed read invents no count either');
-    assert.match(errorFlows.oldGold, /Old gold received.*₹5k.*GEP payment documents 1/s, 'Old gold still shows');
-    assert.equal(await page.locator('#dbx-insights').getByText('The 13-month trend could not load.').count(), 0, 'The trend still loads');
+    assert.equal(await flowValue('oldGold'), '₹5K', 'Old gold still shows');
+    assert.equal(await page.locator('#dbx-insights').getByText('The 13-month trend could not load').count(), 0, 'The trend still loads');
     state.flows = 'ok';
     check('founder flows: "Not available for your role", "Source not configured" and "Could not load · retry shortly" each shown for the right payload; the trend and the other figure still render');
 
@@ -714,31 +947,27 @@ try {
             await rolePage.goto(`${base}/dashboard?from=2026-08-01&to=2026-08-31`);
             await waitForSale(rolePage, '50.0%');
             assert.equal(await rolePage.locator('#dbx-insights').count(), 0, `${role} does not see business insights`);
-            const rows = width < COMPACT_BREAKPOINT ? rolePage.locator('.showroom-target-table .app-data-table__mobile-record') : rolePage.locator('.showroom-target-table tbody tr');
-            assert.equal(await rows.count(), 1, `${role} sees only its authorized showroom`);
-            /* The Main Dashboard carries no 'Set Targets' button any more; the
-               only target-editing affordance on it is 'Edit head targets' in an
-               expanded showroom row, and it is admin-only (canEditTargets). */
-            if (width >= COMPACT_BREAKPOINT) {
-                await rolePage.getByRole('button', { name: 'Show QA1 head targets and drill-down' }).click();
-                await rolePage.getByRole('region', { name: 'QA1 head targets and drill-down details' }).waitFor();
-                assert.equal(await rolePage.getByRole('button', { name: 'Edit head targets for QA1' }).count(), 0, `${role} cannot set targets`);
-                await rolePage.getByRole('button', { name: 'Hide QA1 head targets and drill-down' }).click();
-            }
-            const kpiText = await rolePage.locator('.dbx-kpis').textContent();
-            const showroomsText = await rolePage.locator('#dbx-showrooms').textContent();
+            assert.equal(await rolePage.locator('#dbx-showrooms .ax-list-card').count(), 1, `${role} sees only its authorized showroom`);
+            /* No target-editing affordance for either role: the one showroom
+               row, opened, offers its bills and the month's achievement
+               (HOME-25), never "Edit head targets". */
+            await showroomCard(rolePage, 'QA1').locator('button.ax-list-head').click();
+            assert.deepEqual((await showroomCard(rolePage, 'QA1').locator('.ax-list-actions button').allInnerTexts()).map(t => t.trim()),
+                ['Open 2 bills', 'Open achievement']);
+            assert.equal(await rolePage.getByRole('button', { name: /Set .*targets|Edit head targets/i }).count(), 0, `${role} cannot set targets`);
+            await showroomCard(rolePage, 'QA1').locator('button.ax-list-head').click();
+            const periodsText = await rolePage.locator('#dbx-periods').innerText();
+            const scopeBanner = rolePage.locator('.ax-banner').filter({ has: rolePage.locator('.ax-banner-title', { hasText: 'Showroom total (all RSOs)' }) });
             if (role === 'user') {
-                assert.match(showroomsText, /Showroom total \(all RSOs\)/, 'RSO sees the showroom total label');
-                assert.match(kpiText, /Today · My sales/);
-                /* The month is in the SectionCard's own heading, which sits
-                   beside #dbx-my-targets rather than inside it, so the whole
-                   section is read (sectionOf). */
-                assert.match(await sectionOf(rolePage, 'dbx-my-targets').textContent(), /My targets · Aug 2026/);
-                assert.match(await rolePage.locator('#dbx-my-targets').textContent(), /Sale₹40 \/ ₹8050\.0%/,
-                    'the RSO reads their own actual against their own target');
+                assert.equal(await scopeBanner.count(), 1, 'RSO sees the showroom total label');
+                assert.match(periodsText, /Today · My sales/i);
+                assert.match(await rolePage.locator('#dbx-my-targets .ax-section-title').innerText(), /My targets · Aug 2026/);
+                const mySale = statIn(rolePage, '#dbx-my-targets', 'Sale');
+                assert.equal(await statValue(mySale), '₹40', 'the RSO reads their own actual');
+                assert.match(await statFoot(mySale), /50\.0% of ₹80/, 'against their own target');
             } else {
-                assert.doesNotMatch(showroomsText, /Showroom total \(all RSOs\) ·/);
-                assert.doesNotMatch(kpiText, /My sales/);
+                assert.equal(await scopeBanner.count(), 0);
+                assert.doesNotMatch(periodsText, /My sales/i);
                 assert.equal(await rolePage.locator('#dbx-my-targets').count(), 0, 'no RSO block for a branch manager');
             }
             assert.ok(await noOverflow(rolePage), `${role} overflow ${width}`);
@@ -748,14 +977,17 @@ try {
     }
     assert.ok(report.requests.filter(r => r.role !== 'super_admin' && r.endpoint === '/targets/dashboard').length > 0);
     assert.equal(report.requests.filter(r => r.role !== 'super_admin' && r.endpoint === '/sales/branches-trend').length, 0, 'Non-admin roles never load the trend');
-    /* OB-21: the founder figures moved to their own call and kept the same
-       admin-and-above scope, so a non-admin role never asks for them either. */
+    /* OB-21: the founder figures kept the admin-and-above scope. */
     assert.equal(report.requests.filter(r => r.role !== 'super_admin' && r.endpoint === '/sales/founder-insights').length, 0, 'Non-admin roles never load the founder figures');
     check('branch_manager and user role fixtures');
     assert.deepEqual(report.writes, [], 'No writes except POST /api/events/ticket');
     assert.deepEqual(report.errors, []);
+    report.gaps = Object.fromEntries(gaps);
+    assert.deepEqual([...gaps.keys()], [],
+        `Features the pre-batch-18 Home showed and the approved Home does not (owner decision needed):\n - ${[...gaps.entries()].map(([k, v]) => `${k} [${v}]`).join('\n - ')}`);
 } catch (error) {
     report.failure = error.message;
+    report.gaps = Object.fromEntries(gaps);
     report.body = await page?.locator('body').innerText().catch(() => null);
     await page?.screenshot({ path: path.join(out, 'dashboard-failure.png'), fullPage: true }).catch(() => {});
     throw error;

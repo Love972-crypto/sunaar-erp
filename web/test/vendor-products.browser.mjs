@@ -20,6 +20,7 @@ import assert from 'node:assert/strict';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {clearStaleFailure, evidenceDir} from './helpers/evidenceDir.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
+import { DIALOG_CHECKS, sweepPhoneTouch } from './helpers/phone-touch.mjs';
 
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1']);
 if (process.env.DOTENV_CONFIG_PATH !== 'NUL') throw new Error('refusing to start: DOTENV_CONFIG_PATH must be NUL');
@@ -37,7 +38,7 @@ const base = process.env.SUNAAR_QA_BASE || 'http://127.0.0.1:5174';
    directory, which is the repository root (see Run above). */
 const output = evidenceDir();
 clearStaleFailure(output, 'vendor-products-failure.png');
-const report = {fixtureOnly: true, viewports: [], checks: [], errors: []};
+const report = {fixtureOnly: true, viewports: [], checks: [], errors: [], phoneLayout: []};
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const now = new Date().toISOString();
@@ -310,14 +311,17 @@ try {
         await queue.setViewportSize({width, height: 1000});
         await queue.goto(`${base}/vendors/approval-queue`, {waitUntil: 'domcontentloaded'});
 
-        /* First load: toolbar and skeletons are on screen before any row. */
-        await queue.getByRole('textbox', {name: 'Search queue'}).waitFor();
-        await queue.locator('.vnx-kpis .kpi.is-loading').nth(3).waitFor();
-        await queue.locator('.vnx-paged-region .entity-skeleton').waitFor();
-        assert.equal(await queue.locator('.vaq-card').count(), 0, 'rows have not arrived yet');
+        /* First load: toolbar and skeletons are on screen before any row.
+           Batch 18: the search is a type=search field (role searchbox), the
+           KPI tiles are anvatrix Stats reading "Loading", and the list
+           skeleton is the shared SkeletonRows group. */
+        await queue.getByRole('searchbox', {name: 'Search queue'}).waitFor();
+        await queue.locator('.ax-stat .ax-stat-missing', {hasText: 'Loading'}).nth(3).waitFor();
+        await queue.locator('.vnx-paged-region .ax-skel-group').waitFor();
+        assert.equal(await queue.locator('[role="listitem"][data-product-id]').count(), 0, 'rows have not arrived yet');
         assert.equal(await queue.locator('.brand-loader, .vnx-pageloader').count(), 0, 'no page loader on first load');
-        await queue.locator('.vaq-card[data-product-id="1"]').waitFor();
-        assert.equal(await queue.locator('.vnx-paged-region .entity-skeleton').count(), 0);
+        await queue.locator('[role="listitem"][data-product-id="1"]').waitFor();
+        assert.equal(await queue.locator('.vnx-paged-region .ax-skel-group').count(), 0);
         /* The app shell may read the same endpoint first (a pending-approval
            count, page=1 only); the queue's own list request is the one that
            carries its sort. */
@@ -325,39 +329,41 @@ try {
         assert.deepEqual({sort: queueRequest.sort, summary: queueRequest.summary, page: queueRequest.page},
             {sort: 'oldest', summary: '1', page: '1'}, 'the queue asks the server for FIFO order and the whole-queue summary');
 
-        const kpiValue = (label) => queue.locator('.vnx-kpis .kpi', {has: queue.locator('.kpi__label', {hasText: label})});
-        assert.equal((await kpiValue('Avg wait').locator('.kpi__value').innerText()).trim(), '—', 'unknown average wait is a dash');
-        assert.equal((await kpiValue('Top vendor by pending').locator('.kpi__value').innerText()).trim(), 'Beta Fixture');
+        const kpiValue = (label) => queue.locator('.ax-stat', {has: queue.locator('.ax-stat-eyebrow', {hasText: label})});
+        /* Batch 18 copy: an unknown figure reads "Not available" (was a dash) — still never 0. */
+        assert.equal((await kpiValue('Avg wait').locator('.ax-stat-value').innerText()).trim(), 'Not available', 'unknown average wait is marked missing, never 0');
+        assert.equal((await kpiValue('Top vendor by pending').locator('.ax-stat-value').innerText()).trim(), 'Beta Fixture');
         assert.match(await kpiValue('Top vendor by pending').innerText(), /12 pending in the queue/);
-        assert.equal((await kpiValue('Submitted today').locator('.kpi__value').innerText()).trim(), '3');
-        assert.equal(await queue.locator('.vnx-kpis').getByText(/this page/i).count(), 0, 'no page-derived tile remains');
+        assert.equal((await kpiValue('Submitted today').locator('.ax-stat-value').innerText()).trim(), '3');
+        assert.equal(await queue.locator('.ax-stat').getByText(/this page/i).count(), 0, 'no page-derived tile remains');
 
-        const unknownPieces = queue.locator('.vaq-card[data-product-id="1"] .vaq-card__sub');
-        assert.match(await unknownPieces.innerText(), /— pcs/);
+        const unknownPieces = queue.locator('[role="listitem"][data-product-id="1"] .vaq-card__sub');
+        assert.match(await unknownPieces.innerText(), /Not available/);
         assert.doesNotMatch(await unknownPieces.innerText(), /\b1 pcs\b/, 'missing pieces never render as 1');
 
-        const box = await queue.locator('.vaq-card[data-product-id="1"] label.vaq-checkbox').boundingBox();
+        const box = await queue.locator('[role="listitem"][data-product-id="1"] label.vaq-checkbox').boundingBox();
         assert.ok(box.width >= 43.5 && box.height >= 43.5, `checkbox hit box ${box.width}x${box.height} at ${width}`);
         check('card checkbox hit box is at least 44px at 1280 and 390');
 
         if (width === 1280) {
             /* Server sort: page 2, then a sort change resets to page 1. */
             await queue.getByRole('button', {name: 'Next page'}).click();
-            await queue.locator('.vaq-card[data-product-id="16"]').waitFor();
+            await queue.locator('[role="listitem"][data-product-id="16"]').waitFor();
             assert.equal(state.listRequests.filter((request) => request.sort !== undefined).at(-1).page, '2');
-            await queue.getByRole('button', {name: /^Sort:/}).click();
-            const sortDialog = queue.getByRole('dialog', {name: 'Sort queue'});
-            await sortDialog.getByRole('button', {name: 'Newest first', exact: true}).click();
-            await queue.locator('.vaq-card[data-product-id="20"]').waitFor();
+            /* Batch 18: the sort is the toolbar's shared Sort select (a combobox
+               with a listbox), not the old "Sort:" button and dialog. */
+            const sortSelect = queue.getByRole('combobox', {name: 'Sort', exact: true});
+            await sortSelect.click();
+            await queue.getByRole('option', {name: 'Newest first', exact: true}).click();
+            await queue.locator('[role="listitem"][data-product-id="20"]').waitFor();
             const sorted = state.listRequests.filter((request) => request.sort !== undefined).at(-1);
             assert.deepEqual({sort: sorted.sort, page: sorted.page, summary: sorted.summary}, {sort: 'newest', page: '1', summary: '1'});
-            assert.equal(await sortDialog.getByRole('button', {name: 'Newest first', exact: true}).getAttribute('aria-pressed'), 'true');
-            await sortDialog.getByRole('button', {name: 'Done', exact: true}).click();
-            assert.equal(await queue.locator('.vaq-card').first().getAttribute('data-product-id'), '20', 'rows keep the server order');
+            assert.equal((await sortSelect.innerText()).trim(), 'Newest first', 'the Sort select shows the chosen sort');
+            assert.equal(await queue.locator('[role="listitem"][data-product-id]').first().getAttribute('data-product-id'), '20', 'rows keep the server order');
             check('sort change sends sort to the server and resets to page 1; no client re-sort');
 
             /* "a" on a focused Reject button inside a card never approves. */
-            const top = queue.locator('.vaq-card[data-product-id="20"]');
+            const top = queue.locator('[role="listitem"][data-product-id="20"]');
             await top.getByRole('button', {name: 'Reject', exact: true}).focus();
             await queue.keyboard.press('a');
             await queue.keyboard.press('d');
@@ -380,8 +386,8 @@ try {
             check('photo preview is the shared PhotoLightbox with focus trap, Escape and focus return');
 
             /* Bulk reject: busy dialog, one request at a time, failure keeps the reason. */
-            await queue.locator('.vaq-card[data-product-id="19"]').getByRole('checkbox').check();
-            await queue.locator('.vaq-card[data-product-id="18"]').getByRole('checkbox').check();
+            await queue.locator('[role="listitem"][data-product-id="19"]').getByRole('checkbox').check();
+            await queue.locator('[role="listitem"][data-product-id="18"]').getByRole('checkbox').check();
             const bar = queue.getByRole('region', {name: '2 selected'});
             await bar.getByRole('button', {name: 'Reject selected', exact: true}).click();
             const rejectDialog = queue.getByRole('alertdialog', {name: 'Reject 2 products?'});
@@ -404,7 +410,7 @@ try {
             check('bulk reject is busy, sent once, and closes only on success with the reason kept after failure');
 
             /* Bulk delete: preview lists VO-1, confirm deletes eligible only, result lists kept reasons. */
-            for (const id of [17, 16, 15]) await queue.locator(`.vaq-card[data-product-id="${id}"]`).getByRole('checkbox').check();
+            for (const id of [17, 16, 15]) await queue.locator(`[role="listitem"][data-product-id="${id}"]`).getByRole('checkbox').check();
             await queue.getByRole('region', {name: '3 selected'}).getByRole('button', {name: 'Delete selected', exact: true}).click();
             const review = queue.getByRole('dialog', {name: 'Delete 1 of 3 selected products?'});
             await review.waitFor();
@@ -429,10 +435,15 @@ try {
             check('skip-mode staff delete previews VO-1 as a blocker and shows a result panel');
 
             /* The shortcut still works when the card itself has focus. */
-            await queue.locator('.vaq-card[data-product-id="14"]').focus();
+            await queue.locator('[role="listitem"][data-product-id="14"]').focus();
             await queue.keyboard.press('a');
-            await queue.waitForFunction(() => !document.querySelector('.vaq-card[data-product-id="14"]'));
+            await queue.waitForFunction(() => !document.querySelector('[role="listitem"][data-product-id="14"]'));
             assert.deepEqual(state.approveCalls, [14]);
+            /* Let the post-approve refetch settle (product 5 moves up onto page 1)
+               before selecting the page, so the page selection covers the page
+               the server finally shows. */
+            await queue.locator('[role="listitem"][data-product-id="5"]').waitFor();
+            await queue.waitForFunction(() => !document.querySelector('.vaq-list.is-busy'));
 
             /* U190: bulk reject is set-based, so after "Select all matching" the
                bar still offers Reject selected, the dialog names the frozen
@@ -475,7 +486,7 @@ try {
         assert.equal(await failing.getByText('Could not load the queue', {exact: true}).count(), 1);
         assert.equal(await failing.getByRole('alert').filter({hasText: 'Could not load the queue'}).count(), 1);
         assert.equal(await failing.locator('[role="status"]').filter({hasText: /status code 500|Queue fixture failure|Request failed/}).count(), 0, 'no toast repeats the load error');
-        await failing.getByRole('textbox', {name: 'Search queue'}).waitFor();
+        await failing.getByRole('searchbox', {name: 'Search queue'}).waitFor();
         await failing.getByRole('button', {name: 'Retry', exact: true}).waitFor();
         await context.close();
         check('a queue load failure shows a single inline error');
@@ -579,7 +590,7 @@ try {
             assert.equal(await queue.locator('.vaq-card__thumb img[src*="/api/vendors/products/photos/45?exp="]').count(), 1, 'an approved photo is a signed link, used directly');
             assert.equal(await queue.locator('.vaq-card__thumb img[src*="/api/photos/"]').count(), 0, 'no unsigned public photo URL is shown');
             assert.equal(await queue.locator('.vaq-card__thumb img[src^="blob:"]').count(), 3, 'expired link, unsigned private URL and public 404 recover as bearer blobs');
-            await queue.locator('.vaq-card[data-product-id="3"] .vaq-card__thumb').getByText('No photo', {exact: true}).waitFor();
+            await queue.locator('[role="listitem"][data-product-id="3"] .vaq-card__thumb').getByText('No photo', {exact: true}).waitFor();
             await queue.locator('.vaq-card__main', {hasText: 'SIGNED DRAFT RING'}).click();
             await imagesLoaded(queue, '.vaq-card__photo-thumb img', 2);
             assert.equal(await queue.locator('.vaq-card__photo-thumb img[src*="/photos/44?exp="]').count(), 1, 'the expanded strip renders through SafeProductImg');
@@ -588,6 +599,18 @@ try {
             assert.equal(await queue.locator('.photo-lightbox__image img[src*="/photos/41?exp="]').count(), 1);
             assert.equal(await queue.getByText('Photo unavailable').count(), 0);
             await queue.keyboard.press('Escape');
+            /* Phone layout (owner request 24-Sep-2026): the queue with a card
+               open, with real photos, at 360 / 390 / 430 on a touch screen. */
+            /* Each reload is its own photo section: a page retries a denied photo once per load. */
+            await sweepPhoneTouch(queue, '/vendors/approval-queue', {results: report.phoneLayout, open: async (width) => {
+                photoSection = `queue phone ${width}`;
+                await queue.goto(`${base}/vendors/approval-queue`, {waitUntil: 'domcontentloaded'});
+                await queue.getByText('SIGNED DRAFT RING').first().waitFor();
+                await imagesLoaded(queue, '.vaq-card__thumb img', 5);
+                await queue.locator('.vaq-card__main', {hasText: 'SIGNED DRAFT RING'}).click();
+                await imagesLoaded(queue, '.vaq-card__photo-thumb img', 2);
+            }});
+            check('approval queue passes the phone layout probe at 360, 390 and 430');
             await context.close();
             check('approval queue photos: signed links direct, expired / unsigned / public-404 recover through the bearer route, denied shows a placeholder, lightbox loads');
         }
@@ -596,15 +619,30 @@ try {
             const {context, page: catalog} = await photoContext(ADMIN);
             await catalog.setViewportSize({width: 1280, height: 1000});
             await catalog.goto(`${base}/vendors/products`, {waitUntil: 'domcontentloaded'});
-            const card = catalog.locator('.vp-card', {hasText: 'SIGNED DRAFT RING'});
+            const card = catalog.getByRole('listitem').filter({hasText: 'SIGNED DRAFT RING'});
             await card.waitFor();
             await card.getByRole('button', {name: 'Details'}).click();
-            await imagesLoaded(catalog, '.drawer img[src*="/api/vendors/products/photos/"]', 2);
-            await catalog.locator('.drawer img[src*="/photos/44?exp="]').first().click();
+            await imagesLoaded(catalog, '.ax-drawer img[src*="/api/vendors/products/photos/"]', 2);
+            await catalog.locator('.ax-drawer img[src*="/photos/44?exp="]').first().click();
             await imagesLoaded(catalog, '.photo-lightbox__image img', 1);
             assert.equal(await catalog.getByText('Photo unavailable').count(), 0);
+            /* Phone layout (owner request 24-Sep-2026): the staff catalog and its
+               product drawer at 360 / 390 / 430 on a touch screen. */
+            const openCatalog = async (width, part = 'page') => {
+                photoSection = `catalog ${part} phone ${width}`;
+                await catalog.goto(`${base}/vendors/products`, {waitUntil: 'domcontentloaded'});
+                await card.waitFor();
+                await catalog.waitForFunction(() => !document.querySelector('.ax-skel-group'));
+            };
+            await sweepPhoneTouch(catalog, '/vendors/products', {results: report.phoneLayout, open: openCatalog});
+            await sweepPhoneTouch(catalog, 'catalog product drawer', {results: report.phoneLayout, checks: DIALOG_CHECKS, open: async (width) => {
+                await openCatalog(width, 'drawer');
+                await card.getByRole('button', {name: 'Details'}).click();
+                await imagesLoaded(catalog, '.ax-drawer img[src*="/api/vendors/products/photos/"]', 2);
+            }});
             await context.close();
             check('staff catalog drawer gallery and lightbox load signed photos');
+            check('staff catalog and its product drawer pass the phone layout probe at 360, 390 and 430');
         }
         {
             photoSection = 'vendor';
@@ -614,12 +652,28 @@ try {
             await vendor.getByText('VENDOR DRAFT RING').first().waitFor();
             await imagesLoaded(vendor, '.vp-card__photo img', 1);
             await vendor.getByText('VENDOR DRAFT RING').first().click();
-            await imagesLoaded(vendor, 'img[style*="object-fit"][src*="/api/vendor/products/photos/"]', 3);
-            await vendor.locator('img[style*="object-fit"][src*="/photos/52?exp="]').click();
+            /* Batch 18: the drawer gallery is the .vp-drawer-body cover plus its thumbnail strip. */
+            await imagesLoaded(vendor, '.vp-drawer-body img[src*="/api/vendor/products/photos/"]', 3);
+            await vendor.locator('.vp-thumb-open img[src*="/photos/52?exp="]').click();
             await imagesLoaded(vendor, '.photo-lightbox__image img', 1);
             assert.equal(await vendor.getByText('Photo unavailable').count(), 0);
+            /* Phone layout (owner request 24-Sep-2026): the vendor's own
+               products and a product drawer at 360 / 390 / 430 on a touch screen. */
+            const openMine = async (width, part = 'page') => {
+                photoSection = `vendor ${part} phone ${width}`;
+                await vendor.goto(`${base}/vendor/products`, {waitUntil: 'domcontentloaded'});
+                await vendor.getByText('VENDOR DRAFT RING').first().waitFor();
+                await imagesLoaded(vendor, '.vp-card__photo img', 1);
+            };
+            await sweepPhoneTouch(vendor, '/vendor/products', {results: report.phoneLayout, open: openMine});
+            await sweepPhoneTouch(vendor, 'vendor product drawer', {results: report.phoneLayout, checks: DIALOG_CHECKS, open: async (width) => {
+                await openMine(width, 'drawer');
+                await vendor.getByText('VENDOR DRAFT RING').first().click();
+                await imagesLoaded(vendor, '.vp-drawer-body img[src*="/api/vendor/products/photos/"]', 3);
+            }});
             await context.close();
             check('vendor drawer gallery renders through SafeProductImg and its lightbox loads a signed photo');
+            check('vendor products and a product drawer pass the phone layout probe at 360, 390 and 430');
         }
 
         const byUrl = (fragment) => photoRequests.filter((r) => r.url.includes(fragment));

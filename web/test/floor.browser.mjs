@@ -9,11 +9,14 @@ import assert from 'node:assert/strict';
 import { evidenceDir } from './helpers/evidenceDir.mjs';
 import { answerLiveEvents } from './helpers/liveEvents.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
+import { assertPhoneLayout, PHONE_HEIGHTS, PHONE_WIDTHS } from './helpers/mobile-probe.mjs';
+import { assertOneLineLabels } from './helpers/label-lines.mjs';
+import { phoneShot } from './helpers/phone-sweep.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.SUNAAR_QA_NODE_MODULES ? path.join(process.env.SUNAAR_QA_NODE_MODULES, 'playwright') : 'playwright');
 const base = process.env.SUNAAR_QA_BASE || 'http://127.0.0.1:5174';
-evidenceDir();
+const output = evidenceDir();
 await assertFixtureServer(base);
 
 const greeter = { id: 9, role: 'greeter', account_type: 'employee', full_name: 'Gate', emp_code: 'G1', branch_ids: [7] };
@@ -34,6 +37,8 @@ const board = {
     people: [
         { id: 1, name: 'Farhan', empCode: 'E1', present: false, blocked: false, openSince: null, walkingCount: 0, attending: null, waitingToken: 2 },
         { id: 2, name: 'Firoz', empCode: 'E2', present: true, blocked: false, openSince: null, walkingCount: 1, attending: null },
+        { id: 6, name: 'Kavya', empCode: 'E6', present: true, noWalking: true, blocked: false, openSince: null, walkingCount: 0, attending: null },
+        { id: 7, name: 'Lalita', empCode: 'E7', present: true, walkingBand: { setByName: 'Mina', setAt: '2026-09-20T05:00:00.000Z' }, blocked: false, openSince: null, walkingCount: 0, attending: null },
         { id: 3, name: 'Geeta', empCode: 'E3', present: true, blocked: true, openSince: '2026-09-21T08:30:00.000Z', walkingCount: 0, attending: { id: 10, token: 4, kind: 'walking', openedAt: '2026-09-22T04:00:00.000Z' } },
         { id: 4, name: 'Heena', empCode: 'E4', present: true, blocked: false, away: true, openSince: '2026-09-22T04:00:00.000Z', walkingCount: 0, attending: null },
         { id: 5, name: 'Jaya', empCode: 'E5', present: true, blocked: true, walkingCount: 0, attending: null, waitingToken: 11 },
@@ -121,17 +126,92 @@ const mine = {
         purchased: null, kittyEnrolled: null, source: '', sourceDetail: '',
     },
     askedHand: { name: 'Farhan', token: 4 },
+    today: [
+        {
+            id: 3, token: 3, kind: 'walking', status: 'closed', counts: true, openedAt: '2026-09-22T04:00:00.000Z',
+            closedAt: '2026-09-22T04:30:00.000Z', customerName: 'Asha', customerMobile: '9812345678',
+            purchased: true, kittyEnrolled: false, closeReason: null, closedByName: null, askedForName: null,
+        },
+        {
+            id: 11, token: 5, kind: 'personal', status: 'attending', counts: false, openedAt: '2026-09-22T06:00:00.000Z',
+            closedAt: null, customerName: null, customerMobile: null, purchased: null, kittyEnrolled: null,
+            closeReason: null, closedByName: null, askedForName: 'Farhan',
+        },
+    ],
 };
 
-const report = { gives: [], notes: [], closes: [], drafts: [], pageErrors: [], rsoCloseStarted: false, rsoClosed: false };
+/* Floor MIS (/floor/report) for the phone layout sweep: two marked days at
+   one showroom, two RSOs, every section filled so each renders. */
+const floorRso = (id, name, empCode, extra) => ({
+    id, name, empCode, walkings: 5, personal: 2, purchasedYes: 3, purchaseRecorded: 5, purchaseRate: 0.6, kittyYes: 1,
+    averageWithCustomerMs: 1260000, withCustomerCount: 5, sentBack: 0, closedIncomplete: 1, presentDays: 2, keptOffDays: 0,
+    turnsActual: 5, turnsExpected: 4.5, turnsGap: 0.5, turnsPerPresentDay: 2.5, askedTotal: 2, askedServed: 1, askedSwitched: 0,
+    askedAbsentOther: 1, askedWaiting: 0, askedLeft: 0, askedPurchaseRate: 1, askedPurchaseRecorded: 1, ...extra,
+});
+const floorMis = {
+    summary: { showroomsUnmarked: 0 },
+    analysis: {
+        rosterMarked: true,
+        totals: {
+            customers: 14, walkings: 11, personal: 3, purchasedYes: 5, purchaseRecorded: 9, purchaseRate: 5 / 9,
+            kittyYes: 2, kittyRecorded: 9, kittyRate: 2 / 9, averageWithCustomerMs: 1260000, medianWithCustomerMs: 1080000,
+            withCustomerCount: 9, gateNotes: 1, sentBack: 1, exceptionCloses: 1,
+        },
+        daily: [
+            { day: '2026-09-21', rosterMarked: true, customers: 6, purchasedYes: 2, purchaseRate: 0.5 },
+            { day: '2026-09-22', rosterMarked: true, customers: 8, purchasedYes: 3, purchaseRate: 0.6 },
+        ],
+        rsos: [floorRso(3, 'Geeta', 'E3'), floorRso(2, 'Firoz', 'E2', { walkings: 6, turnsActual: 4, turnsGap: -0.5 })],
+        hours: [11, 12, 13, 14, 15, 16, 17, 18].map((hour, index) => ({
+            hour, customers: index % 3 + 1, purchasedYes: index % 2, perMarkedShowroomDay: (index % 3 + 1) / 2, purchaseRate: 0.5,
+        })),
+        peakHour: { hour: 12, customers: 3 },
+        weekdays: [
+            { weekday: 1, label: 'Monday', markedShowroomDays: 1, customers: 6, perMarkedShowroomDay: 6, purchasedYes: 2, purchaseRecorded: 4, purchaseRate: 0.5 },
+            { weekday: 2, label: 'Tuesday', markedShowroomDays: 1, customers: 8, perMarkedShowroomDay: 8, purchasedYes: 3, purchaseRecorded: 5, purchaseRate: 0.6 },
+        ],
+        outcomes: {
+            purchased: 5, notPurchased: 4, closedNoAnswer: 1, closed: 10, open: 2, sentBack: 1, exceptionCloses: 1,
+            notPurchasedReasons: [{ key: 'rate', label: 'Rate zyada', count: 3, share: 0.75, notes: [] }, { key: 'missing', label: 'No reason recorded', count: 1, share: 0.25, notes: [] }],
+            reasons: [{ key: 'left', label: 'Customer left before the details', count: 1, share: 1 }],
+        },
+        sources: [
+            { source: 'gate', label: 'Gate', customers: 10, share: 10 / 14, purchasedYes: 4, purchaseRecorded: 7, purchaseRate: 4 / 7, kittyYes: 1, details: [] },
+            { source: 'other', label: 'Other', customers: 4, share: 4 / 14, purchasedYes: 1, purchaseRecorded: 2, purchaseRate: 0.5, kittyYes: 1, details: [{ label: 'Wedding fair', customers: 4 }] },
+        ],
+        showrooms: [],
+        unsharedWalkings: 0,
+        repeat: {
+            repeatCustomers: 1, repeatVisits: 2, customersWithoutMobile: 1,
+            list: { data: [{ id: 'r1', name: 'Asha', mobile: '98XXXXX678', visits: 2, days: 2, lastDay: '2026-09-22', showrooms: ['TEST'], rsos: ['Geeta'], purchasedYes: 1, purchasedNo: 1 }], pagination: { page: 1, pages: 1, total: 1 } },
+        },
+    },
+};
+const floorRecords = {
+    rows: { data: [{
+        id: 3, token: 3, day: '2026-09-22', branchCode: 'TEST', branchName: 'Trading showroom', kind: 'walking', status: 'closed',
+        rosterMarked: true, countsAsWalking: true, openedAt: '2026-09-22T04:00:00.000Z', assignedName: 'Geeta', assignedCode: 'E3',
+        customerName: 'Asha', customerMobile: '9812345678', sourceLabel: 'Gate', purchasedLabel: 'Purchased', kittyLabel: 'No', withCustomerMs: 1800000,
+    }], pagination: { page: 1, pages: 1, total: 1 } },
+    exceptions: { data: [], pagination: { page: 1, pages: 1, total: 0 } },
+    notes: { data: [], pagination: { page: 1, pages: 1, total: 0 } },
+};
+
+const report = { gives: [], notes: [], closes: [], drafts: [], rosters: [], bands: [], personals: [], pageErrors: [], rsoCloseStarted: false, rsoClosed: false };
+
+/* In, No walking and Out are one radio group per RSO. */
+const mark = (page, name, label) => page.getByRole('radiogroup', { name: `${name} today` }).getByRole('radio', { name: label, exact: true });
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 
-const openSession = async (sessionUser, showrooms, { failBoardOnce = false, failMeOnce = false, noShowroom = false, failMeAfterClose = false, mineBody = null } = {}) => {
+const openSession = async (sessionUser, showrooms, { failBoardOnce = false, failMeOnce = false, noShowroom = false, failMeAfterClose = false, mineBody = null, liveFailsFirstLoad = false, touch = false } = {}) => {
     let boardFailuresLeft = failBoardOnce ? 2 : 0;
+    let boardCalls = 0;
+    let liveSent = false;
     let meFailuresLeft = failMeOnce ? 2 : 0;
     let meAfterCloseLeft = failMeAfterClose ? 1 : 0;
     const floorMine = mineBody || mine;
-    const context = await browser.newContext();
+    /* touch: a phone's coarse pointer (the phone layout sweep). */
+    const context = await browser.newContext(touch ? { hasTouch: true, reducedMotion: 'reduce' } : {});
     await context.addInitScript(({ user, origin }) => {
         if (window.location.origin !== origin) return;
         localStorage.setItem('sunaar.token', 'isolated-floor-fixture');
@@ -144,17 +224,39 @@ const openSession = async (sessionUser, showrooms, { failBoardOnce = false, fail
             if (url.origin === new URL(base).origin) return route.continue();
             return route.abort();
         }
+        /* A floor.board event while the first board load is still out,
+           and that live refresh fails: the page must not stay on Loading. */
+        if (liveFailsFirstLoad && !liveSent && request.method() === 'GET' && url.pathname === '/api/events/stream') {
+            liveSent = true;
+            await new Promise((resolve) => setTimeout(resolve, 1200));
+            return route.fulfill({
+                status: 200,
+                headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' },
+                body: `data: ${JSON.stringify({ type: 'floor.board', payload: { branch_id: 7 }, ts: Date.now() })}\n\n`,
+            });
+        }
         const live = answerLiveEvents(route);
         if (live) return live;
         if (url.pathname === '/api/auth/me') return route.fulfill({ json: { user: sessionUser } });
         if (url.pathname === '/api/floor/showrooms') return route.fulfill({ json: { showrooms } });
         if (url.pathname === '/api/floor/board') {
+            boardCalls += 1;
+            if (liveFailsFirstLoad && boardCalls === 1) {
+                await new Promise((resolve) => setTimeout(resolve, 4000));
+                return route.fulfill({ json: board });
+            }
+            if (liveFailsFirstLoad && boardCalls === 2) {
+                return route.fulfill({ status: 500, json: { message: 'The floor could not be loaded. Try again.' } });
+            }
             if (boardFailuresLeft > 0) {
                 boardFailuresLeft -= 1;
                 return route.fulfill({ status: 500, json: { message: 'The floor could not be loaded. Try again.' } });
             }
             if (url.searchParams.get('branch_id') === '8') {
-                return route.fulfill({ json: { ...board, branchId: 8, giveEnabled: false, receiver: null, skipped: false, waiting: true } });
+                return route.fulfill({ json: {
+                    ...board, branchId: 8, giveEnabled: false, receiver: null, skipped: false, waiting: true, noTaker: true,
+                    message: 'No RSO in today is taking walk-ins yet. Everyone in is on no walking or walking band. The customer can wait: they are handed to the first RSO who takes walk-ins.',
+                } });
             }
             return route.fulfill({ json: board });
         }
@@ -200,6 +302,18 @@ const openSession = async (sessionUser, showrooms, { failBoardOnce = false, fail
             await new Promise((resolve) => setTimeout(resolve, 250));
             return route.fulfill({ json: board });
         }
+        if (url.pathname === '/api/floor/roster' && request.method() === 'POST') {
+            report.rosters.push(request.postDataJSON());
+            return route.fulfill({ json: board });
+        }
+        if (url.pathname === '/api/floor/walking-band' && request.method() === 'POST') {
+            report.bands.push(request.postDataJSON());
+            return route.fulfill({ json: board });
+        }
+        if (url.pathname === '/api/floor/personal' && request.method() === 'POST') {
+            report.personals.push(request.postDataJSON());
+            return route.fulfill({ json: board });
+        }
         if (url.pathname === '/api/floor/note' && request.method() === 'POST') {
             report.notes.push(request.postDataJSON());
             return route.fulfill({ json: board });
@@ -220,6 +334,8 @@ const openSession = async (sessionUser, showrooms, { failBoardOnce = false, fail
                 },
             });
         }
+        if (url.pathname === '/api/floor/report/people') return route.fulfill({ json: { people: [{ id: 3, name: 'Geeta', empCode: 'E3' }, { id: 2, name: 'Firoz', empCode: 'E2' }] } });
+        if (url.pathname === '/api/floor/report') return route.fulfill({ json: url.searchParams.get('view') === 'mis' ? floorMis : floorRecords });
         if (request.method() === 'GET') return route.fulfill({ json: { data: [] } });
         return route.fulfill({ status: 404, json: { message: 'Not in this fixture.' } });
     });
@@ -247,20 +363,46 @@ try {
     await gate.page.getByRole('button', { name: 'Give this walking' }).waitFor();
     assert.equal(await gate.page.locator('.ax-btn-primary').count(), 1);
     assert.equal(await gate.page.getByRole('button', { name: 'Close incomplete' }).count(), 0);
-    await gate.page.getByRole('button', { name: 'Farhan is out' }).waitFor();
-    await gate.page.getByRole('button', { name: 'Firoz is in' }).click();
+    await gate.page.locator('.floor-next-name').filter({ hasText: 'Firoz' }).waitFor();
+    assert.equal(await mark(gate.page, 'Farhan', 'Out').getAttribute('aria-checked'), 'true');
+    assert.equal(await mark(gate.page, 'Kavya', 'No walking').getAttribute('aria-checked'), 'true');
+    assert.equal(await mark(gate.page, 'Lalita', 'In').getAttribute('aria-checked'), 'true');
+    const kavya = gate.page.getByRole('listitem').filter({ hasText: 'Kavya' });
+    await kavya.getByText('No walking · today').waitFor();
+    const lalita = gate.page.getByRole('listitem').filter({ hasText: 'Lalita' });
+    await lalita.getByText(/^Walking band · by Mina · since/).waitFor();
+    assert.equal(await gate.page.getByRole('button', { name: /walking band for/i }).count(), 0, 'A greeter does not set a walking band');
+    await mark(gate.page, 'Firoz', 'Out').click();
     await gate.page.getByText('Save who is in before giving a walking.').waitFor();
-    await gate.page.getByRole('button', { name: 'Farhan is out' }).click();
+    await mark(gate.page, 'Farhan', 'In').click();
     await gate.page.getByText('Farhan is handed token 2.').waitFor();
-    await gate.page.getByRole('button', { name: 'Farhan is in' }).click();
+    await mark(gate.page, 'Farhan', 'Out').click();
     await gate.page.getByText('Save who is in before sending this back.').waitFor();
     assert.equal(await gate.page.getByRole('button', { name: 'Send back token 4' }).isDisabled(), true);
     assert.equal(await gate.page.getByRole('button', { name: 'Give this walking' }).count(), 0);
-    await gate.page.getByRole('button', { name: 'Firoz is out' }).click();
+    await mark(gate.page, 'Firoz', 'In').click();
     await gate.page.getByRole('button', { name: 'Give this walking' }).waitFor();
-    assert.equal(await gate.page.getByRole('button', { name: 'Geeta is in' }).isDisabled(), true);
-    assert.equal(await gate.page.getByRole('button', { name: 'Heena is in' }).isDisabled(), true);
-    await gate.page.getByText('Heena · E4 · 0 today · with a customer at another showroom').waitFor();
+    /* Today's no walking is saved with who is in. */
+    await mark(gate.page, 'Firoz', 'No walking').click();
+    await gate.page.getByRole('button', { name: 'Save who is in' }).click();
+    assert.equal(report.rosters.length, 1);
+    assert.deepEqual([...report.rosters[0].no_walking_ids].sort(), [2, 6]);
+    assert.ok(report.rosters[0].present_ids.includes(2) && report.rosters[0].present_ids.includes(6) && !report.rosters[0].present_ids.includes(1));
+    await gate.page.getByRole('button', { name: 'Give this walking' }).waitFor();
+    assert.equal(await mark(gate.page, 'Firoz', 'In').getAttribute('aria-checked'), 'true', 'the saved floor comes back from the server');
+    assert.equal(await mark(gate.page, 'Geeta', 'Out').isDisabled(), true);
+    assert.equal(await mark(gate.page, 'Heena', 'Out').isDisabled(), true);
+    await gate.page.getByRole('listitem').filter({ hasText: 'Heena' }).getByText('At another showroom').waitFor();
+    /* Asked for, straight from the row, and the choice clears after the handoff. */
+    await gate.page.getByRole('button', { name: 'Firoz was asked for' }).click();
+    await gate.page.getByRole('button', { name: 'This customer asked for them' }).click();
+    assert.equal(report.personals.length, 1);
+    assert.deepEqual(report.personals[0], { branch_id: 7, employee_id: 2, choice: 'named' });
+    await gate.page.getByRole('button', { name: 'This customer asked for them' }).waitFor({ state: 'detached' });
+    assert.equal(await gate.page.getByRole('button', { name: 'They will wait' }).count(), 0, 'a second tap cannot queue a waiting customer');
+    await gate.page.getByRole('button', { name: 'Kavya was asked for' }).click();
+    await gate.page.getByText('No walking today: an asked-for customer still goes to them.').waitFor();
+    await gate.page.getByRole('button', { name: 'This customer asked for them' }).waitFor();
     await gate.page.getByRole('combobox', { name: 'RSO' }).click();
     await gate.page.getByRole('option', { name: 'Jaya' }).click();
     await gate.page.getByText('Token 11 is handed to them now. This customer waits behind.').waitFor();
@@ -271,8 +413,8 @@ try {
     await gate.page.getByRole('combobox', { name: 'RSO' }).click();
     await gate.page.getByRole('option', { name: 'Firoz' }).click();
     await gate.page.getByText('They will see Firoz. Personal. The walking pointer stays.', { exact: true }).waitFor();
-    await gate.page.getByText(/Heena · with a customer at another showroom · .+ · since/).waitFor();
-    await gate.page.getByText(/Isha · token 9 · .+ · since/).waitFor();
+    await gate.page.locator('.floor-row-meta', { hasText: /^At another showroom · .+ · since/ }).waitFor();
+    await gate.page.locator('.floor-row', { hasText: 'Isha' }).locator('.floor-row-meta', { hasText: /^Token 9 · .+ · since/ }).waitFor();
     await gate.page.getByRole('button', { name: 'Send back token 4' }).waitFor();
     await gate.page.getByText('Geeta is handed token 12. Jaya is handed token 11. This customer goes to Firoz. The pointer moves there.').waitFor();
     await gate.page.getByText('Token 8 · walking · Firoz · form started').waitFor();
@@ -283,12 +425,13 @@ try {
     await gate.page.getByText(/Token 6 · asked for Esha, who is not in · Heena · open since/).waitFor();
     await gate.page.getByText('Token 13 · asked for Geeta · Firoz').waitFor();
     await gate.page.getByText('Token 7 · sent back, waiting at the gate · taken from Firoz').waitFor();
-    await gate.page.getByText(/Geeta · E3 · 0 today · open since/).waitFor();
+    await gate.page.getByText(/^E3 · 0 walkings today · open since/).waitFor();
     await gate.page.getByText(/Asha · 9812345678 asked for Farhan and left/).waitFor();
-    await gate.page.getByText('Firoz · E2 · 1 today').waitFor();
+    await gate.page.getByText('E2 · 1 walking today', { exact: true }).waitFor();
     assert.equal(await gate.page.getByRole('link', { name: 'Dashboard' }).count(), 0);
     assert.equal(await gate.page.getByRole('link', { name: 'My customer' }).count(), 0);
-    await gate.page.getByRole('link', { name: 'Floor' }).waitFor();
+    /* The shell also lists "Floor report"; only the exact name is the board. */
+    await gate.page.getByRole('link', { name: 'Floor', exact: true }).first().waitFor();
     await gate.page.evaluate(() => {
         const button = [...document.querySelectorAll('button')].find((item) => item.textContent.includes('Give this walking'));
         button.click();
@@ -314,15 +457,13 @@ try {
     assert.equal(await left.isDisabled(), false);
     await left.click();
     assert.equal(report.notes.length, 1);
-    await gate.page.waitForFunction(() => {
-        const label = [...document.querySelectorAll('label')].find((item) => item.textContent.startsWith('Customer name'));
-        const input = label ? document.getElementById(label.getAttribute('for')) : null;
-        const button = [...document.querySelectorAll('button')].find((item) => item.textContent.includes('They left'));
-        return input && input.value === '' && button && button.disabled;
-    });
+    await gate.page.getByLabel('Customer name').waitFor({ state: 'detached' });
     assert.equal(report.notes[0].customer_name, 'Meera');
     assert.equal(report.notes[0].customer_mobile, '9812345678');
     assert.equal(report.notes[0].requested_employee_id, 1);
+    await gate.page.getByRole('combobox', { name: 'RSO' }).click();
+    await gate.page.getByRole('option', { name: 'Farhan' }).click();
+    assert.equal(await gate.page.getByLabel('Customer name').inputValue(), '', 'a new ask starts with an empty note');
 
     await gate.page.setViewportSize({ width: 360, height: 780 });
     await gate.page.locator('.ax-actionbar').getByText('This walking goes to Firoz, token 7.').waitFor();
@@ -336,8 +477,10 @@ try {
     assert.ok(give.height >= 44, `Give is a phone target, box ${JSON.stringify(give)}`);
     const mobile = await gate.page.getByLabel('Mobile').boundingBox();
     assert.ok(mobile && mobile.height >= 44, `Mobile is a phone target, box ${JSON.stringify(mobile)}`);
-    const out = await gate.page.getByRole('button', { name: 'Farhan is out' }).boundingBox();
-    const inn = await gate.page.getByRole('button', { name: 'Firoz is in' }).boundingBox();
+    const out = await mark(gate.page, 'Farhan', 'Out').boundingBox();
+    const inn = await mark(gate.page, 'Firoz', 'In').boundingBox();
+    const offBox = await mark(gate.page, 'Kavya', 'No walking').boundingBox();
+    assert.ok(offBox && offBox.width >= 44 && offBox.height >= 44, `No walking is a phone target, box ${JSON.stringify(offBox)}`);
     assert.ok(out && out.width >= 44 && out.height >= 44, `Out is a phone target, box ${JSON.stringify(out)}`);
     assert.ok(inn && inn.width >= 44 && inn.height >= 44, `In is a phone target, box ${JSON.stringify(inn)}`);
     const overflow = await gate.page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
@@ -388,7 +531,7 @@ try {
     assert.ok(longNote.bodyOverflow <= 1, `A long gate note stays on the phone, overflow ${longNote.bodyOverflow}`);
     assert.ok(longNote.noteRight <= longNote.view + 1, `A long gate note stays inside the phone, right ${longNote.noteRight} view ${longNote.view}`);
     const longRow = await gate.page.evaluate(() => {
-        const span = [...document.querySelectorAll('.floor-board .floor-row > span')].find((item) => item.textContent.includes('Farhan'));
+        const span = [...document.querySelectorAll('.floor-board .floor-person .floor-person-name')].find((item) => item.textContent.includes('Farhan'));
         if (!span) return { missing: true };
         const previous = span.textContent;
         span.textContent = 'BalasubramanianKrishnamurthyIyerNadarSubramanianVenkateswaran · E1 · 0 today';
@@ -608,6 +751,13 @@ try {
     await desk.page.getByRole('button', { name: 'Close incomplete token 4' }).waitFor();
     assert.equal(await desk.page.getByText('Choose a showroom to open its floor.').count(), 0, 'The chosen showroom stays on this browser');
     await desk.page.getByText('Closing token 4 still counts this walking. The pointer stays.').waitFor();
+    await desk.page.getByRole('button', { name: 'Remove walking band for Lalita' }).waitFor();
+    await desk.page.getByRole('button', { name: 'Walking band for Firoz' }).click();
+    assert.equal(report.bands.length, 1);
+    assert.deepEqual(report.bands[0], { branch_id: 7, employee_id: 2, band: true });
+    await desk.page.getByRole('button', { name: 'Remove walking band for Lalita' }).click();
+    assert.equal(report.bands.length, 2);
+    assert.deepEqual(report.bands[1], { branch_id: 7, employee_id: 7, band: false });
     await desk.page.getByRole('combobox', { name: 'RSO' }).click();
     await desk.page.getByRole('option', { name: 'Farhan' }).click();
     await desk.page.getByText('They will see Firoz. Personal. The walking pointer stays.').waitFor();
@@ -618,7 +768,11 @@ try {
     assert.equal(await desk.page.getByLabel('Customer name').count(), 0);
     await desk.page.getByRole('combobox', { name: 'RSO' }).click();
     await desk.page.getByRole('option', { name: 'Farhan' }).click();
-    await desk.page.getByText('No RSO is free to see them.').waitFor();
+    await desk.page.getByText('No RSO in today is taking walk-ins, so nobody else can see them.').waitFor();
+    await desk.page.getByText(/^No RSO in today is taking walk-ins yet\..*handed to the first RSO who takes walk-ins\.$/).waitFor();
+    await desk.page.locator('.floor-next-name').filter({ hasText: 'Nobody taking walk-ins' }).waitFor();
+    await desk.page.getByRole('button', { name: 'Customer is waiting' }).waitFor();
+    assert.equal(await desk.page.getByRole('button', { name: 'Give this walking' }).count(), 0);
     await desk.page.getByText('This customer waits at the gate, behind token 7.').waitFor();
     assert.equal(await desk.page.getByRole('button', { name: 'They will see someone else' }).isDisabled(), true);
     await desk.page.getByRole('combobox', { name: 'Showroom' }).click();
@@ -661,6 +815,17 @@ try {
     await seller.page.getByText('Closing this form hands token 4 to Farhan.').waitFor();
     await seller.page.getByText('Asked for you, customer did not wait. Token 3 is with Firoz.').waitFor();
     await seller.page.getByText('Walking. This is set at the gate.').waitFor();
+    await seller.page.getByText('You are with a customer.', { exact: true }).waitFor();
+    await seller.page.getByText('In today', { exact: true }).waitFor();
+    const myList = seller.page.getByRole('region', { name: 'My customers today' });
+    await myList.getByText('Token 3 · Walking').waitFor();
+    await myList.getByText('Asha · 9812345678').waitFor();
+    await myList.getByText('Purchased', { exact: true }).waitFor();
+    await myList.getByText('Token 5 · Personal · asked for Farhan').waitFor();
+    await myList.getByText('Open', { exact: true }).waitFor();
+    assert.equal(await seller.page.getByText('Loading the floor.').count(), 0);
+    /* No Floor MIS button for an RSO: /floor/report refuses role user until the owner confirms batch 21. */
+    assert.equal(await seller.page.getByRole('button', { name: 'Floor MIS' }).count(), 0);
     const closeForm = seller.page.getByRole('button', { name: 'Close this customer' });
     assert.equal(await closeForm.isDisabled(), true);
     await seller.page.getByLabel('Customer name').fill('Asha');
@@ -676,6 +841,25 @@ try {
     await seller.page.getByRole('option', { name: 'Other', exact: true }).click();
     assert.equal(await closeForm.isDisabled(), true);
     await seller.page.getByLabel('Where they came from').fill('Wedding fair');
+    assert.equal(await closeForm.isDisabled(), false);
+    /* Did not purchase: a reason from the list is required, and Other needs words. */
+    await seller.page.getByRole('button', { name: 'Did not purchase' }).click();
+    assert.equal(await closeForm.isDisabled(), true);
+    await seller.page.getByRole('combobox', { name: 'Why they did not buy' }).click();
+    for (const label of ['Rate zyada', 'Design pasand nahi', 'Sirf dekhne aaye', 'Baad me aayenge', 'Stock nahi tha']) {
+        await seller.page.getByRole('option', { name: label, exact: true }).waitFor();
+    }
+    await seller.page.getByRole('option', { name: 'Other', exact: true }).click();
+    assert.equal(await closeForm.isDisabled(), true);
+    await seller.page.getByLabel('Why, in a few words').fill('Wants a gold coin');
+    assert.equal(await closeForm.isDisabled(), false);
+    const reasonDeadline = Date.now() + 3000;
+    while (!report.drafts.some((draft) => draft.not_purchased_reason === 'other') && Date.now() < reasonDeadline) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.ok(report.drafts.some((draft) => draft.not_purchased_reason === 'other' && draft.not_purchased_note === 'Wants a gold coin'), 'the reason is saved with the draft');
+    await seller.page.getByRole('button', { name: 'Purchased' }).click();
+    assert.equal(await seller.page.getByRole('combobox', { name: 'Why they did not buy' }).count(), 0);
     assert.equal(await closeForm.isDisabled(), false);
     const draftsBeforeClose = report.drafts.length;
     assert.equal(await seller.page.getByRole('button', { name: 'Give this walking' }).count(), 0);
@@ -723,7 +907,7 @@ try {
     await seller.page.keyboard.press('Escape');
     await directory.waitFor({ state: 'hidden' });
     const longStrip = await seller.page.evaluate(() => {
-        const line = document.querySelector('.floor-strip p');
+        const line = document.querySelector('.floor-mine-place .floor-note');
         if (!line) return { missing: true };
         const previous = line.textContent;
         line.textContent = 'You are with a customer. The next walking goes to BalasubramanianKrishnamurthyIyerNadarSubramanianVenkateswaran. 1 present name is ahead. You have received 2 walkings today.';
@@ -826,6 +1010,17 @@ try {
     assert.equal(await stuck.page.getByText('This customer is closed. The floor could not be refreshed.').count(), 0);
     await stuck.context.close();
 
+    const stuckGate = await openSession(greeter, [showroom(7, 'TEST', 'Trading showroom')], { liveFailsFirstLoad: true });
+    await stuckGate.page.setViewportSize({ width: 1440, height: 900 });
+    await stuckGate.page.goto(`${base}/floor`);
+    await stuckGate.page.getByText('Loading the floor.').waitFor();
+    await stuckGate.page.getByRole('alert').filter({ hasText: 'The floor could not be loaded. Try again.' }).waitFor({ timeout: 8000 });
+    await new Promise((resolve) => setTimeout(resolve, 4500));
+    assert.equal(await stuckGate.page.getByText('Loading the floor.').count(), 0, 'a failed live refresh with no board does not leave Loading on screen');
+    await stuckGate.page.getByRole('button', { name: 'Try again' }).click();
+    await stuckGate.page.getByRole('button', { name: 'Give this walking' }).waitFor();
+    await stuckGate.context.close();
+
     const unassigned = { ...rso, id: 40, full_name: 'Unassigned', branch_ids: [] };
     const lone = await openSession(unassigned, [], { noShowroom: true });
     await lone.page.setViewportSize({ width: 1440, height: 900 });
@@ -844,13 +1039,63 @@ try {
     await gatePhone.page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: 'More', exact: true }).click();
     assert.equal(await gatePhone.page.getByRole('button', { name: 'Reports', exact: true }).count(), 0, 'A floor manager phone does not offer Reports');
     assert.equal(await gatePhone.page.getByRole('button', { name: 'Payments', exact: true }).count(), 0, 'A floor manager phone does not offer Payments');
-    const vendors = gatePhone.page.getByRole('button', { name: 'Vendors', exact: true });
+    /* More mirrors the sidebar since 24-Sep-2026, so the vendor catalog carries
+       the sidebar's own name, "Catalog" (the same /vendors/products page). */
+    const vendors = gatePhone.page.getByRole('button', { name: 'Catalog', exact: true });
     await vendors.waitFor();
     const vendorsBox = await vendors.boundingBox();
-    assert.ok(vendorsBox && vendorsBox.height >= 44, `Vendors is a phone target, box ${JSON.stringify(vendorsBox)}`);
+    assert.ok(vendorsBox && vendorsBox.height >= 44, `Catalog is a phone target, box ${JSON.stringify(vendorsBox)}`);
     await gatePhone.page.keyboard.press('Escape');
     await vendors.waitFor({ state: 'hidden' });
     await gatePhone.context.close();
+
+    /* Phone layout (owner 24-Sep-2026): the gate board, the manager's desk,
+       My customer and the Floor MIS on a touch phone at 360 / 390 / 430. */
+    report.rsoClosed = false;
+    report.rsoCloseStarted = false;
+    report.phoneLayout = [];
+    const phoneFailures = [];
+    const phoneSweepSession = async (label, sessionUser, open) => {
+        const session = await openSession(sessionUser, [showroom(7, 'TEST', 'Trading showroom')], { touch: true });
+        try {
+            for (const width of PHONE_WIDTHS) {
+                await session.page.setViewportSize({ width, height: PHONE_HEIGHTS[width] });
+                await open(session.page);
+                await phoneShot(session.page, path.join(output, `floor-phone-${label}-${width}.png`));
+                try {
+                    await assertPhoneLayout(session.page, `${label} ${width}`, { results: report.phoneLayout });
+                } catch (error) {
+                    phoneFailures.push(error.message);
+                }
+                /* Owner decision 25-Sep-2026: no tile, field or fact label wraps on a phone. */
+                try {
+                    await assertOneLineLabels(session.page, label);
+                } catch (error) {
+                    phoneFailures.push(error.message);
+                }
+            }
+        } finally {
+            await session.context.close();
+        }
+    };
+    const singleShowroomManager = { ...manager, branch_ids: [7] };
+    await phoneSweepSession('gate', greeter, async (phone) => {
+        await phone.goto(`${base}/floor`);
+        await phone.getByRole('button', { name: 'Give this walking' }).waitFor();
+    });
+    await phoneSweepSession('desk', singleShowroomManager, async (phone) => {
+        await phone.goto(`${base}/floor`);
+        await phone.getByRole('button', { name: 'Close incomplete token 4' }).waitFor();
+    });
+    await phoneSweepSession('mine', rso, async (phone) => {
+        await phone.goto(`${base}/floor/mine`);
+        await phone.getByText('This customer is yours. Token 5.').waitFor();
+    });
+    await phoneSweepSession('report', singleShowroomManager, async (phone) => {
+        await phone.goto(`${base}/floor/report?from=2026-09-21&to=2026-09-22`);
+        await phone.getByText('Rate zyada', { exact: true }).first().waitFor();
+    });
+    assert.deepEqual(phoneFailures, [], `Phone layout:\n${phoneFailures.join('\n')}`);
 
     assert.deepEqual(report.pageErrors, []);
 } finally {

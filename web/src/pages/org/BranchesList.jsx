@@ -16,13 +16,15 @@ import {
     BRANCH_STATUS_OPTIONS, BRANCH_SELLS_OPTIONS, branchStatus, branchSellsLabel, branchTitle,
     branchForm, branchFingerprint, branchRecordFingerprint, branchPayload, validateBranchForm,
     branchFilters, branchFilterParams, branchMapUrl, branchLinkingNotice, emptyBranchDraft, sanitizeBranchDraft,
+    BRANCH_OPENED_ON_HELP, branchOpenedOn,
 } from './branchModel.js';
 import { useOrgDirectoryDraft } from './useOrgDirectoryDraft.js';
 import { EntityHistoryPanel } from './EntityHistoryPanel.jsx';
 import { Drawer, PageHeader, Surface, Tools } from '../../anvatrix/Chrome.jsx';
 import { Button } from '../../anvatrix/Button.jsx';
 import { Banner, Pager, RecordList, SkeletonRows } from '../../anvatrix/Data.jsx';
-import { FieldGrid, SelectField, TextAreaField, TextField } from '../../anvatrix/Fields.jsx';
+import { DateField, FieldGrid, SelectField, TextAreaField, TextField } from '../../anvatrix/Fields.jsx';
+import { formatDate } from '../../anvatrix/format.js';
 
 const positivePage = (value) => (Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : 1);
 const signature = (value) => JSON.stringify(value);
@@ -297,6 +299,7 @@ function BranchDirectory({ actorKey }) {
                 { k: 'State', v: row.state || 'Not recorded' },
                 { k: 'Status', v: branchStatus(row.is_active) },
                 { k: 'Sells', v: branchSellsLabel(row.sells) },
+                { k: 'Opening date', v: branchOpenedOn(row) ? formatDate(branchOpenedOn(row)) : 'Not set · taken from records' },
                 { k: 'Address', v: row.address || 'Not recorded' },
                 { k: 'Map', v: mapLink(row.gmap_link) },
             ],
@@ -587,11 +590,29 @@ function BranchDirectory({ actorKey }) {
                             placeholder="Not recorded · unchanged"
                             onChange={(value) => updateField('sells', value)}
                         />
+                        <DateField
+                            label="Opening date"
+                            value={form.opened_on}
+                            disabled={busy}
+                            placeholder="Not set"
+                            onChange={(value) => { updateField('opened_on', value || ''); touch('opened_on'); }}
+                            error={fieldError('opened_on')}
+                            help={BRANCH_OPENED_ON_HELP}
+                        />
+                        {form.opened_on ? (
+                            <Button
+                                label="Clear opening date"
+                                variant="ghost"
+                                size="sm"
+                                disabled={busy}
+                                onClick={() => updateField('opened_on', '')}
+                            />
+                        ) : null}
                     </FieldGrid>
                     <p className="ax-muted">
                         {drawer.editing
                             ? 'Inactive showrooms remain in this registry and are excluded from operational showroom lists. Warehouses stay on stock and organisation, leave selling screens. Unrecorded status stays unchanged unless you select a value.'
-                            : 'New showrooms join the active selling roster. Registration does not establish a trading date.'}
+                            : 'New showrooms join the active selling roster. Registration alone does not set a trading date; fill in the opening date if the showroom has no sales, stock or collection history yet.'}
                     </p>
                     {formFailure ? <p ref={failureRef} tabIndex={-1} role="alert" className="org-report-error">{formFailure}</p> : null}
                 </form>

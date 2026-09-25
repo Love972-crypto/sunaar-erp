@@ -17,6 +17,7 @@ import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
 import assert from 'node:assert/strict';
 import { answerLiveEvents } from './helpers/liveEvents.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
+import { phoneSweep } from './helpers/phone-sweep.mjs';
 import { homeForRole, prefersHomeOnSignIn } from '../src/utils/permissions.js';
 
 /* Each role's home is a page that role can open, so /unauthorized never
@@ -88,7 +89,7 @@ const answerTraining = (route, request, url) => {
 };
 try {
     const context = await browser.newContext();
-    await context.route('**/*', async (route) => {
+    const answer = async (route) => {
         const request = route.request(); const url = new URL(request.url());
         if (!url.pathname.startsWith('/api/')) {
             if (/AnvatrixIntro|three[./-]/i.test(url.pathname)) report.decorativeRequests.push(url.pathname);
@@ -132,7 +133,8 @@ try {
             : endpoint === 'logout' ? { message: 'Signed out.' }
             : { message: endpoint === 'forgot-password' ? 'If this email is registered, an OTP has been sent to it.' : 'Password reset successful.' };
         return route.fulfill({ status: 200, json: response });
-    });
+    };
+    await context.route('**/*', answer);
     page = await context.newPage(); page.setDefaultTimeout(15000); page.setDefaultNavigationTimeout(60000);
     await page.clock.install();
     page.on('pageerror', (error) => report.pageErrors.push(error.message));
@@ -302,140 +304,85 @@ try {
     await signInAs('super_admin'); await page.waitForURL(`${base}/dashboard`);
     await page.locator('#main-content').waitFor();
     await page.evaluate(() => document.fonts.ready);
-    assert.equal(await page.locator('.sb-head .brand.sb-brand .brand-line').textContent(), 'Sunaar The Jeweller', 'Sidebar renders the shared BrandMark');
-    assert.equal(await page.locator('.sb .brand-line').count(), 1);
-    assert.equal(await page.locator('.role-chip .dot').count(), 0, 'Role chip has no decorative dot');
-    assert.equal((await page.locator('.role-chip').textContent()).trim(), 'Super Admin');
+    /* Batch 18 (owner-approved anvatrix shell): the app bar carries the wordmark, the theme switch and Sign out;
+       the side nav is one "Main" landmark that lists every screen the role may open as a named link. */
+    assert.equal((await page.locator('.ax-appbar .ax-shell-name').textContent()).trim(), 'Sunaar The Jeweller', 'The app bar carries the wordmark');
+    assert.equal(await page.locator('.ax-shell-name').count(), 1);
+    // Retired: pre-batch-18 design (sidebar BrandMark .sb-head .brand-line and the role chip's pill styling).
+    await page.getByRole('button', { name: 'Sign out', exact: true }).waitFor();
+    /* SH-01 (restored 25-Sep-2026): the shell names who is signed in - showroom PCs are shared. The name and
+       the role label sit beside Sign out; no role label means no role badge (the old chip rule). */
+    const shellUser = page.locator('.ax-appbar .ax-shell-user');
+    const signedIn = async (name, role, label) => {
+        await shellUser.waitFor();
+        /* The leading "Signed in as" is screen-reader text (sr-only); what is on screen is the name and the badge. */
+        assert.equal((await shellUser.innerText()).replace(/\s+/g, ' ').trim().replace(/^Signed in as /, ''), [name, role].filter(Boolean).join(' '), `${label}: the app bar names the account`);
+        assert.equal((await shellUser.locator('.sr-only').textContent()).trim(), 'Signed in as', `${label}: a screen reader hears who is signed in`);
+        assert.equal(await shellUser.locator('.ax-badge').count(), role ? 1 : 0, `${label}: a role badge only when the account has a role label`);
+        if (role) assert.equal((await shellUser.locator('.ax-badge').innerText()).trim(), role, `${label}: the badge is the role label`);
+        assert.equal(await shellUser.getAttribute('title'), `Signed in as ${[name, role].filter(Boolean).join(' · ')}`, `${label}: hover names the account`);
+        assert.ok(await shellUser.evaluate((node, signOut) => node.nextElementSibling === signOut,
+            await page.getByRole('button', { name: 'Sign out', exact: true }).elementHandle()), `${label}: the account sits just before Sign out`);
+    };
+    await signedIn('Synthetic Admin', 'Super Admin', 'super_admin 1440');
+    report.checks.push({ shellSignedIn: 'Synthetic Admin · Super Admin' });
     assert.equal(await page.locator('[role="menu"]').count(), 0, 'No role=menu in the shell');
     await onlyRoboto('body *', 'Dashboard shell 1440');
 
-    // Collapsed rail: keyboard-only flyout.
-    await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).click();
-    await page.locator('.shell.sb-hidden').waitFor();
-    await page.mouse.move(1200, 700);
-    const railHead = (name) => page.locator(`.sb-nav > .sb-group > .sb-group-head[title="${name}"]`);
-    const flyout = (name) => page.locator(`.sb-flyout[role="group"][aria-label="${name}"]`);
-    /* In the DOM is not enough: the rail scrolls, and a flyout clipped by it
-       is invisible. Every link must be the element actually hit at its centre,
-       the panel must sit beside the rail, level with its icon, on screen. */
-    const flyoutOnScreen = (name) => page.evaluate((label) => {
-        const panel = document.querySelector(`.sb-flyout[role="group"][aria-label="${label}"]`);
-        const head = document.querySelector(`.sb-group-head[aria-controls="${panel.id}"]`) || document.querySelector(`.sb-nav > .sb-group > .sb-group-head[title="${label}"]`);
-        const box = panel.getBoundingClientRect(); const icon = head.getBoundingClientRect(); const rail = document.querySelector('.sb').getBoundingClientRect();
-        const links = [...panel.querySelectorAll('a[href]')];
-        const hidden = links.filter((link) => {
-            const r = link.getBoundingClientRect(); const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
-            return !(hit && link.contains(hit));
-        }).map((link) => link.textContent.trim());
-        return { links: links.length, hidden, besideRail: box.left >= rail.right, levelWithIcon: box.top <= icon.top + 1 && box.bottom >= icon.bottom - 1,
-            onScreen: box.top >= 0 && box.bottom <= innerHeight + 1 };
-    }, name);
-    const assertFlyoutOnScreen = async (name) => {
-        const placement = await flyoutOnScreen(name);
-        assert.deepEqual([placement.links > 0, placement.hidden, placement.besideRail, placement.levelWithIcon, placement.onScreen],
-            [true, [], true, true, true], `${name} flyout is visible beside its icon: ${JSON.stringify(placement)}`);
-    };
-    await page.getByRole('button', { name: 'Expand sidebar', exact: true }).focus();
-    for (let step = 0; step < 40 && (await active()).title !== 'Vendors'; step += 1) await page.keyboard.press('Tab');
-    assert.equal((await active()).title, 'Vendors', 'Tab reaches the Vendors rail icon');
-    assert.equal(await railHead('Vendors').getAttribute('aria-expanded'), 'false');
-    await page.keyboard.press('Enter');
-    await flyout('Vendors').waitFor();
-    await page.waitForFunction(() => document.activeElement?.closest('.sb-flyout[role="group"]'));
-    let focus = await active();
-    assert.deepEqual([focus.inFlyout, focus.href, focus.text], [true, '/vendors/dashboard', 'Dashboard'], 'Enter focuses the first child link');
-    assert.equal(await railHead('Vendors').getAttribute('aria-expanded'), 'true');
-    assert.equal(await railHead('Vendors').getAttribute('aria-controls'), await flyout('Vendors').getAttribute('id'));
-    assert.equal(await page.locator('.sb-flyout nav').count(), 0, 'The flyout is not a second nav landmark');
-    await assertFlyoutOnScreen('Vendors');
-    await page.keyboard.press('Escape');
-    await flyout('Vendors').waitFor({ state: 'detached' });
-    assert.equal((await active()).title, 'Vendors', 'Escape returns focus to the rail icon');
-    assert.equal(await railHead('Vendors').getAttribute('aria-expanded'), 'false');
-    // Focus moving within the group keeps the flyout; leaving the group closes it.
-    await page.keyboard.press('Enter'); await flyout('Vendors').waitFor();
-    await page.waitForFunction(() => document.activeElement?.closest('.sb-flyout[role="group"]'));
-    await page.keyboard.press('Tab');
-    assert.equal((await active()).href, '/vendors/list');
-    await page.keyboard.press('Shift+Tab'); await page.keyboard.press('Shift+Tab');
-    assert.equal((await active()).title, 'Vendors');
-    assert.equal(await flyout('Vendors').count(), 1, 'Focus back on the rail icon keeps the flyout open');
-    await page.keyboard.press('Shift+Tab');
-    await flyout('Vendors').waitFor({ state: 'detached' });
-    assert.equal((await active()).title, 'Reports', 'Shift+Tab out of the group closes the flyout');
-    // Choosing a flyout link navigates and returns focus to the rail icon.
-    await page.keyboard.press('Tab'); await page.keyboard.press('Enter');
-    await page.waitForFunction(() => document.activeElement?.closest('.sb-flyout[role="group"]'));
+    // Retired: pre-batch-18 design (collapsible rail with keyboard/hover flyouts and category subgroups). What stays: one named
+    // nav landmark, every destination a named, keyboard-reachable link, and 44px targets on touch screens.
+    const mainNav = page.getByRole('navigation', { name: 'Main', exact: true });
+    assert.equal(await mainNav.count(), 1, 'One Main nav landmark');
+    for (const href of ['/vendors/dashboard', '/vendors/list', '/sales/dashboard', '/stock/gold-plain']) {
+        assert.equal(await mainNav.locator(`a[href="${href}"]`).count(), 1, `${href} is one link in the Main nav`);
+    }
+    const unnamedNav = () => mainNav.locator('a, button').evaluateAll((nodes) => nodes.filter((node) => !(node.getAttribute('aria-label') || node.textContent || '').trim()).map((node) => node.outerHTML.slice(0, 80)));
+    assert.deepEqual(await unnamedNav(), [], 'Every nav item has an accessible name');
+    await mainNav.locator('a[href="/vendors/dashboard"]').focus();
+    assert.equal((await active()).href, '/vendors/dashboard', 'A nav link takes keyboard focus');
     await page.keyboard.press('Enter');
     await page.waitForURL(`${base}/vendors/dashboard`);
-    await flyout('Vendors').waitFor({ state: 'detached' });
-    assert.equal((await active()).title, 'Vendors', 'Following a flyout link keeps focus on its rail icon');
-    // Hover is a preview only: it never moves focus and closes when the pointer leaves.
-    await railHead('Sales').hover();
-    await flyout('Sales').waitFor();
-    assert.equal((await active()).title, 'Vendors', 'Hover does not move focus');
-    // The pointer can travel from the icon onto the panel without it closing.
-    const salesPanel = await flyout('Sales').boundingBox();
-    await page.mouse.move(salesPanel.x + 24, salesPanel.y + 24, { steps: 8 });
-    await page.waitForTimeout(400);
-    assert.equal(await flyout('Sales').count(), 1, 'The preview survives the pointer crossing to it');
-    await assertFlyoutOnScreen('Sales');
-    await page.mouse.move(1200, 700);
-    await flyout('Sales').waitFor({ state: 'detached' });
-    // A click pins it: focus moves in, the pointer can leave, a click outside closes it.
-    await railHead('Sales').click();
-    await flyout('Sales').waitFor();
-    await page.waitForFunction(() => document.activeElement?.closest('.sb-flyout[role="group"]'));
-    assert.equal((await active()).href, '/sales/dashboard');
-    await page.mouse.move(1200, 700); await page.waitForTimeout(400);
-    assert.equal(await flyout('Sales').count(), 1, 'A pinned flyout survives the pointer leaving');
-    // A click on the (non-interactive) topbar background moves focus out of the group.
-    const topbar = await page.locator('.shell-topbar').boundingBox();
-    await page.mouse.click(topbar.x + topbar.width * 0.6, topbar.y + topbar.height / 2);
-    await flyout('Sales').waitFor({ state: 'detached' });
-    // A category subgroup opens inside the flyout at full width, keyboard only.
-    await railHead('Stock').focus(); await page.keyboard.press('Enter');
-    await flyout('Stock').waitFor();
-    await page.waitForFunction(() => document.activeElement?.closest('.sb-flyout[role="group"]'));
-    for (let step = 0; step < 6 && (await active()).title !== 'Gold Plain'; step += 1) await page.keyboard.press('Tab');
-    assert.equal((await active()).title, 'Gold Plain', 'Tab reaches the Gold Plain subgroup inside the flyout');
-    const subgroup = flyout('Stock').locator('.sb-subgroup-head[title="Gold Plain"]');
-    assert.ok((await subgroup.boundingBox()).width > 150, 'Nested subgroup heads keep their full width in the flyout');
-    await page.keyboard.press('Enter');
-    assert.equal(await subgroup.getAttribute('aria-expanded'), 'true');
-    await flyout('Stock').locator('a[href="/stock/gold-plain"]').waitFor();
-    await assertFlyoutOnScreen('Stock');
-    await page.keyboard.press('Tab');
-    assert.equal((await active()).href, '/stock/gold-plain', 'The subgroup links follow in tab order');
-    await page.keyboard.press('Escape');
-    await flyout('Stock').waitFor({ state: 'detached' });
-    assert.equal((await active()).title, 'Stock');
-    await page.getByRole('button', { name: 'Expand sidebar', exact: true }).click();
-    await page.locator('.shell.sb-shown').waitFor();
-    report.checks.push({ collapsedRail: 'role=group flyout', enterFocusesFirstChild: 'pass', escapeReturnsFocus: 'pass', focusOutCloses: 'pass', linkReturnsFocus: 'pass', hoverPreview: 'pass', brandMark: 'pass', roleChipDot: 'removed' });
+    assert.equal(await mainNav.locator('a[href="/vendors/dashboard"]').getAttribute('aria-current'), 'page', 'The current screen is marked in the nav');
+    // Below 1240px the nav collapses to icons: every item keeps its name (aria-label and title) for keyboard and screen-reader users.
+    await page.setViewportSize({ width: 1024, height: 900 });
+    await mainNav.locator('.ax-nav-label').first().waitFor({ state: 'detached' });
+    assert.deepEqual(await unnamedNav(), [], 'Collapsed nav items stay named');
+    assert.deepEqual(await mainNav.locator('a[href]').evaluateAll((nodes) => nodes.filter((node) => !node.getAttribute('title')).length), 0, 'Collapsed nav items show their name on hover');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    report.checks.push({ shellWordmark: 'app bar', mainNavLandmark: 1, namedNavItems: 'pass', keyboardNavLink: 'pass', collapsedNavNamed: 'pass' });
 
-    // Mobile drawer: every row is a 44px touch target.
+    // Phone: the bottom tab bar and its More sheet are 44px touch targets on a touch screen.
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
     for (const width of [360, 390]) {
         await page.setViewportSize({ width, height: 900 });
         await page.goto(`${base}/dashboard`); await page.locator('#main-content').waitFor();
-        await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
-        await page.waitForFunction(() => document.querySelector('.sb')?.classList.contains('is-open') && !document.querySelector('.sb').inert);
-        for (const name of ['Stock', 'Sales']) await page.locator(`.sb-nav > .sb-group > .sb-group-head[title="${name}"]`).click();
-        for (const name of ['Gold Plain', 'Diamond']) await page.locator(`.sb-subgroup-head[title="${name}"]`).click();
-        await page.locator('.sb-subgroup-head[title="Gold Plain"] ~ .sb-children .sb-sublink').first().waitFor();
-        const rows = await page.locator('.sb .sb-link, .sb .sb-group-head, .sb .sb-sublink, .sb .sb-subgroup-head').evaluateAll((nodes) => nodes
-            .filter((node) => node.getBoundingClientRect().height > 0)
-            .map((node) => ({ kind: node.className.split(' ')[0], label: node.getAttribute('title'), height: node.getBoundingClientRect().height })));
-        const short = rows.filter((row) => row.height < 44);
-        assert.deepEqual(short, [], `Drawer rows under 44px at ${width}`);
-        assert.ok(rows.filter((row) => row.kind === 'sb-sublink').length >= 10, `Sublinks measured at ${width}`);
-        assert.ok(rows.filter((row) => row.kind === 'sb-subgroup-head').length >= 4, `Subgroup heads measured at ${width}`);
-        await noOverflow(`Drawer overflow ${width}`);
+        assert.equal(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), true, 'touch screen emulated');
+        const tabs = page.getByRole('navigation', { name: 'Sections', exact: true });
+        await tabs.waitFor();
+        const tabRows = await tabs.locator('button').evaluateAll((nodes) => nodes.map((node) => ({ label: node.textContent.trim(), height: node.getBoundingClientRect().height })));
+        await tabs.getByRole('button', { name: 'More', exact: true }).click();
+        const more = page.getByRole('dialog', { name: 'More', exact: true });
+        await more.waitFor();
+        const moreRows = await more.locator('button').evaluateAll((nodes) => nodes.filter((node) => node.getBoundingClientRect().height > 0).map((node) => ({ label: node.textContent.trim(), height: node.getBoundingClientRect().height })));
+        /* SH-01 on a phone: the bar has no room beside Sign out, so the account heads the More sheet instead. */
+        assert.equal(await page.locator('.ax-appbar .ax-shell-user').count(), 0, `The phone bar keeps wordmark / theme / Sign out at ${width}`);
+        const moreFirst = more.locator('.ax-more-sheet > [role="group"]').first();
+        assert.equal(await moreFirst.getAttribute('aria-label'), 'Signed in as Synthetic Admin · Super Admin', `The More sheet opens with who is signed in at ${width}`);
+        assert.ok(await moreFirst.isVisible(), `The signed-in line is visible at ${width}`);
+        /* An identity line, not a caps nav-section heading: innerText follows text-transform, so the name must keep its case. */
+        assert.equal((await moreFirst.locator('.ax-sidenav-group').innerText()).trim(), 'Signed in as Synthetic Admin · Super Admin',
+            `The signed-in line reads as a sentence, not a section heading, at ${width}`);
+        const rows = [...tabRows, ...moreRows]; // sub-pixel layout (43.9999px) counts as 44
+        assert.deepEqual(rows.filter((row) => Math.round(row.height) < 44), [], `Phone navigation targets under 44px at ${width}`);
+        assert.ok(tabRows.length >= 4 && moreRows.length >= 1, `Phone navigation measured at ${width}: ${JSON.stringify(rows)}`);
+        await noOverflow(`Phone navigation overflow ${width}`);
         if (width === 390) await page.screenshot({ path: path.join(output, 'shell-drawer-390.png') });
         await page.keyboard.press('Escape');
-        await page.waitForFunction(() => document.querySelector('.sb')?.inert === true);
-        report.checks.push({ width, drawerRowsMeasured: rows.length, minRowHeight: Math.min(...rows.map((row) => row.height)) });
+        await more.waitFor({ state: 'hidden' });
+        report.checks.push({ width, phoneNavTargetsMeasured: rows.length, minTargetHeight: Math.min(...rows.map((row) => row.height)) });
     }
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false });
 
     // Retired target paths keep ?month (and the hash) through the redirect.
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -466,13 +413,13 @@ try {
     for (const width of [390, 1440]) {
         await page.setViewportSize({ width, height: 900 });
         await page.goto(`${base}/training/${TRAINING_ID}`);
-        await page.getByRole('note', { name: 'Captions', exact: true }).waitFor();
-        await page.locator('.topbar-page-title', { hasText: trainingResource.title }).waitFor({ state: 'attached' });
+        // Batch 18: the captions note is an anvatrix info Banner (role=status) titled "Captions".
+        await page.getByRole('status').filter({ has: page.locator('.ax-banner-title', { hasText: /^Captions$/ }) }).waitFor();
+        await page.getByRole('heading', { level: 1, name: trainingResource.title, exact: true }).waitFor();
         const viewer = await landmarks();
         assert.deepEqual([viewer.main, viewer.nestedMain, viewer.h1, viewer.h1Text], [1, 0, 1, trainingResource.title], `Training viewer landmarks at ${width}`);
-        assert.equal(await page.locator('.topbar-page-label').textContent(), 'Training & Resources', 'Topbar shows the section label');
-        assert.equal(await page.locator('.app-page-title').evaluate((node) => node.tagName), 'H2', 'PageContainer title is an h2 under the topbar h1');
-        assert.equal((await page.getByRole('note', { name: 'Captions', exact: true }).innerText()).includes('Captions are not available for this video.'), true);
+        // Retired: pre-batch-18 design (topbar h1 + section label with an h2 PageContainer title). The anvatrix PageHeader h1 names the resource.
+        assert.equal((await page.getByRole('status').filter({ has: page.locator('.ax-banner-title', { hasText: /^Captions$/ }) }).innerText()).includes('Captions are not available for this video.'), true);
         assert.equal(await page.locator('video track').count(), 0, 'No captions track without a caption source');
         await noOverflow(`Training viewer overflow ${width}`);
         report.checks.push({ width, trainingViewer: viewer, captionsNote: 'shown' });
@@ -497,8 +444,10 @@ try {
         }
     };
     for (const [role, home, name] of [['inventory', '/stock/dashboard', 'Synthetic Inventory'], ['vendor', '/vendor/dashboard', 'Synthetic Vendor'], ['admin', '/dashboard', 'Synthetic Manager']]) {
-        await signInAs(role, { full_name: name, role_display: role === 'vendor' ? 'Vendor' : role === 'inventory' ? 'Inventory' : 'Admin' });
+        const roleDisplay = role === 'vendor' ? 'Vendor' : role === 'inventory' ? 'Inventory' : 'Admin';
+        await signInAs(role, { full_name: name, role_display: roleDisplay });
         await page.waitForURL(`${base}${home}`);
+        await signedIn(name, roleDisplay, `${role} home`);
         /* Owner decision U254 (19-Sep-2026) opened the CRM Dashboard to admin, so the admin's
            denied page is Customer MIS, which stays super_admin only. */
         await page.goto(`${base}${role === 'admin' ? '/crm/customer-mis' : '/sales/dashboard'}`);
@@ -527,6 +476,12 @@ try {
         await until(() => report.authRequests.filter((entry) => entry === 'logout').length > logoutsBefore, `${role} signed out on the server`);
         report.checks.push({ role, unauthorizedHome: home, loop: 'none', signOut: 'pass' });
     }
+    /* SH-01: an account with no role label shows its name and no badge - never a blank capsule. */
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await signInAs('admin', { full_name: 'Synthetic No Role', role_display: '' });
+    await page.waitForURL(`${base}/dashboard`);
+    await signedIn('Synthetic No Role', '', 'no role label');
+    report.checks.push({ shellSignedInWithoutRoleLabel: 'name only, no badge' });
     // No session: the recovery is signing in.
     await page.evaluate(() => localStorage.clear());
     await page.goto(`${base}/unauthorized`);
@@ -542,6 +497,33 @@ try {
     await page.getByRole('button', { name: 'Sign out', exact: true }).click();
     await page.waitForURL(`${base}/login`);
     report.checks.push({ signedOutRecovery: 'sign in', unknownRoleRecovery: 'sign out only' });
+
+    /* Phone layout (owner 24-Sep-2026): sign-in, both steps of the password
+       reset and the access-denied page, signed out, on a touch phone at
+       360 / 390 / 430. */
+    report.phoneLayout = [];
+    planned = null;
+    const phoneForgot = async (phone) => {
+        await phone.goto(`${base}/forgot-password`);
+        await phone.getByRole('button', { name: 'Send OTP', exact: true }).waitFor();
+    };
+    await phoneSweep(browser, {
+        name: 'auth', output, results: report.phoneLayout,
+        prepare: async (phoneContext) => { await phoneContext.route('**/*', answer); },
+        onPage: (phone) => phone.on('pageerror', (error) => report.pageErrors.push(error.message)),
+        states: [
+            { label: '/login', open: async (phone) => { await phone.goto(`${base}/login`); await phone.getByRole('button', { name: 'Sign in', exact: true }).waitFor(); } },
+            { label: '/forgot-password', open: phoneForgot },
+            { label: 'reset code step', open: async (phone) => {
+                await phoneForgot(phone);
+                await phone.getByLabel('Registered email', { exact: true }).fill(email);
+                await phone.getByRole('button', { name: 'Send OTP', exact: true }).click();
+                await phone.getByLabel('6-digit code', { exact: true }).waitFor();
+            } },
+            { label: '/unauthorized', open: async (phone) => { await phone.goto(`${base}/unauthorized`); await phone.getByRole('heading', { name: 'No permission', exact: true }).waitFor(); } },
+        ],
+    });
+    report.checks.push({ phoneLayoutProbe: 'pass', widths: [360, 390, 430] });
 
     assert.deepEqual(report.unexpectedWrites, [], 'No write outside auth, the realtime ticket and the training session');
     assert.ok(report.trainingWrites.every((endpoint) => endpoint.startsWith('/api/training/')), 'Training writes stay on training endpoints');

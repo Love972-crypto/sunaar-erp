@@ -426,6 +426,8 @@ const validateBranch = (b) => {
     if (!b.address  || !String(b.address).trim())  e.push('Address is required.');
     if (!b.state    || !String(b.state).trim())    e.push('State is required.');
     if (!b.gmap_link|| !String(b.gmap_link).trim())e.push('Google Map Link is required.');
+    // Optional; the service applies the same rule again before any write.
+    try { branchSvc.parseOpenedOn(b); } catch (err) { e.push(err.message); }
     return e;
 };
 

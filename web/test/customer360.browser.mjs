@@ -25,6 +25,7 @@ import assert from 'node:assert/strict';
 import { answerLiveEvents, liveEventsStats } from './helpers/liveEvents.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
 import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
+import { sweepPhoneAll } from './helpers/phone-sweep-all.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.SUNAAR_QA_NODE_MODULES ? path.join(process.env.SUNAAR_QA_NODE_MODULES, 'playwright') : 'playwright');
@@ -39,7 +40,9 @@ const NAME = 'Synthetic Profile Customer With A Deliberately Long Display Name';
 const SECTION_ERROR = 'These customer records could not load. Try again.';
 const SALE_BILLS_ONLY = 'Sale bills only · advance and booking payments are under Payments';
 const user = { id: 999999, role: 'super_admin', account_type: 'admin', full_name: 'QA Fixture', role_display: 'Super Admin', branch_ids: [] };
-const report = { fixtureOnly: true, timezone: 'Pacific/Auckland', checks: [], pageErrors: [], blockedExternal: [], unexpectedWrites: [], requests: [] };
+const report = { fixtureOnly: true, timezone: 'Pacific/Auckland', checks: [], pageErrors: [], blockedExternal: [], unexpectedWrites: [], requests: [], appFindings: [], phoneLayout: [] };
+/* An app finding is recorded here and fails the run at the end, after every other check. */
+const finding = (text) => { if (!report.appFindings.includes(text)) report.appFindings.push(text); };
 /* failures: request key → number of responses still to fail. The app's query
    client retries a failed load once on its own, so a visible error needs two. */
 const state = { failures: new Map(), kittyFailed: false, tasksStorage: false, noActionTask: false };
@@ -357,8 +360,8 @@ try {
 
     const region = (name) => page.getByRole('region', { name, exact: true });
     const records = () => page.getByRole('region', { name: 'Customer records', exact: true });
-    const tab = (label) => records().getByRole('tab', { name: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\&]/g, '\\$&')}(\\s(\\d+|—))?$`) });
-    const panel = (label) => page.getByRole('tabpanel', { name: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\&]/g, '\\$&')}(\\s(\\d+|—))?$`) });
+    const tab = (label) => records().getByRole('tab', { name: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\&]/g, '\\$&')}(\\s(\\d+|—|No data))?$`) });
+    const panel = (label) => page.getByRole('tabpanel', { name: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\&]/g, '\\$&')}(\\s(\\d+|—|No data))?$`) });
     const tabName = async (label) => (await tab(label).textContent()).replace(/\s+/g, ' ').trim();
     const openTab = async (label) => {
         await tab(label).click();
@@ -366,8 +369,24 @@ try {
         await shown.waitFor();
         return shown;
     };
+    /* The anvatrix DateField is a read-only input set from its calendar, never typed. */
+    const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const pickDate = async (input, ymd) => {
+        const [year, month, day] = ymd.split('-').map(Number);
+        await input.click();
+        const pop = page.locator('.ax-dp-pop, .ax-modal-sheet .ax-dp').last();
+        await pop.waitFor();
+        for (let step = 0; step < 36; step++) {
+            const [shownMonth, shownYear] = (await pop.locator('.ax-dp-switch').innerText()).trim().split(/\s+/);
+            const diff = (year - Number(shownYear)) * 12 + (month - 1 - MONTHS.indexOf(shownMonth));
+            if (diff === 0) break;
+            await pop.getByRole('button', { name: diff > 0 ? 'Next month' : 'Previous month', exact: true }).click();
+        }
+        await pop.locator('.ax-dp-day:not([data-outside])').filter({ hasText: new RegExp(`^${day}$`) }).click();
+        await pop.waitFor({ state: 'detached' });
+    };
     const openSection = async (card) => {
-        await card.locator('.sov-card__toggle').first().click();
+        await card.locator('.ax-section-toggle').first().click();
         return card;
     };
     const noOverflow = async (label) => {
@@ -387,18 +406,25 @@ try {
         }
         assert.fail(label);
     };
-    /* Each section's first request fails: its own error appears, then its own retry recovers. */
+    /* Each section's first request fails: its own error appears, then its own retry recovers.
+       Batch-18: the error is an anvatrix Banner (title + "Try again." body) with a Retry button. */
     const retrySectionErrors = async (card, expected) => {
-        const errors = card.locator(`:text-is("${SECTION_ERROR}")`);
+        const [errorTitle] = SECTION_ERROR.split('. ');
+        const errors = card.locator('.ax-banner').filter({ has: page.locator('.ax-banner-title', { hasText: errorTitle }) });
         await errors.first().waitFor();
         for (let attempt = 0; attempt < 50 && (await errors.count()) < expected; attempt++) await page.waitForTimeout(100);
         assert.equal(await errors.count(), expected, 'Each failed table shows its own error');
         for (let remaining = expected; remaining > 0; remaining--) {
-            await card.getByRole('button', { name: 'Try again', exact: true }).first().click();
+            await errors.first().getByRole('button', { name: /^(Try again|Retry)$/ }).click();
             for (let attempt = 0; attempt < 100 && (await errors.count()) >= remaining; attempt++) await page.waitForTimeout(100);
             assert.equal(await errors.count(), remaining - 1, 'Retry recovers the failed table');
         }
     };
+    /* A bill in the Bills tab is a record card: its head is the disclosure
+       and its body holds the bill detail, read when the card opens. */
+    const billCard = (scope, invoice, fy) => scope.locator('.ax-list-card')
+        .filter({ has: page.locator('.ax-list-title', { hasText: invoice }) })
+        .filter({ has: page.locator('.ax-list-title', { hasText: fy }) }).first();
     const loadProfile = async (width, failures = []) => {
         state.failures = new Map(failures.map((key) => [key, 2]));
         /* Leave the previous profile first: resizing across the 768px table
@@ -464,7 +490,7 @@ try {
         /* 2. All available history: exactly four KPIs with the canvas copy. */
         const history = region('All available history');
         const historyText = await history.innerText();
-        assert.equal(await history.locator('.kpi').count(), 4);
+        assert.equal(await history.locator('.ax-stat').count(), 4);
         assert.match(historyText, /Since 01-Apr-2023 · older history may be missing/i);
         assert.match(historyText, /Eligible bills\s+2\s+Returns are not bills/i);
         assert.match(historyText, /Net purchase\s+₹300\s+Gross ₹320 · returns/i);
@@ -478,16 +504,16 @@ try {
            follow-ups has none until both of its lists load. */
         const tablist = records().getByRole('tablist', { name: 'Customer records', exact: true });
         const tabLabels = () => tablist.getByRole('tab').evaluateAll((tabs) => tabs.map((node) => node.textContent.replace(/\s+/g, ' ').trim()));
-        assert.deepEqual(await tabLabels(), ['Overview', 'Bills 3', 'Payments 3', 'Kitty —', 'Calls & follow-ups 2', 'Timeline']);
+        assert.deepEqual(await tabLabels(), ['Overview', 'Bills 3', 'Payments 3', 'Kitty No data', 'Calls & follow-ups 2', 'Timeline']);
 
         /* 4. Current: a failed Kitty part leaves the other KPIs intact and offers its own retry. */
         const current = region('Current');
-        assert.equal(await current.locator('.kpi').count(), 4);
+        assert.equal(await current.locator('.ax-stat').count(), 4);
         /* The card title is plain 'Current'; the as-of stamp is its own provenance chip. */
         assert.ok((await current.innerText()).trimStart().startsWith('Current'), 'the card title is plain Current, with no as-of clause');
         assert.match(await current.innerText(), /As of 14-Sep-2026 · \d{2}:\d{2} IST/);
         assert.match(await current.innerText(), /Outstanding receivable\s+Unavailable\s+No receivable ledger source/i);
-        assert.match(await current.innerText(), /Kitty accounts\s+—\s+Could not load/i);
+        assert.match(await current.innerText(), /Kitty accounts\s+No data\s+Could not load/i);
         assert.doesNotMatch(await current.innerText(), /paid to date/i);
         state.kittyFailed = false;
         await current.getByRole('button', { name: 'Retry current', exact: true }).click();
@@ -560,8 +586,14 @@ try {
 
         /* 7. Bills: sale bills only (OQ-14), linked records beside, bill detail by FY. */
         const bills = await openTab('Bills');
-        const fy2025 = bills.getByRole('button', { name: 'Show Bill detail for bill 1949 FY 2025-26', exact: true });
+        const fy2025Card = billCard(bills, '1949', 'FY 2025-26');
+        const fy2025 = fy2025Card.locator(':scope > .ax-list-head');
         await fy2025.waitFor();
+        assert.equal(await fy2025.getAttribute('aria-expanded'), 'false');
+        const billsReadEarly = [...new Set(report.requests.filter((request) => request.kind === 'bill').map((request) => request.billId))];
+        if (billsReadEarly.length) {
+            finding(`Customer 360 Bills: every bill card mounts its bill detail while collapsed, so opening the tab reads ${billsReadEarly.length} bill detail(s) before any bill is opened (one request per bill on the page)`);
+        }
         const billsText = await bills.innerText();
         assert.match(billsText, /3 sale bills · open a bill for items, returns and payment documents/);
         assert.ok(billsText.includes(SALE_BILLS_ONLY), 'The Bills caption says sale bills only');
@@ -569,9 +601,10 @@ try {
         assert.match(billsText, /stale/i);
         assert.doesNotMatch(billsText, /ADV-77/, 'The advance payment is never a bill');
         await fy2025.click();
-        await bills.getByText('Bill detail could not load', { exact: true }).waitFor();
-        await bills.getByRole('button', { name: 'Try again', exact: true }).click();
-        const detail = page.getByRole('region', { name: 'Bill detail for bill 1949 FY 2025-26 details', exact: true });
+        assert.equal(await fy2025.getAttribute('aria-expanded'), 'true');
+        const detail = fy2025Card.locator(':scope > .ax-list-body');
+        await detail.getByText('Bill detail could not load', { exact: true }).waitFor();
+        await detail.getByRole('button', { name: 'Try again', exact: true }).click();
         await detail.getByText(/DOC-2025-1/).first().waitFor();
         const detailText = await detail.innerText();
         assert.match(detailText, /0007/, 'Leading-zero tag id is preserved');
@@ -581,7 +614,10 @@ try {
         assert.match(detailText, /Not linked in source/);
         assert.doesNotMatch(detailText, /DOC-2024-1|0003/, 'The FY2025 bill shows only FY2025 lines and documents');
         const billRequests = report.requests.filter((request) => request.kind === 'bill');
-        assert.deepEqual([...new Set(billRequests.map((request) => request.billId))], ['2025/999/1949']);
+        assert.ok(billRequests.some((request) => request.billId === '2025/999/1949'), 'the opened bill is read');
+        if (JSON.stringify([...new Set(billRequests.map((request) => request.billId))]) !== JSON.stringify(['2025/999/1949'])) {
+            finding('Customer 360 Bills: bill details other than the opened bill are read');
+        }
         assert.ok(billRequests.every((request) => request.customerId === KEY));
         await noOverflow(`Bills tab at ${width}`);
 
@@ -592,8 +628,13 @@ try {
         assert.match(timelineText, /Manual link correction/);
         assert.match(timelineText, /import time, not a customer event/);
         assert.match(timelineText, /Customer created \(source\)/);
-        assert.equal(await timeline.locator('.app-data-table__expand-button').count(), 0, 'Timeline rows carry no expansion buttons');
+        /* Batch-18 record cards open to their facts; no timeline row carries its own detail expansion. */
+        assert.equal(await timeline.locator('.ax-list-actions').count(), 0, 'Timeline rows carry no detail expansion');
         const timelineBill = timeline.getByRole('button', { name: 'Bill 1949 · FY 2025-26 · bill detail', exact: true });
+        /* The bill reference is one of the event card's facts: open the card first. */
+        const timelineCard = timeline.locator('.ax-list-card').filter({ has: page.getByRole('button', { name: 'Bill 1949 · FY 2025-26 · bill detail', exact: true }) });
+        await timelineCard.locator(':scope > .ax-list-head').click();
+        await timelineBill.waitFor();
         assert.equal(await timelineBill.getAttribute('aria-expanded'), 'false');
         await timelineBill.click();
         const timelinePanel = timeline.getByRole('region', { name: 'Bill detail for bill 1949 FY 2025-26', exact: true });
@@ -635,7 +676,8 @@ try {
         /* 11. Calls & follow-ups: both lists own their errors; the count appears once both are known. */
         const calls = await openTab('Calls & follow-ups');
         await retrySectionErrors(calls, 2);
-        await calls.getByRole('link', { name: 'Synthetic Kitty installment reminder', exact: true }).waitFor();
+        /* The record card shows the task in its head and again among its facts. */
+        await calls.getByRole('link', { name: 'Synthetic Kitty installment reminder', exact: true }).first().waitFor();
         const callsText = await calls.innerText();
         assert.match(callsText, /overdue/i);
         assert.match(callsText, /Scheme calling/);
@@ -653,9 +695,8 @@ try {
             const periodCard = await openSection(region('Selected period'));
             await periodCard.getByRole('button', { name: 'Apply period', exact: true }).click();
             await periodCard.getByText('Choose both period dates.', { exact: true }).waitFor();
-            const inputs = periodCard.locator('input[type="date"]');
-            await inputs.nth(0).fill('2026-01-01');
-            await inputs.nth(1).fill('2026-03-31');
+            await pickDate(periodCard.getByRole('textbox', { name: 'Purchase from · IST', exact: true }), '2026-01-01');
+            await pickDate(periodCard.getByRole('textbox', { name: 'Purchase through · IST', exact: true }), '2026-03-31');
             await periodCard.getByRole('button', { name: 'Apply period', exact: true }).click();
             await periodCard.getByText('Selected period · 01-Jan-2026 – 31-Mar-2026', { exact: true }).waitFor();
             await periodCard.getByText(/Purchase date 01-Jan-2026 – 31-Mar-2026/).waitFor();
@@ -703,7 +744,7 @@ try {
     const noTaskActions = region('Customer Identity').locator('.customer360-actions');
     assert.deepEqual(await noTaskActions.getByRole('button').evaluateAll((buttons) => buttons.map((button) => button.getAttribute('aria-label') || button.textContent.trim())),
         ['Add follow-up', 'Refresh profile'], 'No Log a call with nothing to log against');
-    assert.match(await noTaskActions.getByRole('button', { name: 'Add follow-up', exact: true }).getAttribute('class'), /app-button--primary/,
+    assert.match(await noTaskActions.getByRole('button', { name: 'Add follow-up', exact: true }).getAttribute('class'), /\bax-btn-primary\b/,
         'Add follow-up is the primary action instead');
     const nextActionNoTask = panel('Overview').getByRole('region', { name: 'Next action', exact: true });
     assert.match(await nextActionNoTask.innerText(), /No open follow-up for this customer/);
@@ -722,7 +763,7 @@ try {
     await storageCard.getByText('Follow-up storage not set up', { exact: true }).waitFor();
     await storageCard.getByText('Not shown until follow-up storage is set up: follow-up call attempts.', { exact: true }).waitFor();
     await storageCard.getByText('Synthetic Caller', { exact: true }).first().waitFor();
-    assert.equal(await tabName('Calls & follow-ups'), 'Calls & follow-ups —', 'An unknown count reads — while the task list is not set up');
+    assert.equal(await tabName('Calls & follow-ups'), 'Calls & follow-ups No data', 'An unknown count reads No data (never 0) while the task list is not set up');
     state.tasksStorage = false;
     report.checks.push({ storageNotConfigured: 'pass' });
 
@@ -732,14 +773,15 @@ try {
         await loadProfile(width);
         state.failures = new Map([['bill-status:2025/999/1949', 1]]);
         const billsTab = await openTab('Bills');
-        await billsTab.getByRole('button', { name: 'Show Bill detail for bill 1949 FY 2025-26', exact: true }).click();
-        const statusDetail = page.getByRole('region', { name: 'Bill detail for bill 1949 FY 2025-26 details', exact: true });
+        const statusCard = billCard(billsTab, '1949', 'FY 2025-26');
+        await statusCard.locator(':scope > .ax-list-head').click();
+        const statusDetail = statusCard.locator(':scope > .ax-list-body');
         await statusDetail.getByText(/Bill status, sale-line totals and reconciliation could not load/).waitFor();
         const failedText = await statusDetail.innerText();
         /* Fact labels are uppercased by CSS, and innerText follows it. */
-        assert.match(failedText, /Status\s+—\s+Could not load/i);
-        assert.match(failedText, /Sale lines\s+—\s+Could not load/i);
-        assert.match(failedText, /Reconciliation\s+—\s+Could not load/i);
+        assert.match(failedText, /Status\s+(—|Unavailable)\s+Could not load/i);
+        assert.match(failedText, /Sale lines\s+(—|Unavailable)\s+Could not load/i);
+        assert.match(failedText, /Reconciliation\s+(—|Unavailable)\s+Could not load/i);
         assert.doesNotMatch(failedText, /Partially returned|Sale lines match/i);
         assert.match(failedText, /0007/, 'Items still load when only the status part fails');
         assert.match(failedText, /DOC-2025-1/, 'Documents still load when only the status part fails');
@@ -750,6 +792,37 @@ try {
         await noOverflow(`Bill status failure at ${width}`);
         report.checks.push({ width, billStatusPartRetry: 'pass' });
     }
+
+    /* 16b. Phone layout (owner, 24-Sep-2026): the profile on each records
+       tab - Bills with a bill opened - at 360 / 390 / 430 on a touch screen:
+       nothing past the edge, one top edge and height per control line, equal
+       KPI tiles, 44px targets (helpers/mobile-probe.mjs). */
+    for (const [label, ready] of [
+        ['overview', async () => {}],
+        ['bills', async () => {
+            const bills = await openTab('Bills');
+            const card = billCard(bills, '1949', 'FY 2025-26');
+            await card.locator(':scope > .ax-list-head').click();
+            await card.locator(':scope > .ax-list-body').getByText('Sale lines match the bill row', { exact: true }).waitFor();
+        }],
+        ['payments', async () => { await openTab('Payments'); }],
+        ['kitty', async () => { await openTab('Kitty'); }],
+        ['calls', async () => { await openTab('Calls & follow-ups'); }],
+        ['timeline', async () => { await openTab('Timeline'); }],
+    ]) {
+        await sweepPhoneAll(page, `customer360 ${label}`, {
+            results: report.phoneLayout,
+            shots: output,
+            open: async () => {
+                state.failures = new Map(); state.kittyFailed = false; state.tasksStorage = false; state.noActionTask = false;
+                await page.goto('about:blank');
+                await page.goto(`${base}/crm/customer/${KEY}`);
+                await region('Customer Identity').getByText('Source record', { exact: true }).waitFor({ timeout: 45000 });
+                await ready();
+            },
+        });
+    }
+    report.checks.push({ phoneLayoutProbe: 'pass', widths: [360, 390, 430] });
 
     /* 17. A profile the viewer cannot open shows one error with retry: no tabs, no related reads. */
     await page.goto('about:blank');
@@ -770,6 +843,7 @@ try {
     assert.equal(report.confirmCalls, 0, 'window.confirm is never used');
     assert.deepEqual(report.pageErrors, []);
     assert.deepEqual(report.blockedExternal, []);
+    assert.deepEqual(report.appFindings, [], 'app findings (see report.appFindings)');
 } catch (error) {
     report.failure = error.message;
     if (page) {

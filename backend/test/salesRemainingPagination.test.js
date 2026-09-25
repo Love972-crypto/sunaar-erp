@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { pool } from '../src/config/db.js';
+import { PAGINATION_PAGE_SIZE } from '../src/utils/pagination.js';
 import { stubReportingConnection, paginationRoster } from './helpers/reportingConnection.js';
 import {
     getBranchesList,
@@ -14,9 +15,9 @@ const RANGE = { from: '2025-01-01', to: '2025-01-31' };
 const MANAGER = { role: 'manager', branch_ids: [7, 8] };
 const PAGE_CASES = [
     { page: 1, perPage: undefined, offset: 0 },
-    { page: 2, perPage: 10, offset: 50 },
-    { page: 3, perPage: 50, offset: 100 },
-    { page: 4, perPage: 200, offset: 150 },
+    { page: 2, perPage: 10, offset: 1 * PAGINATION_PAGE_SIZE },
+    { page: 3, perPage: 50, offset: 2 * PAGINATION_PAGE_SIZE },
+    { page: 4, perPage: 200, offset: 3 * PAGINATION_PAGE_SIZE },
 ];
 
 const responseHarness = () => ({
@@ -48,7 +49,7 @@ const listMetadata = (payload) => ({
     grandValue: payload.grandValue,
 });
 
-test('sales RSO list fixes omitted, 10, 50, and 200 requests at 50 while preserving filters, scope, mix, and current branch', async () => {
+test('sales RSO list fixes omitted, 10, 50, and 200 requests at the fixed PAGINATION_PAGE_SIZE while preserving filters, scope, mix, and current branch', async () => {
     const originalQuery = pool.query;
     const restoreConnection=stubReportingConnection(pool,paginationRoster);
     const calls = [];
@@ -122,9 +123,9 @@ test('sales RSO list fixes omitted, 10, 50, and 200 requests at 50 while preserv
             assert.deepEqual(listMetadata(res.payload), {
                 range: RANGE,
                 page: current.page,
-                perPage: 50,
+                perPage: PAGINATION_PAGE_SIZE,
                 total: 123,
-                pages: 3,
+                pages: Math.ceil(123 / PAGINATION_PAGE_SIZE),
                 sortBy: 'pieces',
                 grandValue: 2000,
             });
@@ -152,7 +153,7 @@ test('sales RSO list fixes omitted, 10, 50, and 200 requests at 50 while preserv
 
             assert.deepEqual(countCall.params, baseParams);
             assert.deepEqual(grandCall.params, baseParams);
-            assert.deepEqual(dataCall.params, [...baseParams, 50, current.offset]);
+            assert.deepEqual(dataCall.params, [...baseParams, PAGINATION_PAGE_SIZE, current.offset]);
             assert.deepEqual(branchCall.params, [...baseParams, ['E:123']]);
             assert.deepEqual(mixCall.params, [...baseParams, ['E:123']]);
         }
@@ -162,7 +163,7 @@ test('sales RSO list fixes omitted, 10, 50, and 200 requests at 50 while preserv
     }
 });
 
-test('sales branch list fixes page sizes at 50 while roster rows, category scope, sort, mix and normalized cache remain intact',async()=>{
+test('sales branch list fixes page sizes at the fixed PAGINATION_PAGE_SIZE while roster rows, category scope, sort, mix and normalized cache remain intact',async()=>{
     const originalQuery=pool.query,calls=[];
     const roster=Array.from({length:123},(_,index)=>({id:index+7,code:'BR'+String(index+7).padStart(3,'0'),name:'Branch '+(index+7),active_since:'2020-01-01'}));
     const ids=roster.map(row=>row.id),manager={role:'manager',branch_ids:ids};
@@ -176,15 +177,17 @@ test('sales branch list fixes page sizes at 50 while roster rows, category scope
         throw new Error('Unexpected roster query: '+sql);
     };
     try{
+        const seenKeys=[];
         for(const current of PAGE_CASES){
             calls.length=0;
             const request={user:manager,query:queryFor(current,{cat:'diamond',q:' Branch ',sortBy:'avg_ticket',withMix:'1'})};
             const res=responseHarness();await getBranchesList(request,res);
             assert.equal(res.statusCode,200);
-            assert.deepEqual(listMetadata(res.payload),{range:RANGE,page:current.page,perPage:50,total:123,pages:3,sortBy:'avg_ticket',grandValue:1000});
-            const expectedRows=Math.max(0,Math.min(50,123-current.offset));
+            assert.deepEqual(listMetadata(res.payload),{range:RANGE,page:current.page,perPage:PAGINATION_PAGE_SIZE,total:123,pages:Math.ceil(123/PAGINATION_PAGE_SIZE),sortBy:'avg_ticket',grandValue:1000});
+            const expectedRows=Math.max(0,Math.min(PAGINATION_PAGE_SIZE,123-current.offset));
             assert.equal(res.payload.rows.length,expectedRows);
             if(expectedRows)assert.equal(res.payload.rows[0].key,roster[current.offset].code);
+            seenKeys.push(...res.payload.rows.map(row=>row.key));
             if(current.page===1){
                 assert.equal(res.payload.rows[0].value,1000);
                 assert.equal(res.payload.rows[0].byCategory.find(row=>row.slug==='diamond-jewellery').value,1000);
@@ -197,13 +200,15 @@ test('sales branch list fixes page sizes at 50 while roster rows, category scope
             if(current.page===2){
                 const count=calls.length,cached=responseHarness();
                 await getBranchesList({...request,query:{...request.query,perPage:'200'}},cached);
-                assert.equal(cached.payload.perPage,50);assert.equal(calls.length,count);
+                assert.equal(cached.payload.perPage,PAGINATION_PAGE_SIZE);assert.equal(calls.length,count);
             }
         }
+        /* Pages 1..4 concatenate to the roster in order with no duplicates; any page past the end is empty. */
+        assert.deepEqual(seenKeys,roster.slice(0,Math.min(roster.length,PAGE_CASES.length*PAGINATION_PAGE_SIZE)).map(row=>row.code));
     }finally{clearCache();pool.query=originalQuery;restoreConnection();}
 });
 
-test('sales showrooms-range fixes omitted, 10, 50, and 200 requests at 50 while preserving search, sort, scope, totals, offsets, and cache normalization', async () => {
+test('sales showrooms-range fixes omitted, 10, 50, and 200 requests at the fixed PAGINATION_PAGE_SIZE while preserving search, sort, scope, totals, offsets, and cache normalization', async () => {
     const originalQuery = pool.query;
     const restoreConnection=stubReportingConnection(pool,paginationRoster);
     const calls = [];
@@ -262,8 +267,8 @@ test('sales showrooms-range fixes omitted, 10, 50, and 200 requests at 50 while 
                 range: RANGE,
                 total: 123,
                 page: current.page,
-                perPage: 50,
-                pages: 3,
+                perPage: PAGINATION_PAGE_SIZE,
+                pages: Math.ceil(123 / PAGINATION_PAGE_SIZE),
                 rangeTotal: { value: 2000, bills: 20, pieces: 40 },
                 filteredTotal: { value: 1500, bills: 12, pieces: 30 },
                 coverage: { basis: 'observed_records', completeness: 'unverified', showrooms: 150,
@@ -281,7 +286,7 @@ test('sales showrooms-range fixes omitted, 10, 50, and 200 requests at 50 while 
 
             assert.deepEqual(searchedCall.params, [RANGE.from, RANGE.to, [7, 8], [7, 8], '%BR%']);
             assert.deepEqual(grandCall.params, [RANGE.from, RANGE.to, [7, 8], [7, 8]]);
-            assert.deepEqual(dataCall.params, [RANGE.from, RANGE.to, [7, 8], [7, 8], '%BR%', 50, current.offset]);
+            assert.deepEqual(dataCall.params, [RANGE.from, RANGE.to, [7, 8], [7, 8], '%BR%', PAGINATION_PAGE_SIZE, current.offset]);
             assert.match(dataCall.sql, /ORDER BY pieces DESC NULLS LAST, value DESC NULLS LAST/i);
 
             if (current.page === 2) {
@@ -291,7 +296,7 @@ test('sales showrooms-range fixes omitted, 10, 50, and 200 requests at 50 while 
                     ...request,
                     query: { ...request.query, perPage: '200' },
                 }, cachedRes);
-                assert.equal(cachedRes.payload.perPage, 50);
+                assert.equal(cachedRes.payload.perPage, PAGINATION_PAGE_SIZE);
                 assert.equal(calls.length, queryCount);
             }
         }

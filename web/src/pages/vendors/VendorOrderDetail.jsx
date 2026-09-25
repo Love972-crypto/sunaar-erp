@@ -1054,7 +1054,11 @@ export const VendorOrderDetail = () => {
                   )}
                 </>
               }
-              primary={
+              /* A Fragment is always truthy, so an order with no action for
+                 this user (a completed order) docked an empty, painted phone
+                 action bar above the bottom nav. No action, no bar. */
+              primary={(canSend || (!isVendor && (order.item_warnings || []).length > 0) || canApprove || canRejectApproval
+                || canComplete || canConfirm || canDispatch || canReject || canCancel) ? (
                 <>
                   {canSend && (
                     <Button
@@ -1095,7 +1099,7 @@ export const VendorOrderDetail = () => {
                     <Button label="Cancel order" variant="secondary" size="sm" className="is-danger-subtle" onClick={() => openAction('cancel')} />
                   )}
                 </>
-              }
+              ) : null}
             />
             <div className="order-detail-wrap">
                 <div className="vnx-meta" aria-label="Order status">

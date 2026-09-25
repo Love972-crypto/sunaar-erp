@@ -39,6 +39,26 @@
     min-width: 0;
 }
 
+/* Phones: the Tools row is nowrap under 600px, so the search sat on top of
+   Apply user filters / Refresh / Export and they could not be tapped (the
+   same fix as training-bridge.css). The search takes its own row and the
+   actions wrap below it. */
+@container (max-width: 599px) {
+    .org-users-page .ax-appbar-tools,
+    .org-staff-page .ax-appbar-tools {
+        flex-wrap: wrap;
+    }
+    .org-users-page .ax-appbar-search,
+    .org-staff-page .ax-appbar-search {
+        flex-basis: 100%;
+    }
+    .org-users-page .ax-appbar-trailing,
+    .org-staff-page .ax-appbar-trailing {
+        flex: 1 1 100%;
+        min-width: 0;
+    }
+}
+
 /* Users “Add a user” section body — notes / notices sit flush on each other
    and the action row (block body, outside page gap). */
 .org-users-page #org-users-create.ax-section-body {
@@ -212,3 +232,70 @@
 
 /* Shared portal controls are styled by the canonical dialog/control owners. */
 
+
+/* ---------- Phone layout (owner 24-Sep-2026: "Mobile me UI ache se align
+   nahi hai ... bariki se Mobile ke layouts ko sahi karo") ----------
+   Layout and spacing only. */
+@media (max-width: 904px) {
+    /* Org Dashboard KPIs are links around Stats, which the shared phone tile
+       rule does not see: they stood as four full-width cards. Two equal
+       columns, and the eyebrow, figure and caption of the two tiles on a line
+       share their rows; a caption wraps instead of ending in "…". */
+    .org-report-page > .ax-field-grid:has(> .org-report-kpi-link) {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: var(--space-3);
+    }
+    .org-report-page > .ax-field-grid > .org-report-kpi-link {
+        display: grid;
+        grid-row: span 3;
+        grid-template-rows: subgrid;
+        row-gap: var(--space-2);
+    }
+    .org-report-page > .ax-field-grid > .org-report-kpi-link > .ax-stat {
+        display: grid;
+        grid-row: 1 / -1;
+        grid-template-rows: subgrid;
+        row-gap: var(--space-2);
+        align-content: start;
+    }
+    .org-report-kpi-link .ax-stat-foot > span:not([class]) {
+        white-space: normal;
+        overflow: visible;
+        text-overflow: clip;
+    }
+}
+@media (max-width: 599px) {
+    .org-report-page > .ax-field-grid > .org-report-kpi-link > .ax-stat { padding: var(--space-4); }
+}
+@container (max-width: 599px) {
+    /* A half-width Tools action cell cut "Apply showroom filters" to "Apply
+       showroom fil…": the label wraps to a second line inside the same button
+       (two 16px lines fit its height) instead of losing its words. */
+    .org-report-page .ax-appbar-trailing > .ax-btn > span,
+    .org-report-page .ax-appbar-trailing > span > .ax-btn > span {
+        white-space: normal;
+        overflow: visible;
+        text-overflow: clip;
+        overflow-wrap: break-word;
+        line-height: 16px;
+        text-align: center;
+    }
+    /* Users keeps Add user in its Tools (wrapped for focus return), which the
+       shared two-column rule skips: its six actions stood as a single column
+       of full-width buttons with Add user cut short at the end. The same
+       equal two-column grid as every other Tools action row. */
+    .org-users-page .ax-appbar-trailing {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: var(--space-2);
+    }
+    .org-users-page .ax-appbar-trailing > span { display: flex; min-width: 0; }
+    .org-users-page .ax-appbar-trailing .ax-btn { width: 100%; min-width: 0; }
+    .org-users-page .ax-appbar-trailing > :first-child:nth-last-child(odd) { grid-column: 1 / -1; }
+}
+@container (max-width: 340px) {
+    /* An Apply / Reset pair: "Apply showroom filters" (360, 390) and "Apply
+       admin filters" (360) wrapped to two lines beside a one-line Reset. The
+       pair takes a line each, both labels whole on one line. */
+    .org-report-page .ax-appbar-trailing:has(> .ax-btn:first-child:nth-last-child(2)) { grid-template-columns: minmax(0, 1fr); }
+}

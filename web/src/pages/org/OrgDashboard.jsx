@@ -104,7 +104,9 @@ export const OrgDashboard = () => {
                 <Banner tone="danger" title="Could not load organisation dashboard" body={String(dashQ.error)} action={<Button label="Try again" variant="ghost" onClick={dashQ.refetch} />} />
             ) : null}
             {initialLoading && !data ? <SkeletonRows count={4} /> : null}
-            {data || !dashQ.error ? (
+            {/* Figures only once the reply is in: while loading (or after a failed first load) a
+                blank KPI is not "Not recorded", it is unknown, and the skeleton / banner says so. */}
+            {data ? (
                 <div className="ax-field-grid">
                     {metrics.map((metric) => (
                         <Link key={metric.key} to={metric.to} className="org-report-kpi-link" aria-label={`Manage ${metric.label}`}>
@@ -126,7 +128,7 @@ export const OrgDashboard = () => {
                     {data && !Array.isArray(data.users_by_role) ? <Banner tone="warning" title="This breakdown is unavailable." /> : null}
                     {data ? (
                         <>
-                            <RecordList items={breakdownItems(roleRows)} empty="No employee users yet" />
+                            <RecordList items={breakdownItems(roleRows)} />
                             {!roleRows.length ? <EmptyState title="No employee users yet" body="A saved master record will appear in its group." /> : null}
                         </>
                     ) : null}
@@ -137,7 +139,7 @@ export const OrgDashboard = () => {
                     {data && !Array.isArray(data.categories_by_main) ? <Banner tone="warning" title="This breakdown is unavailable." /> : null}
                     {data ? (
                         <>
-                            <RecordList items={breakdownItems(categoryRows)} empty="No categories yet" />
+                            <RecordList items={breakdownItems(categoryRows)} />
                             {!categoryRows.length ? <EmptyState title="No categories yet" body="A saved master record will appear in its group." /> : null}
                         </>
                     ) : null}
@@ -155,7 +157,7 @@ export const OrgDashboard = () => {
                 {data && !Array.isArray(data.recent_activities) ? <Banner tone="warning" title="Account snapshots are unavailable." /> : null}
                 {data ? (
                     <>
-                        <RecordList items={activityItems} empty="No account snapshots yet" />
+                        <RecordList items={activityItems} />
                         {!activityItems.length ? (
                             <EmptyState title="No account snapshots yet" body="Account creations and latest recorded logins appear here. This is not a full login-event history." />
                         ) : null}

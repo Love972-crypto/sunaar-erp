@@ -1,0 +1,235 @@
+/* Floor MIS (pages/floor/FloorReport.jsx). Layout only: every colour, size
+   and radius is an Anvatrix token; charts reuse .ax-chart-* and tables reuse
+   .ax-chart-table from the design bundle. */
+
+/* KPI strip: six Stat tiles, three per row on tablets, two on phones. */
+.fr-page .fr-kpis {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+@media (max-width: 1199px) {
+    .fr-page .fr-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (max-width: 599px) {
+    .fr-page .fr-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
+}
+
+/* Two blocks side by side on desktop, stacked below 900px. */
+.fr-page .fr-split {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: var(--space-4);
+    align-items: start;
+    min-width: 0;
+}
+
+@media (max-width: 899px) {
+    .fr-page .fr-split { grid-template-columns: minmax(0, 1fr); }
+}
+
+.fr-page .fr-note {
+    margin: 0;
+    color: var(--ink-muted);
+    font-size: var(--fs-xs);
+    overflow-wrap: anywhere;
+}
+
+.fr-page .fr-missing { color: var(--ink-muted); }
+
+/* ---------- Tables ---------- */
+
+.fr-page .fr-table {
+    min-width: 0;
+    max-width: 100%;
+    -webkit-overflow-scrolling: touch;
+}
+
+.fr-page .fr-table table { min-width: calc(var(--space-24) * 5); }
+
+.fr-page .fr-table td,
+.fr-page .fr-table th { vertical-align: top; }
+
+.fr-page .fr-table td.ax-num { white-space: nowrap; }
+
+/* The name column stays in view while the figures scroll sideways on a phone. */
+.fr-page .fr-table tbody th[scope='row'],
+.fr-page .fr-table thead th:first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--surface);
+}
+
+.fr-page .fr-table .fr-subrow th { padding-left: var(--space-6); color: var(--ink-muted); font-weight: var(--font-weight-body); }
+
+.fr-page .fr-sort {
+    padding: var(--space-0);
+    min-height: var(--space-5);
+    color: inherit;
+    font: inherit;
+    letter-spacing: inherit;
+    text-transform: inherit;
+    text-align: inherit;
+}
+
+.fr-page .ax-num .fr-sort { margin-left: auto; }
+
+.fr-page .fr-sort.is-on {
+    color: var(--ink);
+    text-decoration: underline;
+    text-underline-offset: var(--space-1);
+}
+
+.fr-page .fr-share { margin-top: var(--space-1); min-width: var(--space-12); }
+
+.fr-page .fr-up { color: var(--success); font-weight: var(--font-weight-heading); }
+.fr-page .fr-down { color: var(--danger); font-weight: var(--font-weight-heading); }
+
+/* Gap against the even share: a bar from the centre, right for above, left for below. */
+.fr-page .fr-gap {
+    position: relative;
+    display: block;
+    height: var(--space-1);
+    margin-top: var(--space-1);
+    min-width: var(--space-16);
+    border-radius: var(--radius-xs);
+    background: var(--surface-sunken);
+}
+
+.fr-page .fr-gap-bar {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    border-radius: var(--radius-xs);
+}
+
+.fr-page .fr-gap-plus { left: 50%; background: var(--success); }
+.fr-page .fr-gap-minus { right: 50%; background: var(--danger); }
+
+.fr-page .fr-outcomes {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+/* ---------- Column charts ---------- */
+
+.fr-page .fr-cols {
+    display: flex;
+    align-items: stretch;
+    gap: var(--space-1);
+    height: calc(var(--space-20) * 2);
+    min-width: 0;
+    overflow-x: auto;
+    padding-bottom: var(--space-1);
+}
+
+.fr-page .fr-cols--dense { gap: var(--space-0); }
+
+.fr-page .fr-col {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-1);
+    min-width: var(--space-3);
+}
+
+.fr-page .fr-col-plot {
+    position: relative;
+    display: flex;
+    flex: 1;
+    align-items: flex-end;
+    justify-content: center;
+    border-bottom: 1px solid var(--border-strong);
+}
+
+.fr-page .fr-col-bar {
+    position: relative;
+    display: flex;
+    align-items: flex-end;
+    width: 70%;
+    min-height: 0;
+    border-radius: var(--radius-xs) var(--radius-xs) 0 0;
+    background: color-mix(in srgb, var(--chart-1) 40%, var(--surface));
+}
+
+.fr-page .fr-col-part {
+    display: block;
+    width: 100%;
+    border-radius: var(--radius-xs) var(--radius-xs) 0 0;
+    background: var(--chart-1);
+}
+
+.fr-page .fr-col-none {
+    display: block;
+    width: 70%;
+    height: 100%;
+    border: 1px dashed var(--border-strong);
+    border-bottom: 0;
+    border-radius: var(--radius-xs) var(--radius-xs) 0 0;
+}
+
+.fr-page .fr-col-label {
+    overflow: hidden;
+    color: var(--ink-muted);
+    font-size: var(--fs-2xs);
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+    white-space: nowrap;
+    text-overflow: clip;
+}
+
+.fr-page .fr-cols--dense .fr-col-label { visibility: hidden; }
+.fr-page .fr-cols--dense .fr-col:nth-child(7n + 1) .fr-col-label { visibility: visible; overflow: visible; }
+
+.fr-page .fr-swatch-total { background: color-mix(in srgb, var(--chart-1) 40%, var(--surface)); }
+.fr-page .fr-swatch-part { background: var(--chart-1); }
+.fr-page .fr-swatch-none { border: 1px dashed var(--border-strong); background: transparent; }
+
+/* Phone layout (owner 24-Sep-2026: "Mobile me UI ache se align nahi hai ...
+   bariki se Mobile ke layouts ko sahi karo"). The two-column KPI tiles cut
+   their captions to "11 walking turns · 3 …" - a caption carries the figure's
+   basis and its counts, so it wraps; and the eyebrow, figure and caption of
+   the two tiles on a line share their rows, so the figures line up. */
+@media (max-width: 599px) {
+    .fr-page .fr-kpis > .ax-stat {
+        /* A Stat is a size container (bundle.css), and a container cannot be
+           a subgrid, so without this "21 min" still sat 16px below "1". */
+        container-type: normal;
+        display: grid;
+        grid-row: span 3;
+        grid-template-rows: subgrid;
+        row-gap: var(--space-2);
+        align-content: start;
+        padding: var(--space-4);
+    }
+    .fr-page .fr-kpis .ax-stat-foot > span:not([class]) {
+        white-space: normal;
+        overflow: visible;
+        text-overflow: clip;
+    }
+    .fr-page .fr-kpis > .ax-stat > .ax-stat-foot { align-self: start; }
+}
+
+/* Phones, follow-up (25-Sep-2026). Every Floor MIS table kept its 480px
+   minimum, so the three-column reason tables (RSO REASON, MANAGER REASON)
+   scrolled their VISITS and SHARE figures off the screen behind the sticky
+   reason column: a table of three columns fits a phone. A wider table still
+   scrolls sideways under its sticky name column, but its note (the table's
+   caption) was as wide as the table and cut mid-word at the screen edge; it
+   stays in the visible width and wraps. */
+@media (max-width: 599px) {
+    .fr-page .fr-table table:not(:has(> thead > tr > :nth-child(4))) { min-width: 0; }
+    .fr-page .fr-table { container-type: inline-size; }
+    .fr-page .fr-table caption {
+        position: sticky;
+        left: 0;
+        max-width: 100cqi;
+    }
+}

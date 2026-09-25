@@ -1,0 +1,331 @@
+/* Phone layout (owner request 24-Sep-2026: "Mobile me UI ache se align nahi
+   hai ... bariki se Mobile ke layouts ko sahi karo").
+
+   The owner's screenshot of Customer References at 430px showed the shared
+   chrome, not one page: the wordmark cut to "Sunaar The Jew…", the quick
+   range chips and the Add / Upload / Export buttons running off the right
+   edge, three full-width KPI cards filling the first screen. Every rule here
+   arranges what the component sheet already draws, keyed to the Shell's
+   phone breakpoint (<= 904px), to a Tools bar narrower than 600px (its own
+   container query, as bundle.css already does), or to a touch screen
+   (pointer: coarse, as bundle.css already does). A desktop with a mouse at
+   >= 905px keeps its look - only a Tools bar squeezed below 600px by a narrow
+   column gets the phone arrangement, where its slots used to overflow - and
+   no colour, face or token is touched.
+
+   The owner's alignment rules the probe holds these to
+   (web/test/helpers/mobile-probe.mjs): controls on one line share their top
+   edge and height, equal tiles, no ragged gaps, 44px touch targets on a touch
+   screen, no sideways page scroll from 360px up. */
+
+/* ---------- Shell app bar ----------
+   The wordmark may take two lines on a phone - "Sunaar" / "The Jeweller",
+   never broken inside a name (Shell renders the two parts as nowrap spans) -
+   so it is never cut. The Light / Dark / AI switch and Sign out are one
+   height: a segment's own height on a mouse, a 44px target on a touch
+   screen. */
+@media (max-width: 904px) {
+  .ax-app .ax-appbar { gap: var(--space-2); }
+  .ax-app .ax-appbar > .ax-shell-spacer { display: none; }
+  .ax-app .ax-appbar > .ax-segmented { margin-left: auto; }
+  .ax-app .ax-appbar > .ax-shell-name {
+    flex: 0 1 auto;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    line-height: 18px;
+  }
+  .ax-app .ax-appbar .ax-segment { justify-content: center; padding: 0 var(--space-2); }
+  .ax-app .ax-appbar > .ax-btn { height: calc(var(--control-md) - 4px); padding: 0 var(--space-2); }
+}
+.ax-shell-name-part { white-space: nowrap; }
+@media (max-width: 904px) and (pointer: coarse) {
+  .ax-app .ax-appbar .ax-segment { height: var(--touch-target); min-width: var(--touch-target); }
+  .ax-app .ax-appbar > .ax-btn { height: var(--touch-target); padding: 0 var(--space-3); }
+}
+
+/* ---------- Tools bar: quick ranges and actions ----------
+   A leading (quick ranges) or trailing (Add / Upload / Export / Refresh) slot
+   used to keep its one-line width under 600px and ran off the edge. Each slot
+   now takes its own full-width line; a slot of plain labelled buttons becomes
+   a two-column grid of equal cells - the first cell spans the line when the
+   count is odd, so no row is ragged. Icon-only action clusters (the norm
+   pages) and slots holding fields keep their own wrapping flex row. The
+   search shares its line with the in-bar Filters button when there is one. */
+@container (max-width: 599px) {
+  .ax-appbar-tools > .ax-appbar-leading,
+  .ax-appbar-tools > .ax-appbar-trailing {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+  .ax-appbar-tools:has(> .ax-appbar-leading, > .ax-appbar-trailing) > .ax-appbar-search { flex: 1 1 12rem; }
+  /* With no search to share it, the in-bar Filters button fills its line
+     instead of standing alone at the left. */
+  .ax-appbar-tools:not(:has(> .ax-appbar-search)) > .ax-appbar-filters { flex: 1 1 100%; }
+  .ax-appbar-tools > .ax-appbar-leading:not(:has(> :not(.ax-btn))):not(:has(> .ax-iconbtn, > .norm-icon-action)),
+  .ax-appbar-tools > .ax-appbar-trailing:not(:has(> :not(.ax-btn))):not(:has(> .ax-iconbtn, > .norm-icon-action)) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2);
+  }
+  /* An icon cluster keeps its 44px squares in one row: stretched to the full
+     line, each icon button of Category Norms (Show hidden / Reload) had
+     become a bar of its own. */
+  .ax-appbar-leading:not(:has(> .ax-iconbtn, > .norm-icon-action)) > .ax-btn,
+  .ax-appbar-trailing:not(:has(> .ax-iconbtn, > .norm-icon-action)) > .ax-btn { width: 100%; min-width: 0; }
+  .ax-appbar-leading > .ax-btn:first-child:nth-last-child(odd),
+  .ax-appbar-trailing > .ax-btn:first-child:nth-last-child(odd) { grid-column: 1 / -1; }
+  .ax-appbar-leading > .ax-btn > span,
+  .ax-appbar-trailing > .ax-btn > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+}
+
+/* ---------- PageHeader actions ----------
+   Two or more of the page's own actions (its primary is docked in the phone
+   action bar) wrap into the same two-column grid on a phone instead of a
+   right-aligned ragged row. A single action keeps its place, and section
+   headers keep their compact row. */
+@media (max-width: 599px) {
+  .ax-pagehead:not(.ax-section > .ax-pagehead) > .ax-pagehead-actions:has(> :nth-child(2)) {
+    flex: 1 1 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ax-pagehead:not(.ax-section > .ax-pagehead) > .ax-pagehead-actions:has(> :nth-child(2)) > * { min-width: 0; }
+  .ax-pagehead:not(.ax-section > .ax-pagehead) > .ax-pagehead-actions:has(> :nth-child(2)) > .ax-btn { width: 100%; }
+  .ax-pagehead:not(.ax-section > .ax-pagehead) > .ax-pagehead-actions > :first-child:nth-last-child(odd):not(:only-child) { grid-column: 1 / -1; }
+  /* A header search (a section's "Search RSO…") takes the whole line rather
+     than a 200px box stranded at the right. */
+  .ax-pagehead > :last-child:not(:first-child):has(.ax-search) { flex: 1 1 100%; }
+  .ax-pagehead > .ax-pagehead-actions:has(.ax-search) > :has(.ax-search) { flex: 1 1 auto; }
+}
+/* Nothing in a header row may be wider than the page. */
+@media (max-width: 904px) {
+  .ax-pagehead-actions { min-width: 0; max-width: 100%; }
+}
+
+/* ---------- Stat / KPI tile grids ----------
+   One Stat per full-width row filled a phone's first screen with three
+   numbers. On phones a tile grid is two equal columns (an odd first tile - the
+   headline figure - spans the row); the grid keeps each line's tiles one
+   height. A narrow tile steps its figure down a size and may wrap a very long
+   figure rather than run past its card, and its caption wraps instead of
+   being cut to an ellipsis - a caption can carry a number. */
+@media (max-width: 904px) {
+  .ax-field-grid:has(> .ax-stat, > .ax-stat-pick) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-3);
+  }
+  .ax-field-grid:has(> .ax-stat, > .ax-stat-pick) > :first-child:nth-last-child(odd) { grid-column: 1 / -1; }
+  /* A clickable tile's card fills its cell, so the cards - not just the cells - are one height. */
+  .ax-field-grid > .ax-stat-pick > .ax-stat { height: 100%; }
+  .ax-field-grid:has(> .ax-stat, > .ax-stat-pick) .ax-stat-foot > span:not([class]) {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+  }
+}
+@media (max-width: 599px) {
+  .ax-field-grid > .ax-stat,
+  .ax-field-grid > .ax-stat-pick > .ax-stat { padding: var(--space-4); }
+}
+@media (max-width: 904px) {
+  @container (max-width: 200px) {
+    .ax-field-grid .ax-stat-value:not(.ax-stat-missing) {
+      font-size: 22px;
+      line-height: 28px;
+      overflow-wrap: anywhere;
+    }
+  }
+}
+
+/* ---------- Touch targets the component sheet missed ----------
+   bundle.css grows controls to --touch-target on a coarse pointer, but only
+   in height: a one-glyph small button ("↓") stayed 41px wide, and a
+   collapsible Section's title button stayed 26px tall. The reason chips of a
+   confirm dialog (Deactivate vendor: "Vendor relationship ended") were 26px
+   pills. */
+@media (pointer: coarse) {
+  .ax-btn { min-width: var(--touch-target); }
+  .ax-section-toggle { min-height: var(--touch-target); }
+  .ax-confirm-chip { min-height: var(--touch-target); }
+}
+
+/* ---------- Follow-ups from the Sales / Dashboards / Payments sweep ----------
+   Three shared defects the phone screenshots showed on those pages.
+
+   One line per part across a row of tiles: two tiles side by side each laid
+   out their own label, figure and caption, so a label that wrapped to two
+   lines ("SELECTED PERIOD · NET SALE", "CUSTOMERS TOUCHED") put its figure
+   below the figure beside it. Each Stat now rides three rows of the grid
+   (subgrid): the labels of one row share a top and a height, and so do the
+   figures and the captions. Only grids made wholly of Stats - a grid that
+   mixes in any other cell keeps the plain layout.
+   A size container lays itself out on its own and so cannot be a subgrid
+   (css-grid-2), so these tiles stop being containers on a phone; the figure
+   step-down that asked the tile's width (above) asks the screen's instead: a
+   half-width tile is 200px or narrower up to a 476px screen (two tiles of
+   200px, the 12px gap and the page's 64px of gutters). */
+@media (max-width: 904px) {
+  .ax-field-grid:has(> .ax-stat):not(:has(> :not(.ax-stat))) > .ax-stat {
+    container-type: normal;
+    display: grid;
+    grid-row: span 3;
+    grid-template-rows: subgrid;
+  }
+  /* A shorter caption starts at the top of the row's caption line, not in
+     the middle of it (the foot is a centring flex box). */
+  .ax-field-grid:has(> .ax-stat):not(:has(> :not(.ax-stat))) > .ax-stat > .ax-stat-foot { align-self: start; }
+}
+@media (max-width: 476px) {
+  .ax-field-grid:has(> .ax-stat):not(:has(> :not(.ax-stat))) > .ax-stat:not(:first-child:nth-last-child(odd)) .ax-stat-value:not(.ax-stat-missing) {
+    font-size: 22px;
+    line-height: 28px;
+    overflow-wrap: anywhere;
+  }
+}
+@container (max-width: 599px) {
+  /* The in-bar Filters button that wraps under the search (a second Tools
+     bar with its own actions) fills its line instead of standing alone at
+     the left; on the search's line the two share the spare width. */
+  .ax-appbar-tools:has(> .ax-appbar-leading, > .ax-appbar-trailing):has(> .ax-appbar-search) > .ax-appbar-filters { flex: 1 0 auto; }
+  /* A half-width cell of the phone action grid cut "Refresh vendors" to
+     "Refresh vend…" (and "Export agents CSV" by 1.4px at 360): the label is
+     centred in a full-width cell, so the side padding only has to keep it
+     off the border. */
+  .ax-appbar-leading > .ax-btn,
+  .ax-appbar-trailing > .ax-btn { padding-inline: var(--space-1); }
+}
+
+/* ---------- Follow-ups from the Stock / Vendors sweep ----------
+   In a drawer form every field fills the drawer's width, but a multi-select
+   kept the Tools-bar width it is built with (Add vendor: "Main categories"
+   half as wide as the inputs above and below it). */
+@media (max-width: 599px) {
+  .ax-drawer .ax-field.ax-ms,
+  .ax-drawer .ax-field.ax-ms .ax-ms-control { width: 100%; }
+  /* The same in the phone Filters sheet: "Showrooms" sat half as wide as the
+     selects above and below it (Customer Follow-ups, Customer Directory).
+     A full-width multi-select keeps its caret at the right edge, as a
+     select does. */
+  .ax-filtersheet-modal .ax-field.ax-ms,
+  .ax-filtersheet-modal .ax-field.ax-ms .ax-ms-control { width: 100%; }
+  :is(.ax-drawer, .ax-filtersheet-modal) .ax-field.ax-ms .ax-ms-control > .ax-ms-caret { margin-left: auto; }
+}
+/* A list card's figure is one line on a wide card. When a page puts a phrase
+   there (Capacity Review's legacy orders: "No showroom on this order ...",
+   a remap line: "Legacy Starting stock cannot be proven ..."), a phone card
+   cut it off at the card edge; it wraps under the title instead. */
+@media (max-width: 599px) {
+  @container (max-width: 440px) {
+    .ax-list-aside { min-width: 0; }
+    .ax-list-figure { white-space: normal; overflow-wrap: anywhere; min-width: 0; }
+  }
+}
+
+/* ---------- Follow-ups from the verification pass (25-Sep-2026) ---------- */
+
+/* A search sharing its line with the in-bar Filters button kept the
+   component sheet's 200px minimum inside a slot that had shrunk below it:
+   at 360 / 390 its right border and the end of its hint ran 54 / 24px under
+   "Filters" (Payments, the showroom report's bills, the CRM registers). The
+   search takes the width its slot has. A hint longer than its box ends in
+   "…" instead of being cut mid-word ("Exact invoice number or bill refe"),
+   and an empty search gives its hint the room its clear button takes once
+   there is text. */
+@container (max-width: 599px) {
+  .ax-appbar-search > .ax-search { min-width: 0; }
+}
+@media (max-width: 904px) {
+  .ax-search input { text-overflow: ellipsis; }
+  .ax-search input:placeholder-shown { padding-right: var(--space-3); }
+}
+
+/* A select keeps its caret's room on a touch screen: the touch rule for
+   inputs (bundle.css, pointer: coarse) set both side paddings after the
+   select button had reserved 32px on the right, so a long value ran under
+   the chevron and its "…" was drawn over it ("verify l⌄…"). */
+@media (pointer: coarse) {
+  .ax-field-input.ax-select-btn { padding-right: var(--space-8); }
+}
+
+/* A full-width multi-select reads from the left like every other field: it
+   is a <button>, which centres its text, so "2 selected" sat in the middle
+   of the Filters sheet while the placeholder and the selects around it
+   started at the left. */
+@media (max-width: 904px) {
+  .ax-ms-control { text-align: start; }
+}
+
+/* A drawer is the phone's full width. It is 420px wide by design, so at
+   430px a 10px strip of the backdrop showed along its left edge. */
+@media (max-width: 599px) {
+  .ax-drawer { width: 100%; }
+}
+
+/* A lone borderless action ("Refresh", "Back to sales", "Download CSV")
+   drops under its title on a phone. Its text, not its invisible box, lines
+   up with the title: the box starts one side-padding to the left. */
+@media (max-width: 599px) {
+  .ax-pagehead > .ax-pagehead-actions > .ax-btn-ghost:only-child,
+  .ax-pagehead > .ax-pagehead-actions > :only-child > .ax-btn-ghost:only-child { margin-inline-start: calc(var(--space-3) * -1); }
+  .ax-pagehead > .ax-pagehead-actions > .ax-btn-ghost.ax-btn-sm:only-child,
+  .ax-pagehead > .ax-pagehead-actions > :only-child > .ax-btn-ghost.ax-btn-sm:only-child { margin-inline-start: calc(var(--space-2) * -1); }
+}
+@media (max-width: 599px) and (pointer: coarse) {
+  .ax-pagehead > .ax-pagehead-actions > .ax-btn-ghost:only-child,
+  .ax-pagehead > .ax-pagehead-actions > :only-child > .ax-btn-ghost:only-child { margin-inline-start: calc(var(--space-4) * -1); }
+}
+
+/* The phone action bar. A page's docked action wrapped in a span (the
+   target editors' Edit, kept in a span for its focus ref) stayed its own
+   57px width at the left of an empty bar; it fills the bar like every other
+   docked action. A lone borderless action there ("Refresh", "Export") was a
+   plain word in a 60px bar, where sibling pages dock a filled button; it
+   takes the secondary fill. */
+@media (max-width: 904px) {
+  .ax-app .ax-actionbar > span:has(> .ax-btn:only-child) { display: flex; min-width: 0; }
+  .ax-app .ax-actionbar > span > .ax-btn:only-child { flex: 1 1 auto; }
+  .ax-app .ax-actionbar > .ax-btn-ghost:only-child,
+  .ax-app .ax-actionbar > span:only-child > .ax-btn-ghost:only-child { background: var(--brand-soft); color: var(--brand-ink); }
+}
+
+/* Two banners in a row ("Coverage" over "Showroom total (all RSOs)" on an
+   RSO's Home) sat 1px apart, border on border. A banner at the head of a
+   Section's content sat flush on what follows it ("Not added to Total
+   Sales" on the Kitty tiles, "Showroom total (all RSOs)" on an RSO's Sales
+   figures): it keeps the card gap below it. */
+@media (max-width: 904px) {
+  :is(.ax-surface, .ax-section, .ax-section-body) > .ax-banner + .ax-banner { margin-top: var(--space-2); }
+  /* (Home and the Sales Dashboard draw their own Section, whose content
+     sits straight in the section with no body wrapper.) */
+  :is(.ax-section, .ax-section-body) > .ax-banner:not(:last-child),
+  :is(.ax-section, .ax-section-body) > div:has(> .ax-banner:only-child):not(:last-child) { margin-bottom: var(--space-3); }
+}
+
+/* A list card's own actions (Edit / Deactivate / Mark sells / Delete on a
+   showroom) wrapped at their own widths, three on the first line and Delete
+   alone on the next. Two or more plain buttons are the same two-column grid
+   of equal cells as the other action rows (the first spans the line when
+   the count is odd). */
+@media (max-width: 599px) {
+  .ax-list-actions:has(> .ax-btn ~ .ax-btn):not(:has(> :not(.ax-btn))) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ax-list-actions:has(> .ax-btn ~ .ax-btn):not(:has(> :not(.ax-btn))) > .ax-btn {
+    width: 100%;
+    min-width: 0;
+    padding-inline: var(--space-2);
+  }
+  .ax-list-actions:has(> .ax-btn ~ .ax-btn):not(:has(> :not(.ax-btn))) > .ax-btn:first-child:nth-last-child(odd) { grid-column: 1 / -1; }
+}
+
+/* A drawer footer with a note beside its buttons (Training: "Published
+   resources are visible to all internal staff.") squeezed "Save changes" to
+   1px of padding. The note takes its own line; the buttons share the next
+   in equal cells. */
+@media (max-width: 599px) {
+  .ax-drawer-foot:has(> p.ax-muted):has(> .ax-btn) { flex-wrap: wrap; }
+  .ax-drawer-foot:has(> .ax-btn) > p.ax-muted { flex: 1 1 100%; margin: 0; }
+  .ax-drawer-foot:has(> p.ax-muted) > .ax-btn { flex: 1 1 0; min-width: 0; }
+}

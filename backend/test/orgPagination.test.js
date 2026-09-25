@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { pool } from '../src/config/db.js';
+import { PAGINATION_PAGE_SIZE } from '../src/utils/pagination.js';
 import {
     getActivity,
     listBranches,
@@ -27,9 +28,9 @@ const responseHarness = () => {
 
 const fixedPageCases = [
     { page: 1, perPage: undefined, offset: 0 },
-    { page: 2, perPage: 10, offset: 50 },
-    { page: 3, perPage: 50, offset: 100 },
-    { page: 4, perPage: 200, offset: 150 },
+    { page: 2, perPage: 10, offset: 1 * PAGINATION_PAGE_SIZE },
+    { page: 3, perPage: 50, offset: 2 * PAGINATION_PAGE_SIZE },
+    { page: 4, perPage: 200, offset: 3 * PAGINATION_PAGE_SIZE },
 ];
 
 test('org branch, category, user, and staff registers reject page-size overrides with stable metadata and offsets', async () => {
@@ -124,9 +125,9 @@ test('org branch, category, user, and staff registers reject page-size overrides
                     data: [],
                     pagination: {
                         page: expected.page,
-                        perPage: 50,
+                        perPage: PAGINATION_PAGE_SIZE,
                         total: 123,
-                        pages: 3,
+                        pages: Math.ceil(123 / PAGINATION_PAGE_SIZE),
                     },
                 }, endpoint.name);
 
@@ -135,7 +136,7 @@ test('org branch, category, user, and staff registers reject page-size overrides
                 assert.deepEqual(countCall.params, endpoint.filterParams, endpoint.name);
                 assert.deepEqual(
                     dataCall.params,
-                    [...endpoint.filterParams, 50, expected.offset],
+                    [...endpoint.filterParams, PAGINATION_PAGE_SIZE, expected.offset],
                     endpoint.name,
                 );
                 endpoint.verifyScope?.(countCall.sql, dataCall.sql);
@@ -188,9 +189,9 @@ test('org recent activity rejects page-size overrides while preserving status sc
                 data: [],
                 pagination: {
                     page: expected.page,
-                    perPage: 50,
+                    perPage: PAGINATION_PAGE_SIZE,
                     total: 123,
-                    pages: 3,
+                    pages: Math.ceil(123 / PAGINATION_PAGE_SIZE),
                 },
                 counts: { logged_in: 17, never: 4 },
                 range: { from, to },
@@ -204,7 +205,7 @@ test('org recent activity rejects page-size overrides while preserving status sc
 
             assert.deepEqual(countsCall.params, [from, to]);
             assert.deepEqual(totalCall.params, [from, to, '%Carol%']);
-            assert.deepEqual(dataCall.params, [from, to, '%Carol%', 50, expected.offset]);
+            assert.deepEqual(dataCall.params, [from, to, '%Carol%', PAGINATION_PAGE_SIZE, expected.offset]);
             assert.match(totalCall.sql, /a\.last_login_at IS NULL/i);
             assert.match(totalCall.sql, /a\.created_at AT TIME ZONE 'Asia\/Kolkata'\)::date BETWEEN \$1 AND \$2/i);
         }

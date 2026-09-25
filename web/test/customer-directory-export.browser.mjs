@@ -25,6 +25,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { evidenceDir, clearStaleFailure } from './helpers/evidenceDir.mjs';
 import { answerLiveEvents } from './helpers/liveEvents.mjs';
+import { sweepPhoneAll } from './helpers/phone-sweep-all.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
 
 const require = createRequire(import.meta.url);
@@ -115,7 +116,7 @@ const directoryResponse = (params) => {
     };
 };
 
-const report = { fixtureOnly: true, checks: [], pageErrors: [], requests: [], unexpectedWrites: [], blockedExternal: [] };
+const report = { fixtureOnly: true, checks: [], pageErrors: [], requests: [], unexpectedWrites: [], blockedExternal: [], phoneLayout: [] };
 const check = (name, detail) => report.checks.push({ name, detail });
 
 const browser = await chromium.launch({ headless: true, channel: 'chrome' });
@@ -274,6 +275,20 @@ try {
     check('rows', bodyRows.length);
 
     await page.screenshot({ path: path.join(output, 'customer-directory-export.png'), fullPage: true });
+
+    /* 6) Phone layout (owner, 24-Sep-2026): the directory with its Download
+          CSV action and masked contacts at 360 / 390 / 430 on a touch screen
+          (helpers/mobile-probe.mjs). */
+    await sweepPhoneAll(page, 'customer-directory-export /crm/customers', {
+        results: report.phoneLayout,
+        shots: output,
+        open: async () => {
+            await page.goto(`${base}/crm/customers`);
+            await page.getByRole('button', { name: 'Download CSV', exact: true }).filter({ visible: true }).first().waitFor();
+            await page.getByText('Directory customer 1', { exact: true }).first().waitFor();
+        },
+    });
+    check('phone-layout-probe', [360, 390, 430]);
     assert.deepEqual(report.unexpectedWrites, [], 'the directory is read-only apart from the realtime ticket');
     assert.deepEqual(report.pageErrors, [], 'no page error');
     assert.deepEqual(report.blockedExternal, [], 'nothing left the fixture');

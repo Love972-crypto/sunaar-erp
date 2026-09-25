@@ -21,6 +21,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { clearStaleFailure } from './helpers/evidenceDir.mjs';
+import { DIALOG_CHECKS, sweepPhoneAll } from './helpers/phone-sweep-all.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
 
 const require = createRequire(import.meta.url);
@@ -28,7 +29,7 @@ const { chromium } = require(path.join(process.env.SUNAAR_QA_NODE_MODULES || 'C:
 const base = process.env.SUNAAR_QA_BASE || 'http://127.0.0.1:5470';
 const evidence = process.env.SUNAAR_QA_EVIDENCE_DIR || '';
 clearStaleFailure(evidence, 'link-review-failure.png');
-const report = { fixtureOnly: true, checks: [], pageErrors: [], writes: [], unexpectedWrites: [], reviewRequests: [] };
+const report = { fixtureOnly: true, checks: [], pageErrors: [], writes: [], unexpectedWrites: [], reviewRequests: [], phoneLayout: [] };
 
 const admin = { id: 999991, role: 'super_admin', account_type: 'admin', full_name: 'Link QA Fixture', role_display: 'Super Admin' };
 const rso = { id: 999992, role: 'user', account_type: 'employee', full_name: 'RSO QA Fixture', emp_code: '77', branch_ids: [7], role_display: 'RSO' };
@@ -181,6 +182,17 @@ try {
         page.on('pageerror', (error) => report.pageErrors.push(error.message));
         return { context, page };
     };
+    /* Rows are RecordList cards (batch 18): a card is found by its title; its
+       row actions sit in the collapsed body, so the card is opened first and
+       the action is scoped to it (the button no longer names its record). */
+    const cardOf = (scope, title) => scope.locator('.ax-list-card').filter({ has: scope.page().locator('.ax-list-title', { hasText: title }) }).first();
+    const openCard = async (card) => {
+        const head = card.locator('button.ax-list-head');
+        if (await head.getAttribute('aria-expanded') !== 'true') await head.click();
+        await card.locator('.ax-list-head[aria-expanded="true"]').waitFor();
+        return card;
+    };
+    const rowAction = async (scope, title, label) => (await openCard(cardOf(scope, title))).getByRole('button', { name: label, exact: true });
     const noOverflow = async (page, label) => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${label}: page overflow`);
 
     /* 1. Admin: directory badges, then the Link review tab. */
@@ -188,7 +200,8 @@ try {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`${base}/crm/customers`);
     await page.getByRole('link', { name: 'Synthetic Customer 1', exact: true }).first().waitFor({ timeout: 20000 });
-    await page.locator('.app-data-table').getByText('Do not contact', { exact: true }).first().waitFor();
+    const customersPanel = page.locator('#customer-directory-panel-customers');
+    await customersPanel.locator('.ax-list').getByText('Do not contact', { exact: true }).first().waitFor();
     await page.getByText('incl. 1 manual link', { exact: true }).first().waitFor();
     await page.getByText(/Active Kitty · 1 account · 1 manually linked/).first().waitFor();
     assert.equal(report.reviewRequests.length, 0, 'the review loads only when its tab opens');
@@ -197,8 +210,7 @@ try {
     /* U202 dropped the per-row "Source links only · manual links not counted"
        label; the one note under the table is what now says it, so the label must
        be gone from every row and the note must still be there. */
-    const table = page.locator('.app-data-table');
-    const row1 = table.locator('tr').filter({ hasText: 'Synthetic Customer 1' }).first();
+    const row1 = cardOf(customersPanel, 'Synthetic Customer 1');
     assert.equal(await row1.getByText(/Source links only/).count(), 0, 'the per-row source-links label is gone (U202)');
     await page.getByText(/eligible purchases, cohort and inactivity still count source links only\./).first().waitFor();
     report.checks.push({ step: 'fix: one note says eligible purchases still count source links only (U202)', status: 'pass' });
@@ -223,7 +235,8 @@ try {
     report.checks.push({ step: 'link review tab: rows, candidates, confirmed link policy, summary', status: 'pass' });
 
     /* 2. Link drawer: dirty guard, then a link with a candidate and a reason. */
-    await page.getByRole('button', { name: 'Link Invoice 1949', exact: true }).click();
+    const linksPanel = page.locator('#customer-directory-panel-links');
+    await (await rowAction(linksPanel, 'Invoice 1949', 'Link')).click();
     const drawer = page.getByRole('dialog', { name: 'Link Invoice 1949', exact: true });
     await drawer.waitFor();
     await drawer.getByRole('textbox', { name: /Reason for this correction/ }).fill('Customer confirmed the purchase at the counter.');
@@ -251,11 +264,11 @@ try {
     report.checks.push({ step: 'link drawer: isDirty guard, required customer, history, POST body', status: 'pass' });
 
     /* 3. Search another customer of the showroom and unlink a corrected record. */
-    await page.locator('#customer-directory-panel-links').getByRole('combobox', { name: 'Review state', exact: true }).click();
+    await linksPanel.getByRole('combobox', { name: 'Review state', exact: true }).click();
     await page.getByRole('option', { name: 'Corrected', exact: true }).click();
     await page.getByText('Invoice 1001', { exact: true }).first().waitFor();
     await page.getByText('Manual link', { exact: true }).first().waitFor();
-    await page.getByRole('button', { name: 'Unlink Invoice 1001', exact: true }).click();
+    await (await rowAction(linksPanel, 'Invoice 1001', 'Unlink')).click();
     const unlink = page.getByRole('dialog', { name: 'Unlink Invoice 1001', exact: true });
     await unlink.waitFor();
     assert.equal(await unlink.getByRole('combobox', { name: 'Link to customer', exact: true }).count(), 0, 'an unlink names no customer');
@@ -264,21 +277,24 @@ try {
     await unlink.waitFor({ state: 'hidden' });
     assert.deepEqual({ ...report.writes[1], requestKey: undefined }, { entityType: 'bill', entityKey: '2025/7/1001', action: 'unlink',
         reason: 'Wrong record; hold until confirmed.', requestKey: undefined });
-    await page.getByRole('button', { name: 'Relink Invoice 1001', exact: true }).click();
+    await (await rowAction(linksPanel, 'Invoice 1001', 'Relink')).click();
     const relink = page.getByRole('dialog', { name: 'Link Invoice 1001', exact: true });
     await relink.waitFor();
     await relink.getByRole('textbox', { name: 'Find a customer of this showroom', exact: true }).fill('Asha');
     await relink.getByRole('combobox', { name: 'Link to customer', exact: true }).click();
     await page.getByRole('option', { name: /Asha Duplicate · ID 12/ }).waitFor();
     assert.equal(await page.getByRole('option', { name: /Asha Duplicate · ID 12 · 0000000000 · counts here now/ }).count(), 1, 'the current customer is marked');
+    /* Escape closes only the open list; the drawer around it stays open. */
     await page.keyboard.press('Escape');
+    await page.getByRole('option', { name: /Asha Duplicate · ID 12/ }).waitFor({ state: 'detached' });
+    assert.equal(await relink.isVisible(), true, 'Escape in the customer list leaves the drawer open');
     await relink.getByRole('button', { name: 'Cancel', exact: true }).click();
     await relink.waitFor({ state: 'hidden' });
     assert.equal(report.writes.length, 2, 'cancel writes nothing');
     report.checks.push({ step: 'corrected records: unlink, relink search within the showroom, cancel', status: 'pass' });
 
     /* 4. Kitty accounts and the not-configured state. */
-    await page.locator('#customer-directory-panel-links').getByRole('combobox', { name: 'Record type', exact: true }).click();
+    await linksPanel.getByRole('combobox', { name: 'Record type', exact: true }).click();
     await page.getByRole('option', { name: 'Kitty accounts', exact: true }).click();
     await page.getByText('Kitty A/C 00091', { exact: true }).first().waitFor();
     await page.getByText(/ID 0555 · Kitty only synthetic/).first().waitFor();
@@ -288,26 +304,24 @@ try {
        Before this it existed only in the API: the Record type control offered
        Bills and Kitty accounts alone, and an identity row reaching the drawer
        would have been titled "Kitty A/C undefined". */
-    const linksPanel = page.locator('#customer-directory-panel-links');
     await linksPanel.getByRole('combobox', { name: 'Record type', exact: true }).click();
     await page.getByRole('option', { name: 'Customer records', exact: true }).click();
     await page.getByText('Customer ID 0960', { exact: true }).first().waitFor();
     assert.ok(report.reviewRequests.some((entry) => entry.type === 'customer_identity'), 'the page asks for the identity list');
     assert.equal(await page.getByText(/Kitty A\/C undefined/).count(), 0, 'an identity row is never titled as a Kitty account');
-    const identityTable = linksPanel.locator('table').first();
-    const vipinRow = identityTable.locator('tbody tr', { hasText: 'Customer ID 0960' }).first();
+    const vipinRow = await openCard(cardOf(linksPanel, 'Customer ID 0960'));
     const vipinText = (await vipinRow.innerText()).replace(/\s+/g, ' ');
     assert.match(vipinText, /Vipin Kumar/, `the name on the record is shown: ${vipinText}`);
     assert.match(vipinText, /2 records on this mobile/, `the group size is shown: ${vipinText}`);
     assert.match(vipinText, /Auto-linked by mobile, names differ clearly/, `the reason reads in words: ${vipinText}`);
     assert.match(vipinText, /Linked by mobile/, `the current state is said in identity words: ${vipinText}`);
     /* A corrected record has left the automatic group: a missing figure, never 0. */
-    const correctedText = (await identityTable.locator('tbody tr', { hasText: 'Customer ID 0962' }).first().innerText()).replace(/\s+/g, ' ');
+    const correctedText = (await (await openCard(cardOf(linksPanel, 'Customer ID 0962'))).innerText()).replace(/\s+/g, ' ');
     assert.match(correctedText, /Not in an automatic group/, `a corrected record says so: ${correctedText}`);
     assert.doesNotMatch(correctedText, /0 records on this mobile/, `never a zero group: ${correctedText}`);
     /* The list splits nothing by itself: an admin does it, with a reason, in
        the shared drawer - and an identity link is cross-showroom on purpose. */
-    await vipinRow.getByRole('button', { name: 'Unlink Customer ID 0960', exact: true }).click();
+    await (await rowAction(linksPanel, 'Customer ID 0960', 'Unlink')).click();
     const identityDrawer = page.getByRole('dialog', { name: 'Unlink Customer ID 0960', exact: true });
     await identityDrawer.waitFor();
     await identityDrawer.getByText('Mobile group', { exact: true }).waitFor();
@@ -325,7 +339,7 @@ try {
     await linksPanel.getByRole('combobox', { name: 'Record type', exact: true }).click();
     await page.getByRole('option', { name: 'Kitty accounts', exact: true }).click();
     await page.getByText('Kitty A/C 00091', { exact: true }).first().waitFor();
-    await page.locator('#customer-directory-panel-links').getByRole('textbox', { name: 'Find record', exact: true }).fill('nocfg');
+    await linksPanel.getByRole('searchbox', { name: 'Find record', exact: true }).fill('nocfg');
     await page.getByText(/Link corrections are not configured on this database yet/).waitFor();
     await page.getByText('Link corrections not configured', { exact: true }).first().waitFor();
     report.checks.push({ step: 'Kitty accounts and the not-configured state', status: 'pass' });
@@ -333,7 +347,7 @@ try {
     /* 5. Back to customers keeps the list; the unlinked notice opens the review with the invoice. */
     await page.getByRole('tab', { name: 'Customers', exact: true }).click();
     await page.getByRole('link', { name: 'Synthetic Customer 2', exact: true }).first().waitFor();
-    await page.locator('.app-filter-bar__desktop').first().getByRole('textbox', { name: 'Find customer', exact: true }).fill('1949');
+    await customersPanel.getByRole('searchbox', { name: 'Find customer', exact: true }).fill('1949');
     await page.getByText(/Bill 1949 found but not linked to a customer/).waitFor();
     const before = report.reviewRequests.length;
     await page.getByRole('button', { name: 'Review in Link review', exact: true }).click();
@@ -352,9 +366,9 @@ try {
         await page.evaluate(() => document.fonts.ready);
         await noOverflow(page, `review ${width}`);
         if (width < 768) {
-            const card = page.locator('.mobile-data-card').filter({ hasText: 'Invoice 1949' }).first();
-            await card.getByText('Customer IDs', { exact: true }).waitFor();
-            await card.getByRole('button', { name: 'Link Invoice 1949', exact: true }).click();
+            const card = await openCard(cardOf(page.locator('#customer-directory-panel-links'), 'Invoice 1949'));
+            await card.getByText('Customer IDs on Documents', { exact: true }).waitFor();
+            await card.getByRole('button', { name: 'Link', exact: true }).click();
             const phoneDrawer = page.getByRole('dialog', { name: 'Link Invoice 1949', exact: true });
             await phoneDrawer.waitFor();
             await noOverflow(page, `drawer ${width}`);
@@ -363,6 +377,36 @@ try {
         }
         report.checks.push({ width, overflow: 'pass' });
     }
+
+    /* 6b. Phone layout (owner, 24-Sep-2026): the Link review tab with a card
+       opened, and its Link drawer, at 360 / 390 / 430 on a touch screen
+       (helpers/mobile-probe.mjs). The drawer covers the page on purpose, so
+       it skips the floating check. Nothing is saved. */
+    const writesBeforeProbe = report.writes.length;
+    for (const [label, ready, checks] of [
+        ['review card', async () => {}],
+        ['link drawer', async () => {
+            await cardOf(page.locator('#customer-directory-panel-links'), 'Invoice 1949').getByRole('button', { name: 'Link', exact: true }).click();
+            await page.getByRole('dialog', { name: 'Link Invoice 1949', exact: true }).getByRole('button', { name: 'Link bill', exact: true }).waitFor();
+        }, DIALOG_CHECKS],
+    ]) {
+        await sweepPhoneAll(page, `link-review ${label}`, {
+            results: report.phoneLayout,
+            shots: evidence || null,
+            ...(checks ? { checks } : {}),
+            open: async () => {
+                await page.goto(`${base}/crm/customers`);
+                await page.getByRole('tab', { name: 'Customers', exact: true }).waitFor({ timeout: 20000 });
+                await page.getByRole('tab', { name: 'Link review', exact: true }).click();
+                await page.getByText('Invoice 1949', { exact: true }).first().waitFor();
+                const card = await openCard(cardOf(page.locator('#customer-directory-panel-links'), 'Invoice 1949'));
+                await card.getByText('Customer IDs on Documents', { exact: true }).waitFor();
+                await ready();
+            },
+        });
+    }
+    assert.equal(report.writes.length, writesBeforeProbe, 'the phone probe saved nothing');
+    report.checks.push({ step: 'phone layout probe at 360 / 390 / 430', status: 'pass' });
     await context.close();
 
     /* 7. An RSO sees no Link review tab and never calls the review. */
@@ -385,7 +429,7 @@ try {
     assert.equal(await lanPage.evaluate(() => typeof globalThis.crypto.randomUUID), 'undefined', 'randomUUID is unavailable in this context');
     await lanPage.getByRole('tab', { name: 'Link review', exact: true }).click();
     await lanPage.getByText('Invoice 1949', { exact: true }).first().waitFor({ timeout: 20000 });
-    await lanPage.getByRole('button', { name: 'Link Invoice 1949', exact: true }).click();
+    await (await rowAction(lanPage.locator('#customer-directory-panel-links'), 'Invoice 1949', 'Link')).click();
     const lanDrawer = lanPage.getByRole('dialog', { name: 'Link Invoice 1949', exact: true });
     await lanDrawer.waitFor();
     await lanDrawer.getByRole('textbox', { name: /Reason for this correction/ }).fill('Checked over the LAN.');

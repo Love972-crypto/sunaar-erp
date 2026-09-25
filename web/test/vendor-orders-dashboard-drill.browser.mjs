@@ -23,6 +23,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { answerLiveEvents } from './helpers/liveEvents.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
+import { sweepPhoneTouch } from './helpers/phone-touch.mjs';
 import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
 
 const require = createRequire(import.meta.url);
@@ -30,7 +31,7 @@ const { chromium } = require(path.join(process.env.SUNAAR_QA_NODE_MODULES || 'C:
 const base = process.env.SUNAAR_QA_BASE || 'http://127.0.0.1:5174';
 const output = evidenceDir();
 clearStaleFailure(output, 'vendor-orders-dashboard-drill-failure.png');
-const report = { fixtureOnly: true, checks: [], failures: [] };
+const report = { fixtureOnly: true, checks: [], failures: [], phoneLayout: [] };
 
 const BUCKET_KEYS = ['0-7', '8-15', '16-30', '31-60', '61+', 'undated'];
 const emptyCell = () => ({ orders: 0, entries: 0, pcs: 0, without_commitments: 0, overdue: 0 });
@@ -147,7 +148,8 @@ try {
 
     /* Tiles: Dispatched after Confirmed, honest completion copy. */
     await page.getByRole('link', { name: /^Dispatched: 1 orders/ }).waitFor();
-    const tileLabels = (await page.locator('.vnx-kpis .kpi__label').allTextContents()).map((label) => label.trim());
+    /* Batch 18 (anvatrix): each tile is an a.ax-stat-pick link wrapping a Stat. */
+    const tileLabels = (await page.locator('a.ax-stat-pick .ax-stat-eyebrow').allTextContents()).map((label) => label.trim());
     assert.equal(tileLabels.indexOf('Dispatched'), tileLabels.indexOf('Confirmed') + 1, `tile order: ${tileLabels.join('|')}`);
     await page.getByText('Vendor marked complete — receipt may be pending').waitFor();
     assert.equal(await page.getByText('Fulfilled and closed').count(), 0);
@@ -198,6 +200,12 @@ try {
     await page.waitForTimeout(300);
     assert.equal(calls.staffExport.length, 1);
     assert.equal(calls.vendorExport.length, 0);
+    /* Phone layout (owner request 24-Sep-2026): the staff dashboard at 360 / 390 / 430 on a touch screen. */
+    await sweepPhoneTouch(page, '/vendors/dashboard', { results: report.phoneLayout, open: async () => {
+        await page.goto(`${base}/vendors/dashboard`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+        await page.getByRole('link', { name: /^Dispatched: 1 orders/ }).waitFor();
+        await page.getByRole('region', { name: 'Ageing' }).getByText('Sent, not confirmed · as of 16-Sep-2026 IST').waitFor();
+    } });
     await context.close();
 
     /* ─── Vendor ─── */
@@ -224,6 +232,13 @@ try {
     assert.equal(calls.vendorExport[0].vendor_id, undefined, 'the vendor never names a vendor id; the server uses the session');
     assert.equal(calls.vendorList.length, 0, 'the vendor list is never paged in the browser');
     report.checks.push('vendor Orders XLSX is one GET /api/vendor/orders/export.xlsx with the window dates; no browser paging of /api/vendor/orders');
+    /* Phone layout (owner request 24-Sep-2026): the vendor's dashboard at 360 / 390 / 430 on a touch screen. */
+    await sweepPhoneTouch(page, '/vendor/orders-dashboard', { results: report.phoneLayout, open: async () => {
+        await page.goto(`${base}/vendor/orders-dashboard`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+        await page.getByRole('link', { name: /^Dispatched: 1 orders/ }).waitFor();
+        await page.waitForFunction(() => !document.querySelector('.ax-skel-group'));
+    } });
+    report.checks.push('both order dashboards pass the phone layout probe at 360, 390 and 430');
     await vendorContext.close();
 
     assert.deepEqual(calls.writes, [], 'no write other than the realtime ticket');

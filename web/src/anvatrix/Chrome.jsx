@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Button, IconButton } from './Button.jsx';
-import { Banner, EmptyState, SkeletonRows } from './Data.jsx';
+import { Banner, EmptyState, SkeletonRows, keepDates } from './Data.jsx';
 import { SearchField, SelectField, MultiSelect, DateField, TextField, Sheet } from './Fields.jsx';
 import { leaveMs, prefersReducedMotion } from './format.js';
 import { Icon } from './icons.jsx';
-import { useMedia, usePortalNode, useTheme, PortalContext, ShellPhoneActionContext } from './theme.js';
+import { useMedia, usePortalNode, useShellPhoneAction, useTheme, PortalContext, ShellPhoneActionContext } from './theme.js';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog.jsx';
 import { useDialogFocus } from '../hooks/useDialogFocus.js';
 import appIconUrl from './brand/app-icon.svg';
@@ -21,6 +21,16 @@ const FOCUS_GROUNDS = {
 };
 
 export function PageHeader({ title, subtitle, primary, secondary }) {
+    /* Below 905px the header's primary slot is hidden (layer.css); the action
+       moves to the Shell's phone action bar so phones and tablets keep it. */
+    const compact = useMedia('(max-width: 904px)');
+    const setPhoneAction = useShellPhoneAction();
+    const docked = Boolean(compact && primary && setPhoneAction);
+    useLayoutEffect(() => {
+        if (!docked) return undefined;
+        setPhoneAction(primary);
+        return () => setPhoneAction(null);
+    }, [docked, primary, setPhoneAction]);
     return (
         <div className="ax-pagehead">
             <div>
@@ -34,11 +44,34 @@ export function PageHeader({ title, subtitle, primary, secondary }) {
             {(primary || secondary) ? (
                 <div className="ax-pagehead-actions">
                     {secondary}
-                    {primary ? <span className="ax-pagehead-primary">{primary}</span> : null}
+                    {primary && !docked ? <span className="ax-pagehead-primary">{primary}</span> : null}
                 </div>
             ) : null}
         </div>
     );
+}
+
+/* Several Tools bars on one phone page each used to portal a Filters FAB to
+   the same corner, so only the top one could be tapped. The first mounted bar
+   owns the FAB; the others use the bar's own Filters trigger. */
+const fabQueue = [];
+const fabListeners = new Set();
+function useFabOwner() {
+    const id = useId();
+    const [owner, setOwner] = useState(false);
+    useEffect(() => {
+        const check = () => setOwner(fabQueue[0] === id);
+        fabQueue.push(id);
+        fabListeners.add(check);
+        fabListeners.forEach((listener) => listener());
+        return () => {
+            const index = fabQueue.indexOf(id);
+            if (index >= 0) fabQueue.splice(index, 1);
+            fabListeners.delete(check);
+            fabListeners.forEach((listener) => listener());
+        };
+    }, [id]);
+    return owner;
 }
 
 export function Tools({
@@ -57,12 +90,20 @@ export function Tools({
     ariaLabel,
 }) {
     const phone = useMedia('(max-width: 599px)');
-    const portalNode = usePortalNode() || document.body;
+    const fabOwner = useFabOwner();
+    const useFab = phone && fabOwner;
+    const portalNode = usePortalNode() || (typeof document !== 'undefined' ? document.body : null);
     const [sheet, setSheet] = useState(false);
+    const triggerRef = useRef(null);
     const items = useMemo(() => {
         const fromSelects = selects.map((item) => ({ type: 'select', ...item }));
         return [...fromSelects, ...filters];
     }, [selects, filters]);
+    /* The sort select is hidden under 600px with the other tools, so the phone
+       Filters sheet carries it too (it is not counted as an active filter). */
+    const sheetItems = sortOptions.length
+        ? [...items, { type: 'select', key: 'sort', label: 'Sort', value: sort, options: sortOptions, onChange: onSort }]
+        : items;
     const active = items.filter((item) => {
         if (item.type === 'multi') return Array.isArray(item.values) && item.values.length > 0;
         if (item.type === 'date' || item.type === 'month') return Boolean(item.value) && item.value !== item.all;
@@ -102,10 +143,21 @@ export function Tools({
                         onChange={onSort}
                     />
                 ) : null}
+                {/* A Tools bar narrower than 600px hides its filters (bundle.css
+                    container query) and shows this trigger instead: a narrow
+                    column on a wide screen, or a second bar on a phone page
+                    (the first bar's Filters FAB does the job there). */}
+                {!useFab && sheetItems.length ? (
+                    <button type="button" className="ax-btn ax-btn-secondary ax-appbar-filters" onClick={(event) => { triggerRef.current = event.currentTarget; setSheet(true); }}>
+                        <Icon name="filter" size={16} />
+                        <span>Filters</span>
+                        {active ? <span className="ax-appbar-filters-n">{active}</span> : null}
+                    </button>
+                ) : null}
                 {actions ? <div className="ax-appbar-trailing">{actions}</div> : null}
             </div>
-            {phone && items.length ? createPortal(
-                <button type="button" className="ax-fab ax-fab-extended" onClick={() => setSheet(true)}>
+            {useFab && sheetItems.length && portalNode ? createPortal(
+                <button type="button" className="ax-fab ax-fab-extended" onClick={(event) => { triggerRef.current = event.currentTarget; setSheet(true); }}>
                     <Icon name="filter" size={22} />
                     <span>Filters{active ? ` ${active}` : ''}</span>
                 </button>,
@@ -113,8 +165,12 @@ export function Tools({
             ) : null}
             {sheet ? (
                 <PhoneFilters
-                    items={items}
-                    onClose={() => setSheet(false)}
+                    items={sheetItems}
+                    onClose={() => {
+                        setSheet(false);
+                        /* Focus goes back to the trigger that opened the sheet. */
+                        requestAnimationFrame(() => triggerRef.current?.focus());
+                    }}
                 />
             ) : null}
         </div>
@@ -211,10 +267,26 @@ function ToolsFilter({ item, inline = false }) {
 }
 
 function PhoneFilters({ items, onClose }) {
-    const portalNode = usePortalNode() || document.body;
+    const portalNode = usePortalNode() || (typeof document !== 'undefined' ? document.body : null);
+    /* A modal dialog closes on Escape (as Sheet does); an Escape that is
+       closing an open menu (in this sheet or a menu sheet over it) is left
+       to that menu. */
+    const modalRef = useRef(null);
+    useEffect(() => {
+        const onKey = (event) => {
+            if (event.key !== 'Escape' || event.defaultPrevented) return;
+            const target = event.target;
+            if (target?.closest?.('[aria-expanded="true"]')) return;
+            const dialog = target?.closest?.('[role="dialog"]');
+            if (dialog && dialog !== modalRef.current) return;
+            onClose();
+        };
+        document.addEventListener('keydown', onKey);
+        return () => document.removeEventListener('keydown', onKey);
+    }, [onClose]);
     return createPortal(
         <div className="ax-scrim ax-scrim-sheet ax-overlay" data-state="open" role="presentation" onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-            <div className="ax-modal ax-modal-sheet ax-filtersheet-modal" role="dialog" aria-modal="true" aria-label="Filters">
+            <div ref={modalRef} className="ax-modal ax-modal-sheet ax-filtersheet-modal" role="dialog" aria-modal="true" aria-label="Filters">
                 <div className="ax-sheet-grip" />
                 <div className="ax-modal-head"><h2 className="ax-modal-title">Filters</h2></div>
                 <div className="ax-modal-body">
@@ -312,17 +384,20 @@ export function Shell({
                             );
                         }
                         return (
-                            <NavLink
+                            /* A plain Link: NavLink drops aria-current whenever its own
+                               `to` is not the route, so an item current through `match`
+                               (e.g. a sibling norm-coverage tab) lost it. pathActive
+                               already covers `to`, `end` and `match`. */
+                            <Link
                                 key={item.id || item.to}
                                 to={item.to}
-                                className={({ isActive }) => `ax-nav-item${isActive || active ? ' is-active' : ''}`}
+                                className={`ax-nav-item${active ? ' is-active' : ''}`}
                                 aria-label={item.label}
                                 title={item.label}
                                 aria-current={active ? 'page' : undefined}
-                                end={item.end}
                             >
                                 {icon}{label}{badgeEl}
-                            </NavLink>
+                            </Link>
                         );
                     })}
                 </div>
@@ -337,7 +412,9 @@ export function Shell({
             {sideNav || defaultSide}
             <div className="ax-screen">
                 <header className="ax-appbar">
-                    <p className="ax-shell-name">Sunaar The Jeweller</p>
+                    {/* Two unbreakable parts: on a phone the wordmark wraps between
+                        them (phone-layout.css), never mid-name and never cut. */}
+                    <p className="ax-shell-name"><span className="ax-shell-name-part">Sunaar</span> <span className="ax-shell-name-part">The Jeweller</span></p>
                     <span className="ax-shell-spacer" />
                     <div className="ax-segmented" role="radiogroup" aria-label="Theme">
                         {['light', 'dark', 'ai'].map((name) => (
@@ -382,19 +459,36 @@ export function Shell({
                 ) : null}
             </div>
             <Sheet open={Boolean(phone && moreOpen)} title="More" onClose={() => setMoreOpen(false)}>
-                <div className="ax-stack">
-                    {moreLinks.map((link) => (
+                <div className="ax-stack ax-more-sheet">
+                    {/* moreLinks is either flat links or sidebar-style groups ({ label, items }). */}
+                    {moreLinks.map((entry) => (entry.items ? (
+                        <div key={`group:${entry.label}`} className="ax-stack" role="group" aria-label={entry.label}>
+                            <div className="ax-sidenav-group">{entry.label}</div>
+                            {entry.items.map((link) => (
+                                <Button
+                                    key={link.to}
+                                    label={link.badge?.count ? `${link.label} (${link.badge.count})` : link.label}
+                                    variant="ghost"
+                                    block
+                                    onClick={() => {
+                                        setMoreOpen(false);
+                                        navigate(link.to);
+                                    }}
+                                />
+                            ))}
+                        </div>
+                    ) : (
                         <Button
-                            key={link.to}
-                            label={link.label}
+                            key={entry.to}
+                            label={entry.label}
                             variant="ghost"
                             block
                             onClick={() => {
                                 setMoreOpen(false);
-                                navigate(link.to);
+                                navigate(entry.to);
                             }}
                         />
-                    ))}
+                    )))}
                     {!moreLinks.length ? <p className="ax-muted">No further sections for your role.</p> : null}
                 </div>
             </Sheet>
@@ -458,7 +552,7 @@ export function Drawer({
     fallbackFocusRef,
     ariaLabel,
 }) {
-    const portalNode = usePortalNode() || document.body;
+    const portalNode = usePortalNode() || (typeof document !== 'undefined' ? document.body : null);
     const drawerRef = useRef(null);
     const titleId = `${useId()}-drawer-title`;
     const [shown, setShown] = useState(open);
@@ -813,7 +907,7 @@ export function Section({
                     {titleNode}
                     {subText ? (
                         <p className={subTone === 'provenance' ? 'ax-section-sub ax-section-sub--provenance' : 'ax-section-sub'}>
-                            {subText}
+                            {keepDates(subText)}
                         </p>
                     ) : null}
                 </div>
@@ -821,7 +915,8 @@ export function Section({
             </div>
             {(!collapsible || open) ? (
                 <>
-                    <div className="ax-section-body" id={id}>{body}</div>
+                    {/* One element carries the id: the section, or the body its toggle controls. */}
+                    <div className="ax-section-body" id={collapsible ? id : undefined}>{body}</div>
                     {footer ? <div className="ax-section-footer">{footer}</div> : null}
                 </>
             ) : null}

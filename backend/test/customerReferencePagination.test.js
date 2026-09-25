@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { pool } from '../src/config/db.js';
+import { PAGINATION_PAGE_SIZE } from '../src/utils/pagination.js';
 import { getList } from '../src/controllers/customerReference.controller.js';
 import { overview } from '../src/services/customerReference.service.js';
 
@@ -20,7 +21,7 @@ const responseHarness = () => {
     return { res, state };
 };
 
-test('Customer References register fixes omitted, 10, 50, and 200 requests at 50 with stable metadata and offsets', async () => {
+test('Customer References register fixes omitted, 10, 50, and 200 requests at the fixed PAGINATION_PAGE_SIZE with stable metadata and offsets', async () => {
     const originalQuery = pool.query;
     const calls = [];
     const rows = [{ id: 1, referred_name: 'Test Customer', referred_mobile: '9876543210' }];
@@ -40,9 +41,9 @@ test('Customer References register fixes omitted, 10, 50, and 200 requests at 50
 
         for (const expected of [
             { page: 1, perPage: undefined, offset: 0 },
-            { page: 2, perPage: 10, offset: 50 },
-            { page: 3, perPage: 50, offset: 100 },
-            { page: 4, perPage: 200, offset: 150 },
+            { page: 2, perPage: 10, offset: 1 * PAGINATION_PAGE_SIZE },
+            { page: 3, perPage: 50, offset: 2 * PAGINATION_PAGE_SIZE },
+            { page: 4, perPage: 200, offset: 3 * PAGINATION_PAGE_SIZE },
         ]) {
             calls.length = 0;
             const query = { ...range, page: String(expected.page) };
@@ -58,9 +59,9 @@ test('Customer References register fixes omitted, 10, 50, and 200 requests at 50
             assert.deepEqual(state.body, {
                 range,
                 page: expected.page,
-                perPage: 50,
+                perPage: PAGINATION_PAGE_SIZE,
                 total: 123,
-                pages: 3,
+                pages: Math.ceil(123 / PAGINATION_PAGE_SIZE),
                 rows,
             });
 
@@ -69,7 +70,7 @@ test('Customer References register fixes omitted, 10, 50, and 200 requests at 50
             assert.ok(countCall);
             assert.ok(dataCall);
             assert.deepEqual(countCall.params, [range.from, range.to]);
-            assert.deepEqual(dataCall.params, [range.from, range.to, 50, expected.offset]);
+            assert.deepEqual(dataCall.params, [range.from, range.to, PAGINATION_PAGE_SIZE, expected.offset]);
         }
     } finally {
         pool.query = originalQuery;

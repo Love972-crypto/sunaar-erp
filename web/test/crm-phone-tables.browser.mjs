@@ -34,6 +34,7 @@ import assert from 'node:assert/strict';
 import { evidenceDir, clearStaleFailure } from './helpers/evidenceDir.mjs';
 import { answerLiveEvents } from './helpers/liveEvents.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
+import { sweepPhoneLayout } from './helpers/mobile-probe.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(path.join(process.env.SUNAAR_QA_NODE_MODULES, 'playwright'));
@@ -138,12 +139,14 @@ const WALKIN_METRICS = {
 };
 
 const sessionUser = { id: 999999, role: 'super_admin', account_type: 'admin', full_name: 'QA Fixture', branch_ids: [] };
-const report = { fixtureOnly: true, checks: [], pageErrors: [], unexpectedWrites: [], blockedExternal: [] };
+const report = { fixtureOnly: true, checks: [], pageErrors: [], unexpectedWrites: [], blockedExternal: [], appFindings: [] };
 
 const browser = await chromium.launch({ headless: true, channel: 'chrome' });
 let page;
 try {
-    const context = await browser.newContext();
+    /* A touch screen: the anvatrix layer sizes controls to the 44px touch target for a coarse pointer, as on
+       the phones staff carry; a mouse-sized control is not a phone finding. */
+    const context = await browser.newContext({ hasTouch: true });
     await context.addInitScript((user) => {
         localStorage.setItem('sunaar.token', 'isolated-crm-phone-tables-fixture');
         localStorage.setItem('sunaar.user', JSON.stringify(user));
@@ -205,271 +208,202 @@ try {
     });
 
     /* ════════════════════════ GAP-05 ════════════════════════ */
-    /* The card is the clipping box: `.sov-card.has-footer { overflow: hidden }`.
-       A money cell is only "reachable" when it lands inside THAT box. */
-    const moneyReachable = async ({ routePath, tableSelector, moneySelector, headerIndex, headerText, width, label }) => {
-        const table = page.locator(tableSelector);
-        const card = page.locator(`section.sov-card:has(${tableSelector})`);
-        assert.ok((await card.getAttribute('class')).includes('has-footer'), `${label}: the card clips (has-footer)`);
-
-        const money = table.locator(moneySelector).first();
-        const before = await rect(money);
+    /* Since batch 18 (anvatrix) these lists are cards, not wide tables: each
+       card's head carries the money figure and its body the labelled facts,
+       so nothing sits in a sideways-scrolling region any more. What GAP-05
+       protects stays the rule: on every phone the money figure, the labels
+       that name the figures and the card's action are whole INSIDE the card,
+       readable, reachable by touch and keyboard, and the page never scrolls
+       sideways.
+       // Retired: pre-batch-18 design (overflow-x scroll container, scrollLeft travel, header-over-column alignment, pinned detail panel). */
+    const inside = (box, outer) => box.left >= outer.left - 1 && box.right <= outer.right + 1;
+    const wholeInCard = async (card, target, label) => {
         const cardBox = await rect(card);
-        const hiddenBefore = before.right > cardBox.right + 1;
-
-        const scrolled = await scrollToEnd(table);
-        assert.equal(scrolled.overflowX, 'auto', `${label}: the table must scroll inside its card, not overflow it`);
-        assert.ok(scrolled.scrollWidth > scrolled.clientWidth + 1,
-            `${label}: the row is wider than the card interior (${JSON.stringify(scrolled)})`);
-        assert.ok(scrolled.scrollLeft > 0,
-            `${label}: the table did not move — the money column cannot be reached (${JSON.stringify(scrolled)})`);
-
-        const after = await rect(money);
-        assert.ok(after.left >= cardBox.left - 1 && after.right <= cardBox.right + 1,
-            `${label}: the money cell must sit INSIDE the card after scrolling to the end `
-            + `(cell ${JSON.stringify(after)}, card ${JSON.stringify(cardBox)})`);
-        /* Reachable is not enough: the figure must also be readable in full. */
-        const clipped = await money.evaluate((element) => element.scrollWidth > element.clientWidth + 1);
-        assert.equal(clipped, false, `${label}: the money figure is truncated inside its own cell`);
-        const text = (await money.innerText()).trim();
-        assert.match(text, /\d/, `${label}: the money cell shows a figure (saw "${text}")`);
-
-        /* Columns stay aligned: the header sits over its own data cell. */
-        const header = table.locator('.sov-tr--head [role="columnheader"]').nth(headerIndex);
-        /* The header is uppercased by CSS, so compare the words, not the case. */
-        assert.equal((await header.innerText()).trim().toLowerCase(), headerText.toLowerCase(), `${label}: header index ${headerIndex}`);
-        const headerBox = await rect(header);
-        assert.ok(Math.abs(headerBox.right - after.right) <= 1,
-            `${label}: "${headerText}" must stay over its own column (header ${headerBox.right}, cell ${after.right})`);
-
-        report.checks.push({ gap: 'GAP-05', routePath, width, hiddenBefore, ...scrolled, money: text });
-        return { hiddenBefore, scrolled, text };
+        const box = await rect(target);
+        assert.ok(box.width > 0 && inside(box, cardBox), `${label}: must sit whole inside its card (${JSON.stringify(box)}, card ${JSON.stringify(cardBox)})`);
+        const clipped = await target.evaluate((element) => element.scrollWidth > element.clientWidth + 1);
+        assert.equal(clipped, false, `${label}: truncated inside its own box`);
+    };
+    const factCell = (card, name) => card.locator('.ax-list-facts > div')
+        .filter({ has: page.locator('.ax-list-fact-k', { hasText: new RegExp(`^${name}$`) }) }).first();
+    const openCard = async (card) => {
+        const head = card.locator('button.ax-list-head');
+        if (await head.getAttribute('aria-expanded') !== 'true') await card.locator('.ax-list-caret').click();
+        assert.equal(await head.getAttribute('aria-expanded'), 'true');
+        await card.locator('.ax-list-facts').waitFor();
+        await page.waitForTimeout(250); /* the body opens with a 180ms grid transition */
+    };
+    const moneyReachable = async ({ routePath, list, width, label, pattern }) => {
+        const cards = list.locator('.ax-list-card');
+        const count = await cards.count();
+        assert.ok(count >= 2, `${label}: at least two cards`);
+        let text = '';
+        for (let index = 0; index < count; index++) {
+            const card = cards.nth(index);
+            const figure = card.locator('.ax-list-head .ax-list-figure');
+            await wholeInCard(card, figure, `${label} card ${index} money figure`);
+            const shown = (await figure.innerText()).trim();
+            assert.match(shown, pattern, `${label} card ${index}: the money figure reads as money (saw "${shown}")`);
+            if (index === 0) text = shown;
+            /* Each card head is the button that opens it: a finger target. */
+            const headHeight = (await rect(card.locator('button.ax-list-head'))).height;
+            assert.ok(headHeight >= TOUCH_TARGET, `${label} card ${index}: a ${TOUCH_TARGET}px touch target (saw ${headHeight})`);
+        }
+        report.checks.push({ gap: 'GAP-05', routePath, width, cards: count, money: text });
+        return { text };
     };
 
     for (const width of PHONE_WIDTHS) {
         await page.setViewportSize({ width, height: 844 });
 
         await page.goto(`${base}/crm/dashboard`);
-        await page.locator('#crx-showrooms-table button.sov-tr').first().waitFor();
+        const showrooms = page.locator('#crx-showrooms-table');
+        await showrooms.locator('.ax-list-card').first().waitFor();
         await noPageScroll(`CRM overview ${width}`);
-        const overview = await moneyReachable({
-            routePath: '/crm/dashboard', tableSelector: '#crx-showrooms-table',
-            /* HEADER INDEX UPDATED 21-Sep-2026, owner-approved (OB-20): the
-               CRM Overview showroom table gained a Walk-ins column at index 2,
-               so Net moved 7 -> 8. The column it names is unchanged. */
-            moneySelector: 'button.sov-tr [role="cell"].num.strong', headerIndex: 8, headerText: 'Net',
-            width, label: `CRM overview Net ${width}`,
-        });
-        /* Net is the second-to-last column (the chevron follows it), so it is
-           the Net figure itself that falls off the card on the narrower
-           phones. Above 393 the chevron takes the clipping and Net just fits —
-           the row is still wider than the card at every one of these widths,
-           which is what the scroll assertion above proves. */
-        if (width <= 393) {
-            assert.equal(overview.hiddenBefore, true,
-                `CRM overview ${width}: the Net figure starts outside the card — that is the gap this scroll fixes`);
-        }
-        /* The rows are buttons that open a showroom's detail: a finger target. */
-        const rowHeights = await page.locator('#crx-showrooms-table button.sov-tr')
-            .evaluateAll((rows) => rows.map((element) => Math.round(element.getBoundingClientRect().height)));
-        assert.ok(rowHeights.length >= 2 && rowHeights.every((height) => height >= TOUCH_TARGET),
-            `CRM overview ${width}: every showroom row is a ${TOUCH_TARGET}px touch target (saw ${JSON.stringify(rowHeights)})`);
+        await moneyReachable({ routePath: '/crm/dashboard', list: showrooms, width, label: `CRM overview Net ${width}`, pattern: /^₹[\d.,]+ ?[A-Za-z]*$/ });
         await noPageScroll(`CRM overview scrolled ${width}`);
 
         await page.goto(`${base}/crm/returns`);
-        await page.locator('#crx-fullreturns-list .sov-tr:not(.sov-tr--head)').first().waitFor();
+        const fullReturns = page.locator('section#crx-fullreturns');
+        await fullReturns.locator('.ax-list-card').first().waitFor();
         await noPageScroll(`CRM returns ${width}`);
-        const returns = await moneyReachable({
-            routePath: '/crm/returns', tableSelector: '#crx-fullreturns-list',
-            moneySelector: '.sov-tr:not(.sov-tr--head) [role="cell"].num.strong.crx-neg',
-            headerIndex: 6, headerText: 'Return',
-            width, label: `CRM returns Return ${width}`,
-        });
-        assert.equal(returns.hiddenBefore, true,
-            `CRM returns ${width}: the Return column starts outside the card — that is the gap this scroll fixes`);
-        /* The cell shows the compact figure (−₹2.85 L) and carries the exact
-           amount in its title, as every money cell in this app does. Both are
-           worthless when the column is off the screen, which is the gap. */
-        assert.match(returns.text, /^−?₹[\d.,]+( [A-Za-z]+)?$/,
-            `CRM returns ${width}: the return amount reads as money (saw "${returns.text}")`);
-        const returnTitle = await page.locator('#crx-fullreturns-list .sov-tr:not(.sov-tr--head) [role="cell"].num.strong.crx-neg')
-            .first().getAttribute('title');
-        assert.match(returnTitle, /2,84,500/,
-            `CRM returns ${width}: the exact return amount is on the reachable cell (saw "${returnTitle}")`);
-        await noPageScroll(`CRM returns scrolled ${width}`);
-        /* Every cell in these rows is a plain <span>, so the scroll container has no
-           focusable descendant: without its own tabindex a keyboard user cannot scroll
-           it and cannot reach the Return column at all (axe scrollable-region-focusable,
-           WCAG 2.1.1). The Showroom Pulse table needs none - its rows are buttons. */
-        const reachedByKeyboard = await page.locator('#crx-fullreturns-list').evaluate((element) => {
-            element.scrollLeft = 0;
-            element.focus();
-            const focused = document.activeElement === element;
-            element.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
-            return { tabIndex: element.tabIndex, focused, scrollable: element.scrollWidth > element.clientWidth + 1 };
-        });
-        assert.equal(reachedByKeyboard.scrollable, true, `CRM returns ${width}: the container really does scroll here`);
-        assert.equal(reachedByKeyboard.tabIndex, 0, `CRM returns ${width}: the scroll container is in the tab order`);
-        assert.equal(reachedByKeyboard.focused, true, `CRM returns ${width}: a keyboard user can focus it and scroll to the Return column`);
+        /* The Return figure reads as a loss (−₹…), compact. */
+        await moneyReachable({ routePath: '/crm/returns', list: fullReturns, width, label: `CRM returns Return ${width}`, pattern: /^−₹[\d.,]+ ?[A-Za-z]*$/ });
+        /* RET-01 (owner decision 25-Sep-2026, restored): the compact Return
+           figure (−₹2.85L) carries the exact amount in its tooltip, as the old
+           Return cell's title did, and so do the opened card's Gross and
+           Return facts. */
+        const returnTitle = await fullReturns.locator('.ax-list-card').first().locator('.ax-list-head .ax-list-figure [title]').getAttribute('title');
+        assert.match(returnTitle, /^₹2,84,500$/, `CRM returns ${width}: the exact return amount is on the figure (saw "${returnTitle}")`);
+        /* Keyboard: the card head is a real button, so a keyboard user opens
+           the bill and reaches its Return figure without any scrolling region. */
+        const firstReturn = fullReturns.locator('.ax-list-card').first();
+        const returnHead = firstReturn.locator('button.ax-list-head');
+        await returnHead.focus();
+        assert.equal(await returnHead.evaluate((element) => document.activeElement === element), true, `CRM returns ${width}: the card head takes focus`);
+        await page.keyboard.press('Enter');
+        assert.equal(await returnHead.getAttribute('aria-expanded'), 'true', `CRM returns ${width}: Enter opens the bill`);
+        await page.waitForTimeout(250);
+        await wholeInCard(firstReturn, factCell(firstReturn, 'Return').locator('.ax-list-fact-v'), `CRM returns ${width} Return fact`);
+        assert.equal(await factCell(firstReturn, 'Return').locator('.ax-list-fact-v [title]').getAttribute('title'), '₹2,84,500', `CRM returns ${width}: exact Return fact`);
+        assert.equal(await factCell(firstReturn, 'Gross').locator('.ax-list-fact-v [title]').getAttribute('title'), '₹2,84,500', `CRM returns ${width}: exact Gross fact`);
+        if (width === PHONE_WIDTHS[0]) {
+            /* The two money KPIs name their exact rupees too. */
+            const kpiTitle = (name) => page.locator('#main-content .ax-field-grid .ax-stat')
+                .filter({ has: page.locator('.ax-stat-eyebrow', { hasText: new RegExp(`^${name}$`) }) }).locator('.ax-stat-value [title]').getAttribute('title');
+            assert.equal(await kpiTitle('Return Value'), '₹2,97,500', 'RET-01: the Return Value card carries its exact rupees');
+            assert.equal(await kpiTitle('Net After Returns'), '₹65,13,400', 'RET-01: the Net After Returns card carries its exact rupees');
+            report.checks.push({ item: 'RET-01', exactReturn: returnTitle });
+        }
+        await noPageScroll(`CRM returns opened ${width}`);
 
         if (width === PROOF_WIDTH) {
             await page.goto(`${base}/crm/dashboard`);
-            await page.locator('#crx-showrooms-table button.sov-tr').first().waitFor();
-
-            /* The expanded showroom detail panel is a plain sibling of the rows
-               inside that SAME scroll container, so it takes the container's
-               332px content width, not the 400px row width. Unpinned it slides
-               left with the rows, and the part that leaves the card is its
-               LABEL column — "Gross purchase", "Return value", "Return rate" —
-               exactly when the reader scrolls right to reach Net. A figure
-               whose label is chopped can be read as the wrong figure, which is
-               the harm GAP-14 was raised for. */
-            const showroomsTable = page.locator('#crx-showrooms-table');
-            const showroomsCard = page.locator('section.sov-card:has(#crx-showrooms-table)');
-            await page.locator('#crx-showrooms-table button.sov-tr').first().click();
-            const panel = page.locator('#crx-showrooms-table .crx-exp').first();
-            await panel.waitFor({ state: 'visible' });
-            const grossLabel = panel.locator('.crx-metrics > div > span').filter({ hasText: /^Gross purchase$/ }).first();
-            await grossLabel.waitFor({ state: 'visible' });
-
-            const tableBox = await rect(showroomsTable);
-            const panelBefore = await rect(panel);
-            const panelScroll = await scrollToEnd(showroomsTable);
-            assert.ok(panelScroll.scrollLeft > 0,
-                `CRM overview panel ${width}: the table must still scroll with a row open, or this check proves `
-                + `nothing (${JSON.stringify(panelScroll)})`);
-
-            /* Pinned means the panel HOLDS the scroll container's left edge
-               while the rows travel. It carries a 2px margin of its own, so
-               allow the margin but nothing like the scroll distance: unpinned,
-               the panel is dragged the full scrollLeft (measured: left −39 at
-               scrollLeft 68) and its label column leaves the card. */
-            const panelAfter = await rect(panel);
-            const travelled = panelBefore.left - panelAfter.left;
-            assert.ok(panelAfter.left >= tableBox.left - 1 && panelAfter.left - tableBox.left <= 4,
-                `CRM overview panel ${width}: the detail panel must stay pinned to the table's left edge while the `
-                + `rows scroll — it is narrower than a row, so an unpinned panel is dragged left by the whole `
-                + `scroll distance and its label column is chopped `
-                + `(before ${JSON.stringify(panelBefore)}, after ${JSON.stringify(panelAfter)}, `
-                + `table left ${tableBox.left}, scrollLeft ${panelScroll.scrollLeft})`);
-            assert.ok(travelled <= 4,
-                `CRM overview panel ${width}: the panel travelled ${travelled}px while the rows travelled `
-                + `${panelScroll.scrollLeft}px — it must not travel with them`);
-
-            const cardBox = await rect(showroomsCard);
-            const labelBox = await rect(grossLabel);
-            assert.ok(labelBox.left >= cardBox.left - 1 && labelBox.right <= cardBox.right + 1,
-                `CRM overview panel ${width}: "Gross purchase" must stay whole inside the card after the scroll `
-                + `(label ${JSON.stringify(labelBox)}, card ${JSON.stringify(cardBox)})`);
-            /* The label is uppercased by CSS, so compare the words, not the case. */
-            assert.equal((await grossLabel.innerText()).trim().toLowerCase(), 'gross purchase',
-                `CRM overview panel ${width}: the label still reads in full, not "CHASE"`);
-            assert.ok(panelAfter.left >= cardBox.left - 1 && panelAfter.right <= cardBox.right + 1,
-                `CRM overview panel ${width}: the whole panel stays inside the card (panel ${JSON.stringify(panelAfter)}, `
-                + `card ${JSON.stringify(cardBox)})`);
-
-            /* The panel's own action is its far end: reachable, not half-cut.
-               The fixture session is a super_admin, so the drill always renders
-               here — an absent button is a failure worth hearing about. */
-            const drill = panel.getByRole('button', { name: /showroom purchase report/i }).first();
+            const card = showrooms.locator('.ax-list-card').first();
+            await card.waitFor();
+            /* The opened showroom shows its figures with their labels whole, so
+               no figure can be read against the wrong label (GAP-14's harm). */
+            await openCard(card);
+            for (const name of ['Gross purchase', 'Return value', 'Net']) {
+                const cell = factCell(card, name);
+                await wholeInCard(card, cell.locator('.ax-list-fact-k'), `CRM overview panel ${width} "${name}" label`);
+                await wholeInCard(card, cell.locator('.ax-list-fact-v'), `CRM overview panel ${width} "${name}" figure`);
+                assert.equal((await cell.locator('.ax-list-fact-k').innerText()).trim().toLowerCase(), name.toLowerCase(),
+                    `CRM overview panel ${width}: the label reads in full`);
+            }
+            /* The card's own action is reachable, not half-cut. The fixture
+               session is a super_admin, so the drill always renders here. */
+            const drill = card.getByRole('button', { name: /showroom purchase report/i }).first();
             await drill.waitFor({ state: 'visible' });
             const drillBox = await rect(drill);
-            assert.ok(drillBox.left >= cardBox.left - 1 && drillBox.right <= cardBox.right + 1,
-                `CRM overview panel ${width}: the panel's action button stays whole inside the card `
-                + `(button ${JSON.stringify(drillBox)}, card ${JSON.stringify(cardBox)})`);
+            assert.ok(inside(drillBox, await rect(card)), `CRM overview panel ${width}: the action button stays whole inside the card`);
+            /* Recorded here and asserted at the end, so the rest of the fixture still runs. */
+            if (drillBox.height < TOUCH_TARGET) report.appFindings.push(`CRM overview panel ${width}: the "Open showroom purchase report" action is ${drillBox.height}px tall, under the ${TOUCH_TARGET}px touch target`);
+            /* CRMD-01 (owner decision 25-Sep-2026, restored): a showroom's
+               compact figures carry their exact rupees, on the card head and
+               on the opened Net, Gross purchase and Return value facts, and so
+               does the showroom Total card's net. */
+            const exactOf = (target, name) => factCell(target, name).locator('.ax-list-fact-v [title]').getAttribute('title');
+            const cardTitled = (title) => showrooms.locator('.ax-list-card')
+                .filter({ has: page.locator('.ax-list-title', { hasText: title }) }).first();
+            const mainShowroom = cardTitled(/^Synthetic main showroom$/);
+            await openCard(mainShowroom);
+            assert.equal(await mainShowroom.locator('.ax-list-head .ax-list-figure [title]').getAttribute('title'), '₹46,11,250',
+                'CRMD-01: the showroom net names its exact rupees behind the compact figure');
+            assert.equal(await exactOf(mainShowroom, 'Net'), '₹46,11,250', 'CRMD-01: the opened Net fact too');
+            assert.equal(await exactOf(mainShowroom, 'Gross purchase'), '₹48,23,500', 'CRMD-01: the Gross purchase fact');
+            assert.equal(await exactOf(mainShowroom, 'Return value'), '₹2,12,250', 'CRMD-01: the Return value fact');
+            const showroomTotal = cardTitled(/^Total · 2 showrooms$/);
+            assert.equal(await showroomTotal.locator('.ax-list-head .ax-list-figure [title]').getAttribute('title'), '₹65,13,400',
+                'CRMD-01: the showroom Total card names the exact net of the two showrooms');
+            await openCard(showroomTotal);
+            assert.equal(await exactOf(showroomTotal, 'Net'), '₹65,13,400', 'CRMD-01: and its opened Net fact');
+            report.checks.push({ item: 'CRMD-01', showroomNet: '₹46,11,250', showroomTotal: '₹65,13,400' });
             await noPageScroll(`CRM overview panel ${width}`);
-            report.checks.push({ gap: 'GAP-05', routePath: '/crm/dashboard', width, subject: 'showroom detail panel',
-                tableLeft: Math.round(tableBox.left), panelLeft: Math.round(panelAfter.left),
-                panelWidth: Math.round(panelAfter.width), ...panelScroll });
+            report.checks.push({ gap: 'GAP-05', routePath: '/crm/dashboard', width, subject: 'showroom detail', labelsWhole: 'pass' });
             await page.screenshot({ path: path.join(output, 'crm-overview-expander-390.png'), fullPage: true });
-
-            /* Close it again so the Net screenshot below shows the plain table. */
-            await page.locator('#crx-showrooms-table button.sov-tr').first().click();
-            await panel.waitFor({ state: 'detached' });
-
-            await page.locator('#crx-showrooms-table').evaluate((element) => { element.scrollLeft = element.scrollWidth; });
-            await page.screenshot({ path: path.join(output, 'crm-overview-net-390.png'), fullPage: true });
             await page.goto(`${base}/crm/returns`);
-            await page.locator('#crx-fullreturns-list .sov-tr:not(.sov-tr--head)').first().waitFor();
-            await page.locator('#crx-fullreturns-list').evaluate((element) => { element.scrollLeft = element.scrollWidth; });
+            await fullReturns.locator('.ax-list-card').first().waitFor();
             await page.screenshot({ path: path.join(output, 'crm-returns-column-390.png'), fullPage: true });
         }
     }
 
     /* ════════════════════════ GAP-14 ════════════════════════ */
+    /* Each salesperson is one card: their name is the card head and their
+       percentages are that card's facts, so a score is always read beside its
+       own person. The meaning of "—" is visible text under the list.
+       // Retired: pre-batch-18 design (sticky, opaque, zebra-tinted identity column of a scrolling matrix; the "—" title tooltip). */
     const LEGEND = 'Not applicable — this field applies to no customer in this window';
     for (const width of [PROOF_WIDTH, 1440]) {
         await page.setViewportSize({ width, height: 844 });
         await page.goto(`${base}/crm/data-fill`);
-        /* The RSO Leaderboard ships collapsed; open it the way staff do. */
-        const toggle = page.locator('.sov-card__toggle').filter({ hasText: 'RSO Leaderboard' });
-        await toggle.waitFor();
-        if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
-        const wrap = page.locator('.df-tablewrap');
-        await wrap.locator('.df-table tbody tr').first().waitFor();
+        const rsos = page.locator('section#df-rsos');
+        await rsos.locator('.ax-list-card').first().waitFor();
         await noPageScroll(`data fill ${width}`);
 
         /* The dash's meaning is ON the page, not in a tooltip a phone cannot open. */
         const legend = page.locator('[data-df-legend]');
         await legend.waitFor({ state: 'visible' });
-        assert.match((await legend.innerText()).replace(/\s+/g, ' ').trim(), new RegExp(LEGEND.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
-            `data fill ${width}: the "—" legend is visible text`);
-        const naCell = wrap.locator('.df-table tbody tr').first().locator('td.df-pct--none').first();
-        assert.equal((await naCell.innerText()).trim(), '—', `data fill ${width}: the not-applicable cell`);
-        assert.equal(await naCell.getAttribute('title'), LEGEND,
-            `data fill ${width}: the title says the same thing as the legend, for every field — not "no married customers"`);
+        assert.ok((await legend.innerText()).replace(/\s+/g, ' ').trim().includes(LEGEND), `data fill ${width}: the "—" legend is visible text`);
+        const first = rsos.locator('.ax-list-card').first();
+        const name = (await first.locator('.ax-list-title').innerText()).trim();
+        assert.equal(name, 'Synthetic Salesperson Alpha', `data fill ${width}: the first card names its salesperson`);
+        await openCard(first);
+        const na = factCell(first, 'Anniversary').locator('.ax-list-fact-v');
+        assert.equal((await na.innerText()).trim(), '—', `data fill ${width}: the not-applicable field reads the legend's "—", never "No data" or 0%`);
         assert.doesNotMatch(await page.locator('#main-content').innerText(), /no married customers/i,
             `data fill ${width}: the anniversary-only wording is gone`);
-
-        const firstIdentity = wrap.locator('.df-table tbody tr').first().locator('td').first();
-        const identityBefore = (await firstIdentity.innerText()).replace(/\s+/g, ' ').trim();
-        const sticky = await firstIdentity.evaluate((element) => {
-            const style = getComputedStyle(element);
-            return { position: style.position, left: style.left, background: style.backgroundColor, zIndex: style.zIndex };
-        });
-        assert.equal(sticky.position, 'sticky', `data fill ${width}: the identity column is pinned`);
-        assert.equal(sticky.left, '0px', `data fill ${width}: pinned to the left edge`);
-        assert.doesNotMatch(sticky.background, /rgba\([^)]*,\s*0(\.0+)?\)|transparent/,
-            `data fill ${width}: the pinned cell must be OPAQUE or the scrolled cells bleed through (saw ${sticky.background})`);
-
-        const scrolled = await scrollToEnd(wrap);
-        if (width === PROOF_WIDTH) {
-            assert.ok(scrolled.scrollLeft > 0,
-                `data fill ${width}: the matrix scrolls sideways (${JSON.stringify(scrolled)})`);
-            const wrapBox = await rect(wrap);
-            const identityAfter = await rect(firstIdentity);
-            assert.ok(identityAfter.left >= wrapBox.left - 1 && identityAfter.left <= wrapBox.left + 1,
-                `data fill ${width}: the salesperson's name must still sit at the wrap's left edge after scrolling `
-                + `(cell ${JSON.stringify(identityAfter)}, wrap ${JSON.stringify(wrapBox)})`);
-            assert.ok(identityAfter.right <= wrapBox.right + 1, `data fill ${width}: the pinned name stays inside the wrap`);
-            assert.equal((await firstIdentity.innerText()).replace(/\s+/g, ' ').trim(), identityBefore,
-                `data fill ${width}: the same salesperson is still named beside their own percentages`);
-            /* Their own Overall % is on screen at the same time as their name. */
-            const overall = wrap.locator('.df-table tbody tr').first().locator('td').last();
-            const overallBox = await rect(overall);
-            assert.ok(overallBox.right <= wrapBox.right + 1 && overallBox.left >= identityAfter.right - 1,
-                `data fill ${width}: the Overall % is readable beside the pinned name `
-                + `(overall ${JSON.stringify(overallBox)}, name ${JSON.stringify(identityAfter)})`);
-            assert.match((await overall.innerText()).trim(), /^\d+(\.\d+)?%$/, `data fill ${width}: Overall % reads a figure`);
-        }
-
-        /* Zebra survives the opaque background: row 1 and row 2 still differ. */
-        const stripes = await wrap.locator('.df-table tbody tr td:first-child')
-            .evaluateAll((cells) => cells.slice(0, 2).map((element) => getComputedStyle(element).backgroundColor));
-        assert.equal(stripes.length, 2, `data fill ${width}: two rows to compare`);
-        assert.notEqual(stripes[0], stripes[1],
-            `data fill ${width}: the alternate-row tint must survive on the pinned cell (both ${stripes[0]})`);
-        const rowTints = await wrap.locator('.df-table tbody tr')
-            .evaluateAll((rows) => rows.slice(0, 2).map((element) => getComputedStyle(element).backgroundColor));
-        assert.equal(stripes[1], rowTints[1],
-            `data fill ${width}: the pinned cell wears its own row's tint (cell ${stripes[1]}, row ${rowTints[1]})`);
-
-        await noPageScroll(`data fill scrolled ${width}`);
-        report.checks.push({ gap: 'GAP-14', routePath: '/crm/data-fill', width, ...scrolled, stripes, legend: LEGEND });
+        /* The person and their own Overall % are inside the same card, whole. */
+        const overall = factCell(first, 'Overall').locator('.ax-list-fact-v');
+        await wholeInCard(first, first.locator('.ax-list-title'), `data fill ${width} salesperson name`);
+        await wholeInCard(first, overall, `data fill ${width} Overall %`);
+        assert.match((await overall.innerText()).trim(), /^\d+(\.\d+)?%$/, `data fill ${width}: Overall % reads a figure`);
+        await noPageScroll(`data fill opened ${width}`);
+        report.checks.push({ gap: 'GAP-14', routePath: '/crm/data-fill', width, name, legend: LEGEND });
         if (width === PROOF_WIDTH) await page.screenshot({ path: path.join(output, 'crm-data-fill-sticky-390.png'), fullPage: true });
     }
 
+    /* Phone layout probe (owner, 24-Sep-2026): the shared CRM chrome - date
+       chips, toolbar actions, KPI tiles, the Filters button - at 360 / 390 /
+       430 on a touch screen (web/test/helpers/mobile-probe.mjs). */
+    report.phoneLayout = [];
+    for (const [routePath, ready] of [
+        ['/crm/dashboard', '#crx-showrooms-table .ax-list-card'],
+        ['/crm/returns', 'section#crx-fullreturns .ax-list-card'],
+        ['/crm/data-fill', 'section#df-rsos .ax-list-card'],
+    ]) {
+        await sweepPhoneLayout(page, routePath, {
+            results: report.phoneLayout,
+            open: async () => {
+                await page.goto(`${base}${routePath}`);
+                await page.locator(ready).first().waitFor();
+            },
+        });
+    }
+    report.checks.push({ phoneLayoutProbe: 'pass', routes: ['/crm/dashboard', '/crm/returns', '/crm/data-fill'], widths: [360, 390, 430] });
+
     assert.deepEqual(report.pageErrors, [], 'no page errors');
+    assert.deepEqual(report.appFindings, [], 'every phone action is a 44px touch target');
     assert.deepEqual(report.unexpectedWrites, [], 'only the realtime ticket POST may leave a read-only page');
     assert.deepEqual(report.blockedExternal, [], 'nothing reaches an external origin');
 } catch (error) {

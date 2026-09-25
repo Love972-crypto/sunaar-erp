@@ -15,6 +15,7 @@ import assert from 'node:assert/strict';
 import { answerLiveEvents } from './helpers/liveEvents.mjs';
 import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
+import { DIALOG_CHECKS, sweepPhoneTouch } from './helpers/phone-touch.mjs';
 
 const require = createRequire(import.meta.url);
 const moduleRoot = process.env.SUNAAR_QA_NODE_MODULES;
@@ -22,7 +23,7 @@ const { chromium } = require(moduleRoot ? path.join(moduleRoot, 'playwright') : 
 const base = process.env.SUNAAR_QA_BASE || 'http://127.0.0.1:5420';
 const evidence = evidenceDir();
 for (const viewer of [{ role: 'branch_manager' }, { role: 'super_admin' }]) clearStaleFailure(evidence, `norm-governance-${viewer.role}-failure.png`);
-const report = { viewports: [], checks: [], errors: [], writes: [] };
+const report = { viewports: [], checks: [], errors: [], writes: [], phoneLayout: [] };
 
 const manager = { id: 900001, account_type: 'employee', role: 'branch_manager', branch_ids: [4], branch_id: 4, full_name: 'Manager QA' };
 const admin = { id: 900002, account_type: 'admin', role: 'super_admin', branch_ids: [], full_name: 'Admin QA' };
@@ -119,20 +120,39 @@ const openBranchOnMobile = async (page, width) => {
     if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
 };
 const visible = (page, locator) => locator.filter({ visible: true });
+/* Phone layout (owner request 24-Sep-2026): the norms page with the showroom
+   open, and the proposals queue sheet, at 360 / 390 / 430 on a touch screen. */
+const phoneLayout = async (page, label) => {
+    const open = async () => {
+        await page.goto(`${base}/stock/norms/gold-plain`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+        await page.getByRole('button', { name: /^Norm increase approvals/ }).waitFor();
+        await page.locator('.norms-main-actions').getByRole('button', { name: 'Reload', exact: true }).waitFor();
+        await openBranchOnMobile(page, 360);
+        await page.locator('.norms-mobile-view .mobile-norm-card').first().waitFor();
+    };
+    await sweepPhoneTouch(page, `${label} proposals`, { results: report.phoneLayout, checks: DIALOG_CHECKS, open: async () => {
+        await open();
+        await page.getByRole('button', { name: /^Norm increase approvals, 1 awaiting/ }).click();
+        await page.getByRole('dialog', { name: /^(Your norm increase proposals|Norm increase approvals)$/ }).getByText('100 pcs → 120 pcs').first().waitFor();
+    } });
+    await sweepPhoneTouch(page, `${label} /stock/norms/gold-plain`, { results: report.phoneLayout, open });
+};
+/* Batch 18: the grid's Approve / Withdraw buttons read their visible label ("Approve", "Withdraw"), and the
+   structure actions read "Edit layout" / "Edit"; the patterns accept the older record-naming labels too. */
 
 try {
     /* Branch manager: sees the pending increase, proposes another, withdraws. */
     await run(manager, [360, 1440], async ({ page, width, writes, calls }) => {
         await openBranchOnMobile(page, width);
         await visible(page, page.getByText('120 pcs · awaiting approval', { exact: true })).first().waitFor();
-        assert.equal(await visible(page, page.getByRole('button', { name: /^Approve QA/ })).count(), 0, 'a branch manager never sees Approve');
-        assert.equal(await page.getByRole('button', { name: 'Edit slab layout', exact: true }).count(), 0, 'no layout editor for a showroom role');
+        assert.equal(await visible(page, page.getByRole('button', { name: /^Approve( QA.*)?$/ })).count(), 0, 'a branch manager never sees Approve');
+        assert.equal(await page.getByRole('button', { name: /^Edit (slab )?layout$/ }).count(), 0, 'no layout editor for a showroom role');
         assert.equal(await page.getByRole('button', { name: /^Deactivate / }).count(), 0, 'no product deactivation for a showroom role');
-        await visible(page, page.getByRole('button', { name: /^Withdraw QA/ })).first().waitFor();
+        await visible(page, page.getByRole('button', { name: /^Withdraw( QA.*)?$/ })).first().waitFor();
         await page.getByText(/Interim completeness for 1 showroom/).waitFor();
         if (width === 1440) {
             await page.getByRole('columnheader', { name: /Interim/ }).waitFor();
-            await page.getByRole('button', { name: 'Edit norms', exact: true }).click();
+            await page.locator('.norms-main-actions').getByRole('button', { name: /^Edit( norms)?$/ }).click();
             await page.getByRole('textbox', { name: 'QA norm pcs' }).filter({ visible: true }).first().fill('130');
             await page.getByRole('button', { name: /^Save norms/ }).click();
             const drawer = page.getByRole('dialog', { name: 'Save norm changes' });
@@ -145,6 +165,9 @@ try {
             await page.getByRole('button', { name: /^Norm increase approvals, 1 awaiting/ }).click();
             const queue = page.getByRole('dialog', { name: 'Your norm increase proposals' });
             await queue.getByText('100 pcs → 120 pcs').first().waitFor();
+            /* Proposals are RecordList cards (batch 18): the row actions sit in the card body, so open it first. */
+            const proposalHead = queue.locator('.ax-list-card button.ax-list-head').first();
+            if (await proposalHead.getAttribute('aria-expanded') !== 'true') await proposalHead.click();
             await queue.getByRole('button', { name: 'Withdraw', exact: true }).first().click();
             const confirm = page.getByRole('alertdialog', { name: 'Withdraw your proposal?' });
             await confirm.getByLabel('Reason (required)').fill('Entered by mistake');
@@ -153,6 +176,7 @@ try {
             assert.deepEqual(writes.find(write => write.path === '/api/org/norms/proposals/61/reject').body, { reason: 'Entered by mistake' });
             assert.equal(calls.capacity, 0, 'the grid carried the capacity rows; no separate capacity request (W5-04)');
         }
+        if (width !== 1440) await phoneLayout(page, 'branch manager');
         report.checks.push(`branch manager ${width}: pending increase shown, no approve, no structure controls, interim labelled`);
     });
     report.checks.push('branch manager increase is sent for approval with its reason; withdraw needs a reason; capacity rows come from the grid');
@@ -160,10 +184,10 @@ try {
     /* Super admin: approves, is blocked from deactivating a product with orders, saves a layout through the remap preview. */
     await run(admin, [360, 1440], async ({ page, width, writes }) => {
         await openBranchOnMobile(page, width);
-        await visible(page, page.getByRole('button', { name: /^Approve QA/ })).first().waitFor();
+        await visible(page, page.getByRole('button', { name: /^Approve( QA.*)?$/ })).first().waitFor();
         await page.getByRole('button', { name: /^Norm increase approvals, 1 awaiting/ }).waitFor();
-        if (width !== 1440) { report.checks.push(`super admin ${width}: approve controls and badge`); return; }
-        await visible(page, page.getByRole('button', { name: /^Approve QA/ })).first().click();
+        if (width !== 1440) { await phoneLayout(page, 'super admin'); report.checks.push(`super admin ${width}: approve controls and badge`); return; }
+        await visible(page, page.getByRole('button', { name: /^Approve( QA.*)?$/ })).first().click();
         const approve = page.getByRole('alertdialog', { name: 'Approve norm increase?' });
         await approve.getByText(/The ordering allowance grows as soon as you approve/).waitFor();
         assert.equal(await approve.getByRole('button', { name: 'Approve increase', exact: true }).isDisabled(), true, 'a reason is required');
@@ -183,7 +207,7 @@ try {
         if (await discard.count()) await discard.getByRole('button', { name: 'Discard', exact: true }).click();
         await deactivate.waitFor({ state: 'hidden' });
 
-        await page.getByRole('button', { name: 'Edit slab layout', exact: true }).click();
+        await page.getByRole('button', { name: /^Edit (slab )?layout$/ }).click();
         const layout = page.getByRole('dialog', { name: /^Edit slab layout/ });
         await layout.getByLabel('Max (g)').first().fill('8');
         await layout.getByRole('button', { name: 'Add another row', exact: true }).click();
@@ -198,8 +222,9 @@ try {
         await layout.getByLabel('Avg (g)').nth(1).fill('9');
         await layout.getByRole('button', { name: 'Save layout', exact: true }).click();
         await layout.getByText(/This layout changes slabs that hold 3 outstanding ordered pcs/).waitFor();
-        await layout.getByText('0-10 g → 8-10 g').waitFor();
-        await layout.getByText('Stays in 0-10 g').waitFor();
+        /* Each ordered line is a card; its move is the card figure (repeated in its facts). */
+        await layout.locator('.ax-list-head').getByText('0-10 g → 8-10 g').first().waitFor();
+        await layout.locator('.ax-list-head').getByText('Stays in 0-10 g').first().waitFor();
         await layout.getByRole('button', { name: 'Save layout and move 1 ordered line', exact: true }).click();
         await page.getByText(/Slab layout saved; 1 ordered line moved with it\./).waitFor();
         const layoutWrites = writes.filter(write => write.path === '/api/org/norms/products/6/slab-layout');

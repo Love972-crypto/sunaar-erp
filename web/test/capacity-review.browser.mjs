@@ -41,13 +41,15 @@ import { createHash } from 'node:crypto';
 import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
 import { answerLiveEvents, liveEventsStats } from './helpers/liveEvents.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
+import { sweepPhoneLayout } from './helpers/mobile-probe.mjs';
+import { DIALOG_CHECKS, settleAnimations } from './helpers/phone-touch.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(path.join(process.env.SUNAAR_QA_NODE_MODULES || 'C:/Users/samir/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules', 'playwright'));
 const base = process.env.SUNAAR_QA_BASE || 'http://127.0.0.1:5174';
 const output = evidenceDir();
 clearStaleFailure(output, 'capacity-review-failure.png');
-const report = { fixtureOnly: true, viewports: [], flows: [], failures: [], unexpectedWrites: [] };
+const report = { fixtureOnly: true, viewports: [], flows: [], failures: [], unexpectedWrites: [], phoneLayout: [] };
 
 const inventoryUser = { id: 999998, sub: 999998, account_type: 'employee', role: 'inventory', full_name: 'Capacity QA Fixture', branch_ids: [] };
 const managerUser = { id: 999997, sub: 999997, account_type: 'employee', role: 'branch_manager', full_name: 'Showroom QA Fixture', branch_ids: [4] };
@@ -290,7 +292,7 @@ const apiFor = (user) => async (route) => {
     return route.fulfill({ json: { data: [], rows: [], resources: [], pagination: { page: 1, perPage: 15, total: 0, pages: 0 } } });
 };
 const choose = async (page, scope, name, option) => {
-    await scope.getByRole('combobox', { name, exact: true }).click();
+    await press(scope.getByRole('combobox', { name, exact: true }));
     await page.getByRole('option', { name: option, exact: true }).click();
 };
 const applyEnabled = (page) => page.waitForFunction(() => {
@@ -302,23 +304,98 @@ const signIn = async (context, user) => context.addInitScript((account) => {
     localStorage.setItem('sunaar.user', JSON.stringify(account));
 }, user);
 const noPageOverflow = (page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+/* Anvatrix record cards keep each row's actions in a collapsed body: open the
+   row (its disclosure head) before pressing one of its actions. */
+const reveal = async (button) => {
+    const card = button.locator('xpath=ancestor::div[contains(concat(" ", normalize-space(@class), " "), " ax-list-card ")][1]');
+    if (await card.count() && await card.getAttribute('data-open') !== 'true') {
+        await card.locator('xpath=./button[contains(@class, "ax-list-head")]').click();
+    }
+    return button;
+};
+const press = async (button) => (await reveal(button)).click();
+/* The evidence date is an anvatrix DateField (a read-only field opening a
+   month calendar), not a native date input: step to the month, pick the day. */
+const EVIDENCE_DATE_LABEL = 'Stock evidence date (required)';
+const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const pickDate = async (page, scope, label, ymd) => {
+    const [year, month, day] = ymd.split('-').map(Number);
+    await scope.getByRole('textbox', { name: label, exact: true }).click();
+    const head = page.locator('.ax-dp-switch').last();
+    await head.waitFor();
+    for (let step = 0; step < 36; step += 1) {
+        const [name, shownYear] = (await head.innerText()).trim().split(/\s+/);
+        const shown = Number(shownYear) * 12 + MONTHS_SHORT.indexOf(name), wanted = year * 12 + month - 1;
+        if (shown === wanted) break;
+        await page.getByRole('button', { name: shown > wanted ? 'Previous month' : 'Next month', exact: true }).last().click();
+    }
+    await page.locator('.ax-dp-day:not([data-outside])').filter({ hasText: new RegExp(`^${day}$`) }).last().click();
+};
+/* Escape on an open option list closes that list only; the dirty drawer
+   under it must stay open without asking to discard. A breach is recorded
+   (asserted at the end) and the draft is kept so the rest still runs. */
+const pickerFindings = [];
+const escapePicker = async (page, where) => {
+    await page.keyboard.press('Escape');
+    const discard = page.getByRole('alertdialog');
+    if (await discard.waitFor({ timeout: 1500 }).then(() => true, () => false)) {
+        pickerFindings.push(`${where}: Escape on the open option list also asked to discard the drawer`);
+        await discard.getByRole('button', { name: 'Keep editing', exact: true }).click();
+        await discard.waitFor({ state: 'hidden' });
+    }
+    if (await page.getByRole('listbox').count()) {
+        pickerFindings.push(`${where}: Escape left the option list open`);
+        await page.keyboard.press('Escape');
+    }
+};
+/* A queue row is a record card named by its title (order no, "TEST · Rings");
+   the old per-row aria-labels ("VO-26-00077: attribute…") are scoped to it. */
+const cardOf = (scope, title, hasText) => {
+    let found = scope.locator('.ax-list-card').filter({ has: scope.page().locator('.ax-list-title', { hasText: title }) });
+    if (hasText) found = found.filter({ has: scope.page().locator('.ax-list-meta', { hasText }) });
+    return found;
+};
 const fitsDrawer = (drawer) => drawer.evaluate((element) => element.scrollWidth <= element.clientWidth);
+/* Phone layout (owner request 24-Sep-2026): on the phone run (a touch
+   context) the state on screen is resized through 360 / 390 / 430 and held to
+   the owner's alignment rules, then put back at the run's own width. A page
+   state (not a drawer) is then loaded afresh at that width - `ready` names
+   what it waits for - so the flow carries on from a page that was never
+   resized under it. */
+const phoneSweep = async (page, width, label, { ready, ...options } = {}) => {
+    if (width >= 768) return;
+    await sweepPhoneLayout(page, label, { results: report.phoneLayout, open: () => settleAnimations(page), ...options });
+    await page.setViewportSize({ width, height: 900 });
+    if (ready) {
+        await page.reload();
+        await ready();
+    }
+    await settleAnimations(page);
+};
 
 await assertFixtureServer(base);
 const browser = await chromium.launch({ headless: true, channel: 'chrome' });
 try {
-    const context = await browser.newContext();
-    await signIn(context, inventoryUser);
-    await context.route('**/*', apiFor(inventoryUser));
-    const page = await context.newPage();
-    // A cold Vite transforms every module on the first load.
-    page.setDefaultNavigationTimeout(90000);
-    page.on('pageerror', (error) => report.failures.push(error.message));
-    // window.confirm and friends are forbidden: FormDrawer / ConfirmDialog only.
-    page.on('dialog', (dialog) => { report.failures.push(`native dialog: ${dialog.type()}`); dialog.dismiss(); });
+    /* One context per width: the phone run is a touch device (the anvatrix
+       layer sizes controls to 44px for a coarse pointer, as on a real phone). */
+    const openPage = async (width) => {
+        const phone = width < 768;
+        const context = await browser.newContext({ hasTouch: phone, isMobile: phone, viewport: { width, height: 900 } });
+        await signIn(context, inventoryUser);
+        await context.route('**/*', apiFor(inventoryUser));
+        const opened = await context.newPage();
+        // A cold Vite transforms every module on the first load.
+        opened.setDefaultNavigationTimeout(90000);
+        opened.on('pageerror', (error) => report.failures.push(error.message));
+        // window.confirm and friends are forbidden: FormDrawer / ConfirmDialog only.
+        opened.on('dialog', (dialog) => { report.failures.push(`native dialog: ${dialog.type()}`); dialog.dismiss(); });
+        return opened;
+    };
+    let page;
 
     for (const width of [360, 1440]) {
-        await page.setViewportSize({ width, height: 900 });
+        if (page) await page.context().close();
+        page = await openPage(width);
         await page.goto(`${base}/vendors/capacity-review`);
         const readinessRegion = page.getByRole('region', { name: 'Ordering readiness' });
         await readinessRegion.getByText('Stock source completeness is not certified by the source owner for today.').first().waitFor();
@@ -339,10 +416,11 @@ try {
         const pageFits = await noPageOverflow(page);
         assert.ok(pageFits, `Page overflows horizontally at ${width}`);
         await page.screenshot({ path: path.join(output, `capacity-review-${width}.png`), fullPage: true });
+        await phoneSweep(page, width, 'capacity review, products', { ready: () => queue.getByText('Mapping retired after a product change').first().waitFor() });
 
         // Mapping review: a dirty Escape prompts through FormDrawer and Keep editing keeps the draft.
         const mappingCount = calls.mapping.length;
-        await queue.getByRole('button', { name: 'Review mapping' }).first().click();
+        await press(queue.getByRole('button', { name: 'Review mapping' }).first());
         const drawer = page.getByRole('dialog', { name: 'Review Norm Mapping' });
         await drawer.getByRole('combobox', { name: 'Norm product' }).click();
         // A top slab owns its maximum; any other slab reads "under" its maximum.
@@ -355,6 +433,7 @@ try {
         const saveBox = await save.boundingBox();
         if (width < 768) assert.ok(saveBox.height >= 44, `Save mapping touch target at ${width}`);
         await page.screenshot({ path: path.join(output, `capacity-review-mapping-${width}.png`), fullPage: true });
+        await phoneSweep(page, width, 'mapping review drawer', { checks: DIALOG_CHECKS });
         await page.keyboard.press('Escape');
         const discard = page.getByRole('alertdialog', { name: 'Discard mapping review?' });
         await discard.getByRole('button', { name: 'Keep editing' }).click();
@@ -366,7 +445,7 @@ try {
         assert.deepEqual(calls.mapping.at(-1), { vendor_id: 2, vendor_product_id: 3, norm_product_id: 6, reason: 'Product edit reviewed for the 5 g slab' });
 
         // Cancel on a dirty form, then Discard, closes without posting.
-        await queue.getByRole('button', { name: 'Review mapping' }).first().click();
+        await press(queue.getByRole('button', { name: 'Review mapping' }).first());
         await drawer.getByLabel('Review reason').fill('Draft that will be discarded');
         await drawer.getByRole('button', { name: 'Cancel' }).click();
         await page.getByRole('alertdialog', { name: 'Discard mapping review?' }).getByRole('button', { name: 'Discard' }).click();
@@ -376,10 +455,10 @@ try {
         // Legacy orders: the no-showroom completed order is attributed in the review; a not-trading showroom's order stays disabled.
         await queue.getByRole('tab', { name: 'Legacy orders' }).click();
         await queue.getByText('No showroom on this order').first().waitFor();
-        const attribute = queue.getByRole('button', { name: 'VO-26-00077: attribute a showroom and reconcile', exact: true });
+        const attribute = cardOf(queue, /^VO-26-00077$/).getByRole('button', { name: 'Attribute showroom', exact: true });
         assert.equal(await attribute.isDisabled(), false, 'the no-showroom order is attributed in the review, not blocked');
-        assert.equal(await queue.getByRole('button', { name: 'VO-26-00077 needs a showroom before reconciliation' }).count(), 0);
-        assert.equal(await queue.getByRole('button', { name: 'VO-26-00131 belongs to a showroom that has not started trading' }).isDisabled(), true);
+        assert.equal(await cardOf(queue, /^VO-26-00077$/).locator('.ax-list-actions button:disabled').count(), 0, 'the no-showroom order has no disabled action');
+        assert.equal(await cardOf(queue, /^VO-26-00131$/).locator('.ax-list-actions').getByRole('button').isDisabled(), true, 'a not-trading showroom order cannot be reconciled');
         await queue.getByText('This showroom has not started trading, so its order cannot be reconciled yet.').first().waitFor();
         await queue.getByText(/1 orders have no showroom/).waitFor();
         await queue.getByText('Attribute the showroom it was placed for, then choose each line’s disposition.').first().waitFor();
@@ -388,10 +467,11 @@ try {
         await queue.getByText('0 of 1 lines · 0 pcs · 1 committed lines still incoming (6 pcs)').first().waitFor();
         assert.ok(await noPageOverflow(page), `Legacy tab overflows at ${width}`);
         await page.screenshot({ path: path.join(output, `capacity-review-legacy-${width}.png`), fullPage: true });
+        await phoneSweep(page, width, 'capacity review, legacy orders', { ready: () => queue.getByText('No showroom on this order').first().waitFor() });
 
         // An open order: commit is the default and is not sent; preview, then apply with the previewed fingerprint.
         // Rows run 77, 99, 131, 140: VO-26-00099's action is the first Preview reconciliation button.
-        await queue.getByRole('button', { name: 'Preview reconciliation' }).first().click();
+        await press(cardOf(queue, /^VO-26-00099$/).getByRole('button', { name: 'Preview reconciliation' }));
         const legacyDrawer = page.getByRole('dialog', { name: 'Reconcile Legacy Order' });
         const applyLegacy = legacyDrawer.getByRole('button', { name: 'Apply reconciliation' });
         assert.equal(await applyLegacy.isDisabled(), true, 'apply needs a preview first');
@@ -409,7 +489,7 @@ try {
 
         // A completed order: attribution and an explicit disposition come first; nothing is sent without them.
         const before = calls.legacy.length;
-        await attribute.click();
+        await press(attribute);
         await legacyDrawer.getByText('Not recorded on the order').waitFor();
         await legacyDrawer.getByText('A completed order has no default. Choose what its lines are; change single lines in the preview.').waitFor();
         await legacyDrawer.getByLabel('Reconciliation reason').fill('January invoice; pieces counted in TEST stock');
@@ -418,7 +498,7 @@ try {
         // U200 (b): a closed showroom is offered for attribution, labelled history only.
         await legacyDrawer.getByRole('combobox', { name: 'Attribute to showroom', exact: true }).click();
         await page.getByRole('option', { name: 'SHUT · Closed showroom · history only', exact: true }).waitFor();
-        await page.keyboard.press('Escape');
+        await escapePicker(page, `legacy attribution picker at ${width}`);
         await choose(page, legacyDrawer, 'Attribute to showroom', 'TEST · Fixture Showroom');
         await legacyDrawer.getByRole('button', { name: 'Preview reconciliation' }).click();
         await legacyDrawer.getByText('Choose a disposition. A completed order has none by default.').first().waitFor();
@@ -456,7 +536,7 @@ try {
         await legacyDrawer.getByRole('button', { name: 'Preview reconciliation' }).click();
         await legacyDrawer.getByText('Required: give the date these pieces were confirmed in showroom stock.').waitFor();
         assert.equal(calls.legacy.length, beforeDate, 'no request without the evidence date');
-        await legacyDrawer.locator('input[type="date"]').fill('2026-01-25', { force: true });
+        await pickDate(page, legacyDrawer, EVIDENCE_DATE_LABEL, '2026-01-25');
         await legacyDrawer.getByRole('button', { name: 'Preview reconciliation' }).click();
         await legacyDrawer.getByText(/2 lines are represented in stock \(22 pcs\) and hold no allowance\. 1 lines are outside capacity \(3 pcs\)\./).waitFor();
         await applyEnabled(page);
@@ -470,11 +550,11 @@ try {
 
         // BUGB-06: a completed order's older commitment is marked represented; its pieces are released.
         // VO-26-00140 is the last row, so its action is the last Preview reconciliation button (a table row or a phone card).
-        await queue.getByRole('button', { name: 'Preview reconciliation' }).last().click();
+        await press(cardOf(queue, /^VO-26-00140$/).getByRole('button', { name: 'Preview reconciliation' }));
         await legacyDrawer.getByText('1 committed lines · 6 pcs no receipt can release').waitFor();
         await legacyDrawer.getByLabel('Reconciliation reason').fill('Delivered pieces counted in TEST stock');
         await choose(page, legacyDrawer, 'Disposition', 'Represented in stock before cutover');
-        await legacyDrawer.locator('input[type="date"]').fill('2026-09-12', { force: true });
+        await pickDate(page, legacyDrawer, EVIDENCE_DATE_LABEL, '2026-09-12');
         await legacyDrawer.getByRole('button', { name: 'Preview reconciliation' }).click();
         await legacyDrawer.getByText('6 pcs released; kept with 0 pcs outstanding').waitFor();
         await legacyDrawer.getByText('6 of 6 pcs still incoming').waitFor();
@@ -482,6 +562,7 @@ try {
         await applyEnabled(page);
         assert.ok(await fitsDrawer(legacyDrawer), `Retirement drawer overflows at ${width}`);
         await page.screenshot({ path: path.join(output, `capacity-review-legacy-retire-${width}.png`), fullPage: true });
+        await phoneSweep(page, width, 'legacy reconciliation drawer', { checks: DIALOG_CHECKS });
         const retire = { reason: 'Delivered pieces counted in TEST stock', disposition: 'represented_before_cutover', evidence_date: '2026-09-12' };
         assert.deepEqual(calls.legacy.at(-1), { orderId: 140, body: retire });
         await applyLegacy.click();
@@ -490,7 +571,7 @@ try {
 
         // A dirty drawer asks through FormDrawer before closing (never window.confirm), and posts nothing.
         const beforeDiscard = calls.legacy.length;
-        await attribute.click();
+        await press(attribute);
         await choose(page, legacyDrawer, 'Attribute to showroom', 'N18 · Showroom N18');
         await page.keyboard.press('Escape');
         const legacyDiscard = page.getByRole('alertdialog', { name: 'Discard reconciliation?' });
@@ -506,18 +587,15 @@ try {
         const basisTexts = await queue.getByText(/Eligible tags only:|All on-hand tags/).allInnerTexts();
         assert.equal(basisTexts.filter((text) => text.includes(ELIGIBLE_BASIS)).length, 1, `one eligible-tags scope at ${width}: ${JSON.stringify(basisTexts)}`);
         assert.equal(basisTexts.filter((text) => text.includes(ALL_TAGS_BASIS)).length, 2, `two all-tags scopes at ${width}: ${JSON.stringify(basisTexts)}`);
-        if (width < 768) {
-            // Phone cards carry a labelled Stock basis field.
-            assert.equal(await queue.getByText('Stock basis', { exact: true }).count(), 3, `each phone card names its stock basis at ${width}`);
-        } else {
-            assert.equal(basisTexts.filter((text) => text.startsWith('Stock basis: ')).length, 3, `each table row names its stock basis at ${width}`);
-        }
+        // Every scope card (one layout at every width now) carries a labelled Stock basis fact.
+        assert.equal(await queue.locator('.ax-list-fact-k').getByText('Stock basis', { exact: true }).count(), 3, `each scope card names its stock basis at ${width}`);
         assert.ok(await noPageOverflow(page), `Scopes tab overflows at ${width}`);
         await page.screenshot({ path: path.join(output, `capacity-review-scopes-basis-${width}.png`), fullPage: true });
+        await phoneSweep(page, width, 'capacity review, scopes', { ready: () => queue.getByText(ELIGIBLE_BASIS, { exact: false }).first().waitFor() });
 
         // Scope remap: preview, acknowledge the lost starting stock (previews again), apply with that fingerprint.
         const remapCalls = calls.remap.length;
-        await queue.getByRole('button', { name: 'Remap commitments: TEST Rings 0.000 to under 5.000 g', exact: true }).click();
+        await press(cardOf(queue, /^TEST · Rings$/, '0.000 to under 5.000 g').getByRole('button', { name: 'Remap commitments', exact: true }));
         const remapDrawer = page.getByRole('dialog', { name: 'Remap Scope Commitments' });
         const applyRemap = remapDrawer.getByRole('button', { name: 'Apply remap' });
         assert.equal(await applyRemap.isDisabled(), true, 'remap apply needs a preview first');
@@ -530,6 +608,7 @@ try {
         assert.equal(await applyRemap.isDisabled(), true, 'a lost starting stock must be acknowledged before apply');
         assert.ok(await fitsDrawer(remapDrawer), `Remap drawer overflows at ${width}`);
         await page.screenshot({ path: path.join(output, `capacity-review-remap-${width}.png`), fullPage: true });
+        await phoneSweep(page, width, 'scope remap drawer', { checks: DIALOG_CHECKS });
         await acknowledge.check();
         await applyRemap.waitFor({ state: 'visible' });
         await page.waitForFunction(() => {
@@ -557,7 +636,7 @@ try {
     const queue = page.getByRole('region', { name: 'Review queue' });
     await queue.getByText('Scope needs review').first().waitFor();
     await page.getByRole('link', { name: 'Capacity Review' }).first().waitFor();
-    await queue.getByRole('button', { name: 'Review scope: N18 Rings 5.000 to 10.000 g', exact: true }).click();
+    await press(cardOf(queue, /^N18 · Rings$/, '5.000 to 10.000 g').getByRole('button', { name: 'Review scope', exact: true }));
     const scopeDrawer = page.getByRole('dialog', { name: 'Review Stock Scope' });
     // A first review takes the owner default basis; the drawer says so and offers no selector.
     await scopeDrawer.getByText('Stock basis: All on-hand tags. A first review takes this owner default.', { exact: true }).waitFor();
@@ -573,13 +652,13 @@ try {
     assert.equal(Object.hasOwn(calls.scope.at(-1), 'stock_basis'), false, 'a first review sends no stock_basis');
 
     // A re-review keeps the reviewed basis: all on-hand tags here, shown read-only.
-    await queue.getByRole('button', { name: 'Review scope: TEST Rings 5.000 to 10.000 g', exact: true }).click();
+    await press(cardOf(queue, /^TEST · Rings$/, /^5\.000 to 10\.000 g$/).getByRole('button', { name: 'Review scope', exact: true }));
     await scopeDrawer.getByText('Stock basis: All on-hand tags. This review keeps it.', { exact: true }).waitFor();
     assert.equal(await scopeDrawer.getByRole('combobox', { name: /stock basis/i }).count(), 0, 'no basis selector');
     await scopeDrawer.getByRole('button', { name: 'Cancel' }).click();
     await scopeDrawer.waitFor({ state: 'hidden' });
 
-    await queue.getByRole('button', { name: 'Review scope: TEST Rings 0.000 to under 5.000 g', exact: true }).click();
+    await press(cardOf(queue, /^TEST · Rings$/, '0.000 to under 5.000 g').getByRole('button', { name: 'Review scope', exact: true }));
     await scopeDrawer.getByText(/6 pcs stay on this scope/).waitFor();
     // An eligibility filter is kept by the review: the server keeps the reviewed basis when none is sent.
     await scopeDrawer.getByText(`Stock basis: ${ELIGIBLE_BASIS}. This review keeps it.`, { exact: true }).waitFor();
@@ -619,9 +698,11 @@ try {
     await managerContext.close();
     report.flows.push('A branch manager is sent to /unauthorized without loading readiness.');
 
+    report.pickerFindings = pickerFindings;
     report.realtimeTicketPosts = liveEventsStats.tickets;
     assert.deepEqual(report.failures, []);
     assert.deepEqual(report.unexpectedWrites, [], 'only the mocked review endpoints and the realtime ticket may write');
+    assert.deepEqual(pickerFindings, [], 'Escape closes an open option list without prompting to discard the drawer under it');
 } catch (error) {
     report.failure = error.message;
     const pages = browser.contexts().flatMap((context) => context.pages());
@@ -630,6 +711,7 @@ try {
         report.failureDrawer = await pages[0].getByRole('dialog').first().innerText().catch(() => 'no dialog');
     }
     report.legacyCalls = calls.legacy;
+    report.pickerFindings = pickerFindings;
     throw error;
 } finally {
     await browser.close();

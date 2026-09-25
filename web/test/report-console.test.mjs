@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeReportParameters, reportParameterError, validateReportResponse, reportCellText, reportExactValue, reportCsvColumns, reportCsvMeta } from '../src/utils/reportConsole.js';
+import { normalizeReportParameters, reportParameterError, validateReportResponse, reportCell, reportCellText, reportExactValue, reportCsvColumns, reportCsvMeta } from '../src/utils/reportConsole.js';
 import { toCsv, toReportCsv } from '../src/utils/csv.js';
 
 test('report parameters reject malformed dates, partial optional periods, coercive counts and unavailable routing', () => {
@@ -58,4 +58,18 @@ test('unsupported bookmarked parameters cannot describe a range or showroom neve
     assert.deepEqual(normalizeReportParameters({}, bookmarked), { fromDate: '', toDate: '', boid: '', prematuredInstNo: '' });
     assert.deepEqual(normalizeReportParameters({ needsDates: true }, bookmarked), { ...bookmarked, boid: '', prematuredInstNo: '' });
     assert.deepEqual(normalizeReportParameters({ needsBoid: true }, bookmarked), { fromDate: '', toDate: '', boid: '2', prematuredInstNo: '' });
+});
+
+/* RPT-02 (restored 25-Sep-2026): a record card shows compact numbers (123.46K),
+   so the exact source value must stay reachable - on hover and, on a phone, in
+   the opened record. It is offered only when the display changed the value. */
+test('a compacted or rounded number carries its exact source value; anything shown as-is does not repeat itself', () => {
+    assert.deepEqual(reportCell(123456.78), { text: '123.46K', exact: '1,23,456.78' });
+    assert.deepEqual(reportCell(-2500000), { text: '-2.5M', exact: '-25,00,000' });
+    assert.deepEqual(reportCell(1234.5678), { text: '1,234.57', exact: '1,234.5678' });
+    for (const value of [1234, 0, -7, 'QA note', '9007199254740993.17', '0000123', null, '']) {
+        assert.equal(reportCell(value).exact, null, `${JSON.stringify(value)} is shown as it is`);
+    }
+    assert.equal(reportCell(null).text, 'No data', 'a missing value is never 0');
+    assert.equal(reportCell(0).text, '0', 'a real zero stays 0');
 });

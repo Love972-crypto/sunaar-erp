@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { clearStaleFailure } from './helpers/evidenceDir.mjs';
 import { answerLiveEvents } from './helpers/liveEvents.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
+import { DIALOG_CHECKS, sweepPhoneTouch } from './helpers/phone-touch.mjs';
 const require = createRequire(import.meta.url);
 const { chromium } = require(path.join(process.env.SUNAAR_QA_NODE_MODULES || 'C:/Users/samir/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules', 'playwright'));
 
@@ -16,7 +17,7 @@ const { chromium } = require(path.join(process.env.SUNAAR_QA_NODE_MODULES || 'C:
 const base = process.env.SUNAAR_QA_BASE || 'http://127.0.0.1:5174';
 const evidence = process.env.SUNAAR_QA_EVIDENCE_DIR ? path.resolve(process.env.SUNAAR_QA_EVIDENCE_DIR) : null;
 clearStaleFailure(evidence, 'cart-send-failure.png');
-const report = { fixtureOnly: true, viewports: [], checks: [], errors: [], unexpectedWrites: [] };
+const report = { fixtureOnly: true, viewports: [], checks: [], errors: [], unexpectedWrites: [], phoneLayout: [] };
 
 const user = { id: 999992, account_type: 'admin', role: 'super_admin', branch_ids: [4], full_name: 'Cart QA' };
 const branchA = { id: 4, code: 'QA', name: 'Fixture Showroom', active_since: '2020-01-01' };
@@ -141,8 +142,8 @@ try {
     const count = (pathname) => calls.filter((call) => call.path === pathname).length;
     const overflow = async (label) => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), label);
     const openNormDrawer = async () => {
-        await page.getByRole('button', { name: 'Add slab', exact: true }).waitFor();
-        /* The header (Add slab) renders before the grid, and StockNorms hides
+        await page.getByRole('button', { name: 'Add Slab', exact: true }).waitFor();
+        /* The header (Add Slab) renders before the grid, and StockNorms hides
            'View mapped vendors' while the grid loads. Wait for the grid itself:
            the desktop action, or the collapsed mobile branch at phone widths. */
         const choices = page.getByRole('button', { name: 'View mapped vendors', exact: true });
@@ -187,6 +188,11 @@ try {
         await overflow(`Cart drawer overflow ${width}`);
         report.viewports.push(width);
     }
+    /* Phone layout (owner request 24-Sep-2026): the cart drawer at 360 / 390 /
+       430 on a touch screen keeps every control inside the sheet, one height
+       per control line and 44px targets. */
+    await sweepPhoneTouch(page, 'cart drawer', { results: report.phoneLayout, checks: DIALOG_CHECKS, open: () => openCart(1) });
+    report.checks.push('phone layout probe on the cart drawer at 360, 390 and 430');
     await page.setViewportSize({ width: 1280, height: 900 });
 
     // BUGF-05: a branch picked in the drawer survives /me revalidation and quantity edits.

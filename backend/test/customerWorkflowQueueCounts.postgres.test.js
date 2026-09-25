@@ -1,4 +1,4 @@
-﻿/* Queue-tab counts beside every list state, on real PostgreSQL (DESIGN-R2-G3
+/* Queue-tab counts beside every list state, on real PostgreSQL (DESIGN-R2-G3
    review fix, 20-Sep-2026).
 
    The queue screen always asks GET /crm/follow-ups for counts=1. The counts

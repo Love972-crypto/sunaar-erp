@@ -1,5 +1,6 @@
 import test, { before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { PAGINATION_PAGE_SIZE } from '../src/utils/pagination.js';
 import fs from 'node:fs/promises';
 import pg from 'pg';
 import * as XLSX from 'xlsx';
@@ -76,15 +77,18 @@ test('IST boundaries, historical showroom snapshots and source filters select th
     assert.equal(none.summary.kpis.sessions, 0); assert.equal(none.sessions.pagination.total, 0);
 });
 
-test('fixed50 service paging clamps fractional and excessive requests to a real last page', { skip: disposable.skip }, async () => {
+test('fixed-page service paging clamps fractional and excessive requests to a real last page', { skip: disposable.skip }, async () => {
     for (let id = 3; id <= 17; id++) await insertSession(pool, id);
     const last = await listTrainingReportSessions({ ...range, page: 999999999999999, perPage: 1 });
-    assert.deepEqual(last.pagination, { page: 1, perPage: 50, total: 17, pages: 1 });
-    assert.equal(last.data.length, 17);
+    /* 17 sessions; the last fixed page the shared page size implies holds the oldest remainder ([2, 1] at 15). */
+    const pageCount = Math.ceil(17 / PAGINATION_PAGE_SIZE);
+    const remainder = 17 - (pageCount - 1) * PAGINATION_PAGE_SIZE;
+    assert.deepEqual(last.pagination, { page: pageCount, perPage: PAGINATION_PAGE_SIZE, total: 17, pages: pageCount });
+    assert.deepEqual(last.data.map(row => row.sessionId), Array.from({ length: remainder }, (_, i) => remainder - i));
     const fractional = await listTrainingReportSessions({ ...range, page: 1.5, perPage: 100 });
-    assert.equal(fractional.pagination.page, 1); assert.equal(fractional.data.length, 17);
+    assert.equal(fractional.pagination.page, 1); assert.equal(fractional.data.length, Math.min(17, PAGINATION_PAGE_SIZE));
     const empty = await listTrainingReportSessions({ ...range, page: 3, q: 'No match' });
-    assert.deepEqual(empty.pagination, { page: 1, perPage: 50, total: 0, pages: 1 });
+    assert.deepEqual(empty.pagination, { page: 1, perPage: PAGINATION_PAGE_SIZE, total: 0, pages: 1 });
 });
 
 // Commit a real independent writer between this response's first and later

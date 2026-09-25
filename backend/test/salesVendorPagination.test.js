@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { pool } from '../src/config/db.js';
+import { PAGINATION_PAGE_SIZE } from '../src/utils/pagination.js';
 import { stubReportingConnection, paginationRoster } from './helpers/reportingConnection.js';
 import { getVendors } from '../src/controllers/sales.controller.js';
 
@@ -20,7 +21,7 @@ const responseHarness = () => {
     return { res, state };
 };
 
-test('sales vendor leaderboard fixes omitted, 10, 50, and 200 requests at 50 with stable metadata and offsets', async () => {
+test('sales vendor leaderboard fixes omitted, 10, 50, and 200 requests at the fixed PAGINATION_PAGE_SIZE with stable metadata and offsets', async () => {
     const originalQuery = pool.query;
     const restoreConnection=stubReportingConnection(pool,paginationRoster);
     const calls = [];
@@ -56,9 +57,9 @@ test('sales vendor leaderboard fixes omitted, 10, 50, and 200 requests at 50 wit
 
         for (const expected of [
             { page: 1, perPage: undefined, offset: 0 },
-            { page: 2, perPage: 10, offset: 50 },
-            { page: 3, perPage: 50, offset: 100 },
-            { page: 4, perPage: 200, offset: 150 },
+            { page: 2, perPage: 10, offset: 1 * PAGINATION_PAGE_SIZE },
+            { page: 3, perPage: 50, offset: 2 * PAGINATION_PAGE_SIZE },
+            { page: 4, perPage: 200, offset: 3 * PAGINATION_PAGE_SIZE },
         ]) {
             calls.length = 0;
             const query = { ...range, page: String(expected.page), sortBy: 'value' };
@@ -82,9 +83,9 @@ test('sales vendor leaderboard fixes omitted, 10, 50, and 200 requests at 50 wit
             }, {
                 range,
                 page: expected.page,
-                perPage: 50,
+                perPage: PAGINATION_PAGE_SIZE,
                 total: 123,
-                pages: 3,
+                pages: Math.ceil(123 / PAGINATION_PAGE_SIZE),
                 sortBy: 'value',
                 grandValue: 2000,
             });
@@ -111,7 +112,7 @@ test('sales vendor leaderboard fixes omitted, 10, 50, and 200 requests at 50 wit
             assert.ok(dataCall);
             assert.deepEqual(countCall.params, [range.from, range.to, [7,8]]);
             assert.deepEqual(grandCall.params, [range.from, range.to, [7,8]]);
-            assert.deepEqual(dataCall.params, [range.from, range.to, [7,8], 50, expected.offset]);
+            assert.deepEqual(dataCall.params, [range.from, range.to, [7,8], PAGINATION_PAGE_SIZE, expected.offset]);
         }
     } finally {
         pool.query = originalQuery;

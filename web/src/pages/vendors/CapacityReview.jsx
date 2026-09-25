@@ -243,8 +243,6 @@ const loadFailure = (fallback) => (error) => {throw new Error(getApiErrorMessage
 /* ─── Layout (tokens only; no page stylesheet) ──────────────────────── */
 
 const stack = { display: 'flex', flexDirection: 'column', gap: 'var(--space-3)', minWidth: 0 };
-const kpiGrid = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 12rem), 1fr))', gap: 'var(--space-3)' };
-const tabStrip = { display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' };
 const filterRow = { display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', gap: 'var(--space-3)' };
 const filterField = { flex: '1 1 16rem', maxWidth: '100%' };
 const note = { margin: 0, color: 'var(--text-muted)', fontSize: 'var(--fs-sm)', lineHeight: 'var(--line-height-body)' };
@@ -831,7 +829,7 @@ const ReadinessSection = ({ query }) => {
       
             {readiness &&
       <div style={stack}>
-                    <div style={kpiGrid}>
+                    <div className="ax-field-grid cr-kpis">
                         <Stat label="Showrooms that can order" caption="Trading showrooms only" value={`${count(ready)} of ${count(branches.length)}` == null ? null : `${count(ready)} of ${count(branches.length)}`} missing={`${count(ready)} of ${count(branches.length)}` == null ? "No data" : null} />
                         <Stat label="Blocked showrooms" caption="Each row names the reason" value={count(branches.length - ready) == null ? null : count(branches.length - ready)} missing={count(branches.length - ready) == null ? "No data" : null} />
                         <Stat label="Reviewed mappings" caption="Active vendor item mappings" value={count(readiness.active_mappings) == null ? null : count(readiness.active_mappings)} missing={count(readiness.active_mappings) == null ? "No data" : null} />
@@ -1109,7 +1107,7 @@ export const CapacityReview = () => {
                 <Section id="capacity-review-queue" title="Review queue"
         sub={queue && total != null ? `${count(total)} ${current.label.toLowerCase()} need attention` : undefined}>
                     <div style={stack}>
-                        <div role="tablist" aria-label="Capacity review queues" style={tabStrip}>
+                        <div role="tablist" aria-label="Capacity review queues" className="vnx-tabstrip">
                             {TABS.map((item, index) =>
               <Button
                 key={item.value}

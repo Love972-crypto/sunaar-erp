@@ -57,7 +57,17 @@ export const RecentActivity = () => {
         const next = { ...draft, q: draft.q.trim() };
         const problem = activityFilterError(next, today);
         setValidation(problem);
-        if (problem) return false;
+        if (problem) {
+            /* Take the user to the field to correct, where it is on screen (inline filters);
+               on a phone the dates sit in the Filters sheet, so focus its trigger instead. */
+            const label = problem.field === 'to' ? 'To date · IST' : problem.field === 'q' ? 'Account name, email or employee code' : 'From date · IST';
+            requestAnimationFrame(() => {
+                const field = [...document.querySelectorAll(`[aria-label="${label}"]`)].find((node) => node.offsetParent);
+                const trigger = [...document.querySelectorAll('button.ax-fab, button.ax-appbar-filters')].find((node) => node.offsetParent && /^Filters/.test(node.textContent || ''));
+                (field || trigger)?.focus();
+            });
+            return false;
+        }
         setParams(writeActivityFilters(params, next, 1));
         return true;
     };
@@ -134,11 +144,16 @@ export const RecentActivity = () => {
                 primary={<Button label="Download" variant="ghost" disabled={!rows.length || Boolean(error) || busy || showingPrevious || downloading} onClick={download} />}
                 secondary={<Button label="Refresh" variant="ghost" disabled={Boolean(invalidApplied) || downloading || busy} onClick={activityQ.refetch} />}
             />
+            {/* Enter in the search box applies the drafted filters, as the Apply button does (IME composition excluded). */}
+            <div style={{ display: 'contents' }} onKeyDown={(event) => {
+                if (event.key !== 'Enter' || event.target?.type !== 'search' || event.nativeEvent.isComposing || event.keyCode === 229) return;
+                event.preventDefault(); apply();
+            }}>
             <Tools
                 ariaLabel="Activity filters"
                 search={draft.q}
                 searchLabel="Account name, email or employee code"
-                searchPlaceholder="Account name, email or employee code"
+                searchPlaceholder="Name, email or employee code"
                 onSearch={(q) => {
                     if (downloadPending.current) return;
                     change('q')(q);
@@ -179,9 +194,11 @@ export const RecentActivity = () => {
                     </>
                 )}
             />
+            </div>
             {validation ? <Banner tone="danger" title="Correct the report selection" body={validation.message} /> : null}
             {signature(draft) !== signature(filters) ? <Banner tone="info" title="Filters changed" body="Apply report to update the records." /> : null}
-            <div className="ax-field-grid">
+            {/* Counts only once a reply is in: before that they are unknown, not "Not recorded". */}
+            {result ? <div className="ax-field-grid">
                 {STATUSES.map((status) => (
                     <Stat
                         key={status.value}
@@ -191,7 +208,7 @@ export const RecentActivity = () => {
                         caption={filters.status === status.value ? 'Selected status' : 'Change status in the filter above'}
                     />
                 ))}
-            </div>
+            </div> : null}
             <p className="ax-muted">Applied dates: {orgDate(displayed.from)} – {orgDate(displayed.to)} · India time. Status counts cover these dates before account search.</p>
             <p className="ax-muted">Recorded login uses the latest login date; no recorded login uses account creation date. This is an account snapshot, not a full login-event history.</p>
             {showingPrevious ? <Banner tone="info" title="Loading scope" body="Previously loaded records remain visible." /> : null}

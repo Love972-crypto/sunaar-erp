@@ -3,7 +3,7 @@
  * Every Meta call is intercepted; this fixture never reaches Meta, the backend
  * or any external origin. Covers:
  *   • configured:false — no skeleton after 2s, 'WhatsApp is not connected'
- *     empty copy, and the pager reads Total pages: 0 | Records: 0.
+ *     empty copy, and no pager claims a page count (anvatrix shows none).
  *   • configured:true with no sync — 'Groups have not been synced'.
  *   • An invalid save focuses the first invalid field and sends nothing.
  *   • A save that fails keeps every typed value and focuses the inline alert.
@@ -18,6 +18,7 @@ import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
 import assert from 'node:assert/strict';
 import { answerLiveEvents } from './helpers/liveEvents.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
+import { phoneSweep } from './helpers/phone-sweep.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(path.join(process.env.SUNAAR_QA_NODE_MODULES, 'playwright'));
@@ -96,11 +97,12 @@ const browser = await chromium.launch({ channel: 'chrome', headless: true });
 let page;
 try {
     const context = await browser.newContext();
-    await context.addInitScript(() => {
+    const seedSession = () => {
         localStorage.setItem('sunaar.token', 'synthetic-whatsapp-token');
         localStorage.setItem('sunaar.user', JSON.stringify({ id: 999999, role: 'super_admin', account_type: 'admin', full_name: 'Synthetic Administrator' }));
-    });
-    await context.route('**/*', async (route) => {
+    };
+    await context.addInitScript(seedSession);
+    const answer = async (route) => {
         const request = route.request();
         const address = new URL(request.url());
         if (!address.pathname.startsWith('/api/')) {
@@ -147,7 +149,8 @@ try {
         if (endpoint === '/org/dashboard') return route.fulfill({ json: orgDashboard() });
         if (endpoint === '/org/activity') return route.fulfill({ json: { data: [], pagination: { page: 1, perPage: 15, total: 0, pages: 0 }, counts: { logged_in: 0, never: 0 } } });
         return route.fulfill({ status: 503, json: { message: 'Synthetic unrelated endpoint unavailable' } });
-    });
+    };
+    await context.route('**/*', answer);
 
     page = await context.newPage();
     page.setDefaultTimeout(20000);
@@ -173,15 +176,14 @@ try {
         await page.goto(PAGE_URL);
         await cache().getByText('WhatsApp is not connected', { exact: true }).waitFor();
         await page.waitForTimeout(2000);
-        assert.equal(await page.locator('.table-skeleton').count(), 0, `No table skeleton when unconfigured at ${width}`);
-        assert.equal(await page.locator('.app-data-table__mobile-skeleton').count(), 0, `No mobile skeleton when unconfigured at ${width}`);
-        assert.equal(await cache().locator('.app-data-table.is-loading').count(), 0, `Groups table not in loading mode when unconfigured at ${width}`);
+        /* Batch 18 (anvatrix): the loading state is SkeletonRows (.ax-skel-group). */
+        assert.equal(await page.locator('.ax-skel-group').count(), 0, `No skeleton when unconfigured at ${width}`);
         assert.equal(await cache().getByText('WhatsApp is not connected', { exact: true }).isVisible(), true);
         await cache().getByText('Save and validate Meta Cloud API credentials above to load official groups.', { exact: true }).waitFor();
-        const pager = (await cache().locator('.app-pagination__summary').innerText()).replace(/\s+/g, ' ');
-        assert.match(pager, /Total pages: 0/, `Pager shows zero pages when unconfigured at ${width}`);
-        assert.match(pager, /Records: 0/, `Pager shows zero records when unconfigured at ${width}`);
-        assert.equal(await cache().locator('.app-pagination[aria-busy="true"]').count(), 0, `Pager not busy when unconfigured at ${width}`);
+        /* The anvatrix groups list renders its Pager only when there are rows, so an
+           unconfigured connection shows no page count at all rather than "0 pages". */
+        assert.equal(await cache().locator('.ax-pager').count(), 0, `No pager claims pages or records when unconfigured at ${width}`);
+        assert.equal(await cache().locator('.ax-list-card').count(), 0, `No group card when unconfigured at ${width}`);
         await noOverflow(`WhatsApp unconfigured overflow ${width}`);
         if ([360, 1440].includes(width)) await page.screenshot({ path: path.join(output, `whatsapp-unconfigured-${width}.png`) });
 
@@ -189,7 +191,7 @@ try {
         overviewMode = 'validated';
         await page.reload();
         await cache().getByText('Groups have not been synced', { exact: true }).waitFor();
-        assert.equal(await page.locator('.table-skeleton').count(), 0, `No lingering skeleton when synced-never at ${width}`);
+        assert.equal(await page.locator('.ax-skel-group').count(), 0, `No lingering skeleton when synced-never at ${width}`);
         await noOverflow(`WhatsApp never-synced overflow ${width}`);
 
         /* ── Subscribed with a cached list: IST everywhere ───────────────── */
@@ -198,10 +200,10 @@ try {
         await cache().getByText('Showroom VIP Circle', { exact: true }).waitFor();
         const lastSync = await summary().locator('dd').last().innerText();
         assert.match(lastSync, /IST$/, `Last group sync carries IST at ${width}`);
-        if (width >= 768) {
-            const cell = await cache().locator('tbody tr').first().locator('td').last().innerText();
-            assert.match(cell, /IST$/, `Cache updated cell carries IST at ${width}`);
-        }
+        /* Each group is a RecordList card; its "Cache updated" fact carries IST at every width. */
+        const groupCard = cache().locator('.ax-list-card').filter({ hasText: 'Showroom VIP Circle' });
+        const cell = await groupCard.locator('.ax-list-facts > div').filter({ has: page.locator('.ax-list-fact-k').getByText('Cache updated', { exact: true }) }).locator('.ax-list-fact-v').textContent();
+        assert.match(cell.trim(), /IST$/, `Cache updated fact carries IST at ${width}`);
         /* CLEANUP-R1-G7-FU2: the Meta Cloud API Credentials card is a CONTROLLED
            SectionCard (WhatsAppBusiness.jsx credentialsOpen / credentialsDefaultOpen).
            On a subscribed, configured connection it starts collapsed, and its header
@@ -305,6 +307,20 @@ try {
     await page.waitForURL(/\/org\/dashboard/);
     assert.equal(await page.getByRole('alertdialog').count(), 0, 'A clean form never prompts');
     report.checks.push({ cleanNavigationUnprompted: 'pass' });
+
+    /* Phone layout (owner 24-Sep-2026): not connected, and subscribed with a
+       cached group list, on a touch phone at 360 / 390 / 430. */
+    report.phoneLayout = [];
+    await phoneSweep(browser, {
+        name: 'whatsapp-business', output, results: report.phoneLayout,
+        prepare: async (phoneContext) => { await phoneContext.addInitScript(seedSession); await phoneContext.route('**/*', answer); },
+        onPage: (phone) => phone.on('pageerror', (error) => report.pageErrors.push(error.message)),
+        states: [
+            { label: 'not connected', open: async (phone) => { overviewMode = 'unconfigured'; await phone.goto(PAGE_URL); await phone.locator('#whatsapp-groups-cache').getByText('WhatsApp is not connected', { exact: true }).waitFor(); } },
+            { label: 'subscribed', open: async (phone) => { overviewMode = 'subscribed'; await phone.goto(PAGE_URL); await phone.locator('#whatsapp-groups-cache').getByText('Showroom VIP Circle', { exact: true }).waitFor(); } },
+        ],
+    });
+    report.checks.push({ phoneLayoutProbe: 'pass', widths: [360, 390, 430] });
 
     assert.deepEqual(report.pageErrors, []);
     assert.deepEqual(report.blockedExternal, []);

@@ -12,6 +12,8 @@
         (NEW is cutoff-independent), PRE columns from each scheme's matching
         cutoff run,
      5. hands the stitched rows to kittyStorage.replaceMonth (idempotent).
+   The same stitch also fills the RSO periods (K day-windows of a month) and
+   the day windows (today and yesterday, IST) used for FTD — see below.
 
    Mirrors collections.service.js for sync/backfill orchestration.
    ─────────────────────────────────────────────────────────────────── */
@@ -20,6 +22,7 @@ import { getPool, resetPool, sql } from '../config/mssql.js';
 import {
     replaceMonth, ensureSchema, getSchemeCutoffs, upsertSchemes, DEFAULT_CUTOFF,
     replacePeriod, prunePeriodsAbove, getStoredPeriodWindows,
+    replaceDay, logDaySyncFailure, dayWindowStorageReady,
 } from './kittyStorage.service.js';
 import { pool as pgPool } from '../config/db.js';
 
@@ -118,8 +121,9 @@ const indexRows = (recordset, colIdx) => {
 const _syncing = new Set();   // in-process guard: never run two syncs for the same month at once
 
 /** Run the SP(s) for an arbitrary [fromDate, toDate] window (dd/mm/yyyy) and
- *  stitch (store, rso) rows — the shared core of the MONTH sync and the RSO
- *  PERIOD sync (same cutoff resolution, same scheme discovery, same stitch).
+ *  stitch (store, rso) rows — the shared core of the MONTH sync, the RSO
+ *  PERIOD sync and the DAY windows (same cutoff resolution, same scheme
+ *  discovery, same stitch).
  *  `label` only affects logs. Returns { serviceRows, schemeNames, spCalls,
  *  spRows, cutoffs, empty } — empty = SP returned 0 rows (usually transient;
  *  callers must SKIP their replace so existing data is kept). */
@@ -331,22 +335,113 @@ export const syncPeriodsIntraday = async (yyyyMM, { source = 'intraday-cron' } =
     return syncPeriods(yyyyMM, { source, onlyPeriodNos: [...need].sort((a, b) => a - b) });
 };
 
+/* ═══ DAY WINDOWS (kitty.period_performance, window_kind = 'day') ═══════
+   Owner decision 24-Sep-2026 ("Haan, roz ka record lo"): every sync also
+   runs the SAME SP over today and yesterday — IST calendar days; the server
+   clock is UTC — so FTD shows the true day's gross new and new accounts.
+   A day is from = to; the stitch (cutoffs, schemes) is the period one.
+   Yesterday is re-run so late entries settle and the midnight run closes
+   it; after that the day is never re-synced (no grace re-sync, no heal
+   queue), so the range read uses a day window only for a one-day range and
+   only once a run after the day's end wrote it (kittyWindow.service.js).
+   A day failure never fails or rolls back the month/period sync: it is
+   logged (console + a failed kitty.sync_log row) and the day keeps its last
+   good rows, or shows No data if it never had any. An empty SP answer keeps
+   the stored rows, as for months and periods. KITTY_DAY_WINDOWS=off stops
+   the day runs (no SP calls). */
+
+const DAY_MS = 86_400_000;
+const istYmd = (now) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(now);
+const addDaysYmd = (ymd, n) => new Date(Date.parse(`${ymd}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
+const dayWindowsEnabled = () => !/^(0|false|off|no)$/i.test(String(process.env.KITTY_DAY_WINDOWS ?? '').trim());
+
+/** The IST days a sync records, as 'YYYY-MM-DD': [today, yesterday]. */
+export const istDayWindows = (now = new Date()) => {
+    const today = istYmd(now);
+    return [today, addDaysYmd(today, -1)];
+};
+
+const _daySyncing = new Set();   // guard: one sync per day at a time
+
+/** Sync ONE IST day window. Throws on an SP or write failure (callers isolate it). */
+export const syncDay = async (ymd, { source = 'manual' } = {}) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(ymd || ''))) throw new Error(`Invalid day "${ymd}".`);
+    if (_daySyncing.has(ymd)) {
+        console.warn(`[kitty-days] ${ymd} already syncing — skipping concurrent run.`);
+        return { day: ymd, skipped: true, reason: 'in-progress' };
+    }
+    _daySyncing.add(ymd);
+    try {
+        await ensureSchema();
+        const [y, m, d] = ymd.split('-').map(Number);
+        let st;
+        try { st = await stitchWindow(ymd.slice(0, 7), formatDmy(y, m, d), formatDmy(y, m, d), `${ymd} day`); }
+        catch (err) {
+            await logDaySyncFailure(ymd, { source, error: err.message })
+                .catch((logErr) => console.warn(`[kitty-days] ${ymd} could not log the failure: ${logErr.message}`));
+            throw err;
+        }
+        if (st.empty) {
+            console.warn(`[kitty-days] ${ymd}  SP returned 0 rows — skipping replace (stored day kept).`);
+            return { day: ymd, skipped: true, reason: 'sp-empty' };
+        }
+        const r = await replaceDay(ymd, st.serviceRows, { source, spCalls: st.spCalls, spRows: st.spRows });
+        console.log(`[kitty-days] ${ymd}  deleted=${r.deleted} inserted=${r.inserted}`);
+        return { day: ymd, deleted: r.deleted, inserted: r.inserted };
+    } finally { _daySyncing.delete(ymd); }
+};
+
+/** Today's and yesterday's day windows. Never throws: each day's failure is
+ *  logged and returned, so the month/period sync that ran first stands. */
+export const syncDayWindows = async ({ source = 'midnight-cron', now = new Date() } = {}) => {
+    if (!dayWindowsEnabled()) return [];
+    const days = istDayWindows(now);
+    try {
+        if (!(await dayWindowStorageReady())) {
+            console.warn('[kitty-days] kitty.period_performance has no window_kind — apply migrations/2026_10_01_kitty_day_windows.sql; day windows skipped.');
+            return days.map((day) => ({ day, skipped: true, reason: 'not-migrated' }));
+        }
+    } catch (e) {
+        console.warn(`[kitty-days] storage check failed: ${e.message}`);
+        return days.map((day) => ({ day, failed: true, error: e.message }));
+    }
+    const results = [];
+    for (const day of days) {
+        try { results.push(await syncDay(day, { source })); }
+        catch (e) {
+            console.warn(`[kitty-days] ${day} sync failed: ${e.message}`);
+            results.push({ day, failed: true, error: e.message });
+        }
+    }
+    return results;
+};
+
 /** Sync the "active" months: current always; previous during the first
  *  GRACE_DAYS of a new month. Periods ride along after each month sync —
  *  midnight = all windows, intraday = current + self-heal; a period failure
- *  never blocks the month sync (warn + next tick heals). */
-export const syncActive = async ({ source = 'midnight-cron' } = {}) => {
+ *  never blocks the month sync (warn + next tick heals). Then today's and
+ *  yesterday's day windows (IST), which never throw and run even when a
+ *  month failed (its error is rethrown after them). `now` is for tests. */
+export const syncActive = async ({ source = 'midnight-cron', now } = {}) => {
     const months = istDay() <= GRACE_DAYS ? [prevYyyyMM(), currentYyyyMM()] : [currentYyyyMM()];
     let inserted = 0, deleted = 0;
+    let monthError = null;
     for (const mm of months) {
-        const r = await syncMonth(mm, { source });
+        let r;
+        try { r = await syncMonth(mm, { source }); }
+        catch (e) { monthError = e; break; }        // as before: stop at the failed month
         inserted += Number(r.inserted || 0); deleted += Number(r.deleted || 0);
         try {
             if (source.includes('intraday')) await syncPeriodsIntraday(mm, { source });
             else await syncPeriods(mm, { source });
         } catch (e) { console.warn(`[kitty-periods] ${mm} sync failed: ${e.message}`); }
     }
-    return { months, inserted, deleted };
+    /* The one-day SP calls can succeed when the month-range call fails (a
+       timeout), so the days still run; the month error is then rethrown so
+       the midnight retry ladder fires as before. */
+    const days = await syncDayWindows({ source, now });
+    if (monthError) throw monthError;
+    return { months, inserted, deleted, days };
 };
 
 /** Backfill a month range. Resumable — skips months already successful unless force. */

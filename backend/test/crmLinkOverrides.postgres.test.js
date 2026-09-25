@@ -43,6 +43,7 @@
  */
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
+import { PAGINATION_PAGE_SIZE } from '../src/utils/pagination.js';
 import fs from 'node:fs/promises';
 import { pool } from '../src/config/db.js';
 import {
@@ -436,7 +437,7 @@ test('disposable PostgreSQL: audited link and unlink of bills and Kitty accounts
             assert.deepEqual(open.summary.open, { ambiguous: 1, blank_customer: 1, customer_not_in_master: 1 });
             assert.equal(open.summary.resolved_total, 0);
             assert.equal(open.total, 3);
-            assert.equal(open.perPage, 50);
+            assert.equal(open.perPage, PAGINATION_PAGE_SIZE);
             const ambiguous = open.rows.find((row) => row.entity_key === '2025/7/1949');
             assert.deepEqual(ambiguous.candidates.map((row) => pick(row, ['unique_customer_id', 'customer_id', 'customer_name', 'in_master', 'documents'])), [
                 { unique_customer_id: '7/0012', customer_id: '0012', customer_name: 'Asha Synthetic', in_master: true, documents: 1 },

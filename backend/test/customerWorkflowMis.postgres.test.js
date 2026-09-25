@@ -1,4 +1,4 @@
-﻿/* CRM operations MIS on real PostgreSQL (W6-01, CRM-10).
+/* CRM operations MIS on real PostgreSQL (W6-01, CRM-10).
  *
  * Proves the figures that are easy to get quietly wrong: attempts are calls
  * while unique customers are people, a task completed after its due time is

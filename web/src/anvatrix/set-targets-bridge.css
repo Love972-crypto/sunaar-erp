@@ -1,94 +1,455 @@
-/* Set showroom targets — bare Surface has no page gap; do not edit
-   targets-bridge.css (payout / achievement). Page-scoped rhythm only. */
-.set-showroom-targets {
+/* Set Targets pages — card layout (.tgs, owner direction 24-Sep-2026):
+   Set Showroom Targets, Set RSO Targets, Kitty Schemes, Set RSO Incentive,
+   Set Staff Incentive and Set Scoring. One card per showroom, RSO, scheme,
+   head or parameter, in a responsive grid (two or three per row on a desktop,
+   one per row on a phone). Page-scoped layout only: every colour, radius,
+   shadow and type size is an existing token, and the shared Anvatrix
+   components keep their own look. Do not edit targets-bridge.css (payout /
+   achievement) for these pages. */
+
+/* ---------- Page rhythm ---------- */
+
+.tgs > .ax-section { margin-top: 0; }
+
+.tgs .ax-section-body {
+    display: grid;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+.tgs .tva-tabs,
+.tgs .tva-tabpanel > .ax-section { margin-block: 0; }
+
+/* Status chips on the left, the month's actions on the right; both wrap. */
+.tgs-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2) var(--space-3);
+    min-width: 0;
+}
+
+.tgs-status {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+}
+
+.tgs-status__meta {
+    color: var(--ink-muted);
+    font-size: var(--fs-caption);
+    overflow-wrap: anywhere;
+}
+
+.tgs-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+}
+
+/* ---------- Summary strip: plain totals ---------- */
+
+.tgs-summary {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+.tgs-summary .ax-stat-value { overflow-wrap: anywhere; }
+
+/* ---------- Card grid ---------- */
+
+/* At most three per row: each column is at least a third of the row. */
+.tgs-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(max(min(100%, 19rem), calc((100% - 2 * var(--space-4)) / 3)), 1fr));
+    gap: var(--space-4);
+    align-items: start;
+    min-width: 0;
+}
+
+/* Cards that hold tier tables: at most two per row. */
+.tgs-grid--wide {
+    grid-template-columns: repeat(auto-fill, minmax(max(min(100%, 24rem), calc((100% - var(--space-4)) / 2)), 1fr));
+}
+
+.tgs-card {
     display: flex;
     flex-direction: column;
-    gap: var(--space-3);
     min-width: 0;
+    background: var(--surface);
+    border: var(--app-border-width) solid var(--border);
+    border-radius: var(--r-card);
+    box-shadow: var(--shadow-sm);
+    container-type: inline-size;
 }
 
-.set-showroom-targets > .ax-section {
-    margin-top: 0;
-}
+.tgs-card.is-edited { border-color: var(--warning); }
+.tgs-card.is-off { background: var(--surface-sunken); }
 
-/* Editor section body — banners / list / notes miss the page gap. */
-#tgx-store-targets.ax-section-body {
+.tgs-card__head {
     display: grid;
-    gap: var(--space-3);
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: var(--space-1) var(--space-3);
+    padding: var(--space-4) var(--space-4) var(--space-3);
+    border-bottom: var(--app-border-width) solid var(--border);
+}
+
+.tgs-card__name { min-width: 0; }
+
+.tgs-card__title {
+    margin: 0;
+    color: var(--ink);
+    font-size: var(--fs-md);
+    font-weight: var(--font-weight-heading);
+    line-height: var(--line-height-title);
+    overflow-wrap: anywhere;
+}
+
+.tgs-card__meta {
+    margin: var(--space-1) 0 0;
+    color: var(--ink-muted);
+    font-size: var(--fs-caption);
+    overflow-wrap: anywhere;
+}
+
+.tgs-card__headline {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
     min-width: 0;
+    text-align: end;
 }
 
-/* Set RSO targets — .tgx already supplies the page gap; .ax-section’s
-   default margin-top stacked on it. Nested list / notes miss that gap. */
-.ax-section#tgx-rso-targets {
-    margin-top: 0;
+.tgs-card__headline-label {
+    color: var(--ink-muted);
+    font-size: var(--fs-label);
+    font-weight: var(--font-weight-label);
 }
 
-#tgx-rso-targets.ax-section-body {
+.tgs-card__headline-value {
+    color: var(--ink);
+    font-size: var(--fs-lg);
+    font-weight: var(--font-weight-heading);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.tgs-card__headline-value.is-missing {
+    color: var(--ink-subtle);
+    font-size: var(--fs-caption);
+    font-weight: var(--font-weight-label);
+}
+
+.tgs-card__badges {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1-5);
+}
+
+.tgs-card__body {
     display: grid;
-    gap: var(--space-3);
+    gap: var(--space-4);
+    padding: var(--space-4);
     min-width: 0;
 }
 
-/* Kitty Schemes — same .tgx + section margin stack; cut-off grid / sync
-   list and muted hints sit flush inside the section bodies. */
-.ax-section#tgx-kitty-cutoffs,
-.ax-section#tgx-kitty-sync {
-    margin-top: 0;
+/* A labelled block inside a card (a head, a ladder, a rule). */
+.tgs-block { display: grid; gap: var(--space-2); min-width: 0; }
+.tgs-block + .tgs-block { padding-top: var(--space-4); border-top: var(--app-border-width) solid var(--border); }
+
+.tgs-block__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    min-width: 0;
 }
 
-#tgx-kitty-cutoffs.ax-section-body,
-#tgx-kitty-sync.ax-section-body {
+.tgs-block__title {
+    margin: 0;
+    color: var(--ink);
+    font-size: var(--fs-sm);
+    font-weight: var(--font-weight-label);
+}
+
+.tgs-note {
+    margin: 0;
+    color: var(--ink-muted);
+    font-size: var(--fs-caption);
+    line-height: var(--line-height-body);
+    overflow-wrap: anywhere;
+}
+
+.tgs-empty {
+    margin: 0;
+    color: var(--ink-subtle);
+    font-size: var(--fs-caption);
+}
+
+/* A field with its reference achievement beside it (stacked when narrow). */
+.tgs-field-ref {
     display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
     gap: var(--space-3);
     min-width: 0;
 }
 
-/* Set RSO Incentive — form already has a page gap; section default
-   margin stacked inside AsyncContentRegion (siblings are a fragment). */
-.rso-incentive-editor .ax-section {
-    margin-top: 0;
+@container (max-width: 22rem) {
+    .tgs-field-ref { grid-template-columns: minmax(0, 1fr); }
 }
 
-.rso-incentive-editor .async-content-region:not(.rso-incentive-state) {
+/* A row of fields: equal columns that fill the card, stacking when narrow.
+   Labels stay on one line so every control in a row shares its top edge;
+   explanations go in the field hint below the control. */
+.tgs-fields {
     display: grid;
-    gap: var(--space-3);
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+    align-items: start;
+    gap: var(--space-3) var(--space-4);
     min-width: 0;
 }
 
-/* Set Staff Incentive — .tgx + .tva-tabpanel already gap; tabs margin and
-   section default margin stacked on those gaps. Grid / hint miss body gap. */
-.tgx:has(#staff-panel) > .tva-tabs {
-    margin-block: 0;
+.tgs-fields .ax-field-label {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
-#staff-panel > .ax-section {
-    margin-top: 0;
+/* A "How … works" disclosure sits right under the fields: the card's own gap
+   is the spacing, and the summary keeps its 44px target only on phones. */
+.tgs .rso-incentive-help { margin-top: 0; }
+.tgs .rso-incentive-help summary { min-height: 0; padding-block: var(--space-1); }
+.tgs .rso-incentive-help p { margin-top: var(--space-2); }
+
+@media (max-width: 599px) {
+    .tgs .rso-incentive-help summary { min-height: var(--touch-target-min); }
 }
 
-#tgx-staff-slabs.ax-section-body {
+/* ---------- Reference achievement ---------- */
+
+.tgs-ref {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-4);
+    margin: 0;
+    min-width: 0;
+}
+
+.tgs-ref__item { display: flex; flex-direction: column; min-width: 0; }
+
+.tgs-ref dt {
+    color: var(--ink-muted);
+    font-size: var(--fs-label);
+}
+
+.tgs-ref dd {
+    margin: 0;
+    color: var(--ink);
+    font-size: var(--fs-sm);
+    font-weight: var(--font-weight-label);
+    font-variant-numeric: tabular-nums;
+}
+
+.tgs-ref dd.is-missing { color: var(--ink-subtle); font-weight: var(--font-weight-body); }
+
+/* ---------- Tier / slab tables inside a card ---------- */
+
+.tgs-tiers {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+    font-size: var(--fs-sm);
+}
+
+.tgs-tiers th {
+    padding: 0 var(--space-2) var(--space-1) 0;
+    color: var(--ink-muted);
+    font-size: var(--fs-label);
+    font-weight: var(--font-weight-label);
+    text-align: start;
+    vertical-align: bottom;
+    white-space: nowrap;
+}
+
+/* Every cell of a row is centred on the row, so a text cell, an input and a
+   Remove button share one middle line; the header row shares one baseline. */
+.tgs-tiers td {
+    padding: var(--space-1) var(--space-2) var(--space-1) 0;
+    vertical-align: middle;
+    min-width: 0;
+}
+
+.tgs-tiers tbody tr + tr > * { border-top: var(--app-border-width) solid var(--border); }
+
+/* A row header (head, scheme, showroom) names its row. */
+.tgs-tiers .tgs-tiers__head {
+    padding: var(--space-1) var(--space-2) var(--space-1) 0;
+    color: var(--ink);
+    font-size: var(--fs-sm);
+    font-weight: var(--font-weight-label);
+    text-align: start;
+    vertical-align: middle;
+    overflow-wrap: anywhere;
+}
+
+.tgs-tiers tr.is-edited > * { background: var(--warning-soft); }
+.tgs-tiers .is-missing { color: var(--ink-subtle); }
+.tgs-tiers .tgs-tiers__n { width: 3.25rem; color: var(--ink-muted); white-space: nowrap; }
+.tgs-tiers .tgs-tiers__act { width: 5.5rem; text-align: end; }
+.tgs-tiers .tgs-tiers__fig { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.tgs-tiers .tgs-tiers__act .ax-btn { vertical-align: middle; }
+
+/* Read tables size their columns to the figures, and the sentence column
+   takes the room that is left so it reads on one line on a desktop. */
+.tgs-tiers--read { table-layout: auto; }
+.tgs-tiers--read .tgs-tiers__fig { white-space: nowrap; }
+.tgs-tiers--read .tgs-tiers__wide { width: 100%; }
+.tgs-readonly .tgs-tiers td,
+.tgs-readonly .tgs-tiers th[scope="row"] { padding-block: var(--space-2); }
+.tgs-tiers .ax-field { min-width: 0; }
+
+/* A narrow card stacks each row of a wide table into labelled pairs; the
+   short two- and three-column tables (--keep) stay tables. */
+@container (max-width: 30rem) {
+    .tgs-tiers:not(.tgs-tiers--keep),
+    .tgs-tiers:not(.tgs-tiers--keep) tbody { display: block; }
+    .tgs-tiers:not(.tgs-tiers--keep) thead { display: none; }
+    .tgs-tiers:not(.tgs-tiers--keep) tr {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: var(--space-2);
+        padding-block: var(--space-2);
+    }
+    .tgs-tiers:not(.tgs-tiers--keep) tbody tr + tr { border-top: var(--app-border-width) solid var(--border); }
+    .tgs-tiers:not(.tgs-tiers--keep) tbody tr + tr > * { border-top: 0; }
+    .tgs-tiers:not(.tgs-tiers--keep) td,
+    .tgs-tiers:not(.tgs-tiers--keep) th { display: block; padding: 0; }
+    .tgs-tiers:not(.tgs-tiers--keep) td[data-label]::before {
+        content: attr(data-label);
+        display: block;
+        margin-bottom: var(--space-1);
+        color: var(--ink-muted);
+        font-size: var(--fs-label);
+        font-weight: var(--font-weight-label);
+    }
+    .tgs-tiers:not(.tgs-tiers--keep) .tgs-tiers__n,
+    .tgs-tiers:not(.tgs-tiers--keep) .tgs-tiers__head { grid-column: 1 / -1; width: auto; line-height: inherit; font-weight: var(--font-weight-label); }
+    .tgs-tiers:not(.tgs-tiers--keep) .tgs-tiers__fig { line-height: inherit; }
+    .tgs-tiers:not(.tgs-tiers--keep) .tgs-tiers__act { width: auto; text-align: start; align-self: end; }
+    .tgs-tiers:not(.tgs-tiers--keep) .tgs-tiers__wide { grid-column: 1 / -1; width: auto; }
+}
+
+/* ---------- Read mode: values as text, like a report ---------- */
+
+.tgs-read { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
+
+.tgs-read__label {
+    color: var(--ink-muted);
+    font-size: var(--fs-label);
+    font-weight: var(--font-weight-label);
+}
+
+.tgs-read__value {
+    color: var(--ink);
+    font-size: var(--fs-md);
+    font-weight: var(--font-weight-heading);
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+
+.tgs-read__value.is-missing {
+    color: var(--ink-subtle);
+    font-size: var(--fs-sm);
+    font-weight: var(--font-weight-body);
+}
+
+.tgs-sentence {
+    margin: 0;
+    color: var(--ink);
+    font-size: var(--fs-sm);
+    line-height: var(--line-height-body);
+    overflow-wrap: anywhere;
+}
+
+.tgs-field-end { display: flex; align-items: flex-end; }
+
+.tgs-stack { display: flex; flex-direction: column; gap: var(--section-gap); min-width: 0; }
+
+/* A table that sits in a card of its own on the page (payout tiers, special tags). */
+.tgs-card--flat { box-shadow: none; }
+
+/* Kitty backfill: two month pickers and the Run button on one row. */
+.tgs-backfill {
     display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+    align-items: end;
     gap: var(--space-3);
     min-width: 0;
 }
 
-/* Set Scoring — same tab / tabpanel / multi-section stack as Staff Incentive. */
-.tgx:has(#scoring-panel) > .tva-tabs {
-    margin-block: 0;
+@container (max-width: 26rem) {
+    .tgs-backfill { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .tgs-backfill > .ax-btn { grid-column: 1 / -1; }
 }
 
-#scoring-panel > .ax-section {
-    margin-top: 0;
-}
+/* ---------- Scoring: showroom on/off chips and the Active switch ---------- */
 
-#tgx-score-showrooms.ax-section-body,
-#tgx-score-s1.ax-section-body,
-#tgx-score-s2.ax-section-body,
-#tgx-score-manual.ax-section-body,
-#tgx-score-slabs.ax-section-body {
+.tgs-onoff {
     display: grid;
-    gap: var(--space-3);
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr));
+    gap: var(--space-2);
     min-width: 0;
+}
+
+.tgs-onoff__item {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: var(--touch-target-min);
+    padding: var(--space-2) var(--space-3);
+    border: var(--app-border-width) solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+    cursor: pointer;
+}
+
+.tgs-onoff__item.is-readonly { cursor: default; }
+.tgs-onoff__item.is-off { background: var(--surface-sunken); }
+.tgs-onoff__name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; font-size: var(--fs-sm); }
+.tgs-onoff__name small { display: block; color: var(--ink-muted); font-size: var(--fs-label); }
+
+.tgs-active {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: var(--touch-target-min);
+    font-size: var(--fs-sm);
+    cursor: pointer;
+}
+
+.tgs-active[data-disabled] { cursor: default; }
+
+/* ---------- Phone: one card per row, 44px touch targets ---------- */
+
+@media (max-width: 599px) {
+    .tgs-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .tgs-top { align-items: stretch; }
+    .tgs .tgs-actions .ax-btn,
+    .tgs .tgs-card .ax-btn,
+    .tgs .tgx-savebar .ax-btn { min-height: var(--touch-target-min); }
+    .tgs .tgx-savebar { grid-template-columns: minmax(0, 1fr) auto; }
+    .tgs .tgx-savebar .tgx-savebar__state { grid-column: 1 / -1; }
 }
 
 /* Sales Incentive (RSO payout) — .tgx / .tva-tabpanel already gap;

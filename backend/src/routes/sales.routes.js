@@ -40,6 +40,8 @@ router.get('/insights',         allowRead, ctrl.getOverviewInsights);
 router.get('/insights/:cat',    allowRead, ctrl.getCategoryInsights);
 router.get('/pulse',            allowRead, ctrl.getPulse);
 router.get('/day',              allowRead, ctrl.getDay);
+/* Kitty for a range: the smallest stored month/period window that covers it (never split by day). */
+router.get('/kitty-window',     allowRead, ctrl.getKittyWindow);
 /* Authorized active showroom roster + selection validity, without a fact scan. */
 router.get('/reporting-roster', allowRead, ctrl.getReportingRoster);
 router.get('/branches-trend',   allowRead, ctrl.getBranchesTrend);

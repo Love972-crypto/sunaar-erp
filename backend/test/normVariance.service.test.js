@@ -10,6 +10,7 @@ import {
     getProductNormShortages,
 } from '../src/services/norm.service.js';
 import { slabContainsSql } from '../src/services/normSlab.rules.js';
+import { PAGINATION_PAGE_SIZE } from '../src/utils/pagination.js';
 import stockRouter from '../src/routes/stock.routes.js';
 
 after(async () => {
@@ -76,7 +77,7 @@ const withMockedVarianceQuery = async (result, run, { roster = [] } = {}) => {
     }
 };
 
-test('below report remains positive-norm-only, branch-scoped, and fixed at 15 records', async () => {
+test('below report remains positive-norm-only, branch-scoped, and fixed at PAGINATION_PAGE_SIZE records', async () => {
     const result = {
         coverage: {
             eligibleShowrooms: 2,
@@ -119,8 +120,8 @@ test('below report remains positive-norm-only, branch-scoped, and fixed at 15 re
         assert.doesNotMatch(main.sql, /AS "excessPcs"/);
         assert.match(main.sql, /\$3::boolean OR b\.id = ANY\(\$4::int\[\]\)/);
         assert.match(main.sql, /eb\.branch_id = ANY\(\$6::int\[\]\)/, 'covered showrooms are the proven-complete ids');
-        assert.deepEqual(main.params, ['gold-plain', '2026-07-21', false, [7], '', [], 50, 50]);
-        assert.equal(response.perPage, 50);
+        assert.deepEqual(main.params, ['gold-plain', '2026-07-21', false, [7], '', [], PAGINATION_PAGE_SIZE, PAGINATION_PAGE_SIZE]);
+        assert.equal(response.perPage, PAGINATION_PAGE_SIZE);
         assert.equal(response.pages, 1);
         assert.equal(response.summary.shortagePcs, 3);
         assert.equal(Object.hasOwn(response.summary, 'excessPcs'), false);
@@ -159,8 +160,8 @@ test('above report uses explicit zero-capable norm rows and strict greater-than 
         assert.match(main.sql, /\(actual_pcs - norm_pcs\)::int AS "excessPcs"/);
         assert.ok(main.sql.includes(slabContainsSql('stock.item_weight', 'ec', 'ec.is_top')),
             'slab boundaries follow the shared capacity rule: [min,max), the top slab also owns its maximum');
-        assert.deepEqual(main.params, ['pjws', '2026-07-21', false, [9], '', [], 50, 100]);
-        assert.equal(response.perPage, 50);
+        assert.deepEqual(main.params, ['pjws', '2026-07-21', false, [9], '', [], PAGINATION_PAGE_SIZE, 2 * PAGINATION_PAGE_SIZE]);
+        assert.equal(response.perPage, PAGINATION_PAGE_SIZE);
         assert.equal(response.total, 0);
         assert.equal(response.pages, 0);
         assert.equal(response.summary.excessPcs, 0);

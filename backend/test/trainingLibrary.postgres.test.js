@@ -1,5 +1,6 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { PAGINATION_PAGE_SIZE } from '../src/utils/pagination.js';
 import fs from 'node:fs/promises';
 import pg from 'pg';
 import { pool } from '../src/config/db.js';
@@ -77,24 +78,29 @@ test('same-status writers and archive/edit writers cannot silently overwrite ano
     }
 });
 
-test('actual resource list retains published-only visibility, admin lifecycle scope, fixed50 and stable ordering', { skip: disposable.skip }, async () => {
-    const first = await listTrainingResources({ page: 1, perPage: 50 }, staff);
-    const second = await listTrainingResources({ page: 2, perPage: 50 }, staff);
-    assert.equal(first.pagination.total, 17); assert.equal(first.data.length, 17); assert.equal(second.data.length, 0);
-    assert.deepEqual(first.data.map(row => row.id), Array.from({ length: 17 }, (_, i) => 17 - i));
+test('actual resource list retains published-only visibility, admin lifecycle scope, the fixed page and stable ordering', { skip: disposable.skip }, async () => {
+    /* 17 published resources read on every fixed page the shared page size implies. */
+    const pageCount = Math.ceil(17 / PAGINATION_PAGE_SIZE);
+    const pages = [];
+    for (let page = 1; page <= pageCount; page += 1) pages.push(await listTrainingResources({ page, perPage: PAGINATION_PAGE_SIZE }, staff));
+    const [first] = pages;
+    assert.equal(first.pagination.total, 17); assert.equal(first.pagination.pages, pageCount);
+    assert.equal(first.data.length, Math.min(17, PAGINATION_PAGE_SIZE));
+    assert.equal(pages.at(-1).data.length, 17 - (pageCount - 1) * PAGINATION_PAGE_SIZE, 'the last page holds the remainder');
+    assert.deepEqual(pages.flatMap(result => result.data.map(row => row.id)), Array.from({ length: 17 }, (_, i) => 17 - i));
     assert.ok(first.data.every(row => !('sourceUrl' in row) && !('driveFileId' in row)));
-    const managed = await listTrainingResources({ page: 1, perPage: 50, status: 'all' }, admin);
+    const managed = await listTrainingResources({ page: 1, perPage: PAGINATION_PAGE_SIZE, status: 'all' }, admin);
     assert.equal(managed.pagination.total, 19);
-    const cannotEscalate = await listTrainingResources({ page: 1, perPage: 50, status: 'all' }, staff);
+    const cannotEscalate = await listTrainingResources({ page: 1, perPage: PAGINATION_PAGE_SIZE, status: 'all' }, staff);
     assert.equal(cannotEscalate.pagination.total, 17);
     await assert.rejects(listTrainingResources({}, { role: 'vendor', account_type: 'vendor', id: 900002 }), error => error.status === 403);
 });
 
 test('actual resource filters preserve full topic equality and title/source search with an honest empty result', { skip: disposable.skip }, async () => {
-    const exact = await listTrainingResources({ page: 1, perPage: 50, topic: 'gOlD', q: 'resource 17', type: 'pdf' }, staff);
+    const exact = await listTrainingResources({ page: 1, perPage: PAGINATION_PAGE_SIZE, topic: 'gOlD', q: 'resource 17', type: 'pdf' }, staff);
     assert.deepEqual(exact.data.map(row => row.id), [17]);
-    const empty = await listTrainingResources({ page: 1, perPage: 50, topic: 'Gol' }, staff);
-    assert.deepEqual(empty, { data: [], pagination: { page: 1, perPage: 50, total: 0, pages: 1 } });
+    const empty = await listTrainingResources({ page: 1, perPage: PAGINATION_PAGE_SIZE, topic: 'Gol' }, staff);
+    assert.deepEqual(empty, { data: [], pagination: { page: 1, perPage: PAGINATION_PAGE_SIZE, total: 0, pages: 1 } });
 });
 
 test('actual concurrent publication cannot split resource count and records across snapshots', { skip: disposable.skip }, async () => {
@@ -120,11 +126,11 @@ test('actual concurrent publication cannot split resource count and records acro
         };
     };
     try {
-        const result = await listTrainingResources({ page: 1, perPage: 50 }, staff);
+        const result = await listTrainingResources({ page: 1, perPage: PAGINATION_PAGE_SIZE }, staff);
         assert.equal(result.pagination.total, 17);
         assert.ok(result.data.every(row => row.id !== 20));
         assert.equal(released, 1);
     } finally { pool.connect = originalConnect; await writer.end(); }
-    const later = await listTrainingResources({ page: 1, perPage: 50 }, staff);
+    const later = await listTrainingResources({ page: 1, perPage: PAGINATION_PAGE_SIZE }, staff);
     assert.equal(later.pagination.total, 18); assert.equal(later.data[0].id, 20);
 });

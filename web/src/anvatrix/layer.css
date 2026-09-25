@@ -132,6 +132,14 @@
   flex-wrap: wrap;
   flex: none;
 }
+
+/* Under 600px the tools row does not wrap, so a 200px search sat on top of the
+   leading / trailing buttons and they could not be tapped. When those slots are
+   present the search takes its own row and the buttons wrap below it. */
+@container (max-width: 599px) {
+  .ax-appbar-tools:has(> .ax-appbar-leading, > .ax-appbar-trailing) { flex-wrap: wrap; }
+  .ax-appbar-tools:has(> .ax-appbar-leading, > .ax-appbar-trailing) > .ax-appbar-search { flex-basis: 100%; }
+}
 .ax-muted {
   margin: 0;
   font-size: 13px;
@@ -158,6 +166,17 @@
   gap: var(--space-4);
 }
 .ax-field-span { grid-column: 1 / -1; }
+/* A labelled SelectField is an .ax-field like a TextField, but the bundle's
+   .ax-select-wrap { display: block } dropped the field's flex column and its
+   label-to-control gap, so a select sat var(--space-1) higher than the input
+   beside it in the same row (owner screenshot, 24-Sep-2026). */
+.ax-field.ax-select-wrap { display: flex; }
+/* ...but the Tools sort select still leaves a phone-narrow bar (bundle.css
+   hides it there, and the phone Filters sheet carries it); the rule above
+   outranked that and put it over the search box. */
+@container (max-width: 599px) {
+  .ax-appbar-tools .ax-field.ax-appbar-sort { display: none; }
+}
 .ax-stat-missing {
   font-size: 15px;
   line-height: 22px;
@@ -323,6 +342,16 @@
   padding-bottom: var(--space-4);
   border-top-color: var(--border);
 }
+/* A RecordList inside an open card's body (Payments bills under a showroom,
+   RSO sub-categories under a category) stays closed until its own head opens
+   it: the open card's rules above reach every descendant, so each nested card
+   showed its body and a turned caret while it reported aria-expanded="false". */
+.ax-list-card[data-open="true"] .ax-list-card:not([data-open="true"]) > .ax-list-body {
+  grid-template-rows: 0fr;
+  padding-bottom: 0;
+  border-top-color: transparent;
+}
+.ax-list-card[data-open="true"] .ax-list-card:not([data-open="true"]) > .ax-list-head .ax-list-caret { transform: none; }
 
 .ax-overlay {
   position: fixed;
@@ -3751,3 +3780,12 @@
     cursor: default;
 }
 
+
+/* The phone action bar is a column on some screens (floor-bridge.css turns
+   every .ax-actionbar into one below 905px); there `flex: 1` collapsed a docked
+   button to its text height. Each button keeps at least its own control height,
+   and its 44px touch target on a coarse pointer. */
+.ax-actionbar .ax-btn { min-height: var(--control-md); }
+@media (pointer: coarse) {
+  .ax-actionbar .ax-btn { min-height: var(--touch-target); }
+}

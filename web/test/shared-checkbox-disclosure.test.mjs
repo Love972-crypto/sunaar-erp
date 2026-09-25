@@ -179,69 +179,98 @@ test('shared index exports both, and shared.css styles them with theme tokens on
     for (const body of [...checkboxRules, ...disclosureRules]) {
         assert.doesNotMatch(body, /#[0-9a-f]{3,8}\b|rgba?\(|\d+px\b/i, `untokenised value in: ${body.trim()}`);
     }
-    assert.ok(checkboxRules.some((body) => /accent-color:\s*var\(--color-accent-hover\)/.test(body)), 'the box uses the gold action token');
-    assert.match(css, /\.app-checkbox__input:focus-visible\s*\{[^}]*var\(--color-focus\)/, 'the checkbox has a token focus ring');
-    assert.match(css, /:where\(\.app-disclosure\):focus-visible\s*\{[^}]*var\(--color-focus\)/, 'the disclosure head has a token focus ring');
+    /* Ported: the gold action token has no Anvatrix name. The box must use
+       the same token the Anvatrix form checkbox fills with when checked, so
+       there is one checkbox colour; whether it is gold is the OQ-18 palette
+       question pinned in design-docs-tokens.test.mjs. */
+    const layer = fs.readFileSync(path.join(webRoot, 'src/anvatrix/layer.css'), 'utf8');
+    const checkedToken = /\.ax-check-box:has\(input:checked\)\s*\{[^}]*background:\s*var\((--[a-z-]+)\)/.exec(layer)?.[1];
+    assert.ok(checkedToken, 'the Anvatrix form checkbox fills from a token');
+    assert.ok(checkboxRules.some((body) => new RegExp(`accent-color:\\s*var\\(${checkedToken}\\)`).test(body)), 'the box uses the checkbox action token');
+    /* Superseded by OWNER_DECISIONS batch 18 (24-Sep-2026): the old rule was
+       "the focus ring reads the dedicated --color-focus token" (a focus-ring
+       colour) — the owner's own design has no --color-focus token and draws
+       both rings in its teal --brand. The colour is the owner's choice; a
+       visible focus indicator is not, so both rings must still be a solid,
+       non-zero outline in a theme token. */
+    const FOCUS_RING = /outline:\s*[^;]*\bsolid\s+var\(--[\w-]+\)/;
+    const checkboxFocus = /\.app-checkbox__input:focus-visible\s*\{([^}]*)\}/.exec(css)?.[1] || '';
+    const disclosureFocus = /:where\(\.app-disclosure\):focus-visible\s*\{([^}]*)\}/.exec(css)?.[1] || '';
+    assert.match(checkboxFocus, FOCUS_RING, 'the checkbox has a visible token focus ring');
+    assert.match(disclosureFocus, FOCUS_RING, 'the disclosure head has a visible token focus ring');
+    for (const ring of [checkboxFocus, disclosureFocus]) {
+        assert.doesNotMatch(ring, /outline:\s*(none|0)\b/, 'the focus ring is never removed');
+    }
     /* Both touch minimums live inside the shared phone query. */
-    const phone = css.match(/@media \(max-width: 767px\) \{\r?\n {4}\.app-input__action \{[\s\S]*?\r?\n\}/)?.[0] || '';
+    /* Indentation-agnostic since the Anvatrix reformat; same block. */
+    const phone = css.match(/@media \(max-width: 767px\) \{\r?\n *\.app-input__action \{[\s\S]*?\r?\n\}/)?.[0] || '';
     assert.match(phone, /\.app-checkbox:not\(\.app-checkbox--inline\)\s*\{[^}]*min-height:\s*var\(--touch-target-min\)/);
     assert.match(phone, /:where\(\.app-disclosure\)\s*\{[^}]*min-height:\s*var\(--touch-target-min\)/);
 });
 
 /* ── CLEANUP-R3-G2-FU5: the five target-page disclosure heads ───────────── */
 
-test('the four target pages open their rows with the shared DisclosureButton', () => {
+test('the target pages open their rows with a shared, named disclosure head', () => {
     const read = (file) => fs.readFileSync(path.join(webRoot, file), 'utf8').replace(/\r\n/g, '\n');
-    /* Five hand-rolled heads (a ghost AppButton and four raw <button>s, three
-       of them without aria-controls) now use the shared component. Each keeps
-       its own page class, because DisclosureButton renders children directly
-       and .app-disclosure is a zero-specificity :where() reset, so a CSS-grid
-       head keeps its grid items as direct children and its page rules win. */
+    /* Ported. Three pages still hand their heads to the shared DisclosureButton,
+       each keeping its own page class (DisclosureButton renders children
+       directly and .app-disclosure is a zero-specificity :where() reset, so a
+       CSS-grid head keeps its grid items and its page rules win). The fourth,
+       TargetDashboard, was rebuilt on the Anvatrix RecordList, whose row head
+       is itself a disclosure button — checked separately below, against the
+       same two duties: say whether it is open, and name what it opens. */
+    /* PREMISE CHANGE (24-Sep-2026, owner direction for the Set Targets pages):
+       Set RSO Targets and Set Showroom Targets are now one always-open card per
+       RSO / showroom, so they have no disclosure head left to check. */
     const heads = [
-        ['src/pages/targets/TargetDashboard.jsx', ['tva-perf-head tva-perf-head--${kind}']],
         ['src/pages/targets/RsoIncentivePayout.jsx', ['tva-perf-head tva-perf-head--rso', 'tgx-shroom__head']],
-        ['src/pages/targets/SetRsoTargets.jsx', ['tva-rso-head']],
-        ['src/pages/targets/SetShowroomTargets.jsx', ['tva-store-head']],
     ];
     for (const [file, classes] of heads) {
         const source = read(file);
-        assert.match(source, /import \{[^}]*\bDisclosureButton\b[^}]*\} from '\.\.\/\.\.\/components\/shared\/index\.js'/s,
+        assert.match(source, /import \{[^}]*\bDisclosureButton\b[^}]*\}\s*from\s*'\.\.\/\.\.\/components\/shared\/index\.js'/s,
             `${file} imports the shared component`);
+        const carries = [...source.matchAll(/<DisclosureButton[\s\S]{0,200}?className=\{?[`"']([^`"'\n]*)/g)]
+            .map((match) => match[1]);
         for (const className of classes) {
-            /* The head is a DisclosureButton carrying that exact page class. */
-            const head = source.slice(source.indexOf('<DisclosureButton'));
-            assert.ok(source.includes(`<DisclosureButton`) && head.length > 0, `${file} renders a DisclosureButton`);
-            const carries = [...source.matchAll(/<DisclosureButton[\s\S]{0,200}?className=\{?[`"']([^`"'\n]*)/g)]
-                .map((match) => match[1]);
-            assert.ok(carries.includes(className),
+            /* The head is a DisclosureButton carrying that page class (an
+               Anvatrix ax-list-head class may ride along with it). */
+            assert.ok(carries.some((value) => value === className || value.split(' ').filter((c) => c !== 'ax-list-head').join(' ') === className),
                 `${file}: .${className.split(' ').pop()} is a DisclosureButton (saw ${JSON.stringify(carries)})`);
         }
-        /* Every one of them states what it opens and whether it is open. The
-           opening tag ends at the first '>' that is not the arrow of an inline
-           `() =>` handler. */
-        assert.ok(source.includes('{open && ('),
-            `${file}: the premise of the rule below \u2014 each row's region is rendered only while open`);
         for (const match of source.matchAll(/<DisclosureButton/g)) {
             let end = match.index;
             while (source[end] !== '>' || source[end - 1] === '=') end += 1;
             const tag = source.slice(match.index, end + 1);
             assert.match(tag, /expanded=\{/, `${file}: a head without expanded={} would drop aria-expanded`);
-            assert.match(tag, /controls=\{|controls="/, `${file}: aria-controls must name a real region`);
-            /* Every one of these regions is animated in and out, so it is in the
-               document only while the row is open. aria-controls is named on the
-               same condition: an IDREF that resolves to nothing is an error, not
-               a hint, and it is what a dangling controls={id} would leave behind. */
-            assert.match(tag, /controls=\{open \? /,
-                `${file}: aria-controls is named only while the region it names is in the document`);
+            /* aria-controls is named only while open, and the region it names
+               must really be in the document: the Anvatrix pages keep every
+               region mounted (collapsed by .ax-expand), so its id has to be
+               rendered by the page — the premise the old `{open && (` check
+               carried is now "the id resolves". */
+            const controls = /controls=\{open \? ([^:]+?) : undefined\}/.exec(tag);
+            assert.ok(controls, `${file}: aria-controls is named only while the region is open`);
+            const idExpr = controls[1].trim();
+            const rendered = idExpr.startsWith('`') ? `id={${idExpr}}` : `id={${idExpr}}`;
+            assert.ok(source.includes(rendered), `${file}: the region ${idExpr} is rendered with that id`);
         }
         assert.doesNotMatch(source, /<button type="button" className="(?:tva-perf-head|tva-rso-head|tva-store-head|tgx-shroom__head)/,
             `${file}: no raw disclosure button is left`);
     }
+    /* TargetDashboard: its rows are RecordList rows, and the RecordList head
+       is the disclosure — open state AND the region it opens. */
+    const dashboard = read('src/pages/targets/TargetDashboard.jsx');
+    assert.match(dashboard, /import \{[^}]*\bRecordList\b[^}]*\} from '\.\.\/\.\.\/anvatrix\/Data\.jsx'/);
+    assert.match(dashboard, /<RecordList\b/);
+    assert.doesNotMatch(dashboard, /<button type="button" className="(?:tva-perf-head|tgx-shroom__head)/, 'no raw disclosure button');
+    const data = read('src/anvatrix/Data.jsx');
+    assert.match(data, /className="ax-list-head"\s+aria-expanded=\{open\}\s+aria-controls=\{bodyId\}/, 'the RecordList head says what it opens');
+    assert.match(data, /<div className="ax-list-body" id=\{bodyId\}>/, 'and that region is always in the document');
     /* The page rules still win: .app-disclosure is only a :where() reset. */
     const shared = read('src/components/shared/shared.css');
     assert.match(shared, /:where\(\.app-disclosure\) \{/, 'the reset has zero specificity, so no page needs !important');
-    const targets = read('src/styles/targets-pages.css');
-    assert.doesNotMatch(targets, /\.app-disclosure/, 'and targets-pages.css never has to fight it');
+    /* targets-pages.css became the Anvatrix targets bridge. */
+    const targets = read('src/anvatrix/targets-bridge.css');
+    assert.doesNotMatch(targets, /\.app-disclosure/, 'and the targets stylesheet never has to fight it');
 });
 
 /* ── DESIGN-R2-G1-FU11 (part 1) / owner answer 20-Sep: one viewport hook ─── */

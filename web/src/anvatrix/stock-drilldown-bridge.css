@@ -61,3 +61,32 @@
     gap: var(--space-3);
     min-width: 0;
 }
+
+/* ---------- Phones (owner request 24-Sep-2026) ---------- */
+@media (max-width: 599px) {
+    /* The page's snapshot-date Tools: on a phone its one control lives in the
+       Filters sheet, which left an empty white strip under the header. */
+    :is(.stock-overview-page, .stock-category-page, .daily-ledger-page) > .ax-appbar-wrap:not(:has(.ax-appbar-leading, .ax-appbar-search, .ax-appbar-count, .ax-appbar-filters, .ax-appbar-trailing)) {
+        display: none;
+    }
+
+    /* Drill-down drawer: the three selection totals are three equal tiles on
+       one line (two small tiles and a wide one under them before), and
+       Reload / Download Excel are two equal cells. */
+    .stock-drill-drawer .stock-drill-summary {
+        grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    }
+    .stock-drill-drawer .stock-drill-summary > span {
+        grid-column: auto !important;
+        width: auto;
+        height: auto !important;
+    }
+    .stock-drill-drawer .stock-drill-summary strong,
+    .stock-drill-drawer .stock-drill-summary em { white-space: normal; }
+    .stock-drill-drawer .stock-drill-read-actions {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .stock-drill-drawer .stock-drill-read-actions > .ax-btn { width: 100%; min-width: 0; }
+    .stock-drill-drawer .stock-drill-read-actions > .ax-btn:first-child:nth-last-child(odd) { grid-column: 1 / -1; }
+}

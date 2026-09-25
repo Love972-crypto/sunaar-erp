@@ -5,12 +5,13 @@ import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
 import assert from 'node:assert/strict';
 import { answerLiveEvents } from './helpers/liveEvents.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
+import { sweepPhoneTouch } from './helpers/phone-touch.mjs';
 const require = createRequire(import.meta.url);
 const { chromium } = require(path.join(process.env.SUNAAR_QA_NODE_MODULES, 'playwright'));
 const base = process.env.SUNAAR_QA_BASE || 'http://127.0.0.1:5174';
 const output = evidenceDir();
 clearStaleFailure(output, 'control-migration-failure.png');
-const report = { fixtureOnly: true, checks: [], errors: [], writes: [] };
+const report = { fixtureOnly: true, checks: [], errors: [], writes: [], appFindings: [], phoneLayout: [] };
 const user = { id: 999999, role: 'super_admin', account_type: 'admin', full_name: 'QA Fixture' };
 const empty = { rows: [], data: [], branches: [], categories: [], params: [], total: 0, pages: 0, page: 1, count: 0, lastRun: null, pagination: { total: 0, pages: 0, page: 1, perPage: 15 } };
 // Synthetic stock snapshot: two fixture showrooms, one fixture vendor, no real data.
@@ -79,7 +80,7 @@ try {
     // an unknown dead % never renders as 'worst: <label> —%'.
     const assertDeadStockKpi = async (mode, width) => {
         await page.locator('#stx-cats').getByText('Gold', { exact: true }).first().waitFor();
-        const text = (await page.locator('.stock-dashboard__kpis .kpi').filter({ hasText: 'Dead Stock' }).locator('.kpi__sub').textContent()).trim();
+        const text = (await page.locator('.ax-stat').filter({ has: page.locator('.ax-stat-eyebrow', { hasText: /^Dead stock$/ }) }).locator('.ax-stat-foot').textContent()).trim();
         const expected = { mixed: /stuck · worst: Gold 12\.5%$/, zero: /stuck · worst: Gold 0(\.0)?%$/, unknown: /stuck over 365 d$/ }[mode];
         assert.match(text, expected, `Dead Stock KPI (${mode}) at ${width}: ${text}`);
         assert.ok(!text.includes('—%') && !text.includes('worst: Other'), `Unknown dead % never ranked (${mode}) at ${width}: ${text}`);
@@ -90,7 +91,7 @@ try {
         ['/targets/scoring', 'Source for Fixture score', 'Manual', 'Save RSO'],
         ['/targets/incentive', 'Negative cut basis', "Previous period's slab %", 'Save incentive'],
         ['/targets/staff-incentive', /Sale.*slab 1 rate type/, '%', /Save/],
-        ['/targets/set/showroom', 'QA Diamond tier 1 target method', '₹', /Save/],
+        ['/targets/set/showroom', 'QA Diamond tier 1 target method', '₹ absolute', /Save/],
         ['/stock/dashboard', 'Sort', null, null],
         ['/stock/gold-plain', 'Sort', null, null],
     ];
@@ -101,26 +102,42 @@ try {
             await page.locator('#main-content').waitFor();
             if (route.startsWith('/targets/')) {
                 await page.getByRole('button', { name: 'Edit', exact: true }).click();
-                if (route.endsWith('/showroom')) await page.locator('.tva-store-head').click();
+                // Batch 18: showroom target cards are always open (TargetCard); the old .tva-store-head disclosure is gone.
             }
             let scope = page;
             const stockRoute = route.startsWith('/stock/');
             if (stockRoute) {
                 // The synthetic snapshot renders showroom rows, not the empty state.
-                await page.locator('#stx-showrooms [title="Synthetic showroom 1"]').first().waitFor();
-                const section = page.locator('section[aria-label]').filter({ has: page.locator('#stx-showrooms') });
-                const trigger = section.getByRole('button', { name: 'Showroom filters', exact: true });
-                if (width < 768) {
-                    // Below 768px the Sort AppDropdown lives only inside the AppFilterBar drawer.
-                    assert.equal(await section.locator('.app-filter-bar__desktop').isVisible(), false, `Inline filters hidden ${route} at ${width}`);
-                    await trigger.click();
-                    scope = page.getByRole('dialog', { name: 'Showroom filters', exact: true });
-                    await scope.waitFor();
-                } else {
-                    assert.equal(await trigger.isVisible(), false, `No filter drawer trigger ${route} at ${width}`);
-                    scope = section;
-                }
+                const section = page.locator('section#stx-showrooms');
+                await section.locator('.ax-list-title').getByText('Synthetic showroom 1', { exact: true }).first().waitFor();
+                // Retired: pre-batch-18 design (Sort lived only inside the old AppFilterBar drawer below 768px).
+                // The anvatrix section toolbar carries Sort; on a phone a filter-type Sort moves into the Filters sheet.
+                scope = section;
                 if (route === '/stock/dashboard') await assertDeadStockKpi('mixed', width);
+                if (!(await section.getByRole('combobox', { name, exact: true }).first().isVisible())) {
+                    /* Phone: the section's Sort must still be reachable through ITS Filters sheet - the section bar's own
+                       "Filters" trigger, or the Filters FAB when this is the page's first Tools bar. */
+                    const fabs = page.locator('.ax-fab-extended').filter({ hasText: /^Filters/ }).filter({ visible: true });
+                    const fabCount = await fabs.count();
+                    const fabBoxes = await fabs.evaluateAll((nodes) => nodes.map((node) => { const r = node.getBoundingClientRect(); return `${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.width)}x${Math.round(r.height)}`; }));
+                    if (fabCount > 1 && new Set(fabBoxes).size < fabCount) report.appFindings.push({ route, width, finding: `${fabCount} Filters buttons drawn on top of each other (${fabBoxes.join(' | ')}); only the top one can be tapped` });
+                    const inBar = section.locator('button.ax-appbar-filters').filter({ visible: true });
+                    const trigger = (await inBar.count()) ? inBar.first() : (fabCount === 1 ? fabs.first() : null);
+                    let reachable = false;
+                    if (trigger) {
+                        await trigger.click();
+                        const sheet = page.getByRole('dialog', { name: 'Filters', exact: true });
+                        await sheet.waitFor();
+                        reachable = await sheet.getByRole('combobox', { name, exact: true }).count() > 0;
+                        if (reachable) scope = sheet;
+                        else await sheet.getByRole('button', { name: 'Done', exact: true }).click();
+                    }
+                    if (!reachable) {
+                        report.appFindings.push({ route, width, finding: 'Showroom Sort is hidden on a phone and is not in any Filters sheet' });
+                        report.checks.push({ route, width, dropdown: 'unreachable' });
+                        continue;
+                    }
+                }
             }
             const select = scope.getByRole('combobox', { name, exact: typeof name === 'string' }).first();
             await select.waitFor();
@@ -147,14 +164,14 @@ try {
             } else {
                 await page.keyboard.press('Escape');
                 await page.getByRole('listbox').waitFor({ state: 'hidden' });
-                if (stockRoute && width < 768) {
-                    const drawer = page.getByRole('dialog', { name: 'Showroom filters', exact: true });
-                    if (await drawer.isVisible()) await drawer.getByRole('button', { name: 'Close', exact: true }).click();
+                if (stockRoute) {
+                    const drawer = page.getByRole('dialog', { name: 'Filters', exact: true });
+                    if (await drawer.isVisible()) await drawer.getByRole('button', { name: 'Done', exact: true }).click();
                     await drawer.waitFor({ state: 'hidden' });
                 }
             }
             if ([360, 1440].includes(width)) await page.screenshot({ path: path.join(output, `${route.slice(1).replaceAll('/', '-')}-${width}.png`), fullPage: true });
-            report.checks.push({ route, width, dropdown: 'pass', ...(stockRoute ? { sortInFilterDrawer: width < 768 } : {}) });
+            report.checks.push({ route, width, dropdown: 'pass' });
         }
         await page.goto(`${base}/org/branches`);
         // The org registry now calls branches showrooms (BranchesList.jsx).
@@ -162,7 +179,8 @@ try {
         const drawer = page.getByRole('dialog', { name: 'Add showroom', exact: true });
         await drawer.getByLabel('Address', { exact: false }).fill('Synthetic address '.repeat(80));
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Branch drawer overflow ${width}`);
-        assert.equal(await drawer.getByLabel('Address', { exact: false }).evaluate(el => getComputedStyle(el).resize), 'none');
+        // Retired: pre-batch-18 design (resize: none). The anvatrix textarea resizes vertically only, which can never widen the page.
+        assert.ok(['none', 'vertical'].includes(await drawer.getByLabel('Address', { exact: false }).evaluate(el => getComputedStyle(el).resize)), 'Address never resizes sideways');
         report.checks.push({ route: '/org/branches', width, address: 'pass' });
         await page.goto(`${base}/org/integrations/whatsapp`);
         const number = page.getByLabel('Customer WhatsApp number', { exact: true });
@@ -190,12 +208,23 @@ try {
     }
     stockDeadMode = 'mixed';
     console.log('Verified Dead Stock KPI worst-category line');
+    /* Phone layout (owner request 24-Sep-2026): both stock dashboards at 360 /
+       390 / 430 on a touch screen hold the owner's alignment rules. */
+    for (const route of ['/stock/dashboard', '/stock/gold-plain']) {
+        await sweepPhoneTouch(page, route, { results: report.phoneLayout, open: async () => {
+            await page.goto(`${base}${route}`);
+            await page.locator('section#stx-showrooms .ax-list-title').getByText('Synthetic showroom 1', { exact: true }).first().waitFor();
+            await page.waitForFunction(() => !document.querySelector('.ax-skel-group'));
+        } });
+    }
+    report.checks.push({ route: '/stock/dashboard and /stock/gold-plain', phoneLayout: 'pass', widths: [360, 390, 430] });
     assert.equal(report.writes.find(w => w.endpoint === '/targets/scoring').data.config.params[0].source, 'manual');
     assert.equal(report.writes.find(w => w.endpoint === '/targets/incentive').data.config.settings.kitty_negative_basis, 'prev_period_slab');
     assert.equal(report.writes.find(w => w.endpoint === '/targets/incentive').data.config.slabs.kitty[0].rate_type, 'flat');
     assert.equal(report.writes.find(w => w.endpoint === '/targets/staff-incentive').data.config.slabs.sale[0].rate_type, 'pct');
     assert.equal(report.writes.find(w => w.endpoint === '/targets/store').data.rows.find(r => r.head_slug === 'diamond').method, 'absolute');
     assert.deepEqual(report.errors, []);
+    assert.deepEqual(report.appFindings, [], 'controls unreachable on screen');
 } catch (error) {
     report.failure = error.message;
     report.failureBody = await currentPage?.locator('body').innerText();

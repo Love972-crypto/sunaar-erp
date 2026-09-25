@@ -25,6 +25,7 @@ import {
 import { normalizeReceipt, verifyReceipt, recordReceipt } from '../src/services/stockReceipt.service.js';
 import { managerOrdersRouter, vendorOrdersRouter } from '../src/routes/vendorOrder.routes.js';
 import * as controller from '../src/controllers/vendorOrder.controller.js';
+import { PAGINATION_PAGE_SIZE } from '../src/utils/pagination.js';
 import { capacityFixture } from './helpers/orderCapacityFixture.js';
 
 const NOW = new Date('2026-09-15T06:00:00.000Z');
@@ -362,7 +363,7 @@ test('list, summary and export read the same statement and parameters inside one
     assert.equal(statements.some(({ text }) => /FOR UPDATE|pg_advisory|^\s*(INSERT|UPDATE|DELETE)/.test(text)), false);
 
     assert.equal(listed.pagination.total, 2);
-    assert.equal(listed.pagination.perPage, 50);
+    assert.equal(listed.pagination.perPage, PAGINATION_PAGE_SIZE);
     assert.equal(listed.read_only, true);
     assert.equal(listed.scope, 'Your assigned showrooms only (read-only)');
     assert.equal(summary.scope, listed.scope);

@@ -30,6 +30,7 @@ import { ensureSchema as ensureSalesSchema } from './salesStorage.service.js';
 import { parseRso } from '../utils/rso.js';
 import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
 import { appendReportInfoSheet, formatIstDateTime, salesScopeLabel } from '../utils/exportMeta.js';
+import { stockSumSql } from './stockReporting.rules.js';
 
 /* ─── Constants ─────────────────────────────────────────────────────── */
 const CATEGORY_SLUGS = ['gold-plain', 'diamond-jewellery', 'pjws', 'others'];
@@ -757,9 +758,10 @@ export const pulseInsights = async ({ user, asOf, from, to, cat = null, branchCo
             };
         };
 
-        /* Growth % helper — returns null when base is 0 (avoid divide-by-0). */
+        /* Growth % helper — a percentage only against a positive base: a ₹0 or
+           net-negative (returns-only) base has no meaningful % change. */
         const pctDelta = (now, base) => {
-            if (now == null || base == null || base === 0) return null;       // null = "no base to compare against"
+            if (now == null || base == null || !(base > 0)) return null;       // null = "no base to compare against"
             return Number((((now - base) / base) * 100).toFixed(1));
         };
 
@@ -830,8 +832,19 @@ export const pulseInsights = async ({ user, asOf, from, to, cat = null, branchCo
             const thisBranches = new Set(thisMtd._observedIds);
             const lmBranches = new Set(lmMtd._observedIds);
             const lyBranches = new Set(lyMtd._observedIds);
-            const momIds = [...thisBranches].filter((id) => lmBranches.has(id));
-            const yoyIds = [...thisBranches].filter((id) => lyBranches.has(id));
+            /* Like for like: a showroom opened after the comparison window began
+               (N18 opened 15-Aug-2026) traded only part of it, so its few days
+               would read as growth. It is left out of that pair and named. */
+            const openedBy = new Map(selection.selected.map((branch) => [Number(branch.id), reportDate(branch.active_since)]));
+            const openThroughout = (window) => (id) => {
+                const since = openedBy.get(Number(id));
+                return Boolean(since) && since <= window.from;
+            };
+            const openedLater = (window) => !window.available ? [] : selection.selected
+                .filter((branch) => thisBranches.has(Number(branch.id)) && !openThroughout(window)(branch.id))
+                .map((branch) => ({ code: branch.code, activeSince: reportDate(branch.active_since) }));
+            const momIds = [...thisBranches].filter((id) => lmBranches.has(id) && openThroughout(lmWindow)(id));
+            const yoyIds = [...thisBranches].filter((id) => lyBranches.has(id) && openThroughout(lyWindow)(id));
 
             const momThis = await totalsForBranches(current, momIds);
             const momLm = await totalsForBranches(lmWindow, momIds);
@@ -845,6 +858,7 @@ export const pulseInsights = async ({ user, asOf, from, to, cat = null, branchCo
                 mom: {
                     window:  lmWindow,
                     branchCount: momIds.length,
+                    openedLater: openedLater(lmWindow),
                     basis: comparableBasis(lmWindow, momIds),
                     coverageBasis: 'observed_records', completeness: 'unverified',
                     thisMtd: momThis,
@@ -858,6 +872,7 @@ export const pulseInsights = async ({ user, asOf, from, to, cat = null, branchCo
                 yoy: {
                     window:  lyWindow,
                     branchCount: yoyIds.length,
+                    openedLater: openedLater(lyWindow),
                     basis: comparableBasis(lyWindow, yoyIds),
                     coverageBasis: 'observed_records', completeness: 'unverified',
                     thisMtd: yoyThis,
@@ -1366,6 +1381,9 @@ export const vendorList = (args = {}) => paginatedList({
        recency weighting. (D1/D4/D6-D10/D12/D14)
    ═══════════════════════════════════════════════════════════════════════ */
 
+/* Every figure that can be unknown (null) sorts NULLS LAST: a vendor whose
+   figure was not reported is never ranked above one with a measured value.
+   PostgreSQL's default for DESC is NULLS FIRST, so it must be said. */
 const VENDOR_TURN_SORTS = {
     turn:         'turn_pct_per_month DESC NULLS LAST, received DESC',
     rotation:     'avg_rotation_days ASC NULLS LAST, received DESC',
@@ -1374,11 +1392,11 @@ const VENDOR_TURN_SORTS = {
     sold:         'sold_lifetime DESC',
     in_stock:     'in_stock DESC',
     stuck:        'stuck_pct DESC NULLS LAST, in_stock DESC',
-    stockvalue:   'stock_value DESC',
+    stockvalue:   'stock_value DESC NULLS LAST, in_stock DESC',
     dead:         'dead_stock_pct DESC NULLS LAST, pieces_dead DESC',
-    relationship: 'months_rel DESC',
-    revenue:      'value_lifetime DESC',
-    window:       'value_window DESC',
+    relationship: 'months_rel DESC NULLS LAST',
+    revenue:      'value_lifetime DESC NULLS LAST',
+    window:       'value_window DESC NULLS LAST',
     /* Weight sorts (2026-08-19). Valid only when a single weight-capable
        category is in scope; otherwise the wt_* columns are NULL and
        NULLS LAST parks every row — vendorTurnList falls back to `turn`
@@ -1396,8 +1414,14 @@ const VENDOR_TURN_WEIGHT_SORTS = new Set([
     'wt_turn', 'wt_sellthru', 'wt_received', 'wt_in_stock', 'wt_stuck', 'wt_dead',
 ]);
 
-/* Allowed verdict values — server-side validation, anything else is dropped. */
-const VENDOR_TURN_VERDICTS = new Set(['green', 'amber', 'red']);
+/* Allowed verdict values — server-side validation, anything else is dropped.
+   The four are disjoint (owner decision 24-Sep-2026): 'green' Fast, 'amber'
+   OK, 'red' Slow, and 'dead' Dead = the Slow verdict whose dead-stock
+   trigger (dead_stock_pct >= 25) fired. Dead is not a new rule or threshold;
+   it is the existing Slow verdict split on its own existing trigger, so
+   'red' + 'dead' together are exactly the old Slow set. */
+const VENDOR_TURN_VERDICTS = new Set(['green', 'amber', 'red', 'dead']);
+const VENDOR_TURN_VERDICT_KEYS = ['green', 'amber', 'red', 'dead'];
 
 /* Allowed main-category slugs — must match CATEGORY_SLUGS exactly. */
 const VENDOR_TURN_MAIN_CATEGORIES = new Set(CATEGORY_SLUGS);
@@ -1470,6 +1494,21 @@ const weightScopeFor = (mains) => {
  *  Weight fields keep null as null. */
 const num = (v) => (v == null ? null : Number(v));
 
+/** ₹ total over a group of vendors: the plain sum of the vendors whose
+ *  figure is known. A group with no vendor is a known ₹0; a group where no
+ *  vendor's figure is known is null (unknown), never ₹0. A partial total is
+ *  returned as-is and the caller reports `known` of `count` beside it. */
+const knownTotal = (sum, known, count) => {
+    if (!(Number(count) > 0)) return 0;
+    if (!(Number(known) > 0) || sum == null) return null;
+    return Number(sum);
+};
+
+/* Weight sold clamped at 0 for the weight ratios. GREATEST(x, 0) ignores a
+   NULL x and returns 0, which would make an unknown weight sold read as a
+   confident 0 g (and sell-through 0%); this CASE keeps NULL as NULL. */
+const WT_SOLD_CLAMPED = '(CASE WHEN wt_sold_lifetime < 0 THEN 0 ELSE wt_sold_lifetime END)';
+
 const salesWeightExpr = (slug) => (slug === 'diamond-jewellery' ? 'dmdwt' : 'nw');
 const stockWeightExpr = (slug) => (slug === 'diamond-jewellery'
     ? `NULLIF(TRIM("Carat"), '')::numeric`
@@ -1516,9 +1555,9 @@ const buildMainCategoryClause = (mains, column, paramIdx) => {
 
 export const vendorTurnList = async ({
     user, from, to,
-    page = 1, perPage = 25, q = '', sortBy = 'turn',
+    page = 1, perPage = PAGINATION_PAGE_SIZE, q = '', sortBy = 'turn',
     minPieces = 50,
-    verdicts = [],         /* array of 'green'|'amber'|'red'. empty = all. */
+    verdicts = [],         /* array of 'green'|'amber'|'red'|'dead'. empty = all. */
     mainCategories = [],   /* array of canonical slugs. empty/all-4 = no filter. */
     exactVendor = null,    /* exact vendor pin (UPPER/TRIM equality) — used by
                               the breakdown so substring siblings can't shadow. */
@@ -1596,20 +1635,34 @@ export const vendorTurnList = async ({
                          FILTER (WHERE sale_date >= $1::date AND sale_date <= $2::date), 0)::int
                                                                  AS pieces_sold_window,
                 /* Money also nets returns out automatically because
-                   refund rows carry negative finalsalepricewithtax. */
-                COALESCE(SUM(finalsalepricewithtax)
-                         FILTER (WHERE sale_date >= $1::date AND sale_date <= $2::date), 0)::float
-                                                                 AS value_window,
-                COALESCE(SUM(finalsalepricewithtax), 0)::float   AS value_lifetime,
+                   refund rows carry negative finalsalepricewithtax.
+                   Null-strict (the app's stock-sum rule): no line in the
+                   window is a known ₹0, but a line without a price makes
+                   the total unknown (NULL), never a smaller confident sum. */
+                (CASE WHEN COUNT(*) FILTER (WHERE sale_date >= $1::date AND sale_date <= $2::date
+                                              AND finalsalepricewithtax IS NULL) > 0 THEN NULL
+                      ELSE COALESCE(SUM(finalsalepricewithtax)
+                                    FILTER (WHERE sale_date >= $1::date AND sale_date <= $2::date), 0)
+                 END)::float                                     AS value_window,
+                (CASE WHEN COUNT(*) FILTER (WHERE finalsalepricewithtax IS NULL) > 0 THEN NULL
+                      ELSE SUM(finalsalepricewithtax) END)::float AS value_lifetime,
                 /* Weight sold — same plain-SUM treatment as the money
                    columns above, for the same reason: nw/dmdwt already
                    carry the refund sign, so returns net out on their own.
-                   NEVER multiply by SIGN(qty) (see VENDOR_TURN_BASES). */
+                   NEVER multiply by SIGN(qty) (see VENDOR_TURN_BASES).
+                   Null-strict like the money columns (2026-09-25): nw/dmdwt
+                   are nullable, so a sale line without a weight makes the
+                   total unknown (NULL) instead of dropping out of the SUM,
+                   and a vendor whose lines all lack weight no longer reads a
+                   confident 0 g / 0 ct sold. */
                 ${wSales
-                    ? `COALESCE(SUM(${wSales}), 0)::float          AS wt_sold_lifetime,
-                COALESCE(SUM(${wSales})
-                         FILTER (WHERE sale_date >= $1::date AND sale_date <= $2::date), 0)::float
-                                                                 AS wt_sold_window,`
+                    ? `(CASE WHEN COUNT(*) FILTER (WHERE ${wSales} IS NULL) > 0 THEN NULL
+                      ELSE COALESCE(SUM(${wSales}), 0) END)::float AS wt_sold_lifetime,
+                (CASE WHEN COUNT(*) FILTER (WHERE sale_date >= $1::date AND sale_date <= $2::date
+                                              AND ${wSales} IS NULL) > 0 THEN NULL
+                      ELSE COALESCE(SUM(${wSales})
+                                    FILTER (WHERE sale_date >= $1::date AND sale_date <= $2::date), 0)
+                 END)::float                                     AS wt_sold_window,`
                     : `NULL::float                                AS wt_sold_lifetime,
                 NULL::float                                      AS wt_sold_window,`}
                 /* Rotation AVG: only positive-qty rows with non-negative
@@ -1659,8 +1712,16 @@ export const vendorTurnList = async ({
                    numeric-regex guard in WHERE protects against non-numeric
                    junk (none found 2026-05-26). */
                 COALESCE(SUM(NULLIF("QTY", '')::numeric), 0)::int                  AS pieces_in_stock,
-                COALESCE(SUM(NULLIF("Stock_Value", '')::numeric), 0)::float        AS stock_value,
-                COALESCE(ROUND(AVG(NULLIF("AGE_HO", '')::int)), 0)::int            AS avg_age_today,
+                /* ₹ stuck, null-strict (stockReporting.rules.js stockSumSql,
+                   the app's stock-value rule): one piece without a
+                   Stock_Value makes the vendor's total unknown (NULL) rather
+                   than a smaller figure presented as complete. It used to be
+                   COALESCE(…, 0), so "no value reported" read as ₹0. */
+                ${stockSumSql(`NULLIF("Stock_Value", '')::numeric`)}::float        AS stock_value,
+                /* No COALESCE: every row here passed the AGE_HO guard, so
+                   the average exists; a vendor with no stock row gets NULL
+                   in "combined" (nothing to age), never a fake 0 days. */
+                ROUND(AVG(NULLIF("AGE_HO", '')::int))::int                         AS avg_age_today,
                 /* 5-bucket aging — matches insights.service.js AGE_BUCKETS exactly. */
                 COUNT(*) FILTER (WHERE NULLIF("AGE_HO", '')::int <  90)::int       AS pieces_normal,
                 COUNT(*) FILTER (WHERE NULLIF("AGE_HO", '')::int >= 90
@@ -1677,19 +1738,20 @@ export const vendorTurnList = async ({
                    same NULLIF/TRIM guard the "QTY" and "Stock_Value" casts
                    above already use. Verified 2026-08-19 across all
                    2,272,083 rows: "NW" and "Carat" have zero blanks, zero
-                   non-numeric junk, zero negatives. */
+                   non-numeric junk, zero negatives. Still null-strict
+                   (stockSumSql, 2026-09-25): a blank weight makes the figure
+                   unknown rather than a smaller sum shown as complete; a
+                   bucket with no piece is a known 0. */
                 ${wStock
-                    ? `COALESCE(SUM(${wStock}), 0)::float                              AS wt_in_stock,
-                COALESCE(SUM(${wStock}) FILTER (WHERE NULLIF("AGE_HO", '')::int <  90), 0)::float
-                                                                                   AS wt_normal,
-                COALESCE(SUM(${wStock}) FILTER (WHERE NULLIF("AGE_HO", '')::int >= 90
-                                   AND NULLIF("AGE_HO", '')::int <  180), 0)::float AS wt_monitor,
-                COALESCE(SUM(${wStock}) FILTER (WHERE NULLIF("AGE_HO", '')::int >= 180
-                                   AND NULLIF("AGE_HO", '')::int <  270), 0)::float AS wt_push,
-                COALESCE(SUM(${wStock}) FILTER (WHERE NULLIF("AGE_HO", '')::int >= 270
-                                   AND NULLIF("AGE_HO", '')::int <  365), 0)::float AS wt_clearance,
-                COALESCE(SUM(${wStock}) FILTER (WHERE NULLIF("AGE_HO", '')::int >= 365), 0)::float
-                                                                                   AS wt_dead,`
+                    ? `${stockSumSql(wStock)}::float                                  AS wt_in_stock,
+                ${stockSumSql(wStock, `NULLIF("AGE_HO", '')::int < 90`)}::float     AS wt_normal,
+                ${stockSumSql(wStock, `NULLIF("AGE_HO", '')::int >= 90
+                                   AND NULLIF("AGE_HO", '')::int <  180`)}::float  AS wt_monitor,
+                ${stockSumSql(wStock, `NULLIF("AGE_HO", '')::int >= 180
+                                   AND NULLIF("AGE_HO", '')::int <  270`)}::float  AS wt_push,
+                ${stockSumSql(wStock, `NULLIF("AGE_HO", '')::int >= 270
+                                   AND NULLIF("AGE_HO", '')::int <  365`)}::float  AS wt_clearance,
+                ${stockSumSql(wStock, `NULLIF("AGE_HO", '')::int >= 365`)}::float   AS wt_dead,`
                     : `NULL::float AS wt_in_stock,
                 NULL::float AS wt_normal,
                 NULL::float AS wt_monitor,
@@ -1717,36 +1779,46 @@ export const vendorTurnList = async ({
                 COALESCE(s.vendor, k.vendor)                                       AS vendor,
                 COALESCE(s.pieces_sold_lifetime, 0)                                AS sold_lifetime,
                 COALESCE(s.pieces_sold_window, 0)                                  AS sold_window,
-                COALESCE(s.value_lifetime, 0)                                      AS value_lifetime,
-                COALESCE(s.value_window, 0)                                        AS value_window,
+                /* Missing vs zero (2026-09-24): a vendor with NO sale row
+                   has a known ₹0 revenue; a vendor whose sale rows carry an
+                   unknown total keeps its NULL. COALESCE could not tell the
+                   two apart, so it is a CASE on the join side instead. */
+                CASE WHEN s.vendor IS NULL THEN 0::float ELSE s.value_lifetime END AS value_lifetime,
+                CASE WHEN s.vendor IS NULL THEN 0::float ELSE s.value_window END   AS value_window,
                 /* No COALESCE — NULL means "no sold piece carried usable age
                    data"; 0 means "sells same-day". See FIX 2026-06-12 above. */
                 s.avg_rotation_days                                                AS avg_rotation_days,
                 COALESCE(k.pieces_in_stock, 0)                                     AS in_stock,
-                COALESCE(k.stock_value, 0)                                         AS stock_value,
-                COALESCE(k.avg_age_today, 0)                                       AS avg_age_today,
+                /* Same split for stock: no piece in today's snapshot is a
+                   known ₹0 stuck; a piece without a value is NULL (unknown). */
+                CASE WHEN k.vendor IS NULL THEN 0::float ELSE k.stock_value END    AS stock_value,
+                /* Nothing in stock → no age to average: NULL, not 0 days. */
+                k.avg_age_today                                                    AS avg_age_today,
                 COALESCE(k.pieces_normal, 0)                                       AS pieces_normal,
                 COALESCE(k.pieces_monitor, 0)                                      AS pieces_monitor,
                 COALESCE(k.pieces_push, 0)                                         AS pieces_push,
                 COALESCE(k.pieces_clearance, 0)                                    AS pieces_clearance,
                 COALESCE(k.pieces_dead, 0)                                         AS pieces_dead,
-                /* Weight columns through the FULL OUTER JOIN. COALESCE to 0
-                   only when weight is in scope — when it is not, these are
-                   NULL end-to-end so the API can report weightAvailable:
-                   false rather than a fake zero. */
-                ${wSales ? 'COALESCE(s.wt_sold_lifetime, 0)' : 'NULL::float'}       AS wt_sold_lifetime,
-                ${wSales ? 'COALESCE(s.wt_sold_window,   0)' : 'NULL::float'}       AS wt_sold_window,
-                ${wStock ? 'COALESCE(k.wt_in_stock,      0)' : 'NULL::float'}       AS wt_in_stock,
-                ${wStock ? 'COALESCE(k.wt_normal,        0)' : 'NULL::float'}       AS wt_normal,
-                ${wStock ? 'COALESCE(k.wt_monitor,       0)' : 'NULL::float'}       AS wt_monitor,
-                ${wStock ? 'COALESCE(k.wt_push,          0)' : 'NULL::float'}       AS wt_push,
-                ${wStock ? 'COALESCE(k.wt_clearance,     0)' : 'NULL::float'}       AS wt_clearance,
-                ${wStock ? 'COALESCE(k.wt_dead,          0)' : 'NULL::float'}       AS wt_dead,
+                /* Weight columns through the FULL OUTER JOIN. A vendor with no
+                   row on a side is a known 0 there; a row whose weight is
+                   unknown keeps its NULL (the same CASE as value_lifetime —
+                   COALESCE could not tell the two apart). When weight is out
+                   of scope these are NULL end-to-end so the API can report
+                   weightAvailable: false rather than a fake zero. */
+                ${wSales ? 'CASE WHEN s.vendor IS NULL THEN 0::float ELSE s.wt_sold_lifetime END' : 'NULL::float'} AS wt_sold_lifetime,
+                ${wSales ? 'CASE WHEN s.vendor IS NULL THEN 0::float ELSE s.wt_sold_window END' : 'NULL::float'}   AS wt_sold_window,
+                ${wStock ? 'CASE WHEN k.vendor IS NULL THEN 0::float ELSE k.wt_in_stock END' : 'NULL::float'}      AS wt_in_stock,
+                ${wStock ? 'CASE WHEN k.vendor IS NULL THEN 0::float ELSE k.wt_normal END' : 'NULL::float'}        AS wt_normal,
+                ${wStock ? 'CASE WHEN k.vendor IS NULL THEN 0::float ELSE k.wt_monitor END' : 'NULL::float'}       AS wt_monitor,
+                ${wStock ? 'CASE WHEN k.vendor IS NULL THEN 0::float ELSE k.wt_push END' : 'NULL::float'}          AS wt_push,
+                ${wStock ? 'CASE WHEN k.vendor IS NULL THEN 0::float ELSE k.wt_clearance END' : 'NULL::float'}     AS wt_clearance,
+                ${wStock ? 'CASE WHEN k.vendor IS NULL THEN 0::float ELSE k.wt_dead END' : 'NULL::float'}          AS wt_dead,
                 /* FIX 2026-06-12: NULLIF strips the 2099-12-31 placeholder so
                    a vendor with NO usable age data on either side returns
-                   first_arrival = NULL (UI shows "—") instead of leaking a
-                   future date. months_rel still resolves to 1 because
-                   GREATEST() ignores NULL args in PostgreSQL. */
+                   first_arrival = NULL (UI shows "Not reported") instead of
+                   leaking a future date. Months and turn are then unknown
+                   too (see rated); only the verdict still counts such a
+                   vendor as 1 month, as it always has. */
                 NULLIF(
                     LEAST(COALESCE(s.first_arrival_sold,  DATE '2099-12-31'),
                           COALESCE(k.first_arrival_stock, DATE '2099-12-31')),
@@ -1772,32 +1844,59 @@ export const vendorTurnList = async ({
                 pieces_clearance,
                 pieces_dead,
                 first_arrival,
-                GREATEST(1, ROUND((CURRENT_DATE - first_arrival) / 30.0)::int)     AS months_rel,
+                /* FIX 2026-09-25: no first arrival → no relationship length,
+                   so months_rel and both turns are NULL ("Not reported")
+                   instead of a made-up 1 month and turn = sell-through ÷ 1.
+                   GREATEST() ignores a NULL argument, so the old expression
+                   silently returned 1. The verdict keeps reading that old
+                   value through verdict_turn below, so no verdict moves. */
+                CASE WHEN first_arrival IS NULL THEN NULL
+                     ELSE GREATEST(1, ROUND((CURRENT_DATE - first_arrival) / 30.0)::int)
+                END                                                                AS months_rel,
                 /* FIX 2026-06-12: ratio numerator/denominator clamp sold at 0.
                    A net-negative vendor (returns > sales) previously produced
                    -1/-1 = +100% sell-through — mathematically absurd. Normal
-                   vendors (sold >= 0) are bit-identical to the old formula. */
-                COALESCE(ROUND(
+                   vendors (sold >= 0) are bit-identical to the old formula.
+                   FIX 2026-09-24: no COALESCE(…, 0) on the four ratios. A
+                   zero denominator (nothing net received; nothing in stock
+                   for dead %) has no ratio, so it stays NULL and the page
+                   says "Not reported" instead of a confident 0.0%. The
+                   formula is unchanged: where a denominator exists the value
+                   is bit-identical. The verdict below reads these ratios
+                   through COALESCE(…, 0), exactly the values it always read,
+                   so no vendor's verdict moves. */
+                ROUND(
                     (GREATEST(sold_lifetime, 0)::numeric
                      / NULLIF(GREATEST(sold_lifetime, 0) + in_stock, 0)) * 100,
-                    1), 0)::float                                                  AS sell_through_pct,
-                COALESCE(ROUND(
+                    1)::float                                                      AS sell_through_pct,
+                CASE WHEN first_arrival IS NULL THEN NULL ELSE
+                ROUND(
                     ((GREATEST(sold_lifetime, 0)::numeric
                       / NULLIF(GREATEST(sold_lifetime, 0) + in_stock, 0)) * 100)
                     / NULLIF(GREATEST(1, ROUND((CURRENT_DATE - first_arrival) / 30.0)::int), 0)::numeric,
-                    2), 0)::float                                                  AS turn_pct_per_month,
-                COALESCE(ROUND(
+                    2)::float END                                                  AS turn_pct_per_month,
+                /* The turn the verdict has always read: the same expression
+                   without the first-arrival guard (1 month when it is
+                   unknown). Internal to the verdict — never shown. */
+                ROUND(
+                    ((GREATEST(sold_lifetime, 0)::numeric
+                      / NULLIF(GREATEST(sold_lifetime, 0) + in_stock, 0)) * 100)
+                    / NULLIF(GREATEST(1, ROUND((CURRENT_DATE - first_arrival) / 30.0)::int), 0)::numeric,
+                    2)::float                                                      AS verdict_turn,
+                ROUND(
                     (in_stock::numeric
                      / NULLIF(GREATEST(sold_lifetime, 0) + in_stock, 0)) * 100,
-                    1), 0)::float                                                  AS stuck_pct,
+                    1)::float                                                      AS stuck_pct,
                 /* Dead = sitting >= 365 days, aligned with Stock Overview. */
-                COALESCE(ROUND(
+                ROUND(
                     (pieces_dead::numeric / NULLIF(in_stock, 0)) * 100,
-                    1), 0)::float                                                  AS dead_stock_pct,
+                    1)::float                                                      AS dead_stock_pct,
                 /* ── Weight twins ───────────────────────────────────────
                    Identical shape to the piece ratios above, including the
-                   GREATEST(x,0) clamp (defensive — verified 2026-08-19 that
-                   no vendor is net-negative by weight in any category).
+                   clamp at 0 (defensive — verified 2026-08-19 that no vendor
+                   is net-negative by weight in any category). The clamp is
+                   WT_SOLD_CLAMPED, not GREATEST(x, 0): weight sold can be
+                   unknown now, and GREATEST would turn it into a 0.
                    months_rel is shared: relationship length is a property of
                    the vendor, not of the unit we measure them in.
                    These are ADDITIONAL columns — the verdict CASE below
@@ -1815,24 +1914,25 @@ export const vendorTurnList = async ({
                 wt_push,
                 wt_clearance,
                 wt_dead,
-                (GREATEST(wt_sold_lifetime, 0) + wt_in_stock)                      AS wt_received,
+                (${WT_SOLD_CLAMPED} + wt_in_stock)                                 AS wt_received,
                 /* Both sides cast to numeric before dividing. The piece
                    twins get away without it because their columns are int
                    (int::numeric / int → numeric); the weight columns are
                    double precision, and numeric / double → double, for
                    which ROUND(value, scale) does not exist in PostgreSQL. */
                 ROUND(
-                    (GREATEST(wt_sold_lifetime, 0)::numeric
-                     / NULLIF((GREATEST(wt_sold_lifetime, 0) + wt_in_stock)::numeric, 0)) * 100,
+                    (${WT_SOLD_CLAMPED}::numeric
+                     / NULLIF((${WT_SOLD_CLAMPED} + wt_in_stock)::numeric, 0)) * 100,
                     1)::float                                                      AS wt_sell_through_pct,
+                CASE WHEN first_arrival IS NULL THEN NULL ELSE
                 ROUND(
-                    ((GREATEST(wt_sold_lifetime, 0)::numeric
-                      / NULLIF((GREATEST(wt_sold_lifetime, 0) + wt_in_stock)::numeric, 0)) * 100)
+                    ((${WT_SOLD_CLAMPED}::numeric
+                      / NULLIF((${WT_SOLD_CLAMPED} + wt_in_stock)::numeric, 0)) * 100)
                     / NULLIF(GREATEST(1, ROUND((CURRENT_DATE - first_arrival) / 30.0)::int), 0)::numeric,
-                    2)::float                                                      AS wt_turn_pct_per_month,
+                    2)::float END                                                  AS wt_turn_pct_per_month,
                 ROUND(
                     (wt_in_stock::numeric
-                     / NULLIF((GREATEST(wt_sold_lifetime, 0) + wt_in_stock)::numeric, 0)) * 100,
+                     / NULLIF((${WT_SOLD_CLAMPED} + wt_in_stock)::numeric, 0)) * 100,
                     1)::float                                                      AS wt_stuck_pct,
                 ROUND(
                     (wt_dead::numeric / NULLIF(wt_in_stock::numeric, 0)) * 100,
@@ -1841,8 +1941,13 @@ export const vendorTurnList = async ({
               WHERE vendor IS NOT NULL AND vendor <> '' AND vendor <> '(UNKNOWN)'
         ),
         /* Verdict derived inline so we can both filter on it AND return
-           it per-row — single source of truth, matches frontend exactly. */
-        labelled AS (
+           it per-row — single source of truth, matches frontend exactly.
+           The three rules are unchanged. The ratios are read through
+           COALESCE(…, 0) because they are now NULL when their denominator
+           is zero (see rated), and turn is read from verdict_turn (1 month
+           when the first arrival is unknown): those are the values this
+           CASE always saw, so every vendor keeps exactly the verdict it had. */
+        ruled AS (
             SELECT *,
                 CASE
                     /* FIX 2026-06-12: lower bound 1 → 0. The old "BETWEEN 1
@@ -1855,16 +1960,28 @@ export const vendorTurnList = async ({
                        (rotation NULL = unmeasurable, not slow) must not be
                        denied green by the rotation clause — e.g. BFC GOLD:
                        261/261 sold, turn 12.5%/mo, stuck at amber. */
-                    WHEN turn_pct_per_month >= 3
+                    WHEN COALESCE(verdict_turn, 0) >= 3
                          AND (avg_rotation_days BETWEEN 0 AND 90
                               OR (avg_rotation_days IS NULL
-                                  AND sell_through_pct >= 99.5)) THEN 'green'
-                    WHEN turn_pct_per_month < 1.5
+                                  AND COALESCE(sell_through_pct, 0) >= 99.5)) THEN 'green'
+                    WHEN COALESCE(verdict_turn, 0) < 1.5
                          OR avg_rotation_days > 270
-                         OR dead_stock_pct >= 25                THEN 'red'
+                         OR COALESCE(dead_stock_pct, 0) >= 25   THEN 'red'
                     ELSE 'amber'
-                END AS verdict
+                END AS rule_verdict
               FROM rated
+        ),
+        /* Dead bucket (owner decision 24-Sep-2026): a Slow vendor whose
+           dead-stock trigger fired — the SAME dead_stock_pct >= 25 test the
+           Slow rule above uses, no new threshold. Every other Slow vendor
+           stays 'red'. The four values are disjoint and 'red' + 'dead' is
+           exactly the old Slow set; Fast and OK are untouched. */
+        labelled AS (
+            SELECT *,
+                CASE WHEN rule_verdict = 'red' AND COALESCE(dead_stock_pct, 0) >= 25 THEN 'dead'
+                     ELSE rule_verdict
+                END AS verdict
+              FROM ruled
         )`;
 
     /* Exact vendor pin — used by vendorTurnBreakdown. FIX 2026-06-12: the
@@ -1893,15 +2010,21 @@ export const vendorTurnList = async ({
     filterSql += ` AND received >= $${nextIdx}`;
     filterParams.push(minP);
     nextIdx += 1;
-    /* Verdict filter — only applied if 1 or 2 verdicts selected (all 3 = no filter). */
+    /* Verdict filter — only applied when some but not all four verdicts are
+       selected (all four = no filter). It is kept apart from the other
+       filters: the list and its totals honour it, the verdict buckets do
+       not (see the summary below). */
     const verdictList = Array.isArray(verdicts)
-        ? verdicts.filter((v) => VENDOR_TURN_VERDICTS.has(v))
+        ? [...new Set(verdicts.filter((v) => VENDOR_TURN_VERDICTS.has(v)))]
         : [];
-    if (verdictList.length > 0 && verdictList.length < 3) {
-        filterSql += ` AND verdict = ANY($${nextIdx}::text[])`;
+    let verdictSql = '';
+    if (verdictList.length > 0 && verdictList.length < VENDOR_TURN_VERDICT_KEYS.length) {
+        verdictSql = `verdict = ANY($${nextIdx}::text[])`;
         filterParams.push(verdictList);
         nextIdx += 1;
     }
+    /* The list's own rows: every filter, the verdict included. */
+    const inList = verdictSql || 'TRUE';
 
     /* A weight sort against NULL weight columns would order rows
        arbitrarily, so it degrades to the piece-turn sort instead. */
@@ -1911,26 +2034,40 @@ export const vendorTurnList = async ({
         : sortRequested;
     const orderClause = VENDOR_TURN_SORTS[sortEffective];
 
-    /* Total + summary in a single round-trip. */
+    /* Total + summary in a single round-trip. The query reads every vendor
+       the non-verdict filters keep: the list totals take only the list's
+       own rows (FILTER inList), and the verdict buckets take all of them,
+       so a bucket's figures do not change when a bucket is selected.
+       ₹ totals are the plain sum of the vendors whose figure is known,
+       returned with how many vendors that is — never presented as complete
+       when some are unknown. */
+    const bucketSql = VENDOR_TURN_VERDICT_KEYS.map((key) => `
+            COUNT(*) FILTER (WHERE verdict = '${key}')::int              AS bucket_${key}_count,
+            SUM(stock_value) FILTER (WHERE verdict = '${key}')::float    AS bucket_${key}_stuck,
+            COUNT(stock_value) FILTER (WHERE verdict = '${key}')::int    AS bucket_${key}_stuck_known,`).join('');
     const countSummarySql = `
         ${baseCte}
         SELECT
-            COUNT(*)::int                                                AS vendor_count,
-            COALESCE(SUM(received), 0)::int                              AS total_received,
-            COALESCE(SUM(sold_lifetime), 0)::int                         AS total_sold,
-            COALESCE(SUM(in_stock), 0)::int                              AS total_in_stock,
-            COALESCE(SUM(stock_value), 0)::float                         AS total_stock_value,
-            COALESCE(SUM(value_lifetime), 0)::float                      AS total_revenue,
-            COALESCE(SUM(value_window), 0)::float                        AS window_revenue,
-            COALESCE(SUM(pieces_normal), 0)::int                         AS total_normal,
-            COALESCE(SUM(pieces_monitor), 0)::int                        AS total_monitor,
-            COALESCE(SUM(pieces_push), 0)::int                           AS total_push,
-            COALESCE(SUM(pieces_clearance), 0)::int                      AS total_clearance,
-            COALESCE(SUM(pieces_dead), 0)::int                           AS total_dead,
-            COALESCE(ROUND(AVG(turn_pct_per_month::numeric)
-                     FILTER (WHERE received >= 100), 2), 0)::float       AS avg_turn,
-            COALESCE(ROUND(AVG(avg_rotation_days)
-                     FILTER (WHERE sold_lifetime > 0), 0), 0)::int       AS avg_rotation,
+            COUNT(*) FILTER (WHERE ${inList})::int                       AS vendor_count,
+            COALESCE(SUM(received) FILTER (WHERE ${inList}), 0)::int     AS total_received,
+            COALESCE(SUM(sold_lifetime) FILTER (WHERE ${inList}), 0)::int AS total_sold,
+            COALESCE(SUM(in_stock) FILTER (WHERE ${inList}), 0)::int     AS total_in_stock,
+            SUM(stock_value) FILTER (WHERE ${inList})::float             AS total_stock_value,
+            COUNT(stock_value) FILTER (WHERE ${inList})::int             AS stock_value_vendors,
+            SUM(value_lifetime) FILTER (WHERE ${inList})::float          AS total_revenue,
+            COUNT(value_lifetime) FILTER (WHERE ${inList})::int          AS revenue_vendors,
+            SUM(value_window) FILTER (WHERE ${inList})::float            AS window_revenue,
+            COUNT(value_window) FILTER (WHERE ${inList})::int            AS window_revenue_vendors,
+            COALESCE(SUM(pieces_normal) FILTER (WHERE ${inList}), 0)::int    AS total_normal,
+            COALESCE(SUM(pieces_monitor) FILTER (WHERE ${inList}), 0)::int   AS total_monitor,
+            COALESCE(SUM(pieces_push) FILTER (WHERE ${inList}), 0)::int      AS total_push,
+            COALESCE(SUM(pieces_clearance) FILTER (WHERE ${inList}), 0)::int AS total_clearance,
+            COALESCE(SUM(pieces_dead) FILTER (WHERE ${inList}), 0)::int      AS total_dead,
+            /* NULL when no vendor qualifies (was COALESCE'd to 0). */
+            ROUND(AVG(turn_pct_per_month::numeric)
+                     FILTER (WHERE ${inList} AND received >= 100), 2)::float AS avg_turn,
+            ROUND(AVG(avg_rotation_days)
+                     FILTER (WHERE ${inList} AND sold_lifetime > 0), 0)::int AS avg_rotation,
             /* Weight totals for the KPI tiles. NULL (not 0) when weight is
                out of scope, so the UI hides the tile instead of showing a
                confident zero — the same "missing must never look like zero"
@@ -1938,18 +2075,23 @@ export const vendorTurnList = async ({
                stays on received (pieces) deliberately: it decides WHICH
                vendors are averaged, and switching it would silently change
                the cohort between the two bases. */
-            SUM(wt_sold_lifetime)::float                                 AS total_wt_sold,
-            SUM(wt_in_stock)::float                                      AS total_wt_in_stock,
-            SUM(wt_received)::float                                      AS total_wt_received,
-            SUM(wt_dead)::float                                          AS total_wt_dead,
+            SUM(wt_sold_lifetime) FILTER (WHERE ${inList})::float        AS total_wt_sold,
+            SUM(wt_in_stock) FILTER (WHERE ${inList})::float             AS total_wt_in_stock,
+            SUM(wt_received) FILTER (WHERE ${inList})::float             AS total_wt_received,
+            SUM(wt_dead) FILTER (WHERE ${inList})::float                 AS total_wt_dead,
             ROUND(AVG(wt_turn_pct_per_month::numeric)
-                     FILTER (WHERE received >= 100), 2)::float           AS avg_wt_turn,
+                     FILTER (WHERE ${inList} AND received >= 100), 2)::float AS avg_wt_turn,
             /* Use the resolved verdict label (mutually exclusive by CASE
-               precedence) so the three counts always sum to total — no
+               precedence) so the four counts always sum to total — no
                negative amber when the underlying thresholds overlap. */
-            COUNT(*) FILTER (WHERE verdict = 'green')::int               AS count_green,
-            COUNT(*) FILTER (WHERE verdict = 'amber')::int               AS count_amber,
-            COUNT(*) FILTER (WHERE verdict = 'red')::int                 AS count_red
+            COUNT(*) FILTER (WHERE ${inList} AND verdict = 'green')::int AS count_green,
+            COUNT(*) FILTER (WHERE ${inList} AND verdict = 'amber')::int AS count_amber,
+            COUNT(*) FILTER (WHERE ${inList} AND verdict = 'red')::int   AS count_red,
+            COUNT(*) FILTER (WHERE ${inList} AND verdict = 'dead')::int  AS count_dead,
+            /* Verdict buckets — every verdict, the other filters applied. */${bucketSql}
+            COUNT(*)::int                                                AS bucket_all_count,
+            SUM(stock_value)::float                                      AS bucket_all_stuck,
+            COUNT(stock_value)::int                                      AS bucket_all_stuck_known
           FROM labelled
          WHERE 1=1 ${filterSql}
     `;
@@ -1963,7 +2105,7 @@ export const vendorTurnList = async ({
         ${baseCte}
         SELECT *
           FROM labelled
-         WHERE 1=1 ${filterSql}
+         WHERE 1=1 ${filterSql}${verdictSql ? ` AND ${verdictSql}` : ''}
          ORDER BY ${orderClause}
          LIMIT $${nextIdx} OFFSET $${nextIdx + 1}
     `;
@@ -2008,26 +2150,52 @@ export const vendorTurnList = async ({
             totalReceived:   Number(summary.total_received) || 0,
             totalSold:       Number(summary.total_sold) || 0,
             totalInStock:    Number(summary.total_in_stock) || 0,
-            totalStockValue: Number(summary.total_stock_value) || 0,
-            totalRevenue:    Number(summary.total_revenue) || 0,
-            windowRevenue:   Number(summary.window_revenue) || 0,
+            /* ₹ totals: the sum of the vendors whose figure is known, and
+               how many vendors that is (…Vendors). Fewer known vendors than
+               vendorCount means the total is partial and must say so; none
+               known means null, never ₹0. */
+            totalStockValue: knownTotal(summary.total_stock_value, summary.stock_value_vendors, summary.vendor_count),
+            stockValueVendors: Number(summary.stock_value_vendors) || 0,
+            totalRevenue:    knownTotal(summary.total_revenue, summary.revenue_vendors, summary.vendor_count),
+            revenueVendors:  Number(summary.revenue_vendors) || 0,
+            windowRevenue:   knownTotal(summary.window_revenue, summary.window_revenue_vendors, summary.vendor_count),
+            windowRevenueVendors: Number(summary.window_revenue_vendors) || 0,
             /* 5-bucket aging totals (current stock). */
             totalNormal:     Number(summary.total_normal) || 0,
             totalMonitor:    Number(summary.total_monitor) || 0,
             totalPush:       Number(summary.total_push) || 0,
             totalClearance:  Number(summary.total_clearance) || 0,
             totalDead:       Number(summary.total_dead) || 0,
-            avgTurn:         Number(summary.avg_turn) || 0,
-            avgRotation:     Number(summary.avg_rotation) || 0,
+            /* null when no vendor qualifies for the average, not 0. */
+            avgTurn:         num(summary.avg_turn),
+            avgRotation:     num(summary.avg_rotation),
             /* Weight totals — null, not 0, when weight is out of scope. */
             totalWtSold:     summary.total_wt_sold        == null ? null : Number(summary.total_wt_sold),
             totalWtInStock:  summary.total_wt_in_stock    == null ? null : Number(summary.total_wt_in_stock),
             totalWtReceived: summary.total_wt_received    == null ? null : Number(summary.total_wt_received),
             totalWtDead:     summary.total_wt_dead        == null ? null : Number(summary.total_wt_dead),
             avgWtTurn:       summary.avg_wt_turn          == null ? null : Number(summary.avg_wt_turn),
+            /* List counts — they follow the verdict filter, like the rows.
+               'red' is Slow without the dead-stock trigger; 'dead' is the
+               rest of the old Slow set. */
             countGreen:      Number(summary.count_green) || 0,
             countAmber:      Number(summary.count_amber) || 0,
             countRed:        Number(summary.count_red) || 0,
+            countDead:       Number(summary.count_dead) || 0,
+            /* Verdict buckets (owner decision 24-Sep-2026): every verdict
+               under the same non-verdict filters, so they do not move when
+               a bucket is selected. Disjoint: all = green + amber + red +
+               dead. stuckRs is the ₹ stuck of the vendors whose value is
+               known (stuckKnown of count); an empty bucket is a known ₹0. */
+            buckets: Object.fromEntries(['all', ...VENDOR_TURN_VERDICT_KEYS].map((key) => {
+                const count = Number(summary[`bucket_${key}_count`]) || 0;
+                const stuckKnown = Number(summary[`bucket_${key}_stuck_known`]) || 0;
+                return [key, {
+                    count,
+                    stuckRs: knownTotal(summary[`bucket_${key}_stuck`], stuckKnown, count),
+                    stuckKnown,
+                }];
+            })),
         },
         rows: rowsRes.rows.map((r) => ({
             vendor:           r.vendor,
@@ -2035,14 +2203,18 @@ export const vendorTurnList = async ({
             soldLifetime:     Number(r.sold_lifetime) || 0,
             soldWindow:       Number(r.sold_window) || 0,
             inStock:          Number(r.in_stock) || 0,
-            valueLifetime:    Number(r.value_lifetime) || 0,
-            valueWindow:      Number(r.value_window) || 0,
-            stockValue:       Number(r.stock_value) || 0,
+            /* ₹ figures, sell-through, turn, stuck %, dead % and the stock
+               age can be unknown (null): `num` keeps null as null, so the
+               page and the export say "Not reported" / blank instead of a
+               confident 0. A reported 0 stays 0. */
+            valueLifetime:    num(r.value_lifetime),
+            valueWindow:      num(r.value_window),
+            stockValue:       num(r.stock_value),
             /* null = no usable age data; 0 = real same-day rotation. The old
                `Number(x) || 0` collapsed both into 0 — keep them distinct. */
             avgRotationDays:  r.avg_rotation_days === null
                                   ? null : (Number(r.avg_rotation_days) || 0),
-            avgAgeToday:      Number(r.avg_age_today) || 0,
+            avgAgeToday:      num(r.avg_age_today),
             /* 5-bucket aging counts (current stock pieces). Dead = >= 365 days. */
             piecesNormal:     Number(r.pieces_normal) || 0,
             piecesMonitor:    Number(r.pieces_monitor) || 0,
@@ -2050,12 +2222,12 @@ export const vendorTurnList = async ({
             piecesClearance:  Number(r.pieces_clearance) || 0,
             piecesDead:       Number(r.pieces_dead) || 0,
             firstArrival:     r.first_arrival,
-            monthsRel:        Number(r.months_rel) || 0,
-            sellThroughPct:   Number(r.sell_through_pct) || 0,
-            turnPctPerMonth:  Number(r.turn_pct_per_month) || 0,
-            stuckPct:         Number(r.stuck_pct) || 0,
-            deadStockPct:     Number(r.dead_stock_pct) || 0,
-            verdict:          r.verdict || 'amber',  /* 'green'|'amber'|'red' */
+            monthsRel:        num(r.months_rel),
+            sellThroughPct:   num(r.sell_through_pct),
+            turnPctPerMonth:  num(r.turn_pct_per_month),
+            stuckPct:         num(r.stuck_pct),
+            deadStockPct:     num(r.dead_stock_pct),
+            verdict:          r.verdict || 'amber',  /* 'green'|'amber'|'red'|'dead' */
             /* Weight twins. `num` keeps null as null — a vendor with no
                weight data must not render as a confident 0.00 g. Unit is on
                the envelope (weightUnit), not repeated per row. */
@@ -2168,6 +2340,22 @@ export const vendorTurnBreakdown = async ({
    the binary straight to the client.
    ═══════════════════════════════════════════════════════════════════════ */
 
+/* Verdict names, shared by the export's Verdict column and its Report info. */
+const VENDOR_TURN_VERDICT_NAMES = Object.freeze({ green: 'Fast', amber: 'OK', red: 'Slow', dead: 'Dead' });
+
+/* Report info line for one verdict bucket: its vendor count and ₹ stuck.
+   A partial ₹ total names how many vendors it covers; an unknown one says
+   so. Never a ₹0 for a figure the data does not carry. */
+const vendorTurnBucketLine = (name, bucket) => {
+    if (!bucket) return `${name}: not available`;
+    const vendors = `${bucket.count} ${bucket.count === 1 ? 'vendor' : 'vendors'}`;
+    if (bucket.stuckRs == null) return `${name}: ${vendors}, ₹ stuck not reported`;
+    const rs = `₹${Math.round(bucket.stuckRs).toLocaleString('en-IN')} stuck`;
+    return bucket.stuckKnown < bucket.count
+        ? `${name}: ${vendors}, ${rs} (${bucket.stuckKnown} of ${bucket.count} vendors have a stock value)`
+        : `${name}: ${vendors}, ${rs}`;
+};
+
 const VENDOR_TURN_SORT_LABELS = Object.freeze({
     turn: 'Turn % / month', rotation: 'Avg rotation days', sellthru: 'Sell-through %',
     received: 'Received (lifetime)', sold: 'Sold (lifetime)', in_stock: 'In stock (today)',
@@ -2199,6 +2387,54 @@ const vendorTurnFreshness = async (user) => {
         stockSnapshotDate: rows[0]?.stock_snapshot_date ? String(rows[0].stock_snapshot_date).slice(0, 10) : null,
         salesLastSyncAt: rows[0]?.sales_last_sync_at ?? null,
     };
+};
+
+/* Stock snapshot coverage — which active showrooms are actually IN the
+   latest stock snapshot. Added 2026-08-19 after the N18 incident: N18 had
+   sales but no stock rows at all, so `received = sold + in_stock` silently
+   ran against a denominator short 3,835 pieces and every vendor's
+   sell-through read high, with nothing to say so. Mirrors the coverage
+   contract in norm.service.js — a missing showroom snapshot must never look
+   like zero stock. Shared by the page (getVendorTurn) and the workbook's
+   Report info (2026-09-25), so both name the same missing showrooms. With no
+   snapshot at all, every active showroom is missing. */
+export const vendorTurnStockCoverage = async () => {
+    const { rows } = await pool.query(`
+        SELECT b.id, b.code, (ss.hit IS NOT NULL) AS covered
+          FROM core.branches b
+          LEFT JOIN LATERAL (
+               SELECT 1 AS hit
+                 FROM inventory.stock_snapshots s
+                WHERE s.snapshot_date = (SELECT MAX(snapshot_date)
+                                           FROM inventory.stock_snapshots)
+                  AND s._branch_id    = b.id
+                LIMIT 1
+          ) ss ON TRUE
+         WHERE b.is_active = TRUE
+         ORDER BY b.code`);
+    const missing = rows.filter((r) => !r.covered)
+                        .map((r) => ({ id: r.id, code: r.code }));
+    return {
+        eligibleShowrooms: rows.length,
+        coveredShowrooms:  rows.length - missing.length,
+        missingShowrooms:  missing,
+        complete:          missing.length === 0,
+    };
+};
+
+/* Report info line for the stock snapshot coverage. A missing showroom's
+   stock is absent from In stock, Stuck capital and every stock ratio, so
+   those read lower (and sell-through higher) than reality — say which. */
+const vendorTurnCoverageLine = (coverage) => {
+    if (!coverage) return 'Could not be checked: a showroom missing from the latest stock snapshot would contribute no stock.';
+    if (coverage.eligibleShowrooms === 0) return 'No active showroom to check.';
+    const inSnapshot = `${coverage.coveredShowrooms} of ${coverage.eligibleShowrooms} active `
+        + `${coverage.eligibleShowrooms === 1 ? 'showroom is' : 'showrooms are'} in the latest stock snapshot`;
+    if (coverage.complete) return `${inSnapshot}.`;
+    const codes = coverage.missingShowrooms.map((m) => m.code).join(', ');
+    return `${inSnapshot}; `
+        + `missing: ${codes}. Their stock is not in In stock, Stuck capital, Stuck %, Dead stock % or Sell-through, `
+        + 'so those figures are short of it and sell-through reads higher than reality.';
 };
 
 export const vendorTurnExportXlsx = async (args = {}) => {
@@ -2259,8 +2495,9 @@ export const vendorTurnExportXlsx = async (args = {}) => {
         'First arrival (dd-MMM-yyyy)',
     ];
 
-    /* Match the page UI labels exactly. */
-    const verdictLabel = (v) => ({ green: 'Fast', amber: 'OK', red: 'Slow' }[v] || 'OK');
+    /* Match the page UI labels exactly — the same four disjoint names the
+       page's buckets, pills and calculation guide use. */
+    const verdictLabel = (v) => (VENDOR_TURN_VERDICT_NAMES[v] || 'OK');
 
     /* dd-MMM-yyyy (e.g. 15-Jul-2024) — friendlier than ISO in Excel and
        unambiguous across locales (Indian users see dd/mm, US sees mm/dd
@@ -2358,10 +2595,19 @@ export const vendorTurnExportXlsx = async (args = {}) => {
         /* The workbook still ships; its as-of rows say the time is unknown. */
         console.error('[vendor-turn-export] freshness read failed:', err?.message || err);
     }
+    /* The page's missing-showroom banner, carried into the workbook. */
+    let stockCoverage = null;
+    try {
+        stockCoverage = await vendorTurnStockCoverage();
+    } catch (err) {
+        /* The workbook still ships; its coverage row says it was not checked. */
+        console.error('[vendor-turn-export] stock coverage read failed:', err?.message || err);
+    }
     const range = overallData.range;
     const mains = overallData.mainCategories || [];
-    const verdictNames = { green: 'Fast', amber: 'OK', red: 'Slow' };
+    const verdictNames = VENDOR_TURN_VERDICT_NAMES;
     const verdicts = overallData.verdicts || [];
+    const buckets = overallData.summary?.buckets || {};
     appendReportInfoSheet(workbook, {
         title: 'Vendor Turn — Sell-through and Rotation',
         generatedAt,
@@ -2378,7 +2624,8 @@ export const vendorTurnExportXlsx = async (args = {}) => {
             ['To', range.to],
             ['Search', String(args.q || '').trim() || 'None'],
             ['Main categories (Overall sheet)', mains.length ? mains.map((slug) => CATEGORY_LABELS[slug] || slug) : 'All categories'],
-            ['Verdicts', verdicts.length > 0 && verdicts.length < 3 ? verdicts.map((v) => verdictNames[v] || v) : 'All verdicts'],
+            ['Verdicts', verdicts.length > 0 && verdicts.length < VENDOR_TURN_VERDICT_KEYS.length
+                ? verdicts.map((v) => verdictNames[v] || v) : 'All verdicts'],
             ['Minimum pieces received', overallData.minPieces],
             ['Sort', VENDOR_TURN_SORT_LABELS[overallData.sortBy] || overallData.sortBy],
             ['Basis', overallData.basis === 'weight' ? 'Weight' : 'Pieces'],
@@ -2387,7 +2634,24 @@ export const vendorTurnExportXlsx = async (args = {}) => {
             ['Coverage', `Vendors with at least ${overallData.minPieces} pieces received (sold + in stock). `
                 + 'Sales: every recorded line in the access scope; completeness is not verified. '
                 + 'Stock: the latest snapshot only, so a showroom missing from it contributes no stock.'],
+            ['Stock snapshot coverage', vendorTurnCoverageLine(stockCoverage)],
             ['Weight columns', 'Only on a sheet covering exactly one of Gold Plain (grams), Diamond Jewellery (carat) or PJWS (grams). Grams and carats are never added together.'],
+            ['Blank cells', 'A blank figure was not reported by the data: a stock piece without a value leaves the vendor\'s '
+                + 'Stuck capital blank, a sale line without a price leaves its revenue blank, no net pieces received leaves '
+                + 'Sell-through, Turn and Stuck % blank, nothing in stock leaves Dead stock % and Avg age blank, and no '
+                + 'first-arrival date leaves First arrival, Relationship and Turn blank. A weight column is blank when a '
+                + 'line or piece in it has no weight. Blank is unknown, not zero; a measured zero is written as 0.'],
+            ['Verdict names', 'Fast, OK, Slow and Dead do not overlap. Dead = a Slow vendor whose dead-stock trigger fired '
+                + '(25% or more of today\'s stock 365+ days old); Slow = every other Slow vendor.'],
+            /* The rule is unchanged (an owner question is open): say how a
+               verdict reads a figure the sheet leaves blank. */
+            ['Verdict with blank figures', 'The verdict rules read a blank Sell-through, Turn or Dead stock % as 0 and an '
+                + 'unknown first arrival as a 1-month relationship, as they always have. So a vendor with nothing net '
+                + 'received shows Slow (on a category sheet too) while its Turn is blank.'],
+            /* The buckets ignore the verdict filter, like the page's tiles. */
+            ['Verdict buckets (Overall sheet filters, every verdict)', ['all', ...VENDOR_TURN_VERDICT_KEYS]
+                .map((key) => vendorTurnBucketLine(key === 'all' ? 'All' : verdictNames[key], buckets[key]))
+                .join(' · ')],
             ...vendorsBySheet,
         ],
     });

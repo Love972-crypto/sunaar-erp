@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { branchForm, branchPayload, branchFingerprint, branchRecordFingerprint, branchStatus, branchMapUrl, validateBranchForm, branchFilters, branchFilterParams, branchLinkingNotice, BRANCH_DRAFT_ROW_FIELDS, branchDraftRow, branchDraftForm, emptyBranchDraft, sanitizeBranchDraft } from '../src/pages/org/branchModel.js';
+import { BRANCH_OPENED_ON_HELP, branchOpenedOn, isCalendarDate, branchForm, branchPayload, branchFingerprint, branchRecordFingerprint, branchStatus, branchMapUrl, validateBranchForm, branchFilters, branchFilterParams, branchLinkingNotice, BRANCH_DRAFT_ROW_FIELDS, branchDraftRow, branchDraftForm, emptyBranchDraft, sanitizeBranchDraft } from '../src/pages/org/branchModel.js';
 const row = { id: 7, code: 'FX', name: 'Distinct display name', location: 'Fixture location', city: 'Delhi', state: 'Delhi', address: 'Fixture street, Market 20', gmap_link: 'https://maps.example.test/fixture', is_active: null, updated_at: '2024-06-01T00:00:00Z' };
 test('showroom edits preserve display name and unknown status; create keeps existing server defaults', () => {
  const form = branchForm(row); assert.equal(form.is_active, ''); assert.deepEqual(validateBranchForm(form), {});
@@ -35,11 +35,28 @@ test('reported relink counts never imply complete source coverage or fabricate m
 });
 test('showroom draft sanitizer keeps only whitelisted row columns and string form fields (U054)', () => {
  const secret = 'SyntheticSecret321';
- const editing = { ...row, created_at: '2024-05-01T00:00:00Z', relink: { total: 3 }, token: secret };
+ /* PREMISE CHANGE, stated openly (24-Sep-2026): the Cursor rebuild added
+    core.branches.sells (NOT NULL DEFAULT TRUE; the KHO warehouse is FALSE)
+    and put it on the draft whitelist, since the edit drawer now carries a
+    "sells" choice. A real API row always carries it, so the edited row here
+    carries it too — as FALSE, the value that matters (a warehouse must stay a
+    warehouse across a restored draft). The whitelist-order assertion itself
+    is unchanged.
+    Same again for opened_on (24-Sep-2026): the edit drawer now carries the
+    opening date and the API row always carries the column (a date or null),
+    so the edited row carries it too, as a real date. */
+ const editing = { ...row, sells: false, opened_on: '2026-09-15', created_at: '2024-05-01T00:00:00Z', relink: { total: 3 }, token: secret };
  const snapshot = sanitizeBranchDraft({ drawer: { open: true, editing }, form: { ...branchForm(row), location: 'Changed location', injected: secret }, baseline: branchForm(row), uploadResult: { rows: [secret] } });
  assert.deepEqual(Object.keys(snapshot.drawer.editing), BRANCH_DRAFT_ROW_FIELDS, 'only whitelisted columns survive, in whitelist order');
  assert.equal(snapshot.drawer.editing.name, row.name, 'the display name is kept for the edit payload');
  assert.equal(snapshot.drawer.editing.is_active, null, 'a recorded null status is kept, not dropped');
+ assert.equal(snapshot.drawer.editing.sells, false, 'a non-selling warehouse stays non-selling in the draft');
+ assert.equal(snapshot.drawer.editing.opened_on, '2026-09-15', 'the opening date survives a restored draft');
+ /* sells: a recorded false is sent as false; an unrecorded one is never
+    invented — the form reads '' and the payload leaves the column alone. */
+ assert.equal(branchPayload(branchForm({ ...row, sells: false }), row).sells, false);
+ assert.equal(branchForm(row).sells, '', 'a row without sells does not claim it sells');
+ assert.equal('sells' in branchPayload(branchForm(row), row), false);
  assert.equal(JSON.stringify(snapshot).includes(secret), false); assert.equal('uploadResult' in snapshot, false); assert.equal('relink' in snapshot.drawer.editing, false);
  assert.deepEqual(Object.keys(snapshot.form), Object.keys(branchForm())); assert.equal(snapshot.form.location, 'Changed location');
  assert.equal(branchDraftRow({ id: 1, unknown: 'x' }).unknown, undefined); assert.deepEqual(branchDraftRow({ id: 1, name: undefined }), { id: 1 });
@@ -56,4 +73,32 @@ test('showroom draft dirty flag and editing row follow the drawer, form and base
  for (const value of [null, undefined, 'row', 7, true]) assert.equal(sanitizeBranchDraft({ drawer: { open: true, editing: value } }).drawer.editing, null);
  assert.deepEqual(sanitizeBranchDraft(null), emptyBranchDraft());
  assert.deepEqual(sanitizeBranchDraft(emptyBranchDraft()), emptyBranchDraft(), 'the empty draft is already sanitized');
+});
+test('opening date: shown as recorded, sent only when it changes, clearable, and never a malformed or guessed date', () => {
+ // Shown as recorded; empty (null, missing, or anything that is not a real date) shows as empty.
+ assert.equal(branchForm({ ...row, opened_on: '2026-09-15' }).opened_on, '2026-09-15');
+ for (const value of [null, undefined, '', '2026-13-40', 'yesterday', '2026-09-15T00:00:00Z', 20260915]) assert.equal(branchForm({ ...row, opened_on: value }).opened_on, '', String(value));
+ assert.equal(branchForm().opened_on, '', 'a new showroom starts with no opening date');
+ // Edit: untouched is omitted (the server keeps what it has); set, change and clear are sent.
+ const dated = { ...row, opened_on: '2026-09-15' };
+ assert.equal('opened_on' in branchPayload(branchForm(dated), dated), false);
+ assert.equal('opened_on' in branchPayload(branchForm(row), row), false, 'a row with no date and an empty field sends nothing');
+ assert.equal(branchPayload({ ...branchForm(row), opened_on: '2026-09-01' }, row).opened_on, '2026-09-01');
+ assert.equal(branchPayload({ ...branchForm(dated), opened_on: '2026-09-02' }, dated).opened_on, '2026-09-02');
+ assert.equal(branchPayload({ ...branchForm(dated), opened_on: '' }, dated).opened_on, '', 'clearing sends an explicit empty value');
+ assert.equal('opened_on' in branchPayload({ ...branchForm(row), opened_on: '' }, { ...row, opened_on: 'garbage' }), false, 'an unreadable server value is never cleared by accident');
+ // Row actions (activate, mark warehouse) rebuild the payload from the row and so never touch the date.
+ assert.equal('opened_on' in branchPayload(branchForm(dated), dated), false);
+ // Create: sent only when given.
+ assert.equal('opened_on' in branchPayload(branchForm()), false);
+ assert.equal(branchPayload({ ...branchForm(), opened_on: '2026-10-01' }).opened_on, '2026-10-01');
+ // Validation: empty or a real calendar date; a future date is allowed.
+ assert.equal(validateBranchForm({ ...branchForm(row), opened_on: '' }).opened_on, undefined);
+ assert.equal(validateBranchForm({ ...branchForm(row), opened_on: '2099-01-01' }).opened_on, undefined);
+ assert.equal(validateBranchForm({ ...branchForm(row), opened_on: '2028-02-29' }).opened_on, undefined);
+ for (const value of ['2026-13-40', 'yesterday', '2026/09/01', '2026-02-30', '2026-9-1']) assert.match(validateBranchForm({ ...branchForm(row), opened_on: value }).opened_on, /real calendar date/, value);
+ assert.equal(isCalendarDate('2026-02-29'), false); assert.equal(isCalendarDate('2024-02-29'), true); assert.equal(branchOpenedOn(null), '');
+ // The change marks the drawer dirty, and the line under the field says what it does in plain words.
+ assert.notEqual(branchFingerprint(branchForm(dated)), branchFingerprint({ ...branchForm(dated), opened_on: '' }));
+ assert.match(BRANCH_OPENED_ON_HELP, /first day this showroom traded/); assert.match(BRANCH_OPENED_ON_HELP, /Leave empty/);
 });

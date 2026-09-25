@@ -63,6 +63,8 @@ const run = async () => {
            schema from 00-schemas.sql. Does not replace crm.walkin_visits.
            Apply before anyone can sign in as a greeter or open the floor. */
         'migrations/2026_09_27_floor_greeter.sql', // Floor gate: greeter role, roster, rotation, visits, notes
+        'migrations/2026_09_29_floor_no_walking.sql', // Floor gate: "no walking" today and walking band (needs the file above)
+        'migrations/2026_09_30_floor_not_purchased_reason.sql', // Floor gate: RSO's reason a customer did not buy (needs 2026_09_27)
         'integrations-schema.sql', // encrypted external-service connections (WhatsApp Business)
         'vendors-schema.sql',       // vendor module: accounts, products, orders, audit
         /* Needs identity.admins, hr.employees and vendors.accounts, so it runs
@@ -86,6 +88,10 @@ const run = async () => {
         'targets-schema.sql',       // Target vs Achievement: schemes, heads, store/rso targets
         'collections-schema.sql',   // RSO collection pipeline (SP_RSO_Daily_Performance)
         'kitty-schema.sql',         // Kitty saving-scheme pipeline (SP_RSO-Wise-New-AND-PreMatured-Reports_HO)
+        /* Needs kitty.period_performance from the file above. Apply before
+           the sync that records day windows; until then the sync skips them
+           and FTD keeps showing the covering period. */
+        'migrations/2026_10_01_kitty_day_windows.sql', // Kitty day windows for FTD (owner decision 24-Sep-2026)
         'orders-schema.sql',        // Advance-order status pipeline (SP_ADVPROORDERSTATUSREPORTS_AllBranchsInHo)
         'google-reviews-schema.sql',     // Google-review exports + n8n ingest_review()
         'customer-reference-schema.sql', // Showroom referral register + n8n ingest_referral()

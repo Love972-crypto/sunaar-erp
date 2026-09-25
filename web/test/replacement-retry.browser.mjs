@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { answerLiveEvents } from './helpers/liveEvents.mjs';
 import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
+import { assertPhoneLayout, sweepPhoneLayout } from './helpers/mobile-probe.mjs';
 // Evidence goes to SUNAAR_QA_EVIDENCE_DIR (default: the canonical evidence folder).
 const require = createRequire(import.meta.url);
 const { chromium } = require(path.join(process.env.SUNAAR_QA_NODE_MODULES || 'C:/Users/samir/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules', 'playwright'));
@@ -23,7 +24,9 @@ await assertFixtureServer(base);
 const browser = await chromium.launch({ headless: true, channel: 'chrome' });
 let currentPage;
 try {
-    const context = await browser.newContext();
+    /* A phone is a touch screen: Anvatrix sizes 44px touch targets by pointer
+       (bundle.css @media (pointer: coarse)), so the context reports touch. */
+    const context = await browser.newContext({ hasTouch: true });
     await context.addInitScript(user => { localStorage.setItem('sunaar.token', 'isolated-replacement-fixture'); localStorage.setItem('sunaar.user', JSON.stringify(user)); }, user);
     await context.route('**/*', async route => {
         const request = route.request(), url = new URL(request.url());
@@ -61,7 +64,45 @@ try {
     page.on('pageerror', error => report.errors.push(error.message));
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`${base}/sales/what-is-sold`, { waitUntil: 'domcontentloaded', timeout: 60000 });
-    await page.getByRole('button', { name: 'Send order', exact: true }).first().click();
+    /* Queue rows are RecordList cards (batch 18): Send order sits in the card body, so open the card first. */
+    const sendOrder = async () => {
+        const card = page.locator('.ax-list-card').filter({ has: page.locator('button.ax-list-head') }).first();
+        const head = card.locator('button.ax-list-head');
+        if (await head.getAttribute('aria-expanded') !== 'true') await head.click();
+        /* Row actions are refused while the queue refetches (actionsReady), so a
+           click that lands mid-refetch is retried until the drawer opens. */
+        for (let attempt = 0; ; attempt += 1) {
+            await card.getByRole('button', { name: 'Send order', exact: true }).click();
+            try { await page.locator('.ax-drawer-scrim[data-state="open"] .ax-drawer').waitFor({ timeout: 3000 }); return; } catch (error) { if (attempt >= 3) throw error; }
+        }
+    };
+    report.coarsePointer = await page.evaluate(() => matchMedia('(pointer: coarse)').matches);
+    /* Phone layout (owner, 24-Sep-2026: "Mobile me UI ache se align nahi hai"):
+       What Is Sold at 360 / 390 / 430 on this touch screen, the queue as opened
+       and with the first card open on its Send order action
+       (web/test/helpers/mobile-probe.mjs). Nothing is sent. */
+    report.phoneLayout = [];
+    /* The queue figures and a card's actions are held to the tile and row rules too. */
+    const wisProbe = { tiles: ['.wis-summary'], rows: ['.wis-results .ax-list-actions'] };
+    const openQueue = async () => {
+        await page.goto(`${base}/sales/what-is-sold`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+        await page.locator('.ax-list-card').filter({ has: page.locator('button.ax-list-head') }).first().waitFor();
+    };
+    await sweepPhoneLayout(page, '/sales/what-is-sold', { ...wisProbe, results: report.phoneLayout, open: openQueue });
+    await sweepPhoneLayout(page, '/sales/what-is-sold card open', {
+        ...wisProbe,
+        results: report.phoneLayout,
+        open: async () => {
+            await openQueue();
+            const card = page.locator('.ax-list-card').filter({ has: page.locator('button.ax-list-head') }).first();
+            await card.locator('button.ax-list-head').click();
+            await card.getByRole('button', { name: 'Send order', exact: true }).waitFor();
+        },
+    });
+    assert.equal(requests.length, 0, 'the phone probe sends nothing');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openQueue();
+    await sendOrder();
     await page.getByText('The piece is within its norm allowance', { exact: true }).waitFor();
     assert.equal(previews.length, 1, 'the first send review checks capacity once');
     assert.deepEqual(previews[0].payload.items.map((item) => item.tagId), ['QA-TAG']);
@@ -80,8 +121,9 @@ try {
     // A viewport change re-lays out the open drawer, and its CSS transition can
     // still be moving when the resize resolves. Measure only settled geometry:
     // wait for finite drawer animations, then for two identical frames.
+    const openDrawer = '.ax-drawer-scrim[data-state="open"] .ax-drawer';
     const settledBox = async locator => {
-        await page.locator('.drawer.is-open').evaluate(drawer => Promise.all(drawer.getAnimations({ subtree: true })
+        await page.locator(openDrawer).evaluate(drawer => Promise.all(drawer.getAnimations({ subtree: true })
             .filter(animation => Number.isFinite(animation.effect?.getComputedTiming().endTime))
             .map(animation => animation.finished.catch(() => null))));
         let previous = null;
@@ -98,11 +140,18 @@ try {
         const button = await settledBox(retry);
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Body overflow at ${width}`);
         assert.ok(button.height >= 44 && button.x >= 0 && button.x + button.width <= width + 1, `Retry button at ${width}: ${JSON.stringify(button)}`);
-        assert.equal((await retry.locator('.app-button__label').textContent()).trim(), 'Check result', `Short visible retry label at ${width}`);
+        assert.equal((await retry.textContent()).trim(), 'Check result', `Short visible retry label at ${width}`);
         assert.ok(await retry.evaluate(node => node.scrollWidth <= node.clientWidth + 1), `Retry label fits its button at ${width}`);
-        const footer = await page.locator('.drawer.is-open .drawer-foot').boundingBox();
+        const footer = await page.locator(`${openDrawer} .ax-drawer-foot`).boundingBox();
         assert.ok(footer.x >= -1 && footer.x + footer.width <= width + 1, `Drawer footer inside viewport at ${width}`);
         report.viewports.push({ width, height: Math.round(button.height), left: Math.round(button.x), right: Math.round(button.x + button.width) });
+        /* The open send review on a phone: only the drawer is measured (the
+           page behind it was probed above). */
+        if (width <= 430) {
+            await assertPhoneLayout(page, `send review drawer ${width}`, {
+                results: report.phoneLayout, checks: ['overflow', 'edges', 'rows', 'touch'], ignore: ['.ax-app > :not(.ax-drawer-scrim)'],
+            });
+        }
     }
     report.checks.push('retry button is at least 44px, fully inside the viewport and its label fits at all 8 widths');
     await page.getByRole('button', { name: 'Check result of send', exact: true }).click();
@@ -117,7 +166,7 @@ try {
     previewMode = 'blocked';
     await page.getByRole('button', { name: 'Close confirmation', exact: true }).click();
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.getByRole('button', { name: 'Send order', exact: true }).first().click();
+    await sendOrder();
     await page.getByText('Fixture norm is zero.', { exact: false }).first().waitFor();
     assert.equal(previews.length, 2);
     assert.equal(await page.getByRole('button', { name: /Create & Send 1 Order/ }).isDisabled(), true);
@@ -127,11 +176,11 @@ try {
        warning (the send itself re-checks every piece and is all-or-nothing).
        Create & Send is asserted enabled but never clicked, so no extra send is made. */
     const reviewAgain = async (mode) => {
-        await page.locator('.drawer.is-open').getByRole('button', { name: 'Cancel', exact: true }).click();
-        await page.locator('.drawer.is-open').waitFor({ state: 'hidden' });
+        await page.locator(openDrawer).getByRole('button', { name: 'Cancel', exact: true }).click();
+        await page.locator(openDrawer).waitFor({ state: 'detached' });
         previewMode = mode;
         const before = previews.length;
-        await page.getByRole('button', { name: 'Send order', exact: true }).first().click();
+        await sendOrder();
         await page.getByText('Capacity could not be checked', { exact: true }).waitFor();
         assert.equal(previews.length, before + 1, `the ${mode} review runs one capacity preview`);
     };

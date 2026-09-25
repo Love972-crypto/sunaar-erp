@@ -5,6 +5,7 @@ import {
 } from './crmCustomer.service.js';
 import { identityGroupCtes, linkOverrideStatus, withLinkOverrides } from './crmLinkOverrides.service.js';
 import { linkableMobileValueSql } from './mobileIdentity.service.js';
+import { rsoEmpNumber } from '../utils/rso.js';
 import {
     calendarMonthsBefore, classifyInactivity, configuredHistoryStartSql, effectiveHistoryStartSql, inactivityBucketSql,
     isCustomerKey, LINKED_BILL_STATES_SQL, NEW_CUSTOMER_BASIS, purchaseHistoryCtesForRoster, SALES_HEAL_GAPS_CTE,
@@ -771,8 +772,20 @@ export async function customerMisKitty(options = {}) {
    not). The viewer's C360 role scope decides the showrooms: full_business
    sees all, authorized_showrooms their own. An RSO's C360 scope is
    per-customer ('own_and_assigned_customers'), which cannot produce an
-   honest showroom-wide figure, so the report is refused for that role with
-   the reason rather than answered with a number that looks whole and is not.
+   honest showroom-wide figure. OWNER DECISION 25-Sep-2026 ("as per
+   hierarchy"): the RSO reads the SAME report for their OWN customers - the
+   bills that carry one of their sale lines in the window and their own Kitty
+   enrolments, matched by the canonical emp code (sales.v_transactions
+   .rso_emp_code and kitty rso_emp_code = rsoEmpNumber(viewer), the rule the
+   RSO's own sales, achievement and scheme calling already use). A bill
+   shared with another RSO is on both RSOs' cards, but its sales VALUE is
+   only the RSO's own lines, as in their own sales and achievement (which sum
+   their lines, never the whole bill), so the card never exceeds the sales
+   beside it. Only the window's facts narrow: new / existing / history
+   unknown is still decided by every earlier purchase in the RSO's
+   showrooms. An RSO with no emp code
+   cannot be matched to any bill, so they are refused with the reason rather
+   than shown zeros. Every other scope runs the unchanged statement.
    No row carries a customer name, mobile or e-mail, so there is nothing to
    mask; `containsCustomerIdentity: false` says so.
 
@@ -810,10 +823,21 @@ export const NEW_VS_EXISTING_SORT_LABELS = Object.freeze({
     label_asc: 'Name, A to Z',
 });
 /* An RSO's customer scope is per customer, so a showroom-wide new-vs-existing
-   figure cannot be computed inside it without misrepresenting what it covers. */
+   figure cannot be computed inside it without misrepresenting what it covers.
+   The RSO reads it for their own bills instead (owner decision 25-Sep-2026),
+   which needs their emp code: without one no bill can be called theirs. */
 const refuse = (message, status = 403) => { throw Object.assign(new Error(message), { status }); };
-const NEW_VS_EXISTING_SCOPE_REFUSED = 'New vs existing customers is a showroom-wide figure. '
-    + 'Your customer access covers only your own customers, so this report is not available for your role.';
+const NEW_VS_EXISTING_NO_EMP_CODE = 'Your account has no employee code, so your own customers cannot be identified. '
+    + 'Ask an administrator to add your employee code.';
+/* Named on the RSO's card and in the payload, so "My customers" is never read
+   as the showroom's customers. */
+export const NEW_VS_EXISTING_OWN_SCOPE = Object.freeze({
+    key: 'own_bills',
+    label: 'My customers',
+    note: 'The customers on the bills that carry your sales lines, and your own Kitty enrolments. '
+        + 'Sales values count your own lines only. '
+        + 'New or existing is still decided by every earlier purchase in the showrooms you can see.',
+});
 
 const bucketOf = (row, key) => ({
     bills: row[`${key}_bills`] == null ? null : Number(row[`${key}_bills`]),
@@ -862,7 +886,10 @@ export async function newVsExistingSummary(options = {}) {
     } = options;
     const scope = CUSTOMER_PROFILE_ROLES[String(user?.role ?? '')];
     if (!scope) refuse('Customer analytics is not available for your role.');
-    if (scope === 'own_and_assigned_customers') refuse(NEW_VS_EXISTING_SCOPE_REFUSED);
+    /* The RSO's own emp code (canonical first-digit-run rule), or null for
+       every other scope - which then runs the statement unchanged. */
+    const ownRso = scope === 'own_and_assigned_customers' ? rsoEmpNumber(user) : null;
+    if (scope === 'own_and_assigned_customers' && ownRso === null) refuse(NEW_VS_EXISTING_NO_EMP_CODE);
     const end = validMisDate(to || todayIST());
     const start = validMisDate(from || `${end.slice(0, 7)}-01`);
     if (start > end || end > todayIST()) fail('Report dates must be in order and cannot extend into the future.');
@@ -888,6 +915,31 @@ export async function newVsExistingSummary(options = {}) {
     }
     const historyConfig = salesHistoryStartConfig();
     const configured = configuredHistoryStartSql(historyConfig);
+    /* The RSO scope (owner decision 25-Sep-2026) adds ONE window-only CTE and
+       narrows the window's facts to it; $11 is bound only then, so every other
+       scope sends exactly the statement and parameters it always did. */
+    const ownBillsCte = ownRso === null ? '' : `, own_bills AS (
+        -- The bills this RSO made: a sale line of the bill in the window
+        -- carries their emp code (the view's canonical rso_emp_code). A bill
+        -- shared with another RSO is theirs too, but only for the value of
+        -- their OWN lines (own_net, the bill's net rule applied to those
+        -- lines), as in their own sales and achievement.
+        SELECT s.unique_bill_id,
+            (SUM(CASE WHEN s.qty>0 THEN s.finalsalepricewithtax ELSE 0 END)
+                - SUM(CASE WHEN s.qty<0 THEN ABS(s.finalsalepricewithtax) ELSE 0 END))::numeric AS own_net
+        FROM sales.v_transactions s
+        WHERE s.sale_date BETWEEN $1::date AND $2::date AND s._branch_id IN (SELECT id FROM selected)
+            AND s.rso_emp_code = $11::int
+        GROUP BY s.unique_bill_id
+    )`;
+    const ownBills = (alias = '') => (ownRso === null ? '' : `
+            AND ${alias}unique_bill_id IN (SELECT unique_bill_id FROM own_bills)`);
+    const ownKitty = (alias = '') => (ownRso === null ? '' : ` AND ${alias}rso_emp_code = $11::int`);
+    /* The RSO's bill value is their own lines' (own_bills.own_net); a join to
+       own_bills also keeps only their bills. Everyone else: the whole bill. */
+    const ownJoin = (alias) => (ownRso === null ? '' : `
+        JOIN own_bills o ON o.unique_bill_id = ${alias}unique_bill_id`);
+    const billValue = (alias) => (ownRso === null ? `${alias}net_amount` : 'o.own_net');
 
     const build = (linkOverrides) => `WITH roster AS (
         -- ROSTER READ (OB-22): is_active = TRUE. core.v_active_branches does NOT
@@ -940,12 +992,12 @@ export async function newVsExistingSummary(options = {}) {
         JOIN history_roster r ON r.id = k._branch_id
         JOIN identity_group g ON g.branch_id = k._branch_id AND g.cust_id = k.customer_id
         WHERE k.enrollment_date IS NOT NULL AND k.enrollment_date <= $2::date
-    ), window_persons AS (
+    )${ownBillsCte}, window_persons AS (
         SELECT person_key FROM bill_person WHERE purchase_date BETWEEN $1::date AND $2::date
-            AND branch_id IN (SELECT id FROM selected)
+            AND branch_id IN (SELECT id FROM selected)${ownBills()}
         UNION
         SELECT person_key FROM kitty_person WHERE enrollment_date BETWEEN $1::date AND $2::date
-            AND branch_id IN (SELECT id FROM selected)
+            AND branch_id IN (SELECT id FROM selected)${ownKitty()}
     ), person_bill_first AS (
         SELECT person_key,MIN(purchase_date) AS first_purchase FROM bill_person
         WHERE person_key IN (SELECT person_key FROM window_persons) GROUP BY person_key
@@ -996,24 +1048,24 @@ export async function newVsExistingSummary(options = {}) {
         GROUP BY s.unique_bill_id
     ), facts AS (
         SELECT 'bill'::text AS kind,b.unique_bill_id,b.branch_id,b.person_key,pb.bucket,
-            b.net_amount,NULL::numeric AS kitty_amount,
+            ${ownRso === null ? 'b.net_amount' : 'o.own_net AS net_amount'},NULL::numeric AS kitty_amount,
             COALESCE(br.rso_name,'(UNASSIGNED)') AS rso_name,br.rso_emp_code
         FROM bill_person b
         JOIN person_bucket pb ON pb.person_key = b.person_key
-        LEFT JOIN bill_rso br ON br.unique_bill_id = b.unique_bill_id
+        LEFT JOIN bill_rso br ON br.unique_bill_id = b.unique_bill_id${ownJoin('b.')}
         WHERE b.purchase_date BETWEEN $1::date AND $2::date AND b.branch_id IN (SELECT id FROM selected)
         UNION ALL
         SELECT 'kitty',k.source_record_key,k.branch_id,k.person_key,pb.bucket,
             NULL::numeric,k.scheme_amount,k.rso_name,k.rso_emp_code
         FROM kitty_person k
         JOIN person_bucket pb ON pb.person_key = k.person_key
-        WHERE k.enrollment_date BETWEEN $1::date AND $2::date AND k.branch_id IN (SELECT id FROM selected)
+        WHERE k.enrollment_date BETWEEN $1::date AND $2::date AND k.branch_id IN (SELECT id FROM selected)${ownKitty('k.')}
     ), unlinked AS (
         -- Bills the customer rule cannot attribute: in no bucket, reported on
         -- their own so the buckets and this row reconcile with the bill list.
         SELECT COUNT(DISTINCT q.unique_bill_id)::int AS bills,
-            COALESCE(SUM(q.net_amount),0)::numeric AS value
-        FROM qualified_bills q
+            COALESCE(SUM(${billValue('q.')}),0)::numeric AS value
+        FROM qualified_bills q${ownJoin('q.')}
         WHERE q.purchase_date BETWEEN $1::date AND $2::date AND q.branch_id IN (SELECT id FROM selected)
             AND (q.unique_customer_id IS NULL OR q.link_state NOT IN ${LINKED_BILL_STATES_SQL})
     ), company AS (
@@ -1056,17 +1108,19 @@ export async function newVsExistingSummary(options = {}) {
 
     const perPage = PAGINATION_PAGE_SIZE;
     const limit = all ? NEW_VS_EXISTING_EXPORT_MAX : perPage;
+    /* $11 exists only in the RSO's statement (see ownBillsCte). */
+    const ownParam = ownRso === null ? [] : [ownRso];
     const { value, links } = await withMisLinks(async (linkOverrides) => {
         const statement = build(linkOverrides);
         /* The row count comes back with the page, so the offset is clamped on a
            second pass only when the caller asked past the end. */
         const first = (await pool.query(statement,
-            [start, end, allowed, [...new Set(selected)], chosenBasis, grain, term, limit, all ? 0 : (wanted - 1) * perPage, selectedCodes])).rows[0] || {};
+            [start, end, allowed, [...new Set(selected)], chosenBasis, grain, term, limit, all ? 0 : (wanted - 1) * perPage, selectedCodes, ...ownParam])).rows[0] || {};
         const total = Number(first.matched_rows) || 0;
         const pages = all ? 1 : Math.max(1, Math.ceil(total / perPage));
         if (!all && wanted > pages) {
             const clamped = (await pool.query(statement,
-                [start, end, allowed, [...new Set(selected)], chosenBasis, grain, term, limit, (pages - 1) * perPage, selectedCodes])).rows[0] || {};
+                [start, end, allowed, [...new Set(selected)], chosenBasis, grain, term, limit, (pages - 1) * perPage, selectedCodes, ...ownParam])).rows[0] || {};
             return { data: clamped, total, pages, page: pages };
         }
         return { data: first, total, pages, page: all ? 1 : wanted };
@@ -1083,6 +1137,9 @@ export async function newVsExistingSummary(options = {}) {
            own showrooms, so the label is qualified on screen rather than left
            to read as "anywhere in the firm". */
         basisNote: scope === 'full_business' ? null : NEW_VS_EXISTING_SCOPE_BASIS_NOTE,
+        /* Present for the RSO only, so every other payload is unchanged: whose
+           customers these are, in words the card prints. */
+        ...(ownRso === null ? {} : { customerScope: { ...NEW_VS_EXISTING_OWN_SCOPE } }),
         groupBy: grain,
         page: current,
         perPage,
@@ -1146,6 +1203,14 @@ export async function newVsExistingSummary(options = {}) {
             /* Named on both screens when it is not null: the history behind the
                buckets stopped at this viewer's own showrooms. */
             scopeLimitsHistory: scope !== 'full_business',
+            ...(ownRso === null ? {} : {
+                rsoAttribution: 'bill_with_a_sale_line_of_the_rso__kitty_account_of_the_rso',
+                rsoAttributionRule: 'sales.v_transactions.rso_emp_code and kitty.scheme_customer_accounts.rso_emp_code '
+                    + 'equal the viewer\'s canonical emp code (utils/rso.js rsoEmpNumber)',
+                /* A shared bill is on both RSOs' cards; each counts only the
+                   value of their own lines, as their own sales do. */
+                rsoValue: 'own_sale_lines_only',
+            }),
             containsCustomerIdentity: false,
             completeness: 'unverified',
         },

@@ -7,8 +7,8 @@ import { BulkUploadDialog } from '../../src/components/ui/BulkUploadDialog.jsx';
 import '../../src/styles/globals.css';
 import '../../src/styles/responsive-system.css';
 import '../../src/components/shared/shared.css';
-import '../../src/anvatrix/legacy-controls.css';
-import '../../src/styles/org-pages.css';
+/* The app's own stylesheet stack (main.jsx): org-pages.css was retired in batch 18. */
+import '../../src/anvatrix/anvatrix.css';
 function Fixture() {
  const [drawer, setDrawer] = useState(false); const [confirm, setConfirm] = useState(false); const [upload, setUpload] = useState(false);
  const [value, setValue] = useState('0007'); const [option, setOption] = useState('one'); const input = useRef(null);

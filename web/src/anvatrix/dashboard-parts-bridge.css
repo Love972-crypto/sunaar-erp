@@ -24,6 +24,70 @@
     margin-top: var(--space-3);
 }
 
+/* Home — Business insights: the 13-month list starts one card gap below the
+   KPI cards, the same gap the cards keep from each other; phone-layout.css
+   tightens a Stat grid's gap to --space-3 on phones, so the list follows. */
+#dbx-insights [data-insights-trend] { margin-top: var(--space-4); }
+@media (max-width: 904px) {
+    #dbx-insights [data-insights-trend] { margin-top: var(--space-3); }
+}
+
+/* ---------- Phones: Home and Sales figure grids ----------
+   (owner, 24-Sep-2026: "Mobile me UI ache se align nahi hai ... bariki se
+   Mobile ke layouts ko sahi karo".) phone-layout.css lays a grid of bare
+   Stat tiles out in two equal columns on a phone. Sales by head, the
+   comparisons and Kitty wrap each Stat in a data cell, so they stayed one
+   full-width card per row: five head cards and seven Kitty cards one under
+   the other. They take the same two columns - Total sales spans the first
+   row, Kitty keeps its FTD | MTD pairs with Linked invoice sales across the
+   last row - and every cell rides three rows of the grid (subgrid), so the
+   labels, figures and captions of one row line up. A caption wraps rather
+   than being cut to "…" in a narrow tile (it carries dates and counts). */
+@media (max-width: 904px) {
+    #dbx-heads .ax-field-grid,
+    #dbx-compare .ax-field-grid,
+    #dbx-kitty .ax-field-grid,
+    #sov-compare .ax-field-grid,
+    #sov-kitty .ax-field-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: var(--space-3);
+    }
+    #dbx-heads .ax-field-grid > [data-head-col="total"],
+    #dbx-compare .ax-field-grid > :first-child:nth-last-child(odd),
+    #sov-compare .ax-field-grid > :first-child:nth-last-child(odd) { grid-column: 1 / -1; }
+    :is(#dbx-heads, #dbx-compare, #dbx-kitty, #sov-compare, #sov-kitty) .ax-field-grid > div {
+        display: grid;
+        grid-row: span 3;
+        grid-template-rows: subgrid;
+        row-gap: var(--space-2);
+    }
+    /* Not a size container here: a container cannot be a subgrid (see
+       phone-layout.css, which moves the narrow-figure step-down to the screen). */
+    :is(#dbx-heads, #dbx-compare, #dbx-kitty, #sov-compare, #sov-kitty) .ax-field-grid > div > .ax-stat {
+        container-type: normal;
+        display: grid;
+        grid-row: 1 / -1;
+        grid-template-rows: subgrid;
+    }
+    :is(#dbx-heads, #dbx-compare, #dbx-kitty, #sov-compare, #sov-kitty) .ax-field-grid > div > .ax-stat > .ax-stat-foot { align-self: start; }
+    :is(#dbx-heads, #dbx-compare, #dbx-kitty, #sov-compare, #sov-kitty) .ax-stat-foot > span:not([class]) {
+        white-space: normal;
+        overflow: visible;
+        text-overflow: clip;
+    }
+}
+@media (max-width: 599px) {
+    :is(#dbx-heads, #dbx-compare, #dbx-kitty, #sov-compare, #sov-kitty) .ax-field-grid > div > .ax-stat { padding: var(--space-4); }
+}
+@media (max-width: 476px) {
+    :is(#dbx-heads, #dbx-kitty, #sov-kitty) .ax-field-grid > div:not(.ax-field-span, [data-head-col="total"]) .ax-stat-value:not(.ax-stat-missing),
+    :is(#dbx-compare, #sov-compare) .ax-field-grid > div:not(:first-child:nth-last-child(odd)) .ax-stat-value:not(.ax-stat-missing) {
+        font-size: 22px;
+        line-height: 28px;
+        overflow-wrap: anywhere;
+    }
+}
+
 /* ---------- KPI rows ---------- */
 
 .dbx-kpis {
@@ -927,4 +991,14 @@
 /* Sales Overview — Kitty Banner must not sit flush on the Stat card group. */
 #sov-kitty > .ax-banner {
     margin-bottom: var(--space-3);
+}
+
+/* Phones: two more flush joins. Home's Kitty banner sat on the Kitty tiles
+   (#sov-kitty's rule above never reached Home), and the GEP issued figures
+   sat on the first showroom card under them. */
+@media (max-width: 904px) {
+    #dbx-kitty > .ax-section-body > .ax-banner { margin-bottom: var(--space-3); }
+    #pmx-gep-issued > .ax-muted,
+    #pmx-gep-issued > .ax-field-grid,
+    #pmx-gep-issued > .ax-banner { margin-bottom: var(--space-3); }
 }

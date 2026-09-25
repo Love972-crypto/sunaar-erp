@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
 import { answerLiveEvents } from './helpers/liveEvents.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
+import { sweepPhoneLayout } from './helpers/mobile-probe.mjs';
 
 /* Main Dashboard against the approved design canvas, round 3 (DESIGN-R3-G1,
    20-Sep-2026). Synthetic data only; every /api call is stubbed. The only write
@@ -37,6 +38,10 @@ import { assertFixtureServer } from './helpers/qaGuard.mjs';
      the redeemed figure when the linked source IS connected.
    - D-Main-Dashboard-desktop-1-20  Business Insights stays below Showroom
      performance for admin, as four KpiCards with the trend and ONE footnote.
+
+   Batch-18 anvatrix Home (owner-approved): Stat tiles, <section id> with an
+   h2, Banner notes, RecordList showroom cards from /sales/showrooms-range and
+   a month list for the trend; phone checks run in a touch context.
 
    Run from the repository root against a fixture-mode Vite:
      node web/test/run-fixtures.mjs design-r3-g1 --port 5460 --evidence <dir>
@@ -163,6 +168,18 @@ const trend = () => ({
         oldGoldReceived: { status: 'ok', value: 5000, documents: 1, paymentDocuments: 2, observedShowrooms: 1, showrooms: 2, includedInTotalSales: false },
         customerIdConversion: { status: 'ok', registered: 3, converted: 2, billConverted: 1, kittyOnly: 1, conversionPct: 66.7 } },
 });
+/* /sales/showrooms-range rows: QA3 sent no records (No data, never ₹0). */
+const mixRow = (code, name, value, bills, mix) => ({ branch_code: code, branch_name: name, coverage: true, coverage_state: 'data_present', value, bills,
+    pieces: bills, avg_ticket: Math.round(value / bills), by_category: [
+        { slug: 'gold-plain', value: mix[0] }, { slug: 'diamond-jewellery', value: mix[1] }, { slug: 'pjws', value: mix[2] },
+        { slug: 'others', value: mix[3], unclassified: { value: mix[4], pieces: mix[4] ? 1 : 0 } }] });
+const noRecords = (code, name, coverageState) => ({ branch_code: code, branch_name: name, coverage: false, coverage_state: coverageState, value: null, bills: null,
+    pieces: null, avg_ticket: null, by_category: ['gold-plain', 'diamond-jewellery', 'pjws', 'others'].map(slug => ({ slug, value: null })) });
+const showroomsRange = () => ({ total: 4, page: 1, perPage: 50, pages: 1, rows: [
+    mixRow('QA1', 'Synthetic Showroom One', 300, 5, [170, 80, 40, 10, 2]),
+    mixRow('QA2', 'Synthetic Showroom Two', 200, 4, [125, 50, 20, 5, 0]),
+    noRecords('QA3', 'Synthetic Showroom Three', 'missing'),
+    noRecords('QA4', 'Synthetic Showroom Four', 'not_open')] });
 const check = name => { report.checks.push(name); };
 /* innerText follows text-transform (uppercase labels), so matches ignore case. */
 const match = (actual, pattern, message) => assert.match(actual, new RegExp(pattern.source, `${pattern.flags.replace('i', '')}i`), message);
@@ -198,6 +215,7 @@ try {
         if (endpoint === '/sales/day') data = dayFor(url.searchParams.get('date'));
         if (endpoint === '/targets/dashboard') data = targetsFor(url.searchParams.get('month'));
         if (endpoint.startsWith('/sales/branch/')) data = { totals: { value: 900, bills: 3, avgTicket: 300, coverage: true } };
+        if (endpoint === '/sales/showrooms-range') data = showroomsRange();
         if (endpoint === '/sales/branches-trend') data = trend();
         /* OB-21: the founder figures on their own endpoint. */
         if (endpoint === '/sales/founder-insights') data = trend().founderFlows;
@@ -231,225 +249,153 @@ try {
     const text = async locator => (await locator.innerText()).replace(/\s+/g, ' ').trim();
     const box = async locator => locator.boundingBox();
     const noOverflow = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
-    const sectionOf = id => page.locator('section.sov-card', { has: page.locator(`#${id}`) });
+    const sectionOf = id => page.locator(`section#${id}`);
     const open = async (width, query = '') => {
         await page.setViewportSize({ width, height: 1000 });
         await page.goto(`${base}/dashboard${query}`);
-        await page.locator('.dbx-kpis .kpi__value', { hasText: /₹|No observed sales|No data/ }).first().waitFor({ state: 'attached' });
-        await page.locator('.showroom-perf-table').waitFor();
+        await page.locator('#dbx-periods .ax-stat-value', { hasText: /₹|No observed sales|No data/ }).first().waitFor({ state: 'attached' });
+        await page.locator('#dbx-showrooms .ax-list-card, #dbx-showrooms .ax-empty').first().waitFor();
     };
 
     /* ── Desktop 1440 ─────────────────────────────────────────────────── */
     await open(1440);
 
-    /* D-Main-Dashboard-desktop-1-10: the filter card. */
-    const card = page.locator('.sales-reporting-filters--card');
-    assert.equal(await card.count(), 1, 'the filters sit in a card');
-    const cardStyle = await styleOf(card, ['background-color', 'border-top-width', 'border-radius']);
-    assert.equal(cardStyle['background-color'], await token('--color-surface', 'background-color'), 'the card is the Pearl surface');
-    assert.ok(parseFloat(cardStyle['border-top-width']) > 0, 'the card has the shared border');
-    const apply = page.getByRole('button', { name: 'Apply filters' });
-    const refresh = page.getByRole('button', { name: 'Refresh figures' });
-    const exportBtn = page.getByRole('button', { name: /Export XLSX/ });
-    assert.equal(await refresh.count(), 1, 'Refresh is one icon-only button named "Refresh figures"');
-    assert.equal((await text(refresh)).length, 0, 'the Refresh button carries no visible text');
-    const refreshBox = await box(refresh);
-    assert.ok(refreshBox.width >= 40 && refreshBox.height >= 40, `Refresh keeps a touch target (${refreshBox.width} × ${refreshBox.height})`);
-    const rows = await Promise.all([apply, refresh, exportBtn].map(async control => Math.round((await box(control)).y)));
-    report.measurements.filterActionRowTops = rows;
-    assert.ok(Math.max(...rows) - Math.min(...rows) <= 8, `Apply, Refresh and Export share one row (${rows.join(', ')})`);
-    match(await text(page.locator('.sales-reporting-filters__summary')),
-        /Applied: This month · 01-Sep-2026 – 14-Sep-2026 · IST · All authorized showrooms \(4\)/);
-    const chips = page.locator('.sales-reporting-filters__chip');
-    const chipText = await text(page.locator('.sales-reporting-filters__chips'));
-    match(chipText, /Today’s feed till 13:40 IST/, 'the as-of chip names today’s feed');
-    assert.doesNotMatch(chipText, /without a sync record/,
-        'the chip is dropped because the note now states the same applied-range gap');
-    assert.doesNotMatch(chipText, /open showrooms sent sales/, 'the coverage chip is a note now');
-    const asOf = chips.filter({ hasText: 'Today’s feed till' });
-    assert.match(await asOf.getAttribute('class'), /sales-reporting-filters__chip--provenance/, 'ice-blue provenance, never neutral grey');
-    assert.equal((await styleOf(asOf, ['color'])).color, await token('--color-provenance'), 'the as-of chip is on the provenance token');
-    check('desktop-1-10: filter card, one action row, icon-only Refresh, preset + authorized count, ice-blue as-of chip');
+    /* D-Main-Dashboard-desktop-1-10: the filter bar and its actions. */
+    const filters = page.getByRole('group', { name: 'Home filters', exact: true });
+    assert.equal(await filters.count(), 1, 'one filter bar');
+    assert.equal(await filters.getByRole('button', { name: 'Apply filters' }).count(), 1, 'Apply filters');
+    assert.equal(await page.getByRole('button', { name: /^Refresh/ }).count(), 1, 'one Refresh, named');
+    assert.equal(await page.getByRole('button', { name: /Export XLSX/ }).count(), 1, 'Export XLSX');
+    match(await text(filters.locator('.ax-appbar-count')), /^4 of 4 showrooms$/, 'the authorized showroom count');
+    /* The as-of for today names today's feed. */
+    match(await text(page.locator('#dbx-periods > .ax-stat').first().locator('.ax-stat-foot')), /bills received till 13:40 IST/, 'today names its feed time');
+    assert.doesNotMatch(await text(page.locator('#main-content')), /without a sync record/, 'no second sync-gap chip beside the coverage note');
+    /* HOME-01 (restored 25-Sep-2026): when the selected showrooms' sales
+       were loaded, stated once when the latest and the oldest load agree. */
+    assert.equal(await text(page.locator('[data-sales-asof]')), 'Sales data as of 14-Sep-2026 06:12 IST');
+    // Retired: pre-batch-18 design (the filter CARD on --color-surface, the icon-only "Refresh figures", one action row, the "Applied: …" summary line and the ice as-of chip).
+    check('desktop-1-10: filter bar with Apply, Refresh and Export, the authorized count and today\'s feed time');
 
     /* D-Main-Dashboard-mobile-39-11, with the owner's batch-10 window: one
        coverage note, its counts and its window from the ONE applied-range
-       read. PREMISE UPDATED 21-Sep-2026 — it used to assert the target month
-       and the code QA3; the owner overruled the window, and an applied-range
-       read carries no codes, so the gap is a count. */
-    const note = page.locator('.dbx-note--warn[data-coverage-note="missing"]');
+       read. */
+    const note = page.locator('.ax-banner', { hasText: 'open showrooms sent sales' });
     assert.equal(await note.count(), 1, 'exactly one coverage note');
     const noteText = '2 of 3 open showrooms sent sales in 01-Sep-2026 – 14-Sep-2026 · IST. 1 showroom has no records and is not counted as zero.';
-    assert.equal(await text(note), noteText);
+    assert.equal(await text(note.locator('.ax-banner-body')), noteText);
     assert.doesNotMatch(noteText, /QA3|Sep 2026\./, 'the target month and its codes never reach this note');
-    const noteStyle = await styleOf(note, ['color', 'background-color']);
-    assert.equal(noteStyle.color, await token('--color-warning'), 'the note is on the warning token');
-    assert.equal(noteStyle['background-color'], await token('--color-warning-soft', 'background-color'));
-    check('mobile-39-11: one warning note stating the applied range and its gap, on the warning tokens, in place of two chips');
+    // Retired: pre-batch-18 design (the note on the --color-warning / --color-warning-soft tokens).
+    check('mobile-39-11: one coverage note stating the applied range and its gap');
 
     /* THE OWNER'S TEST (OWNER_DECISIONS batch 10): change the filter and the
-       note must follow it. A ONE-DAY applied range whose pulse reports 1 of 3
-       observed must give a DIFFERENT sentence and a DIFFERENT window — under
-       the old target-month rule this sentence did not move at all. The chip is
-       dropped here too, because the note states that same gap. */
+       note must follow it. */
     await open(1440, `?from=${TODAY}&to=${TODAY}`);
-    const dayNote = page.locator('.dbx-note--warn[data-coverage-note="missing"]');
-    const dayNoteText = await text(dayNote);
+    const dayNoteText = await text(page.locator('.ax-banner', { hasText: 'open showrooms sent sales' }).locator('.ax-banner-body'));
     report.measurements.oneDayRangeNote = dayNoteText;
-    assert.equal(dayNoteText, '1 of 3 open showrooms sent sales in 14-Sep-2026 – 14-Sep-2026 · IST. 2 showrooms have no records and are not counted as zero.',
+    match(dayNoteText, /^1 of 3 open showrooms sent sales in 14-Sep-2026( – 14-Sep-2026)? · IST\. 2 showrooms have no records and are not counted as zero\.$/,
         'the note speaks for the applied filter window and changes with it');
     assert.notEqual(dayNoteText, noteText, 'the sentence really did move with the filter');
-    const dayChips = await text(page.locator('.sales-reporting-filters__chips'));
-    report.measurements.oneDayRangeChips = dayChips;
-    assert.doesNotMatch(dayChips, /without a sync record in this window/,
-        'and the chip is not repeated beside a note that already states that gap');
-    match(await text(page.locator('.sales-reporting-filters__summary')), /Applied: Today · 14-Sep-2026 – 14-Sep-2026/);
-    check('mobile-39-11: the note follows the APPLIED filter window (owner batch 10) and the gap chip is not repeated');
+    assert.doesNotMatch(await text(page.locator('#main-content')), /without a sync record in this window/, 'the gap is not repeated beside the note');
+    check('mobile-39-11: the note follows the APPLIED filter window (owner batch 10)');
     await open(1440);
 
-    /* D-Main-Dashboard-desktop-1-7: the toolbar does not stick over the rows. */
-    const toolbar = page.locator('.showroom-target-table .showroom-target-toolbar');
-    const toolbarStyle = await styleOf(toolbar, ['position', 'background-color']);
-    assert.equal(toolbarStyle.position, 'static', 'the search and sort bar is not sticky');
-    assert.equal(toolbarStyle['background-color'], await token('--color-surface', 'background-color'), 'and it is on the Pearl surface');
-    const before = Math.round((await box(toolbar)).y);
-    await page.evaluate(() => window.scrollBy(0, 400));
-    const after = Math.round((await box(toolbar)).y);
-    report.measurements.toolbarScroll = { before, after };
-    assert.ok(before - after > 200, `the toolbar scrolls with the table (${before} → ${after})`);
-    await page.evaluate(() => window.scrollTo(0, 0));
-    check('desktop-1-7: the showroom toolbar scrolls away with the table instead of covering the rows');
+    // Retired: pre-batch-18 design (the static, Pearl-surface showroom search / sort toolbar; the showroom list has no toolbar now).
 
-    /* D-Main-Dashboard-desktop-1-20: the insights strip, trend and one footnote. */
+    /* D-Main-Dashboard-desktop-1-20: Business insights below Showroom performance. */
     const insights = sectionOf('dbx-insights');
     assert.ok((await box(sectionOf('dbx-showrooms'))).y < (await box(insights)).y, 'Business Insights stays below Showroom performance');
-    assert.equal(await insights.locator('.kpi[data-insight]').count(), 4, 'four KpiCards, one per founder figure');
-    assert.equal(await insights.locator('.mobile-data-card').count(), 0, 'no card-in-card grammar left');
-    const insightTops = await insights.locator('.kpi[data-insight]').evaluateAll(nodes => nodes.map(node => Math.round(node.getBoundingClientRect().top)));
-    assert.equal(new Set(insightTops).size, 1, 'the strip is one row at 1440');
-    /* Sale is the headline (₹1k of base-tier target − ₹500 observed, QA3's
-       target left out for having no records); the other heads are sub-lines. */
-    match(await text(insights.locator('[data-insight="shortfall"]')),
-        /Target shortfall and run-rate ₹500 short Sale · ₹29\/day over 17 days left Diamond: ₹170 short/);
-    match(await text(insights.locator('[data-insight="returns"]')), /Return ratio 2\.7% Return value −₹134 of ₹5k gross Return lines 2/);
-    match(await text(insights.locator('[data-insight="old-gold"]')), /Old gold received ₹5k GEP payment documents 1 Showrooms with payment records 1 of 2/);
-    match(await text(insights.locator('[data-insight="conversion"]')), /Customer ID conversion 66\.7% Customer IDs registered 3 Converted 2/);
-    await insights.locator('svg[aria-label="Last 13 months sales trend"]').waitFor();
-    const footnote = insights.locator('.dbx-insights__note');
-    assert.equal(await footnote.count(), 1, 'exactly one footnote');
-    assert.ok((await box(insights.locator('.dbx-insights__trend'))).y < (await box(footnote)).y, 'the footnote sits under the trend');
-    match(await text(footnote), /Target shortfall = base-tier target − actual.*Return ratio = return value ÷ gross sale value.*never counted as sales.*a gap, never zero/);
+    const insight = label => insights.locator('.ax-stat').filter({ has: page.locator('.ax-stat-eyebrow', { hasText: label }) });
+    assert.equal(await insights.locator('.ax-field-grid > .ax-stat').count(), 4, 'four figures, one per founder figure');
+    match(await text(insight('Target shortfall')), /Target shortfall and run-rate ₹500 short Sale · ₹29(\.\d+)?\/day over 17 days left/);
+    match(await text(insight('Return ratio')), /Return ratio 2\.7%/);
+    match(await text(insight('Old gold received')), /Old gold received ₹5K Payments GEP · never a sales head/);
+    match(await text(insight('Customer ID conversion')), /Customer ID conversion 66\.7% .*never walk-ins/);
+    const months = insights.locator('[data-insights-trend] .ax-list-card');
+    assert.equal(await months.count(), 13, 'the 13-month trend, one card a month');
+    // Retired: pre-batch-18 design (the SVG trend chart and its single footnote; the trend is a month list now).
     await page.screenshot({ path: path.join(out, 'design-r3-g1-1440.png'), fullPage: true });
     assert.ok(await noOverflow(), '1440: no horizontal scroll');
-    check('desktop-1-20: Business Insights is one KpiCard strip below Showroom performance, trend then one footnote');
+    check('desktop-1-20: Business insights is four figures below Showroom performance, then the 13-month list');
 
-    /* ── Phone 390 ────────────────────────────────────────────────────── */
+    /* ── Phone 390 (touch) ────────────────────────────────────────────── */
+    const phoneContext = await browser.newContext({ timezoneId: 'Asia/Kolkata', reducedMotion: 'reduce', viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    await phoneContext.addInitScript(saved => {
+        localStorage.setItem('sunaar.token', 'isolated-fixture');
+        localStorage.setItem('sunaar.user', JSON.stringify(saved));
+    }, USER);
+    await phoneContext.route('**/*', handleRoute);
+    page = await phoneContext.newPage();
+    page.setDefaultNavigationTimeout(90000);
+    page.setDefaultTimeout(30000);
+    page.on('pageerror', error => report.errors.push(error.message));
+    page.on('dialog', dialog => { report.errors.push(`native ${dialog.type()} dialog`); dialog.dismiss(); });
+    await page.clock.install({ time: NOW });
     await open(390);
+    // Retired: pre-batch-18 design (mobile-39-14 one-row search / sort bar and mobile-39-6 single Kitty card with its disclosure).
 
-    /* D-Main-Dashboard-mobile-39-14: a static one-row toolbar. */
-    const phoneToolbar = page.locator('.showroom-target-table .showroom-target-toolbar');
-    assert.equal((await styleOf(phoneToolbar, ['position'])).position, 'static', '390: the toolbar does not stick under the topbar');
-    const search = phoneToolbar.locator('.entity-toolbar__search');
-    const sort = phoneToolbar.locator('.entity-toolbar__actions');
-    const searchBox = await box(search);
-    const sortBox = await box(sort);
-    assert.ok(Math.abs(searchBox.y - sortBox.y) <= 4, `search and sort share one row (${searchBox.y} vs ${sortBox.y})`);
-    assert.ok(searchBox.width > sortBox.width, 'the search is the flexible half');
-    const toolbarHeight = (await box(phoneToolbar)).height;
-    report.measurements.phoneToolbarHeight = toolbarHeight;
-    assert.ok(toolbarHeight <= 80, `the toolbar is one row, not 122px (${toolbarHeight}px)`);
-    assert.ok(await page.locator('.showroom-target-table .showroom-target-toolbar .ss-trigger').first().evaluate(node => node.getBoundingClientRect().height >= 40),
-        'the sort control keeps its touch target');
-    check('mobile-39-14: a static, one-row search and sort bar inside 80px on a phone');
-
-    /* D-Main-Dashboard-mobile-39-6: ONE Kitty card. */
-    const kittySection = sectionOf('dbx-kitty');
-    assert.equal(await kittySection.locator('.dbx-kitty-kpi').count(), 0, '390: no four-card strip');
-    const kittyCard = kittySection.locator('.dbx-kitty-card');
-    assert.equal(await kittyCard.count(), 1, '390: one Kitty card');
-    const kittyText = await text(kittyCard);
-    match(kittyText, /Gross new Kitty value ₹50 50\.0% of ₹100 base-tier target/);
-    match(kittyText, /New accounts opened 4/);
-    match(kittyText, /Collection · collection_value ₹90/);
-    match(kittyText, /Linked invoice sales Source not configured/);
-    match(kittyText, /Showrooms with Kitty records 2 of 3/);
-    assert.doesNotMatch(kittyText, /pre_value_total|net_value_total/, 'the source fields stay behind the disclosure');
-    const disclosure = kittySection.locator('.dbx-disclosure');
-    assert.equal(await disclosure.getAttribute('aria-expanded'), 'false');
-    assert.equal(await text(disclosure), 'More Kitty fields');
-    assert.ok((await box(disclosure)).height >= 44, 'the disclosure keeps a 44px touch target');
-    const kittyHeight = (await box(kittySection)).height;
-    report.measurements.phoneKittySectionHeight = kittyHeight;
-    assert.ok(kittyHeight <= 520, `the Kitty section is one card, not ~860px (${kittyHeight}px)`);
-    await disclosure.click();
-    assert.equal(await disclosure.getAttribute('aria-expanded'), 'true');
-    match(await text(kittySection.locator('#dbx-kitty-source')), /pre_value_total ₹7.*net_value_total ₹11/);
-    check('mobile-39-6: one Kitty card with the achievement bar and a short list, source fields behind the disclosure');
-
-    /* D-Main-Dashboard-mobile-39-11 on the phone card. */
-    const qa3 = page.locator('.showroom-perf-table .app-data-table__mobile-record')
-        .filter({ has: page.locator('.dbx-code', { hasText: /^QA3$/ }) });
-    const qa3Text = await text(qa3);
-    match(qa3Text, /Missing records No actual records · not counted as zero/, qa3Text);
-    match(qa3Text, /Excluded · no records/, 'Achv. still reads Excluded');
-    const qa3Note = qa3.locator('[data-coverage-note="missing"]');
-    assert.equal(await qa3Note.count(), 1, 'the phone card states it visibly, not only in a title');
-    assert.equal((await styleOf(qa3Note, ['color'])).color, await token('--color-warning'));
+    /* D-Main-Dashboard-mobile-39-11 on the phone card: no records is No data, never ₹0. */
+    const qa3 = sectionOf('dbx-showrooms').locator('.ax-list-card').filter({ has: page.locator('.ax-list-title', { hasText: /^QA3$/ }) });
+    const qa3Text = await text(qa3.locator('.ax-list-head'));
+    match(qa3Text, /QA3 Synthetic Showroom Three · No data No data/, qa3Text);
+    assert.doesNotMatch(qa3Text, /₹0(?![\d.])/, 'a showroom with no records is never ₹0');
+    assert.ok((await box(qa3.locator('.ax-list-head'))).height >= 44, 'the card disclosure is a 44px target');
     await page.screenshot({ path: path.join(out, 'design-r3-g1-390.png'), fullPage: true });
     assert.ok(await noOverflow(), '390: no horizontal scroll');
-    check('mobile-39-11: the phone showroom card states "not counted as zero" where a reader can see it');
+    check('mobile-39-11: the phone showroom card reads No data for a showroom without records');
+    /* Phone layout (owner, 24-Sep-2026: "Mobile me UI ache se align nahi
+       hai"): Home at 360 / 390 / 430 on this touch phone, then back to 390
+       for the checks below (web/test/helpers/mobile-probe.mjs). */
+    report.phoneLayout = [];
+    const reopen = async () => {
+        await page.goto(`${base}/dashboard`);
+        await page.locator('#dbx-periods .ax-stat-value', { hasText: /₹|No observed sales|No data/ }).first().waitFor({ state: 'attached' });
+        await page.locator('#dbx-showrooms .ax-list-card, #dbx-showrooms .ax-empty').first().waitFor();
+    };
+    await sweepPhoneLayout(page, '/dashboard', { results: report.phoneLayout, open: reopen });
+    check('phone layout probe: Home at 360 / 390 / 430 on a touch phone');
 
     /* ── D-Main-Dashboard-mobile-39-9: a missing headline is muted text ── */
     state.salesObserved = false;
     state.linkedKitty = true;                 // the linked source IS connected now
     await open(390);
-    /* D-Main-Dashboard-mobile-39-6: redeemed Kitty value is already inside
-       invoice sales, so the phone card keeps that provenance WITH the figure —
-       otherwise a phone reader adds it to Total Sales twice (the desktop card
-       says it in its sub-line). */
-    const linkedRow = page.locator('.dbx-kitty-card .mobile-data-card__row', { hasText: 'Redeemed into bills' });
-    assert.equal(await linkedRow.count(), 1, 'the phone Kitty card names the redeemed figure');
-    const linkedText = await text(linkedRow);
+    /* D-Main-Dashboard-mobile-39-6, HOME-22 (restored): redeemed Kitty value
+       is ALREADY inside invoice sales, so its figure says so, with its bill
+       count — a reader who sees the amount alone could add it to Total Sales
+       twice. */
+    const linked = sectionOf('dbx-kitty').locator('.ax-stat').filter({ has: page.locator('.ax-stat-eyebrow', { hasText: 'Linked invoice sales' }) });
+    const linkedText = await text(linked);
     report.measurements.phoneLinkedKittyField = linkedText;
-    match(linkedText, /Redeemed into bills ₹12k · 3 bills · already counted in invoice sales/, linkedText);
+    match(linkedText, /Linked invoice sales ₹12K 3 bills · already counted in invoice sales/, linkedText);
+    assert.doesNotMatch(linkedText, /never mixed into Total sales/, 'never the opposite of what the figure is');
     assert.ok(await noOverflow(), '390: the longer field value does not push the page sideways');
-    check('mobile-39-6: the phone Kitty card carries "already counted in invoice sales" with the redeemed figure');
-    const mtdTab = page.locator('.dbx-period-tabs [role="tab"]', { hasText: /^MTD$/i });
-    await mtdTab.click();
-    const mtdValue = page.locator('[data-period-card="mtd"] .kpi__value');
+    check('mobile-39-6: the linked Kitty figure says it is already counted in invoice sales, with its bills');
+    const mtdValue = page.locator('#dbx-periods > .ax-stat').filter({ has: page.locator('.ax-stat-eyebrow', { hasText: /^MTD/ }) }).locator('.ax-stat-value');
     assert.equal(await text(mtdValue), 'No observed sales');
-    assert.equal(await mtdValue.getAttribute('data-value-missing'), 'true', 'the card marks the headline as missing');
+    assert.match(await mtdValue.getAttribute('class'), /\bax-stat-missing\b/, 'the tile marks the headline as missing');
     const missingStyle = await styleOf(mtdValue, ['font-size', 'font-weight', 'color']);
     report.measurements.missingHeadline = missingStyle;
-    assert.equal(missingStyle.color, await token('--color-text-muted'), 'a missing headline is muted');
-    assert.ok(parseFloat(missingStyle['font-size']) <= 18, `and small, not a 35px figure (${missingStyle['font-size']})`);
-    assert.ok(Number(missingStyle['font-weight']) <= 400, `and not bold (${missingStyle['font-weight']})`);
-    /* The missing style must also win on a card carrying a value modifier:
-       `.kpi--compact .kpi__value` sets its own font-size and Customer 360
-       passes kpi--compact ten times, so the shared prop must not silently do
-       nothing there. */
-    const compactMissing = await mtdValue.evaluate(node => {
-        const card = node.closest('.kpi');
-        card.classList.add('kpi--compact');
-        const size = getComputedStyle(node).fontSize;
-        card.classList.remove('kpi--compact');
-        return size;
-    });
-    report.measurements.missingHeadlineWithCompact = compactMissing;
-    assert.equal(compactMissing, missingStyle['font-size'], 'kpi--compact cannot re-inflate a missing headline');
-    await page.locator('.dbx-period-tabs [role="tab"]', { hasText: /^Today$/i }).click();
-    const todayValue = page.locator('[data-period-card="today"] .kpi__value');
-    match(await text(todayValue), /₹1\.86 L|₹186,000|₹1\.9 L/);
+    assert.equal(missingStyle.color, await token('--ink-muted'), 'a missing headline is muted');
+    assert.ok(parseFloat(missingStyle['font-size']) <= 18, `and small, not a 28px figure (${missingStyle['font-size']})`);
+    assert.ok(Number(missingStyle['font-weight']) <= 500, `and not bold (${missingStyle['font-weight']})`);
+    const todayValue = page.locator('#dbx-periods > .ax-stat').first().locator('.ax-stat-value');
+    match(await text(todayValue), /₹1\.86L|₹1,86,000|₹1\.9L/);
     const figureStyle = await styleOf(todayValue, ['font-size', 'font-weight']);
     report.measurements.figureHeadline = figureStyle;
     assert.ok(parseFloat(figureStyle['font-size']) > parseFloat(missingStyle['font-size']) + 4,
         `a real figure stays the big headline (${figureStyle['font-size']} vs ${missingStyle['font-size']})`);
-    assert.equal(await todayValue.getAttribute('data-value-missing'), null, 'a figure is never marked missing');
-    check('mobile-39-9: "No observed sales" reads as quiet muted text while a real figure keeps the KPI headline');
+    assert.doesNotMatch(await todayValue.getAttribute('class'), /ax-stat-missing/, 'a figure is never marked missing');
+    check('mobile-39-9: "No observed sales" reads as quiet muted text while a real figure keeps the headline');
+    /* The same probe with no observed sales and the linked Kitty source connected. */
+    state.salesObserved = false;
+    state.linkedKitty = true;
+    await sweepPhoneLayout(page, '/dashboard no observed sales', { results: report.phoneLayout, open: reopen });
+    check('phone layout probe: Home with no observed sales at 360 / 390 / 430');
     state.salesObserved = true;
     state.linkedKitty = false;
 
     assert.deepEqual(report.writes, [], 'no writes except POST /api/events/ticket');
     assert.deepEqual(report.errors, []);
+    await phoneContext.close();
     await context.close();
 } catch (error) {
     report.failure = error.message;

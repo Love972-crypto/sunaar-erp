@@ -2396,7 +2396,10 @@ export const StockNorms = () => {
                           loading={activeSaving}
                           aria-label={activeSaving ? 'Saving norms' : `Save norms${activeDirty ? ` (${activeDirty})` : ''}`}
                           title={activeSaving ? 'Saving...' : `Save${activeDirty ? ` (${activeDirty})` : ''}`}>
-                          
+
+                                                          {/* Shown on a phone only (norms-bridge.css): there the actions are
+                                                              a grid of labelled cells, and a bare ✓ read as an empty tile. */}
+                                                          <span className="norm-action-label">Save</span>
                                                           {!!activeDirty && <span className="norm-action-badge">{activeDirty}</span>}
                                                       </Button>
 

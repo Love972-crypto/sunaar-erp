@@ -7,7 +7,7 @@ const reportingSelection = (user, branchCode, branchCodes, opts = {}) =>
 import { withReportingSnapshot } from './reportingSnapshot.service.js';
 import { reportingDateRange } from '../utils/reportingDates.js';
 import { dateOnly } from '../utils/dateOnly.js';
-import { operationalPagination, pagination } from '../utils/pagination.js';
+import { operationalPagination, pagination, PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
 
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
 const assertAdmin = user => {
@@ -157,7 +157,7 @@ const readSummary = async (args, complete) => {
 export const rsoAuditSummary = (args = {}) => readSummary(args, false);
 export const rsoAuditExport = (args = {}) => readSummary(args, true);
 
-/** Detail includes every change and review/revoke; the client pages it at 15.
+/** Detail includes every change and review/revoke; the client pages it at PAGINATION_PAGE_SIZE.
  * Flexible perPage remains compatible with read-only raw audit consumers. */
 export const rsoAuditList = async (args = {}) => {
     assertAdmin(args.user);
@@ -166,7 +166,7 @@ export const rsoAuditList = async (args = {}) => {
     await ensureSchema();
     return withReportingSnapshot(async client => {
         const ctx = await context(args, client);
-        const paging = pagination(args, { defaultPerPage: 15, max: 10000 });
+        const paging = pagination(args, { defaultPerPage: PAGINATION_PAGE_SIZE, max: 10000 });
         const params = [...ctx.params, args.groupId || null];
         const eventsCte = `${itemCte}, selected_items AS (
             SELECT item FROM items WHERE ($6::text IS NULL OR item->>'group_id'=$6)

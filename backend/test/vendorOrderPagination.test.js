@@ -7,6 +7,7 @@ import {
     listMine as listMyVendorOrders,
 } from '../src/controllers/vendorOrder.controller.js';
 import { listOrders } from '../src/services/vendorOrder.service.js';
+import { PAGINATION_PAGE_SIZE } from '../src/utils/pagination.js';
 
 const responseHarness = () => {
     const state = { status: 200, body: null };
@@ -36,7 +37,7 @@ const installPoolStub = (calls, total = 125) => {
 const dataCallFrom = (calls) => calls.find(({ sql }) =>
     /ORDER BY o\.created_at DESC, o\.id DESC/i.test(sql));
 
-test('vendor order operational controllers force requests to 50 records', async () => {
+test('vendor order operational controllers force requests to the fixed PAGINATION_PAGE_SIZE records', async () => {
     const originalQuery = pool.query;
 
     try {
@@ -66,11 +67,11 @@ test('vendor order operational controllers force requests to 50 records', async 
                 assert.equal(state.status, 200);
                 assert.deepEqual(state.body.pagination, {
                     page: 2,
-                    perPage: 50,
+                    perPage: PAGINATION_PAGE_SIZE,
                     total: 125,
-                    pages: 3,
+                    pages: Math.ceil(125 / PAGINATION_PAGE_SIZE),
                 });
-                assert.deepEqual(dataCallFrom(calls)?.params.slice(-2), [50, 50]);
+                assert.deepEqual(dataCallFrom(calls)?.params.slice(-2), [PAGINATION_PAGE_SIZE, PAGINATION_PAGE_SIZE]);
             }
         }
     } finally {
@@ -78,7 +79,7 @@ test('vendor order operational controllers force requests to 50 records', async 
     }
 });
 
-test('vendor order service defaults direct list calls to 50 records', async () => {
+test('vendor order service defaults direct list calls to the fixed PAGINATION_PAGE_SIZE records', async () => {
     const originalQuery = pool.query;
 
     try {
@@ -87,7 +88,7 @@ test('vendor order service defaults direct list calls to 50 records', async () =
 
         await listOrders({});
 
-        assert.deepEqual(dataCallFrom(calls)?.params.slice(-2), [50, 0]);
+        assert.deepEqual(dataCallFrom(calls)?.params.slice(-2), [PAGINATION_PAGE_SIZE, 0]);
     } finally {
         pool.query = originalQuery;
     }

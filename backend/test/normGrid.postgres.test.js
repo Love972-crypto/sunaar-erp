@@ -1,4 +1,4 @@
-﻿/* W3-02: norm grids report proven coverage with canonical columns, norm GETs
+/* W3-02: norm grids report proven coverage with canonical columns, norm GETs
  * run read-only, slab writes refuse overlaps and stranded commitments, and the
  * norm schema consolidation migration is idempotent.
  *
@@ -7,6 +7,7 @@
  * database). The suite creates its own schemas and drops only those. */
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
+import { PAGINATION_PAGE_SIZE } from '../src/utils/pagination.js';
 import { readFile } from 'node:fs/promises';
 import * as XLSX from 'xlsx';
 import { pool } from '../src/config/db.js';
@@ -340,7 +341,7 @@ test('owned PostgreSQL: norm coverage, read-only GETs, slab guards and idempoten
                 const normWeight = details[0].indexOf('Norm Weight (g)');
                 assert.equal(details[1][normWeight], undefined, 'an unknown norm weight is a blank cell');
                 /* W5-04: the below-norm column carries the Norm Coverage label. */
-                assert.equal(details[1][details[0].indexOf('Physical Gap PCS (norm âˆ’ stock)')], 2);
+                assert.equal(details[1][details[0].indexOf('Physical Gap PCS (norm − stock)')], 2);
                 assert.equal(details[0].includes('Shortage PCS'), false);
                 const summary = new Map(XLSX.utils.sheet_to_json(workbook.Sheets.Summary, { header: 1, raw: true }));
                 assert.equal(summary.get('Norm Weight (g)'), undefined);
@@ -381,7 +382,7 @@ test('owned PostgreSQL: norm coverage, read-only GETs, slab guards and idempoten
                 assert.equal(above.rows.some((row) => row.productId === 3), false, 'stock without a norm value row never implies a zero norm');
                 assert.equal(above.rows.some((row) => row.branchId === 2 || row.branchId === 3), false, 'unproven and not-yet-open showrooms are not listed');
                 assert.equal(above.total, 3);
-                assert.equal(above.perPage, 50);
+                assert.equal(above.perPage, PAGINATION_PAGE_SIZE);
                 assert.equal(above.summary.excessPcs, 3);
                 assert.equal(above.coverage.coveredShowrooms, 2);
 

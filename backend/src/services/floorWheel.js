@@ -6,6 +6,29 @@ export const FLOOR_SOURCES = Object.freeze([
     'gate', 'lead', 'reference', 'social', 'google', 'old_customer', 'wedding', 'other',
 ]);
 
+/* Why a customer did not buy (owner decision 24-Sep-2026). Keep identical to
+   the CHECK in db/migrations/2026_09_30_floor_not_purchased_reason.sql and the
+   list on My customer. "other" needs a written note. */
+export const NOT_PURCHASED_REASONS = Object.freeze([
+    'rate_high', 'design_not_liked', 'just_looking', 'come_later', 'no_stock', 'other',
+]);
+
+export const NOT_PURCHASED_LABELS = Object.freeze({
+    rate_high: 'Rate zyada',
+    design_not_liked: 'Design pasand nahi',
+    just_looking: 'Sirf dekhne aaye',
+    come_later: 'Baad me aayenge',
+    no_stock: 'Stock nahi tha',
+    other: 'Other',
+});
+
+/** The reason and note a form can hold: only on "did not purchase", and a
+    note only with "other". Anything else is cleared, never kept stale. */
+const notBoughtFields = (purchased, reason, note) => {
+    if (purchased !== false || !NOT_PURCHASED_REASONS.includes(reason)) return { reason: null, note: null };
+    return { reason, note: reason === 'other' ? (String(note || '').trim() || null) : null };
+};
+
 export const GATE_ROLES = Object.freeze([
     'greeter', 'floor_manager', 'manager', 'branch_manager', 'admin', 'super_admin',
 ]);
@@ -13,6 +36,11 @@ export const GATE_ROLES = Object.freeze([
 export const EXCEPTION_CLOSE_ROLES = Object.freeze([
     'floor_manager', 'manager', 'branch_manager', 'admin', 'super_admin',
 ]);
+
+/* Walking band stays until someone removes it, so it is set by the same
+   roles that may close a form the RSO could not finish. A greeter marks
+   only today's "no walking". */
+export const WALKING_BAND_ROLES = EXCEPTION_CLOSE_ROLES;
 
 const compareText = (left, right) => String(left || '').localeCompare(String(right || ''), 'en', { sensitivity: 'base', numeric: true });
 
@@ -47,12 +75,29 @@ const syncHeld = (state) => {
     }
 };
 
-/** Free for a walking: in today, not with a customer here or at another
-    showroom, and not still skipped because a customer who asked for them
-    did not wait. */
+/** Kept off walkings: "no walking" today, or a walking band at this
+    showroom. A customer who asks for them by name still reaches them. */
+export const offWalking = (person) => person?.noWalking === true || Boolean(person?.band);
+
+/** Free for a walking: in today, taking walkings, not with a customer here
+    or at another showroom, and not still skipped because a customer who
+    asked for them did not wait. */
 export const isEligible = (person) => (
     person.present === true && person.blocked !== true && person.held !== true && person.away !== true
+    && !offWalking(person)
 );
+
+/** Someone is in, and every one of them is off walkings. Nobody will ever
+    come free for a walking until the floor is changed. */
+const nobodyTakesWalking = (people) => (
+    people.some((person) => person.present === true)
+    && people.every((person) => person.present !== true || offWalking(person))
+);
+
+/* Owner, 24-Sep-2026: Give stays off, but the customer can still wait. A
+   waiting token is handed over by Give as soon as an RSO who takes walk-ins
+   is free, exactly like a queue when nobody is free. */
+export const NO_TAKER_MESSAGE = 'No RSO in today is taking walk-ins yet. Everyone in is on no walking or walking band. The customer can wait: they are handed to the first RSO who takes walk-ins.';
 
 /** Free to be asked for. A personal request is not a walking, so the
     "did not wait" skip does not apply. Someone already with a customer
@@ -144,8 +189,11 @@ export const planGive = (state) => {
     const due = ordered[start] || null;
     const receiver = firstEligible(ordered, start);
     const queue = [...state.queue].sort((left, right) => left.at - right.at || left.id - right.id);
+    const noTaker = !receiver && nobodyTakesWalking(ordered);
     return {
         ok: true,
+        noTaker,
+        message: noTaker ? NO_TAKER_MESSAGE : undefined,
         giveEnabled: Boolean(receiver),
         due,
         receiver,
@@ -188,6 +236,7 @@ export const arrivedBefore = (left, right) => {
 export const applyGive = (state) => {
     const plan = planGive(state);
     if (!plan.ok) return { ok: false, ...plan };
+    if (!plan.receiver && plan.noTaker) return { ok: false, code: 'no_walking_taker', message: NO_TAKER_MESSAGE, plan };
     if (!plan.receiver) return { ok: false, code: 'nobody_free', message: 'No RSO is free. The customer waits at the gate.', plan };
     const next = clone(state);
     const receiver = personById(next, plan.receiver.id);
@@ -227,7 +276,8 @@ export const applyGive = (state) => {
     return { ok: true, state: next, visit, receiver, due: plan.due, skipped: plan.skipped };
 };
 
-/** Record a customer at the gate when nobody is free. Does not assign. */
+/** Record a customer at the gate when nobody is free, including when
+    nobody in is taking walk-ins yet. Does not assign. */
 export const applyQueue = (state) => {
     const plan = planGive(state);
     if (!plan.ok) return { ok: false, ...plan };
@@ -271,6 +321,15 @@ const assignPersonal = (state, { assignedId, requestedId, consent }) => {
     return { ok: true, state: next, visit, last: next.last };
 };
 
+/* "Someone else" follows the walking order, so an RSO off walkings is not
+   that someone. Said plainly when nobody in is taking walk-ins. */
+const nobodyForOther = (ordered) => (nobodyTakesWalking(ordered)
+    ? { ok: false, code: 'no_walking_taker', message: 'No RSO in today is taking walk-ins, so nobody else can see them.' }
+    : { ok: false, code: 'nobody_free', message: 'No RSO is free.' });
+
+/** A customer who asks for an RSO by name. Personal: the walking pointer
+    and walking counts stay. "No walking" and walking band do not apply,
+    because they only keep that RSO off the walking order. */
 export const applyPersonal = (state, { requestedId, choice }) => {
     const ordered = orderPeople(state.people);
     const requested = state.people.find((person) => person.id === requestedId);
@@ -288,7 +347,7 @@ export const applyPersonal = (state, { requestedId, choice }) => {
         if (attendingHere(state, requested.id)) return { ok: false, code: 'busy', message: 'That RSO is still with a customer.' };
         if (requested.present) return { ok: false, code: 'present', message: 'That RSO is in. Ask the customer to wait or to see someone else only when they are busy.' };
         const receiver = firstEligible(ordered, start);
-        if (!receiver) return { ok: false, code: 'nobody_free', message: 'No RSO is free.' };
+        if (!receiver) return nobodyForOther(ordered);
         return assignPersonal(state, { assignedId: receiver.id, requestedId: requested.id, consent: false });
     }
     if (choice === 'wait') {
@@ -322,7 +381,7 @@ export const applyPersonal = (state, { requestedId, choice }) => {
         ));
         if ((!requested.present && !attendingHere(state, requested.id)) || freeNamed || !withCustomer) return { ok: false, code: 'not_busy', message: 'A switch is only for a customer who will not wait for a busy RSO.' };
         const receiver = firstEligible(ordered, start);
-        if (!receiver) return { ok: false, code: 'nobody_free', message: 'No RSO is free.' };
+        if (!receiver) return nobodyForOther(ordered);
         return assignPersonal(state, { assignedId: receiver.id, requestedId: requested.id, consent: true });
     }
     return { ok: false, code: 'bad_choice', message: 'Choose how this customer is handed over.' };
@@ -356,6 +415,9 @@ const finishVisit = (state, visit, { reason, closedBy, fields }) => {
         visit.kittyEnrolled = fields.kittyEnrolled;
         visit.source = fields.source;
         visit.sourceOther = fields.source === 'other' ? (String(fields.sourceOther || '').trim() || null) : null;
+        const notBought = notBoughtFields(fields.purchased, fields.notPurchasedReason, fields.notPurchasedNote);
+        visit.notPurchasedReason = notBought.reason;
+        visit.notPurchasedNote = notBought.note;
         visit.empty = false;
     }
     const ownerId = visit.assignedId;
@@ -385,6 +447,9 @@ export const applyRsoDraft = (state, { visitId, employeeId, fields }) => {
     visit.kittyEnrolled = yesNo(fields?.kittyEnrolled);
     visit.source = FLOOR_SOURCES.includes(fields?.source) ? fields.source : null;
     visit.sourceOther = visit.source === 'other' ? (String(fields?.sourceOther || '').trim() || null) : null;
+    const notBought = notBoughtFields(visit.purchased, fields?.notPurchasedReason, fields?.notPurchasedNote);
+    visit.notPurchasedReason = notBought.reason;
+    visit.notPurchasedNote = notBought.note;
     visit.empty = !formStarted(visit);
     return { ok: true, state: next, visit };
 };
@@ -399,6 +464,14 @@ export const applyRsoClose = (state, { visitId, employeeId, fields }) => {
     if (!fields.customerMobile) return { ok: false, code: 'mobile', message: 'A mobile number is required. A manager closes a visit when the customer will not give one.' };
     if (typeof fields.purchased !== 'boolean' || typeof fields.kittyEnrolled !== 'boolean') {
         return { ok: false, code: 'outcome', message: 'Say whether they purchased and whether they joined kitty.' };
+    }
+    if (fields.purchased === false) {
+        if (!NOT_PURCHASED_REASONS.includes(fields.notPurchasedReason)) {
+            return { ok: false, code: 'not_purchased_reason', message: 'Choose why the customer did not buy.' };
+        }
+        if (fields.notPurchasedReason === 'other' && !String(fields.notPurchasedNote || '').trim()) {
+            return { ok: false, code: 'not_purchased_note', message: 'Write why the customer did not buy.' };
+        }
     }
     if (!FLOOR_SOURCES.includes(fields.source)) return { ok: false, code: 'source', message: 'Choose where the customer came from.' };
     if (fields.source === 'other' && !String(fields.sourceOther || '').trim()) {
@@ -519,7 +592,10 @@ export const mineView = (state, employeeId) => {
         nextName: plan.receiver?.name || null,
         anyonePresent: ordered.some((person) => person.present === true),
         present: mine?.present === true,
-        ahead: mine ? presentAhead(ordered, start, employeeId, Boolean(yours)) : null,
+        noWalking: mine?.noWalking === true,
+        walkingBand: Boolean(mine?.band),
+        noTaker: plan.noTaker === true,
+        ahead: mine && !offWalking(mine) ? presentAhead(ordered, start, employeeId, Boolean(yours)) : null,
         walkingCount: walkingCount(state, employeeId),
         inVisit: Boolean(yours),
         yours: yours ? { id: yours.id, token: yours.token, kind: yours.kind, openedAt: yours.openedAt } : null,

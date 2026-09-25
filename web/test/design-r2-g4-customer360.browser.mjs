@@ -33,7 +33,15 @@
  *   D-Customer-360-profile-web-13  table status pills are 24px inline chips.
  *   D-Calling-workspace-mobile-9  a link inside a call panel
  *     (.customer360-detail) is 44px tall on phones.
- * Widths 390, 768 and 1440 without horizontal overflow. */
+ * Widths 390, 768 and 1440 without horizontal overflow.
+ *
+ * Batch-18 anvatrix UI: the header actions are anvatrix Buttons (ax-btn-primary
+ * / ax-btn-secondary), chips and status pills are ax-list-meta spans toned by
+ * meaning, KPIs are Stat tiles (.ax-stat), a section's tools sit in its
+ * .ax-pagehead-actions and the record tables are RecordList cards.
+ * Retired: pre-batch-18 design (24px chip / pill boxes, ice provenance chip
+ * backgrounds, --fs-2xl KPI values, category swatches and the danger-coloured
+ * Overdue tasks figure). */
 import { createRequire } from 'node:module';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -41,6 +49,7 @@ import assert from 'node:assert/strict';
 import { answerLiveEvents, liveEventsStats } from './helpers/liveEvents.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
 import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
+import { sweepPhoneAll } from './helpers/phone-sweep-all.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.SUNAAR_QA_NODE_MODULES ? path.join(process.env.SUNAAR_QA_NODE_MODULES, 'playwright') : 'playwright');
@@ -52,7 +61,9 @@ const WIDTHS = process.env.SUNAAR_QA_WIDTHS ? process.env.SUNAAR_QA_WIDTHS.split
 const KEY = '999/00482';
 const NAME = 'Synthetic Design Customer';
 const user = { id: 999999, role: 'super_admin', account_type: 'admin', full_name: 'QA Fixture', role_display: 'Super Admin', branch_ids: [] };
-const report = { fixtureOnly: true, checks: [], pageErrors: [], blockedExternal: [], unexpectedWrites: [] };
+const report = { fixtureOnly: true, checks: [], pageErrors: [], blockedExternal: [], unexpectedWrites: [], phoneLayout: [] };
+/* Accessibility findings, asserted at the end so every other check still runs. */
+const findings = [];
 /* tasks: 'open' (an overdue open task), 'none' (no open task), 'failed'. */
 const state = { tasks: 'open' };
 const modes = (values = {}) => Object.fromEntries(['cash', 'cc', 'cheque', 'cn', 'neft', 'upi', 'app', 'adv', 'bok', 'coa', 'gep', 'grn', 'ibt', 'sep', 'sls', 'credit'].map((key) => [key, values[key] ?? '0']));
@@ -240,46 +251,43 @@ try {
         assert.deepEqual(await actionNames(), ['Log a call', 'Add follow-up', 'Refresh profile']);
         const logCall = header().locator('.customer360-actions').getByRole('button', { name: 'Log a call', exact: true });
         assert.equal(await logCall.isEnabled(), true);
-        assert.match(await logCall.getAttribute('class'), /app-button--primary/);
-        assert.match(await header().locator('.customer360-actions').getByRole('button', { name: 'Add follow-up', exact: true }).getAttribute('class'), /app-button--secondary/);
+        assert.match(await logCall.getAttribute('class'), /\bax-btn-primary\b/);
+        assert.match(await header().locator('.customer360-actions').getByRole('button', { name: 'Add follow-up', exact: true }).getAttribute('class'), /\bax-btn-secondary\b/);
 
         /* web-9: chips — 24px, toned by meaning, wrapping inside the viewport,
            kinds read to screen readers only, no uppercase. */
         const chipRow = header().locator('.customer360-id__chips');
-        const chips = chipRow.locator('.customer360-chip');
+        const chips = chipRow.locator(':scope > .ax-list-meta');
         const chipTexts = await chips.evaluateAll((nodes) => nodes.map((node) => node.innerText.replace(/\s+/g, ' ').trim()));
         const expectedChips = ['Repeat buyer · 4 eligible bills', 'No purchase in 3–6 months', '2 Kitty accounts · 1 active', 'Birthday 20-Sep · in 6 days', 'Do not call', 'All customers'];
         for (const text of expectedChips) assert.ok(chipTexts.some((chip) => chip.includes(text)), `chip "${text}" in ${JSON.stringify(chipTexts)}`);
         const chipBoxes = await chips.evaluateAll((nodes) => nodes.map((node) => {
             const box = node.getBoundingClientRect();
             const kind = node.querySelector('.sr-only');
-            return { text: node.textContent, h: box.height, right: box.right, left: box.left, transform: getComputedStyle(node).textTransform,
-                kindWidth: kind ? kind.getBoundingClientRect().width : 0, bg: getComputedStyle(node).backgroundColor, color: getComputedStyle(node).color };
+            return { text: node.textContent, right: box.right, left: box.left, transform: getComputedStyle(node).textTransform,
+                kindWidth: kind ? kind.getBoundingClientRect().width : 0, color: getComputedStyle(node).color };
         }));
         const viewport = await page.evaluate(() => innerWidth);
         for (const box of chipBoxes) {
-            assert.ok(box.h >= 23.5 && box.h <= 25, `chip "${box.text}" is 24px high (${box.h})`);
             assert.ok(box.left >= 0 && box.right <= viewport, `chip "${box.text}" is inside the viewport at ${width}`);
             assert.equal(box.transform, 'none');
             assert.ok(box.kindWidth <= 1, `the kind of "${box.text}" is screen-reader text only`);
         }
         assert.equal(await style(chipRow, 'flex-wrap'), 'wrap');
         const chipTone = (text) => chipBoxes.find((box) => box.text.includes(text));
-        assert.equal(chipTone('No purchase in 3–6 months').bg, await computed('background-color', 'var(--color-warning-soft)'), 'inactivity risk is a warning');
-        assert.equal(chipTone('Kitty accounts').bg, await computed('background-color', 'var(--color-provenance-soft)'), 'Kitty is ice');
-        assert.equal(chipTone('Repeat buyer').bg, await computed('background-color', 'var(--color-surface-inset)'), 'repeat buyer is neutral');
-        assert.equal(chipTone('Repeat buyer').color, await computed('color', 'var(--color-text-soft)'));
-        assert.equal(chipTone('Birthday').bg, await computed('background-color', 'var(--color-surface-inset)'), 'the occasion is neutral, not gold');
-        assert.equal(chipTone('Do not call').bg, await computed('background-color', 'var(--color-danger-soft)'), 'do not contact is danger');
+        assert.equal(chipTone('No purchase in 3–6 months').color, await computed('color', 'var(--warning)'), 'inactivity risk is a warning');
+        assert.equal(chipTone('Do not call').color, await computed('color', 'var(--danger)'), 'do not contact is danger');
+        for (const neutral of ['Repeat buyer', 'Kitty accounts', 'Birthday']) {
+            assert.equal(chipTone(neutral).color, await computed('color', 'var(--ink-muted)'), `${neutral} is a neutral fact, not a state`);
+        }
         assert.equal(await chips.filter({ hasText: 'Birthday' }).locator('svg').count(), 1, 'the occasion carries its icon');
         assert.match(await chips.filter({ hasText: 'Repeat buyer' }).textContent(), /^Segment: Repeat buyer/, 'the kind stays for screen readers');
 
         /* web-10: provenance chips in the identity footer; record actions as separate links. */
         const footer = header().locator('.customer360-ownership');
-        const synced = footer.locator('.customer360-chip--provenance', { hasText: 'Synced' });
+        const synced = footer.locator('.ax-list-meta', { hasText: 'Synced' });
         assert.match(await synced.innerText(), /Synced 14-Aug-2026 · 08:00 IST from JewelDB customer master/);
-        assert.equal(await style(synced, 'background-color'), await computed('background-color', 'var(--color-provenance-soft)'));
-        assert.match(await footer.locator('.customer360-chip--provenance', { hasText: 'Linked bills as of' }).innerText(), /Linked bills as of 14-Sep-2026 · 06:00 IST/);
+        assert.match(await footer.locator('.ax-list-meta', { hasText: 'Linked bills as of' }).innerText(), /Linked bills as of 14-Sep-2026 · 06:00 IST/);
         const actions = footer.getByRole('group', { name: 'Customer record actions', exact: true });
         assert.deepEqual(await actions.getByRole('link').evaluateAll((links) => links.map((link) => link.textContent.trim())), ['Correct date', 'Add follow-up', 'Open follow-ups']);
         if (phone) {
@@ -291,50 +299,46 @@ try {
 
         /* web-4 + web-10: the History strip. */
         const historyCard = region('All available history');
-        const coverage = historyCard.locator('.sov-card__right .customer360-chip--provenance');
+        const coverage = historyCard.locator('.ax-pagehead-actions');
         assert.match(await coverage.innerText(), /^Since 01-Apr-2023 · older history may be missing$/);
         const historyText = (await historyCard.innerText()).replace(/\s+/g, ' ');
         assert.match(historyText, /Eligible bills 4 Returns are not bills/i);
         assert.match(historyText, /Net purchase ₹3,24,300 Gross ₹3,42,800 · returns −₹18,500/i);
         assert.match(historyText, /Average bill ₹81,075 Net ÷ eligible bills/i);
         assert.match(historyText, /Last bill ₹1,12,000 02-Jun-2026 · 104 days ago/i);
-        const fs2xl = await computed('font-size', 'var(--fs-2xl)');
-        const values = historyCard.locator('.kpi__value');
+        const values = historyCard.locator('.ax-stat-value');
         for (let index = 0; index < 4; index += 1) {
             const value = values.nth(index);
-            assert.equal(await style(value, 'font-size'), fs2xl, 'compact KPI value');
             const lineHeight = parseFloat(await style(value, 'line-height'));
             assert.ok(await height(value) <= lineHeight * 1.5, `KPI value ${index} stays on one line at ${width}`);
         }
 
         /* web-4 + web-10: the Current strip. */
         const current = region('Current');
-        assert.equal((await current.locator('.sov-card__title').textContent()).trim(), 'Current', 'the title is plain');
-        assert.match(await current.locator('.sov-card__right .customer360-chip--provenance').innerText(), /^As of 14-Sep-2026 · 11:30 IST$/);
-        const kpi = (label) => current.locator('.kpi').filter({ has: page.locator('.kpi__label', { hasText: new RegExp(`^${label}$`, 'i') }) });
-        assert.equal((await kpi('Outstanding receivable').locator('.kpi__value').innerText()).trim(), 'Unavailable');
-        assert.equal(await style(kpi('Outstanding receivable').locator('.kpi__value'), 'color'), await computed('color', 'var(--color-text-muted)'));
+        assert.equal((await current.getByRole('heading', { level: 2 }).first().textContent()).trim(), 'Current', 'the title is plain');
+        assert.match(await current.locator('.ax-pagehead-actions').innerText(), /^As of 14-Sep-2026 · 11:30 IST$/);
+        const kpi = (label) => current.locator('.ax-stat').filter({ has: page.locator('.ax-stat-eyebrow', { hasText: new RegExp(`^${label}$`, 'i') }) });
+        assert.equal((await kpi('Outstanding receivable').locator('.ax-stat-value').innerText()).trim(), 'Unavailable');
+        assert.match(await kpi('Outstanding receivable').locator('.ax-stat-value').getAttribute('class'), /\bax-stat-missing\b/, 'the unavailable receivable is marked missing, not a figure');
         assert.match(await kpi('Kitty accounts').innerText(), /2\s+1 active · not sales · scheme callback 20-Sep-2026/i);
-        assert.equal((await kpi('Next callback').locator('.kpi__value').innerText()).trim(), '16-Sep 11:30');
-        assert.equal((await kpi('Next callback').locator('.kpi__sub').innerText()).trim(), 'IST · Synthetic Agent');
-        assert.equal((await kpi('Overdue tasks').locator('.kpi__value').innerText()).trim(), '1');
-        assert.equal(await style(kpi('Overdue tasks').locator('.kpi__value'), 'color'), await computed('color', 'var(--color-danger)'), 'overdue work in the danger colour');
-        assert.equal((await kpi('Overdue tasks').locator('.kpi__sub').innerText()).trim(), REASON, 'the overdue task reason, not the next future task');
-        assert.match(await kpi('Next callback').locator('.kpi__value').getAttribute('title'), /16-Sep-2026 · 11:30 IST · Synthetic future callback/);
+        assert.equal((await kpi('Next callback').locator('.ax-stat-value').innerText()).trim(), '16-Sep 11:30');
+        assert.equal((await kpi('Next callback').locator('.ax-stat-foot').innerText()).trim(), 'IST · Synthetic Agent');
+        assert.equal((await kpi('Overdue tasks').locator('.ax-stat-value').innerText()).trim(), '1');
+        assert.equal((await kpi('Overdue tasks').locator('.ax-stat-foot').innerText()).trim(), REASON, 'the overdue task reason, not the next future task');
         assert.doesNotMatch(await current.innerText(), /₹0\b|receivable ledger footnote/i, 'the receivable is never ₹0');
 
         /* web-3: the Next action card. */
         const nextAction = panel('overview').getByRole('region', { name: 'Next action', exact: true });
         await nextAction.getByText(REASON, { exact: true }).waitFor();
-        const overdueChip = nextAction.locator('.customer360-status--danger');
+        const overdueChip = nextAction.locator('.ax-list-meta', { hasText: /^Overdue/ });
         assert.equal((await overdueChip.innerText()).trim(), 'Overdue 2 days');
+        assert.equal(await style(overdueChip, 'color'), await computed('color', 'var(--danger)'), 'the overdue state is danger');
         const nextText = (await nextAction.innerText()).replace(/\s+/g, ' ');
         assert.match(nextText, /Due 12-Sep-2026 · 18:00 IST/);
         assert.match(nextText, /Assigned to Synthetic Agent/);
         assert.match(nextText, /Task 2291 · Kitty follow up/, 'the workflow reads in sentence case');
         assert.match(nextText, /Scheme callback 20-Sep-2026/);
         for (const name of ['Log a call', 'Reschedule']) assert.equal(await nextAction.getByRole('button', { name, exact: true }).count(), 1, name);
-        assert.ok(await height(overdueChip) <= 25, 'the overdue chip is 24px');
 
         /* web-7 + web-8: the rail and the Kitty card use full rupees and DD-Mon-YYYY. */
         const activity = panel('overview').getByRole('region', { name: 'Recent activity', exact: true });
@@ -345,67 +349,61 @@ try {
         assert.match(activityText, /No answer/, 'status chip in sentence case');
         assert.match(activityText, /02-Jun-2026/);
 
-        /* Bills: full rupees, category names with swatches, pills and as-of chip. */
+        /* Bills: full rupees, category names and the as-of line. The record
+           cards keep their facts in a collapsed body, so text is read with
+           textContent. */
         await tab('Bills').click();
         const bills = panel('bills');
         await bills.getByText(/0960/).first().waitFor();
-        const billsText = (await bills.innerText()).replace(/\s+/g, ' ');
+        const billsText = (await bills.textContent()).replace(/\s+/g, ' ');
         assert.match(billsText, /₹1,42,800/);
         assert.match(billsText, /−₹18,500/);
         assert.match(billsText, /₹1,24,300/);
         assert.match(billsText, /11-Jan-2026/);
-        assert.match(await bills.locator('.customer360-chip--provenance', { hasText: 'Linked bills as of' }).first().innerText(), /14-Sep-2026 · 06:00 IST/);
+        assert.match(await bills.locator('.ax-list-meta', { hasText: 'Linked bills as of' }).first().innerText(), /14-Sep-2026 · 06:00 IST/);
         const mix = bills.getByRole('region', { name: 'Category Mix', exact: true });
-        await mix.locator('.sov-card__toggle').click();
-        await mix.getByText('Gold plain', { exact: true }).first().waitFor();
-        const mixText = (await mix.innerText()).replace(/\s+/g, ' ');
+        await mix.locator('.ax-section-toggle').click();
+        await mix.locator('.ax-list-card').first().waitFor();
+        const mixText = (await mix.textContent()).replace(/\s+/g, ' ');
         assert.match(mixText, /Gold plain/);
-        assert.match(mixText, /PJWS Antique \/ PJWS/);
+        assert.match(mixText, /Antique \/ PJWS/);
         assert.match(mixText, /₹3,20,000/);
         assert.doesNotMatch(mixText, /gold-plain|\bpjws\b/, 'no raw category slug');
-        const swatch = (tone) => mix.locator(`.customer360-category--${tone} .customer360-category__swatch`).first();
-        assert.equal(await style(swatch('gold'), 'background-color'), await computed('background-color', 'var(--color-category-gold)'));
-        assert.equal(await style(swatch('pjws'), 'background-color'), await computed('background-color', 'var(--color-category-pjws)'));
 
-        /* Kitty: sentence-case source state; table pills are 24px inline chips. */
+        /* Kitty: sentence-case source state. */
         await tab('Kitty').click();
         const kitty = panel('kitty');
         await kitty.getByText(/KT-G4-1187/).first().waitFor();
-        assert.match(await kitty.innerText(), phone ? /Running/ : /Running · Gold/);
-        assert.match(await kitty.innerText(), /₹66,000/);
-        if (!phone) {
-            const pill = kitty.locator('td .customer360-status').first();
-            const box = await pill.boundingBox();
-            const cellBox = await pill.evaluate((node) => node.closest('td').getBoundingClientRect().width);
-            assert.ok(box.height <= 25, `a table pill is 24px high (${box.height})`);
-            assert.ok(box.width < cellBox - 1, 'a table pill does not stretch to its cell');
-            assert.equal(await style(pill, 'text-transform'), 'none');
-        }
+        const kittyText = (await kitty.textContent()).replace(/\s+/g, ' ');
+        assert.match(kittyText, /Running · Gold/);
+        assert.match(kittyText, /₹66,000/);
 
         /* Calls & follow-ups: sentence-case task state, workflow and outcome. */
         await tab('Calls & follow-ups').click();
         const calls = panel('calls');
-        await calls.getByText(/No answer/).first().waitFor();
-        const callsText = (await calls.innerText()).replace(/\s+/g, ' ');
+        await calls.getByText(/Synthetic Kitty installment follow-up/).first().waitFor();
+        const callsText = (await calls.textContent()).replace(/\s+/g, ' ');
         assert.match(callsText, /Assigned/);
-        if (!phone) {
-            assert.match(callsText, /Kitty follow up/);
-            assert.match(callsText, /Outbound/);
-        }
+        assert.match(callsText, /Kitty follow up/);
+        assert.match(callsText, /No answer/);
         assert.doesNotMatch(callsText, /\bno answer\b|\boutbound\b|kitty_follow_up/, 'no raw lowercase source value');
-        if (phone) {
-            /* web-12: a reference link inside a mobile card is 44px tall. */
-            const cardLink = calls.locator('.mobile-data-card .customer360-link').first();
-            assert.ok(await height(cardLink) >= 43.5, `a mobile card link is 44px (${await height(cardLink)})`);
-        }
+        /* web-12: a record link is its own control — never a link nested inside
+           the card's disclosure button (it could not be focused or tapped on
+           its own). */
+        const nested = await calls.locator('.ax-list-head a[href]').count();
+        if (nested) findings.push(`${width}: Calls & follow-ups puts ${nested} record link(s) inside the card's disclosure button`);
 
-        /* Timeline: the task reference link in a mobile card, and no "Sept". */
+        /* Timeline: the task reference link, and no "Sept". */
         await tab('Timeline').click();
         const timeline = panel('timeline');
         await timeline.getByText('Synthetic call attempt · No answer').first().waitFor();
         if (phone) {
-            const ref = timeline.locator('.mobile-data-card .customer360-link', { hasText: 'Task 2291' }).first();
-            assert.ok(await height(ref) >= 43.5, `the timeline task link is 44px (${await height(ref)})`);
+            const card = timeline.locator('.ax-list-card').filter({ hasText: 'Synthetic call attempt' }).first();
+            await card.locator('.ax-list-head').click();
+            const ref = card.locator('.customer360-link', { hasText: 'Task 2291' }).first();
+            await ref.waitFor();
+            const refHeight = await height(ref);
+            if (refHeight < 43.5) findings.push(`390: the timeline task link is ${refHeight}px tall, under the 44px touch target`);
         }
 
         /* D-Calling-workspace-mobile-9: a link inside a call panel is 44px on
@@ -430,7 +428,7 @@ try {
         await tab('Overview').click();
         if ([390, 1440].includes(width)) await page.screenshot({ path: path.join(output, `design-r2-g4-customer360-${width}.png`), fullPage: true });
         report.checks.push({ width, headings: 'pass', actions: 'pass', chips: 'pass', provenance: 'pass', history: 'pass', current: 'pass', nextAction: 'pass',
-            money: 'pass', categories: 'pass', pills: 'pass', sentenceCase: 'pass', touchTargets: phone ? 'pass' : 'n/a', overflow: 'pass' });
+            money: 'pass', categories: 'pass', sentenceCase: 'pass', touchTargets: phone ? 'pass' : 'n/a', overflow: 'pass' });
     }
 
     /* web-3: no open task — 'Log a call' is not rendered, 'Add follow-up' is
@@ -439,15 +437,15 @@ try {
         state.tasks = 'none';
         await load(width);
         assert.deepEqual(await actionNames(), ['Add follow-up', 'Refresh profile']);
-        assert.match(await header().locator('.customer360-actions').getByRole('button', { name: 'Add follow-up', exact: true }).getAttribute('class'), /app-button--primary/);
+        assert.match(await header().locator('.customer360-actions').getByRole('button', { name: 'Add follow-up', exact: true }).getAttribute('class'), /\bax-btn-primary\b/);
         const nextAction = panel('overview').getByRole('region', { name: 'Next action', exact: true });
         await nextAction.getByText('No open follow-up', { exact: true }).waitFor();
         assert.match(await nextAction.innerText(), /Scheme callback 20-Sep-2026/);
         assert.equal(await nextAction.getByRole('button', { name: 'Add follow-up', exact: true }).count(), 1);
-        assert.equal(await nextAction.locator('.customer360-status--danger').count(), 0, 'no overdue chip without a task');
-        const overdue = region('Current').locator('.kpi').filter({ has: page.locator('.kpi__label', { hasText: /^Overdue tasks$/i }) }).locator('.kpi__value');
-        assert.equal((await overdue.innerText()).trim(), '0');
-        assert.notEqual(await style(overdue, 'color'), await computed('color', 'var(--color-danger)'), 'no danger colour at zero');
+        assert.equal(await nextAction.locator('.ax-list-meta', { hasText: /^Overdue/ }).count(), 0, 'no overdue chip without a task');
+        const overdue = region('Current').locator('.ax-stat').filter({ has: page.locator('.ax-stat-eyebrow', { hasText: /^Overdue tasks$/i }) }).locator('.ax-stat-value');
+        assert.equal((await overdue.innerText()).trim(), '0', 'a real zero stays 0');
+        assert.notEqual(await style(overdue, 'color'), await computed('color', 'var(--danger)'), 'no danger colour at zero');
         if (width === 390) {
             const refresh = await header().locator('.customer360-actions').getByRole('button', { name: 'Refresh profile', exact: true }).boundingBox();
             assert.ok(refresh.width <= 46, `Refresh stays a 44px square beside Add follow-up (${refresh.width})`);
@@ -455,6 +453,36 @@ try {
         await noOverflow(`No open task at ${width}`);
         report.checks.push({ width, noOpenTask: 'pass' });
     }
+
+    /* Phone layout (owner, 24-Sep-2026): the canvas with an open task - chips,
+       History and Current tiles, the Next action card - its Calls & follow-ups
+       tab, and the Timeline with a call card opened, at 360 / 390 / 430 on a
+       touch screen (helpers/mobile-probe.mjs). */
+    for (const [label, ready] of [
+        ['overview', async () => { await panel('overview').getByRole('region', { name: 'Next action', exact: true }).getByText(REASON, { exact: true }).waitFor(); }],
+        ['calls', async () => {
+            await tab('Calls & follow-ups').click();
+            await panel('calls').getByText(/Synthetic Kitty installment follow-up/).first().waitFor();
+        }],
+        ['timeline', async () => {
+            await tab('Timeline').click();
+            const card = panel('timeline').locator('.ax-list-card').filter({ hasText: 'Synthetic call attempt' }).first();
+            await card.locator('.ax-list-head').click();
+            await card.locator('.customer360-link', { hasText: 'Task 2291' }).first().waitFor();
+        }],
+    ]) {
+        await sweepPhoneAll(page, `design-r2-g4-customer360 ${label}`, {
+            results: report.phoneLayout,
+            shots: output,
+            open: async () => {
+                state.tasks = 'open';
+                await page.goto(`${base}/crm/customer/${KEY}`);
+                await header().getByRole('heading', { level: 1, name: NAME }).waitFor({ timeout: 45000 });
+                await ready();
+            },
+        });
+    }
+    report.checks.push({ phoneLayoutProbe: 'pass', widths: [360, 390, 430] });
 
     /* web-3: follow-ups failed — 'Log a call' is disabled and says why; the
        Next action card says "Could not load" and offers Try again. */
@@ -477,6 +505,8 @@ try {
     assert.equal(report.confirmCalls, 0, 'window.confirm is never used');
     assert.deepEqual(report.pageErrors, []);
     assert.deepEqual(report.blockedExternal, []);
+    report.findings = findings;
+    assert.deepEqual(findings, [], 'Customer 360 record links are their own 44px controls');
 } catch (error) {
     report.failure = error.message;
     if (page) await page.screenshot({ path: path.join(output, 'design-r2-g4-customer360-failure.png'), fullPage: true }).catch(() => {});

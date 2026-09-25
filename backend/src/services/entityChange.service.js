@@ -55,7 +55,9 @@ const SOURCE_REF_MAX = 300;
 export const ENTITY_STATE_FIELDS = Object.freeze({
     employee: Object.freeze(['id', 'emp_code', 'full_name', 'email', 'role', 'branch_id', 'branch_ids', 'is_active']),
     admin:    Object.freeze(['id', 'full_name', 'email', 'role', 'is_active']),
-    branch:   Object.freeze(['id', 'code', 'name', 'location', 'city', 'address', 'state', 'gmap_link', 'is_active']),
+    /* sells is audited: marking a showroom a warehouse removes its vendor-order cap and
+       takes it out of every target and sales total, so who did it and when must be on record. */
+    branch:   Object.freeze(['id', 'code', 'name', 'location', 'city', 'address', 'state', 'gmap_link', 'is_active', 'opened_on', 'sells']),
     staff:    Object.freeze(['id', 'emp_code', 'full_name', 'staff_role', 'branch_id', 'is_active']),
     category: Object.freeze(['id', 'main_category', 'category_name', 'is_active']),
 });

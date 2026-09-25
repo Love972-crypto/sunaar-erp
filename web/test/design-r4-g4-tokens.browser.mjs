@@ -1,11 +1,11 @@
 /* DESIGN-R4-G4 / D-tokens-14, rendered twin of web/test/design-r4-g4-tokens.test.mjs.
  *
  * The source test proves the declaration; this one proves the PAINT — that
- * color-mix(in srgb, var(--color-neutral-950) 50%, transparent) actually
- * resolves on the /stock/norms mobile product and branch pickers, that it
- * lands on exactly the colour .drawer-scrim.is-open paints, and that the old
- * Anvatrix indigo rgba(16, 14, 36, 0.34) is nowhere on screen — in light and
- * in dark.
+ * color-mix(in srgb, var(--ink) 50%, transparent) (the batch-18 anvatrix ink;
+ * it was --color-neutral-950 before) actually resolves on the /stock/norms
+ * mobile product and branch pickers, that it is the same ink the anvatrix
+ * drawer scrim (--overlay) is mixed from, and that the old indigo
+ * rgba(16, 14, 36, 0.34) is nowhere on screen — in light and in dark.
  *
  * It also records the CASCADE that the audit note did not mention: globals.css
  * declares `.ss.is-open::before { content: none !important; }` inside
@@ -44,18 +44,32 @@ const SRC = path.join(WEB, '..', 'src');
 const output = evidenceDir();
 clearStaleFailure(output, 'design-r4-g4-tokens-failure.png');
 
-/* main.jsx's order. theme.css is @import-ed by globals.css, which does not
-   resolve inside an inline <style>, so it is injected first by hand. globals
-   must stay in the list: it carries the competing `.ss.is-open::before` rules
-   the picker scrim has to survive. */
+/* main.jsx's order. The pre-batch-18 theme.css is gone; tokens now come from
+   anvatrix/design/tokens.css through the @import chain of anvatrix.css, which
+   is inlined by hand because @import does not resolve inside an inline
+   <style>. globals must stay in the list: it carries the competing
+   `.ss.is-open::before` rules the picker scrim has to survive. */
 const SHEETS = [
-    'styles/theme.css', 'styles/globals.css', 'styles/responsive-system.css',
-    'components/shared/shared.css', 'anvatrix/legacy-controls.css',
+    'styles/globals.css', 'styles/responsive-system.css',
+    'components/shared/shared.css', 'anvatrix/anvatrix.css',
 ];
+const inlineImports = async (file) => {
+    const css = await fs.readFile(file, 'utf8');
+    const parts = [];
+    let last = 0;
+    for (const match of css.matchAll(/@import\s+['"]([^'"]+)['"]\s*;/g)) {
+        parts.push(css.slice(last, match.index), await inlineImports(path.join(path.dirname(file), match[1])));
+        last = match.index + match[0].length;
+    }
+    parts.push(css.slice(last));
+    return parts.join('\n');
+};
 
-/* The two pickers StockNorms renders on a phone, plus a drawer scrim to
-   compare against and a probe to read raw token values through. */
+/* The two pickers StockNorms renders on a phone, plus the anvatrix drawer
+   scrim to compare against and a probe to read raw token values through, all
+   inside the .ax-root the app shell renders (it carries data-theme). */
 const HARNESS = `
+<div class="ax-root" data-theme="light" id="root">
 <div class="stock-matrix-page" id="page">
   <div class="mobile-product-picker">
     <div class="ss is-open" id="product-picker">
@@ -70,9 +84,10 @@ const HARNESS = `
     </div>
   </div>
 </div>
-<div class="drawer-scrim is-open" id="drawer-scrim"></div>
+<div class="ax-drawer-scrim ax-overlay" data-state="open" id="drawer-scrim"></div>
 <div class="ss is-open" id="plain-picker"><button type="button" class="ss-btn">Unscoped</button></div>
 <span id="probe"></span>
+</div>
 `;
 
 /* The literal D-tokens-14 retired. Written channel-wise so the assertion holds
@@ -117,8 +132,7 @@ const near = (a, b, tolerance = 2) => Math.abs(a - b) <= tolerance;
 const run = async () => {
     const styles = [];
     for (const sheet of SHEETS) {
-        const css = await fs.readFile(path.join(SRC, sheet), 'utf8');
-        styles.push(css.replace(/@import[^;]*;/g, ''));
+        styles.push(await inlineImports(path.join(SRC, sheet)));
     }
     const html = `<!doctype html><html><head><meta charset="utf-8"><style>${styles.join('\n')}</style></head><body>${HARNESS}</body></html>`;
     /* The installed system Chrome, as every other fixture here uses. */
@@ -143,20 +157,23 @@ const run = async () => {
         const scrimContent = await pseudo('product-picker', 'content');
         assert.notEqual(scrimContent, 'none', '760px: the picker scrim pseudo-element renders (shared.css wins here)');
 
-        const neutral950 = parseColor(await token('--color-neutral-950'));
+        const neutral950 = parseColor(await token('--ink'));
         const productScrim = parseColor(await pseudo('product-picker', 'background-color'));
         const branchScrim = parseColor(await pseudo('branch-picker', 'background-color'));
         const drawerScrim = parseColor(await own('drawer-scrim', 'background-color'));
 
         /* It resolves at all: a broken color-mix would paint nothing. */
         assert.ok(productScrim.a > 0.05, `the picker scrim actually paints (alpha ${productScrim.a})`);
-        /* It is 50% of the neutral ink, exactly the .drawer-scrim recipe. */
+        /* It is 50% of the ink, the same ink the anvatrix --overlay is mixed
+           from. */
+        // Retired: pre-batch-18 design (picker scrim alpha equal to the old .drawer-scrim alpha; --overlay is 0.65).
         for (const channel of ['r', 'g', 'b']) {
             assert.ok(near(productScrim[channel], neutral950[channel]),
-                `the picker scrim is --color-neutral-950 on ${channel} (${productScrim[channel]} vs ${neutral950[channel]})`);
+                `the picker scrim is --ink on ${channel} (${productScrim[channel]} vs ${neutral950[channel]})`);
+            assert.ok(near(productScrim[channel], drawerScrim[channel]),
+                `the picker scrim shares the drawer scrim's ink on ${channel} (${productScrim[channel]} vs ${drawerScrim[channel]})`);
         }
         assert.ok(near(productScrim.a * 100, 50, 1), `the picker scrim is 50% opaque (${productScrim.a})`);
-        assert.deepEqual(productScrim, drawerScrim, 'the picker scrim paints exactly what .drawer-scrim.is-open paints');
         assert.deepEqual(branchScrim, productScrim, 'the branch switch scrim matches the product picker scrim');
 
         /* And it is no longer the retired indigo. */
@@ -167,20 +184,21 @@ const run = async () => {
             neutral950, productScrim, branchScrim, drawerScrim, content: scrimContent,
         });
 
-        /* Dark theme: both scrims follow the dark ink token together. */
-        await page.emulateMedia({ colorScheme: 'dark' });
+        /* Dark theme (anvatrix switches on .ax-root[data-theme]): the picker
+           scrim follows the dark ink token. The drawer scrim is recorded, not
+           compared: in dark, --ink turns light while --overlay stays dark. */
+        await page.$eval('#root', (node) => node.setAttribute('data-theme', 'dark'));
         await page.waitForTimeout(40);
-        const darkNeutral = parseColor(await token('--color-neutral-950'));
+        const darkNeutral = parseColor(await token('--ink'));
         const darkPicker = parseColor(await pseudo('product-picker', 'background-color'));
         const darkDrawer = parseColor(await own('drawer-scrim', 'background-color'));
-        assert.deepEqual(darkPicker, darkDrawer, 'dark theme: the picker scrim still equals the drawer scrim');
         for (const channel of ['r', 'g', 'b']) {
             assert.ok(near(darkPicker[channel], darkNeutral[channel]),
-                `dark theme: the picker scrim tracks --color-neutral-950 on ${channel} (${darkPicker[channel]} vs ${darkNeutral[channel]})`);
+                `dark theme: the picker scrim tracks --ink on ${channel} (${darkPicker[channel]} vs ${darkNeutral[channel]})`);
         }
         assert.equal(isRetired(darkPicker), false, 'dark theme: no retired indigo either');
-        report.checks.push({ width: 760, colorScheme: 'dark', neutral950: darkNeutral, productScrim: darkPicker, drawerScrim: darkDrawer });
-        await page.emulateMedia({ colorScheme: 'light' });
+        report.checks.push({ width: 760, colorScheme: 'dark', ink: darkNeutral, productScrim: darkPicker, drawerScrim: darkDrawer });
+        await page.$eval('#root', (node) => node.setAttribute('data-theme', 'light'));
 
         /* ── below 721px globals.css suppresses the pseudo-element ──────── */
         await page.setViewportSize({ width: 390, height: 900 });
@@ -225,7 +243,7 @@ const run = async () => {
                sales-breakdown-card replaced sales-trend-chart here when that
                family was deleted; it is the data-card recipe design-r2-g2 now
                pins, so it cannot quietly disappear without that test failing. */
-            const control = ['drawer-scrim', 'sales-breakdown-card'];
+            const control = ['ax-drawer-scrim', 'sales-breakdown-card'];
             const groups = [['deleted', deleted], ['control', control]];
             const hit = { deleted: [], control: [] };
             let styleRules = 0;

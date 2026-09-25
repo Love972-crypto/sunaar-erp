@@ -10,6 +10,7 @@ import { resolveSlab, slabContainsSql, slabIsTopSql } from './normSlab.rules.js'
    which imports this one. */
 import { photoUrlForRow } from './productPhotoLinks.js';
 import { openOrderPcsSql } from './vendorAvailability.js';
+import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
 import {
     EMPTY_STOCK_FINGERPRINT, STOCK_FINGERPRINT_VERSION, isLegacyStockProof, legacyStockFingerprintSql,
     readStockProofRosterTx, readStockSnapshotProofTx, stockContentFingerprintSql, stockSourceHealthState,
@@ -225,9 +226,9 @@ const branchForOrderTx = async (client, branchId, actor, central = false) => {
         throw capacityFailure('BRANCH_PERMISSION_REQUIRED', 'You do not have access to this branch.', {}, 403);
     }
     // ROSTER read: production core.v_active_branches has no is_active filter; only an active showroom can order.
-    const result = await client.query(`SELECT v.id, v.code, v.active_since::text, b.sells
-        FROM core.v_active_branches v JOIN core.branches b ON b.id=v.id
-        WHERE v.id=$1 AND v.is_active=TRUE`, [id]);
+    // sells comes from the same roster row (2026_08_19_branch_roster.sql selects it). Only an explicit
+    // FALSE marks a warehouse; a missing value keeps the branch capped, never the reverse.
+    const result = await client.query(`SELECT id,code,active_since::text,sells FROM core.v_active_branches WHERE id=$1 AND is_active=TRUE`, [id]);
     if (!result.rowCount) throw capacityFailure('BRANCH_UNMAPPED', 'The order branch is not in the active branch roster.', { branch_id: id });
     const branch = result.rows[0];
     const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
@@ -1000,12 +1001,12 @@ export const getNormVendorOptionsTx = async (client, { slabId, branchId, page = 
           AND NOT ${otherSlab}`;
     const params = [slab.product_id, id, mainCategory, slab.min_weight, slab.max_weight, isTop];
     const count = await client.query(`SELECT COUNT(*)::int AS total ${candidates}`, params);
-    const total = Number(count.rows[0].total), pages = Math.ceil(total / 15), currentPage = Math.min(requestedPage, Math.max(1, pages));
+    const total = Number(count.rows[0].total), pages = Math.ceil(total / PAGINATION_PAGE_SIZE), currentPage = Math.min(requestedPage, Math.max(1, pages));
     const products = await client.query(`SELECT p.id,p.vendor_id,p.name,p.vendor_tag_id,p.master_category,p.status,
         p.net_weight,p.diamond_carat,p.stock_pcs,${openPcs} AS open_order_pcs,${availablePcs}::int AS available_pcs,
         a.vendor_name,a.contact_person,m.id AS mapping_id,
         (SELECT ph.id FROM vendors.product_photos ph WHERE ph.product_id=p.id ORDER BY ph.sort_order,ph.id LIMIT 1) AS primary_photo_id
-        ${candidates} ORDER BY a.vendor_name,p.name,p.id LIMIT 15 OFFSET $7`, [...params, (currentPage - 1) * 15]);
+        ${candidates} ORDER BY a.vendor_name,p.name,p.id LIMIT ${PAGINATION_PAGE_SIZE} OFFSET $7`, [...params, (currentPage - 1) * PAGINATION_PAGE_SIZE]);
     // Vendor products of this category that are not candidates, counted by the
     // first failing rule. A product mapped to a different norm product is not
     // a candidate for this slab and is not counted.
@@ -1048,7 +1049,7 @@ export const getNormVendorOptionsTx = async (client, { slabId, branchId, page = 
             open_order_pcs: row.open_order_pcs == null ? null : Number(row.open_order_pcs),
             available_pcs: row.available_pcs == null ? null : Number(row.available_pcs),
             primary_photo_url: photoId == null ? null : photoUrlForRow({ id: photoId }, { status: row.status, audience: 'staff' }) })),
-        pagination: { page: currentPage, perPage: 15, total, pages } };
+        pagination: { page: currentPage, perPage: PAGINATION_PAGE_SIZE, total, pages } };
 };
 
 /** Read-only: no capacity gate, no row locks, so it never queues behind a
@@ -1781,7 +1782,8 @@ export const publishCapacitySnapshotTx = async (client, evidence) => {
  * locks. Remap is an explicit reviewer action: preview, then apply with the
  * unchanged fingerprint, under the capacity gate, audited. */
 
-const REVIEW_PAGE_SIZE = 15;
+/* The shared operational page size (utils/pagination.js), never a literal. */
+const REVIEW_PAGE_SIZE = PAGINATION_PAGE_SIZE;
 const REVIEW_QUEUE_TYPES = Object.freeze(['products', 'scopes', 'legacy']);
 
 const assertCapacityReviewer = (actor) => {
@@ -1801,7 +1803,7 @@ const readOnlySnapshot = async (work) => {
     finally { client.release(); }
 };
 
-/* Fixed-15 operational pagination; a page past the end clamps to the last page. */
+/* Fixed operational pagination (PAGINATION_PAGE_SIZE); a page past the end clamps to the last page. */
 const reviewPaging = (total, requested) => {
     const pages = Math.ceil(total / REVIEW_PAGE_SIZE);
     const page = Math.min(requested, Math.max(1, pages));
@@ -1932,8 +1934,10 @@ const readinessSnapshot = (actor, { now, reviewer }) => {
               WHERE o.branch_id IS NULL AND attr.branch_id IS NULL AND o.status<>ALL($1::text[]) AND c.id IS NULL
                 AND NOT ${legacyLineDisposedSql('o.id', 'oi.id')}) AS unattributed_legacy_orders` : ''}`,
         reviewer ? [TERMINAL] : [])).rows[0];
-        const sellRows = roster.length
-            ? (await client.query(`SELECT id, sells FROM core.branches WHERE id = ANY($1::int[])`, [roster.map((branch) => branch.id)])).rows
+        /* ROSTER read: the sells flag of the same active roster rows (the view selects it). Only an
+           explicit FALSE is a warehouse; a branch with no row or no value keeps every block. */
+        const sellRows = ids.length
+            ? (await client.query(`SELECT id,sells FROM core.v_active_branches WHERE is_active=TRUE AND id=ANY($1::int[])`, [ids])).rows
             : [];
         const sellsById = new Map(sellRows.map((row) => [Number(row.id), row.sells !== false]));
         const activeMappings = Number(globals.active_mappings);
@@ -2228,7 +2232,7 @@ const legacyQueueTx = async (client, { page, branchId, now }) => {
 };
 
 /** GET /capacity/review-queue?type=products|scopes|legacy&branch_id=&page=
- * Fixed 15 per page, read-only. branch_id filters scopes and legacy orders. */
+ * Fixed PAGINATION_PAGE_SIZE per page, read-only. branch_id filters scopes and legacy orders. */
 export const listCapacityReviewQueue = async (input = {}, actor, { now = new Date() } = {}) => {
     assertCapacityReviewer(actor);
     const type = String(input.type ?? '').trim();

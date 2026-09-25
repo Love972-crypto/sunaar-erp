@@ -3,13 +3,13 @@
    this report — other people's walking counts stay on the live strip only. */
 
 import { pool } from '../config/db.js';
-import { FLOOR_SOURCES, GATE_ROLES } from './floorWheel.js';
-import { operationalPagination, paged } from '../utils/pagination.js';
+import { FLOOR_SOURCES, GATE_ROLES, NOT_PURCHASED_LABELS, NOT_PURCHASED_REASONS } from './floorWheel.js';
+import { exportPagination, exportRequested, operationalPagination, paged } from '../utils/pagination.js';
 
 const fail = (status, message, code) => Object.assign(new Error(message), { status, code });
 
 const HEAD_ROLES = new Set(['super_admin', 'admin']);
-const VIEWS = new Set(['records', 'days', 'showrooms', 'rsos', 'sources', 'hours']);
+const VIEWS = new Set(['records', 'days', 'showrooms', 'rsos', 'sources', 'hours', 'mis']);
 const SOURCE_LABELS = Object.freeze({
     gate: 'Gate',
     lead: 'Lead',
@@ -245,7 +245,11 @@ export const parseFloorReportQuery = (query = {}, today) => {
     if (!VIEWS.has(view)) throw fail(422, 'Choose a valid report view.', 'view');
     const source = String(query.source || '').trim();
     if (source && !FLOOR_SOURCES.includes(source)) throw fail(422, 'Choose a valid source.', 'source');
-    const { page, perPage, limit, offset } = operationalPagination(query);
+    /* A browser-built export reads EXPORT_PAGE_SIZE rows per request, so it
+       does not rebuild the whole range once per fifty records. */
+    const { page, perPage, limit, offset } = exportRequested(query.export)
+        ? exportPagination(query)
+        : operationalPagination(query);
     const pageOf = (value) => {
         const parsed = Number(value);
         return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 1;
@@ -255,6 +259,7 @@ export const parseFloorReportQuery = (query = {}, today) => {
         page, perPage, limit, offset, today,
         notesPage: pageOf(query.npage),
         closesPage: pageOf(query.cpage),
+        repeatPage: pageOf(query.rpage),
         rangeIncludesToday: to === today,
     };
 };
@@ -338,6 +343,7 @@ const loadVisits = async (client, branchIds, from, to, employeeId) => {
                 v.purchased, v.kitty_enrolled, v.source, v.source_detail,
                 v.close_reason, v.closed_by, v.closed_by_name, v.closed_at,
                 v.opened_at, v.send_back_from_id, v.skipped_employee_id, v.empty_form,
+                v.not_purchased_reason, v.not_purchased_note,
                 b.code AS branch_code, b.name AS branch_name,
                 assigned.full_name AS assigned_name, assigned.emp_code AS assigned_code,
                 requested.full_name AS requested_name, requested.emp_code AS requested_code
@@ -376,6 +382,18 @@ const loadNotes = async (client, branchIds, from, to, employeeId) => {
 
 const yesNo = (value) => (value === true ? 'Yes' : value === false ? 'No' : 'Not recorded');
 
+export const NO_REASON_LABEL = 'No reason recorded';
+
+/** The RSO's reason on a closed "did not purchase" form. A form closed
+    before the reason existed says so; it is never folded into another reason. */
+export const notPurchasedLabel = (row) => {
+    if (row?.status !== 'closed' || row?.purchased !== false) return null;
+    const code = row.not_purchased_reason;
+    if (!NOT_PURCHASED_LABELS[code]) return NO_REASON_LABEL;
+    if (code === 'other') return String(row.not_purchased_note || '').trim() ? `Other: ${String(row.not_purchased_note).trim()}` : 'Other';
+    return NOT_PURCHASED_LABELS[code];
+};
+
 const visitRecord = (row, marked) => ({
     id: `visit:${row.id}`,
     kind: 'visit',
@@ -403,6 +421,9 @@ const visitRecord = (row, marked) => ({
     source: row.source || null,
     sourceDetail: row.source_detail || null,
     closeReason: row.close_reason || null,
+    notPurchasedReason: row.not_purchased_reason || null,
+    notPurchasedNote: row.not_purchased_note || null,
+    notPurchasedLabel: notPurchasedLabel(row),
     closedByName: row.closed_by_name || null,
     closedAt: row.closed_at || null,
     openedAt: row.opened_at || null,
@@ -528,6 +549,594 @@ const pageRows = (rows, page, perPage) => {
     return paged(rows.slice(start, start + perPage), total, { page: safePage, perPage });
 };
 
+/* ---------- Floor MIS (view 'mis') ----------
+   Built only from roster-marked showroom-days. A customer is a visit that was
+   not sent back (the send-back row is replaced by a new row for the same
+   customer). A rate exists only when its denominator is a positive count of
+   recorded answers; an open visit is never counted as "did not purchase". */
+
+const WEEKDAY_LABELS = Object.freeze(['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']);
+/* Monday first, the way the showrooms read a week. */
+const WEEKDAY_ORDER = Object.freeze([1, 2, 3, 4, 5, 6, 0]);
+
+export const weekdayOf = (day) => {
+    if (!isDay(day)) return null;
+    return new Date(`${day}T00:00:00Z`).getUTCDay();
+};
+
+/** Last ten digits of an Indian mobile, or null when fewer than ten digits exist. */
+export const mobileKey = (value) => {
+    const digits = String(value || '').replace(/\D/g, '');
+    return digits.length >= 10 ? digits.slice(-10) : null;
+};
+
+/** Close reasons are free text: group by trimmed, lower-case, single-spaced text. */
+export const reasonKey = (value) => String(value || '').trim().replace(/\s+/g, ' ').toLowerCase();
+
+const newMisBag = () => ({
+    customers: 0,
+    walkings: 0,
+    personal: 0,
+    open: 0,
+    closed: 0,
+    sentBack: 0,
+    exceptionCloses: 0,
+    purchasedYes: 0,
+    purchasedNo: 0,
+    kittyYes: 0,
+    kittyNo: 0,
+    times: [],
+});
+
+const addMisVisit = (bag, visit) => {
+    if (visitIsVoid(visit)) {
+        bag.sentBack += 1;
+        return;
+    }
+    bag.customers += 1;
+    if (visitCountsAsWalking(visit)) bag.walkings += 1;
+    if (visitIsPersonal(visit)) bag.personal += 1;
+    if (visit.status === 'closed') bag.closed += 1;
+    else bag.open += 1;
+    if (visitIsExceptionClose(visit)) bag.exceptionCloses += 1;
+    if (closedAnswer(visit, 'purchased')) {
+        if (visit.purchased === true) bag.purchasedYes += 1;
+        else bag.purchasedNo += 1;
+    }
+    if (closedAnswer(visit, 'kitty_enrolled')) {
+        if (visit.kitty_enrolled === true) bag.kittyYes += 1;
+        else bag.kittyNo += 1;
+    }
+    const time = visitWithCustomerMs(visit);
+    if (time != null) bag.times.push(time);
+};
+
+const freezeMis = (bag) => {
+    const purchase = rateOf(bag.purchasedYes, bag.purchasedNo);
+    const kitty = rateOf(bag.kittyYes, bag.kittyNo);
+    return {
+        customers: bag.customers,
+        walkings: bag.walkings,
+        personal: bag.personal,
+        open: bag.open,
+        closed: bag.closed,
+        sentBack: bag.sentBack,
+        exceptionCloses: bag.exceptionCloses,
+        purchasedYes: bag.purchasedYes,
+        purchasedNo: bag.purchasedNo,
+        purchaseRate: purchase.rate,
+        purchaseRecorded: purchase.recorded,
+        kittyYes: bag.kittyYes,
+        kittyNo: bag.kittyNo,
+        kittyRate: kitty.rate,
+        kittyRecorded: kitty.recorded,
+        averageWithCustomerMs: meanNumber(bag.times),
+        medianWithCustomerMs: medianNumber(bag.times),
+        withCustomerCount: bag.times.length,
+    };
+};
+
+const perDay = (count, days) => (days > 0 ? count / days : null);
+
+/** Every MIS block from rows that already sit on roster-marked showroom-days.
+    visits  crm.floor_visits rows (filters applied)
+    notes   crm.floor_gate_notes rows (filters applied)
+    roster  present rows { branch_id, day, employee_id, full_name, emp_code } — not RSO-filtered
+    turns   counted walkings { branch_id, day, employee_id, walkings } — not RSO- or source-filtered
+    marked  Set of 'branchId:day' keys that have a roster */
+/** A walking band at this showroom in force at any time on this IST day.
+    bands: { branch_id, employee_id, set_at, removed_at } from the history on
+    crm.floor_rotation.walking_band. */
+export const bandOnDay = (bands, branchId, employeeId, day) => (bands || []).some((band) => {
+    if (Number(band.branch_id) !== Number(branchId) || Number(band.employee_id) !== Number(employeeId)) return false;
+    const from = kolkataDay(band.set_at);
+    if (!from || from > day) return false;
+    const until = band.removed_at == null ? null : kolkataDay(band.removed_at);
+    return until == null || until >= day;
+});
+
+export const buildFloorAnalysis = ({
+    visits = [],
+    notes = [],
+    roster = [],
+    turns = [],
+    bands = [],
+    showrooms = [],
+    marked = new Set(),
+    from,
+    to,
+    employeeId = null,
+    repeatPage = 1,
+    perPage = 50,
+} = {}) => {
+    const days = eachReportDay(from, to);
+    const rosterMarked = marked.size > 0;
+    const inMarked = (branchId, day) => marked.has(`${Number(branchId)}:${day}`);
+    const rows = visits.filter((visit) => inMarked(visit.branch_id, visit.visit_date));
+    const noteRows = notes.filter((note) => inMarked(note.branch_id, note.note_date));
+
+    const total = newMisBag();
+    for (const visit of rows) addMisVisit(total, visit);
+
+    /* Daily trend: a day with no marked showroom has no figures at all. */
+    const markedByDay = new Map(days.map((day) => [day, 0]));
+    const markedByWeekday = new Map(WEEKDAY_ORDER.map((weekday) => [weekday, 0]));
+    const markedByBranch = new Map();
+    for (const key of marked) {
+        const cut = key.indexOf(':');
+        const branchId = Number(key.slice(0, cut));
+        const day = key.slice(cut + 1);
+        if (!markedByDay.has(day)) continue;
+        markedByDay.set(day, markedByDay.get(day) + 1);
+        const weekday = weekdayOf(day);
+        markedByWeekday.set(weekday, (markedByWeekday.get(weekday) || 0) + 1);
+        markedByBranch.set(branchId, (markedByBranch.get(branchId) || 0) + 1);
+    }
+    const dayBags = new Map(days.map((day) => [day, newMisBag()]));
+    for (const visit of rows) {
+        const bag = dayBags.get(visit.visit_date);
+        if (bag) addMisVisit(bag, visit);
+    }
+    const daily = days.map((day) => {
+        const markedShowrooms = markedByDay.get(day) || 0;
+        return {
+            day,
+            weekday: weekdayOf(day),
+            markedShowrooms,
+            rosterMarked: markedShowrooms > 0,
+            ...(markedShowrooms > 0 ? freezeMis(dayBags.get(day)) : { customers: null, purchasedYes: null, purchaseRate: null, kittyYes: null }),
+        };
+    });
+
+    /* Hours of arrival (IST) and weekdays. A marked day with no arrival in an
+       hour is a real zero for that hour. */
+    const hourBags = Array.from({ length: 24 }, () => newMisBag());
+    let hourUnknown = 0;
+    const weekdayBags = new Map(WEEKDAY_ORDER.map((weekday) => [weekday, newMisBag()]));
+    for (const visit of rows) {
+        if (visitIsVoid(visit)) continue;
+        const hour = kolkataHour(visit.opened_at);
+        if (hour == null) hourUnknown += 1;
+        else addMisVisit(hourBags[hour], visit);
+        const weekday = weekdayOf(visit.visit_date);
+        if (weekdayBags.has(weekday)) addMisVisit(weekdayBags.get(weekday), visit);
+    }
+    const markedShowroomDays = [...markedByDay.values()].reduce((sum, value) => sum + value, 0);
+    const hours = hourBags.map((bag, hour) => ({
+        hour,
+        ...freezeMis(bag),
+        perMarkedShowroomDay: rosterMarked ? perDay(bag.customers, markedShowroomDays) : null,
+    }));
+    const peak = rosterMarked && total.customers > 0
+        ? hours.reduce((best, row) => (row.customers > best.customers ? row : best), hours[0])
+        : null;
+    const weekdays = WEEKDAY_ORDER.map((weekday) => {
+        const markedDays = markedByWeekday.get(weekday) || 0;
+        const frozen = freezeMis(weekdayBags.get(weekday));
+        return {
+            weekday,
+            label: WEEKDAY_LABELS[weekday],
+            markedShowroomDays: markedDays,
+            ...(markedDays > 0 ? frozen : { customers: null, purchasedYes: null, purchaseRate: null }),
+            perMarkedShowroomDay: markedDays > 0 ? perDay(frozen.customers, markedDays) : null,
+        };
+    });
+
+    /* Close-incomplete reasons: written by a manager, a separate group from
+       the RSO's reason for a plain "No" (below). */
+    const reasonMap = new Map();
+    let closedNoAnswer = 0;
+    for (const visit of rows) {
+        if (visit.status !== 'closed') continue;
+        if (visitIsExceptionClose(visit)) {
+            const key = reasonKey(visit.close_reason);
+            const entry = reasonMap.get(key) || { key, label: String(visit.close_reason).trim().replace(/\s+/g, ' '), count: 0, purchasedYes: 0, purchasedNo: 0 };
+            entry.count += 1;
+            if (closedAnswer(visit, 'purchased')) {
+                if (visit.purchased === true) entry.purchasedYes += 1;
+                else entry.purchasedNo += 1;
+            }
+            reasonMap.set(key, entry);
+        }
+        if (!closedAnswer(visit, 'purchased')) closedNoAnswer += 1;
+    }
+    const reasons = [...reasonMap.values()]
+        .sort((left, right) => right.count - left.count || left.label.localeCompare(right.label, 'en', { sensitivity: 'base' }))
+        .map((entry) => ({
+            ...entry,
+            share: total.exceptionCloses > 0 ? entry.count / total.exceptionCloses : null,
+        }));
+    /* Why not purchased, as the RSO picked it on close. Share is of closed
+       forms answered "did not purchase". A form closed before the reason
+       existed stays its own "No reason recorded" row. */
+    const notBoughtMap = new Map([...NOT_PURCHASED_REASONS, 'missing'].map((code) => [code, {
+        key: code,
+        label: code === 'missing' ? NO_REASON_LABEL : NOT_PURCHASED_LABELS[code],
+        count: 0,
+        notes: new Map(),
+    }]));
+    for (const visit of rows) {
+        if (!closedAnswer(visit, 'purchased') || visit.purchased !== false) continue;
+        const code = NOT_PURCHASED_LABELS[visit.not_purchased_reason] ? visit.not_purchased_reason : 'missing';
+        const entry = notBoughtMap.get(code);
+        entry.count += 1;
+        if (code === 'other') {
+            const text = String(visit.not_purchased_note || '').trim().replace(/\s+/g, ' ');
+            const key = reasonKey(text);
+            const note = entry.notes.get(key) || { label: text || 'Not written', count: 0 };
+            note.count += 1;
+            entry.notes.set(key, note);
+        }
+    }
+    const notPurchasedReasons = [...notBoughtMap.values()]
+        .filter((entry) => entry.count > 0)
+        .sort((left, right) => (left.key === 'missing') - (right.key === 'missing') || right.count - left.count
+            || NOT_PURCHASED_REASONS.indexOf(left.key) - NOT_PURCHASED_REASONS.indexOf(right.key))
+        .map((entry) => ({
+            key: entry.key,
+            label: entry.label,
+            count: entry.count,
+            share: total.purchasedNo > 0 ? entry.count / total.purchasedNo : null,
+            notes: [...entry.notes.values()].sort((left, right) => right.count - left.count || left.label.localeCompare(right.label)),
+        }));
+    const outcomes = {
+        closed: total.closed,
+        purchased: total.purchasedYes,
+        notPurchased: total.purchasedNo,
+        closedNoAnswer,
+        open: total.open,
+        sentBack: total.sentBack,
+        exceptionCloses: total.exceptionCloses,
+        purchaseRate: freezeMis(total).purchaseRate,
+        notPurchasedShare: total.purchasedYes + total.purchasedNo > 0
+            ? total.purchasedNo / (total.purchasedYes + total.purchasedNo)
+            : null,
+        notPurchasedReasons,
+        notPurchasedNoReason: notBoughtMap.get('missing').count,
+        reasons,
+    };
+
+    /* Source. 'missing' collects customers whose form has no source yet. */
+    const sourceBags = new Map();
+    const detailBags = new Map();
+    for (const visit of rows) {
+        if (visitIsVoid(visit)) continue;
+        const code = SOURCE_LABELS[visit.source] ? visit.source : 'missing';
+        if (!sourceBags.has(code)) sourceBags.set(code, newMisBag());
+        addMisVisit(sourceBags.get(code), visit);
+        if (code === 'other') {
+            const detail = String(visit.source_detail || '').trim().replace(/\s+/g, ' ');
+            const key = detail ? detail.toLowerCase() : '';
+            if (!detailBags.has(key)) detailBags.set(key, { label: detail || 'Not written', bag: newMisBag() });
+            addMisVisit(detailBags.get(key).bag, visit);
+        }
+    }
+    const sourceRecorded = [...sourceBags.entries()]
+        .filter(([code]) => code !== 'missing')
+        .reduce((sum, [, bag]) => sum + bag.customers, 0);
+    const sources = [...sourceBags.entries()]
+        .map(([code, bag]) => ({
+            source: code,
+            label: code === 'missing' ? 'Not recorded' : SOURCE_LABELS[code],
+            ...freezeMis(bag),
+            share: code !== 'missing' && sourceRecorded > 0 ? bag.customers / sourceRecorded : null,
+            details: code === 'other'
+                ? [...detailBags.values()]
+                    .map((entry) => ({ label: entry.label, ...freezeMis(entry.bag) }))
+                    .sort((left, right) => right.customers - left.customers || left.label.localeCompare(right.label))
+                : [],
+        }))
+        .sort((left, right) => (left.source === 'missing') - (right.source === 'missing')
+            || right.customers - left.customers
+            || left.label.localeCompare(right.label));
+
+    /* Salesperson performance, turn fairness, and asked-by-name loyalty. */
+    const people = new Map();
+    const person = (id, name, code) => {
+        if (id == null) return null;
+        const key = Number(id);
+        if (!Number.isSafeInteger(key) || key <= 0) return null;
+        if (!people.has(key)) {
+            people.set(key, {
+                employeeId: key,
+                name: name || null,
+                empCode: code || null,
+                served: newMisBag(),
+                presentDays: 0,
+                walkingDays: 0,
+                keptOffDays: 0,
+                turnsActual: 0,
+                turnsExpected: 0,
+                askedTotal: 0,
+                askedServed: 0,
+                askedSwitched: 0,
+                askedAbsentOther: 0,
+                askedWaiting: 0,
+                askedLeft: 0,
+                askedPurchasedYes: 0,
+                askedPurchasedNo: 0,
+            });
+        }
+        const entry = people.get(key);
+        if (!entry.name && name) entry.name = name;
+        if (!entry.empCode && code) entry.empCode = code;
+        return entry;
+    };
+    for (const visit of rows) {
+        const served = person(visit.assigned_employee_id, visit.assigned_name, visit.assigned_code);
+        if (served) addMisVisit(served.served, visit);
+        if (visitIsPersonal(visit) && !visitIsVoid(visit) && visit.requested_employee_id != null) {
+            const asked = person(visit.requested_employee_id, visit.requested_name, visit.requested_code);
+            if (!asked) continue;
+            asked.askedTotal += 1;
+            const assigned = visit.assigned_employee_id == null ? null : Number(visit.assigned_employee_id);
+            if (assigned === asked.employeeId) {
+                asked.askedServed += 1;
+                if (closedAnswer(visit, 'purchased')) {
+                    if (visit.purchased === true) asked.askedPurchasedYes += 1;
+                    else asked.askedPurchasedNo += 1;
+                }
+            } else if (assigned == null) asked.askedWaiting += 1;
+            else if (visit.consent_to_switch === true) asked.askedSwitched += 1;
+            else asked.askedAbsentOther += 1;
+        }
+    }
+    for (const note of noteRows) {
+        const asked = person(note.requested_employee_id, note.requested_name, note.requested_code);
+        if (!asked) continue;
+        asked.askedTotal += 1;
+        asked.askedLeft += 1;
+    }
+
+    /* Fairness (owner decision 24-Sep-2026): on each marked showroom-day the
+       counted walkings are split evenly among the RSOs who were in AND taking
+       walk-ins that day. "No walking" that day, or a walking band in force at
+       any time that day, keeps an RSO out of the split. Personal visits never
+       count as walkings, so they are not turns. The sum is the fair share. */
+    const presentByKey = new Map();
+    let unsharedWalkings = 0;
+    for (const row of roster) {
+        const day = row.day;
+        if (!inMarked(row.branch_id, day)) continue;
+        const key = `${Number(row.branch_id)}:${day}`;
+        if (!presentByKey.has(key)) presentByKey.set(key, new Set());
+        const entry = person(row.employee_id, row.full_name, row.emp_code);
+        if (entry) entry.presentDays += 1;
+        if (row.no_walking === true || bandOnDay(bands, row.branch_id, row.employee_id, day)) {
+            if (entry) entry.keptOffDays += 1;
+            continue;
+        }
+        presentByKey.get(key).add(Number(row.employee_id));
+        if (entry) entry.walkingDays += 1;
+    }
+    const walkingsByKey = new Map();
+    for (const row of turns) {
+        if (!inMarked(row.branch_id, row.day)) continue;
+        const key = `${Number(row.branch_id)}:${row.day}`;
+        const count = Number(row.walkings) || 0;
+        walkingsByKey.set(key, (walkingsByKey.get(key) || 0) + count);
+        const entry = person(row.employee_id, null, null);
+        if (entry) entry.turnsActual += count;
+    }
+    for (const [key, present] of presentByKey) {
+        const walkings = walkingsByKey.get(key) || 0;
+        if (!present.size) {
+            unsharedWalkings += walkings;
+            continue;
+        }
+        for (const id of present) {
+            const entry = people.get(id);
+            if (entry) entry.turnsExpected += walkings / present.size;
+        }
+    }
+
+    const rsos = [...people.values()]
+        .filter((entry) => employeeId == null || entry.employeeId === Number(employeeId))
+        .filter((entry) => entry.presentDays > 0 || entry.served.customers > 0 || entry.served.sentBack > 0
+            || entry.askedTotal > 0 || entry.turnsActual > 0)
+        .map((entry) => {
+            const served = freezeMis(entry.served);
+            const askedAnswered = entry.askedPurchasedYes + entry.askedPurchasedNo;
+            return {
+                id: entry.employeeId,
+                employeeId: entry.employeeId,
+                name: entry.name,
+                empCode: entry.empCode,
+                ...served,
+                closedIncomplete: served.exceptionCloses,
+                presentDays: entry.presentDays,
+                walkingDays: entry.walkingDays,
+                keptOffDays: entry.keptOffDays,
+                turnsActual: entry.turnsActual,
+                turnsExpected: entry.presentDays > 0 ? entry.turnsExpected : null,
+                turnsGap: entry.presentDays > 0 ? entry.turnsActual - entry.turnsExpected : null,
+                turnsPerPresentDay: entry.presentDays > 0 ? entry.turnsActual / entry.presentDays : null,
+                askedTotal: entry.askedTotal,
+                askedServed: entry.askedServed,
+                askedSwitched: entry.askedSwitched,
+                askedAbsentOther: entry.askedAbsentOther,
+                askedWaiting: entry.askedWaiting,
+                askedLeft: entry.askedLeft,
+                askedPurchaseRate: askedAnswered > 0 ? entry.askedPurchasedYes / askedAnswered : null,
+                askedPurchaseRecorded: askedAnswered,
+            };
+        })
+        .sort((left, right) => String(left.name || '').localeCompare(String(right.name || ''), 'en', { sensitivity: 'base' })
+            || String(left.empCode || '').localeCompare(String(right.empCode || ''))
+            || left.employeeId - right.employeeId);
+
+    /* Repeat visitors inside the range, matched on the last ten mobile digits. */
+    const byMobile = new Map();
+    for (const visit of rows) {
+        if (visitIsVoid(visit)) continue;
+        const key = mobileKey(visit.customer_mobile);
+        if (!key) continue;
+        const entry = byMobile.get(key) || {
+            mobile: key, name: null, visits: 0, days: new Set(), branches: new Set(), rsos: new Set(),
+            purchasedYes: 0, purchasedNo: 0, lastDay: null, lastAt: null,
+        };
+        entry.visits += 1;
+        entry.days.add(visit.visit_date);
+        if (visit.branch_code) entry.branches.add(visit.branch_code);
+        if (visit.assigned_name) entry.rsos.add(visit.assigned_name);
+        if (closedAnswer(visit, 'purchased')) {
+            if (visit.purchased === true) entry.purchasedYes += 1;
+            else entry.purchasedNo += 1;
+        }
+        const at = String(visit.opened_at || '');
+        if (!entry.lastDay || visit.visit_date > entry.lastDay || (visit.visit_date === entry.lastDay && at > entry.lastAt)) {
+            entry.lastDay = visit.visit_date;
+            entry.lastAt = at;
+            if (String(visit.customer_name || '').trim()) entry.name = String(visit.customer_name).trim();
+        } else if (!entry.name && String(visit.customer_name || '').trim()) {
+            entry.name = String(visit.customer_name).trim();
+        }
+        byMobile.set(key, entry);
+    }
+    const repeatRows = [...byMobile.values()]
+        .filter((entry) => entry.visits >= 2)
+        .sort((left, right) => right.visits - left.visits
+            || String(right.lastDay).localeCompare(String(left.lastDay))
+            || left.mobile.localeCompare(right.mobile))
+        .map((entry, index) => ({
+            id: `repeat:${index + 1}`,
+            /* Only the last four digits leave the server in this list. */
+            mobile: `••••••${entry.mobile.slice(-4)}`,
+            name: entry.name,
+            visits: entry.visits,
+            days: entry.days.size,
+            lastDay: entry.lastDay,
+            showrooms: [...entry.branches].sort(),
+            rsos: [...entry.rsos].sort((left, right) => left.localeCompare(right)),
+            purchasedYes: entry.purchasedYes,
+            purchasedNo: entry.purchasedNo,
+        }));
+    const repeat = {
+        customersWithMobile: byMobile.size,
+        customersWithoutMobile: rows.filter((visit) => !visitIsVoid(visit) && !mobileKey(visit.customer_mobile)).length,
+        repeatCustomers: repeatRows.length,
+        repeatVisits: repeatRows.reduce((sum, row) => sum + row.visits, 0),
+        list: pageRows(repeatRows, repeatPage, perPage),
+    };
+
+    /* Showroom comparison. */
+    const branchBags = new Map(showrooms.map((row) => [Number(row.id), newMisBag()]));
+    for (const visit of rows) {
+        const bag = branchBags.get(Number(visit.branch_id));
+        if (bag) addMisVisit(bag, visit);
+    }
+    const gateNotesByBranch = new Map();
+    for (const note of noteRows) {
+        gateNotesByBranch.set(Number(note.branch_id), (gateNotesByBranch.get(Number(note.branch_id)) || 0) + 1);
+    }
+    const showroomRows = showrooms
+        .map((row) => {
+            const id = Number(row.id);
+            const markedDays = markedByBranch.get(id) || 0;
+            const frozen = freezeMis(branchBags.get(id) || newMisBag());
+            return {
+                id,
+                branchId: id,
+                branchCode: row.code,
+                branchName: row.name,
+                markedDays,
+                unmarkedDays: days.length - markedDays,
+                rosterMarked: markedDays > 0,
+                ...(markedDays > 0 ? frozen : {
+                    ...Object.fromEntries(Object.keys(frozen).map((key) => [key, null])),
+                }),
+                gateNotes: markedDays > 0 ? (gateNotesByBranch.get(id) || 0) : null,
+                customersPerMarkedDay: markedDays > 0 ? perDay(frozen.customers, markedDays) : null,
+            };
+        })
+        .sort((left, right) => String(left.branchCode).localeCompare(String(right.branchCode)));
+
+    return {
+        rosterMarked,
+        markedShowroomDays,
+        totalShowroomDays: days.length * showrooms.length,
+        totals: rosterMarked ? { ...freezeMis(total), gateNotes: noteRows.length } : null,
+        daily,
+        hours,
+        hourUnknown,
+        peakHour: peak ? peak.hour : null,
+        weekdays,
+        outcomes: rosterMarked ? outcomes : null,
+        sources: rosterMarked ? sources : [],
+        sourceRecorded,
+        rsos: rosterMarked ? rsos : [],
+        unsharedWalkings: rosterMarked ? unsharedWalkings : null,
+        repeat: rosterMarked ? repeat : null,
+        showrooms: showroomRows,
+    };
+};
+
+const loadPresentRoster = async (client, branchIds, from, to) => {
+    if (!branchIds.length) return [];
+    const { rows } = await client.query(
+        `SELECT r.branch_id, to_char(r.roster_date, 'YYYY-MM-DD') AS day, r.employee_id,
+                r.no_walking, e.full_name, e.emp_code
+           FROM crm.floor_roster r
+           LEFT JOIN hr.employees e ON e.id = r.employee_id
+          WHERE r.branch_id = ANY($1::int[])
+            AND r.roster_date BETWEEN $2::date AND $3::date
+            AND r.present = TRUE`,
+        [branchIds, from, to]);
+    return rows;
+};
+
+/* Counted walkings per showroom-day and RSO, same rule as visitCountsAsWalking.
+   Not narrowed by RSO or source: the even share needs the whole floor. */
+const loadTurns = async (client, branchIds, from, to) => {
+    if (!branchIds.length) return [];
+    const { rows } = await client.query(
+        `SELECT branch_id, to_char(visit_date, 'YYYY-MM-DD') AS day,
+                assigned_employee_id AS employee_id, COUNT(*)::int AS walkings
+           FROM crm.floor_visits
+          WHERE branch_id = ANY($1::int[])
+            AND visit_date BETWEEN $2::date AND $3::date
+            AND counts_as_walking = TRUE
+            AND status NOT IN ('void', 'waiting_gate')
+            AND assigned_employee_id IS NOT NULL
+          GROUP BY branch_id, visit_date, assigned_employee_id`,
+        [branchIds, from, to]);
+    return rows;
+};
+
+/* Every walking band ever set at these showrooms, one row per change. */
+const loadBands = async (client, branchIds) => {
+    if (!branchIds.length) return [];
+    const { rows } = await client.query(
+        `SELECT branch_id, walking_band FROM crm.floor_rotation WHERE branch_id = ANY($1::int[])`,
+        [branchIds]);
+    return rows.flatMap((row) => (Array.isArray(row.walking_band) ? row.walking_band : []).map((entry) => ({
+        branch_id: Number(row.branch_id),
+        employee_id: Number(entry?.employee_id),
+        set_at: entry?.set_at || null,
+        removed_at: entry?.removed_at || null,
+    }))).filter((band) => Number.isSafeInteger(band.employee_id) && band.employee_id > 0 && band.set_at);
+};
+
 export const listFloorReportPeople = async (user, branchId) => {
     if (!GATE_ROLES.includes(user?.role)) throw fail(403, 'You do not have permission to do that.', 'role');
     const today = await businessDay();
@@ -599,7 +1208,31 @@ export const getFloorReport = async (user, query = {}) => {
     const exceptionRecords = visitRecords.filter((row) => row.status === 'closed' && row.closeReason);
 
     let rows;
-    if (filters.view === 'records') {
+    let analysis;
+    if (filters.view === 'mis') {
+        const [roster, turns, bands] = rosterMarked
+            ? await Promise.all([
+                loadPresentRoster(pool, branchIds, filters.from, filters.to),
+                loadTurns(pool, branchIds, filters.from, filters.to),
+                loadBands(pool, branchIds),
+            ])
+            : [[], [], []];
+        analysis = buildFloorAnalysis({
+            visits: markedVisits,
+            notes,
+            roster,
+            turns,
+            bands,
+            showrooms,
+            marked,
+            from: filters.from,
+            to: filters.to,
+            employeeId: filters.employeeId,
+            repeatPage: filters.repeatPage,
+            perPage: filters.perPage,
+        });
+        rows = pageRows(analysis.rsos, filters.page, filters.perPage);
+    } else if (filters.view === 'records') {
         rows = pageRows(visitRecords, filters.page, filters.perPage);
     } else if (filters.view === 'days') {
         const byDay = new Map();
@@ -833,6 +1466,7 @@ export const getFloorReport = async (user, query = {}) => {
         markedShowroomDays: coverage.marked,
         unmarkedShowroomDays: coverage.unmarked,
         rows,
+        ...(analysis ? { analysis } : {}),
         notes: pageRows(noteRecords, filters.notesPage, filters.perPage),
         exceptions: pageRows(exceptionRecords, filters.closesPage, filters.perPage),
     };

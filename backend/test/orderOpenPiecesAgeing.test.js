@@ -1,12 +1,12 @@
-﻿/* Open pieces by vendor and age (owner answer to D-Order-exceptions-VendorO-3,
+/* Open pieces by vendor and age (owner answer to D-Order-exceptions-VendorO-3,
    19-Sep): GET /api/vendors/orders/ageing?view=open_pieces.
    - ONE age rule for every open state: whole IST days since the order was SENT.
-   - Open pieces are a committed line's outstanding pieces (committed âˆ’
-     cancelled âˆ’ reflected), so received, verified and awaiting-stock-proof
+   - Open pieces are a committed line's outstanding pieces (committed −
+     cancelled − reflected), so received, verified and awaiting-stock-proof
      pieces stay open until they are reflected in stock.
    - Every order state that holds a commitment counts
      (INCOMING_COMMITMENT_ORDER_STATUSES), pending approval included.
-   - No sent date â†’ 'undated' (No date recorded), never a day bucket; a
+   - No sent date → 'undated' (No date recorded), never a day bucket; a
      pending-approval order has never been sent, so its pieces land there.
    - Buckets 0-7, 8-15, 16-30, 31+; per-vendor totals and an all-vendor total
      from one GROUPING SETS statement (never summed on the client).
@@ -154,7 +154,7 @@ test('the per-stage grid is untouched by the new view', async () => {
     });
 });
 
-/* â”€â”€â”€ Disposable PostgreSQL: the statement on a real server â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ─── Disposable PostgreSQL: the statement on a real server ─────────────── */
 
 const disposable = await requireDisposableUrl('OPEN_PIECES_TEST_URL', /^sunaar_open_pieces_test_[a-z0-9_]+$/, { appPool: pool });
 after(async () => {
@@ -171,7 +171,7 @@ test('disposable PostgreSQL: IST day buckets from sent_at, undated pieces (pendi
     /* 20-Sep-2026 11:30 IST. IST midnight = 18:30 UTC the day before. */
     const now = new Date('2026-09-20T06:00:00.000Z');
     const sentDaysAgo = (days, lateEvening = false) => {
-        /* 23:50 IST on (today âˆ’ days): still that IST day, the next UTC day's start. */
+        /* 23:50 IST on (today − days): still that IST day, the next UTC day's start. */
         const base = new Date(Date.UTC(2026, 8, 20 - days, lateEvening ? 18 : 4, lateEvening ? 20 : 0));
         return base.toISOString();
     };
@@ -190,20 +190,20 @@ test('disposable PostgreSQL: IST day buckets from sent_at, undated pieces (pendi
         const orders = [
             /* id, vendor, branch, status, sent_at */
             [1, 2, 4, 'sent_to_vendor', sentDaysAgo(0)],               // 0-7
-            [2, 2, 4, 'confirmed_by_vendor', sentDaysAgo(7, true)],     // 7 IST days (late evening) â†’ 0-7
+            [2, 2, 4, 'confirmed_by_vendor', sentDaysAgo(7, true)],     // 7 IST days (late evening) → 0-7
             [3, 2, 18, 'dispatched', sentDaysAgo(8)],                   // 8-15
             [4, 2, 18, 'completed', sentDaysAgo(30, true)],             // 16-30 (30 days)
             [5, 9, 4, 'completed', sentDaysAgo(31)],                    // 31+
             [6, 9, 7, 'confirmed_by_vendor', null],                     // undated, closed showroom
-            [7, 9, 4, 'pending_approval', null],                        // never sent â†’ undated
-            [8, 2, 4, 'cancelled_by_manager', sentDaysAgo(3)],          // closed â†’ not counted
-            [9, 2, 4, 'completed', sentDaysAgo(2)],                     // fully reflected â†’ not counted
+            [7, 9, 4, 'pending_approval', null],                        // never sent → undated
+            [8, 2, 4, 'cancelled_by_manager', sentDaysAgo(3)],          // closed → not counted
+            [9, 2, 4, 'completed', sentDaysAgo(2)],                     // fully reflected → not counted
         ];
         for (const [id, vendorId, branchId, status, sentAt] of orders) {
             await client.query('INSERT INTO vendors.orders(id, order_no, vendor_id, branch_id, status, submitted_at, sent_at) VALUES ($1, $2, $3, $4, $5, $6, $7)',
                 [id, `VO-${id}`, vendorId, branchId, status, sentAt, sentAt]);
         }
-        /* order, line, committed, cancelled, reflected â€” two lines on order 1;
+        /* order, line, committed, cancelled, reflected — two lines on order 1;
            order 4 is a verified receipt still awaiting stock proof (nothing reflected). */
         const lines = [
             [1, 101, 5, 0, 0], [1, 102, 4, 1, 0], [2, 201, 6, 0, 2], [3, 301, 7, 0, 0], [4, 401, 9, 0, 0],
@@ -225,7 +225,7 @@ test('disposable PostgreSQL: IST day buckets from sent_at, undated pieces (pendi
         assert.deepEqual(one.total, { pcs: 28, lines: 5, orders: 4 });
         assert.deepEqual(three.buckets['31+'], { pcs: 10, lines: 1, orders: 1 });
         assert.deepEqual(three.buckets.undated, { pcs: 3 + 8, lines: 2, orders: 2 },
-            'no sent date â†’ No date recorded, never a bucket: the undated order 6 and the never-sent pending-approval order 7');
+            'no sent date → No date recorded, never a bucket: the undated order 6 and the never-sent pending-approval order 7');
         assert.deepEqual(three.total, { pcs: 21, lines: 3, orders: 3 }, 'the pending-approval order is counted, undated');
         assert.deepEqual(all.totals.total, { pcs: 49, lines: 8, orders: 7 });
         assert.deepEqual(all.totals.buckets, {

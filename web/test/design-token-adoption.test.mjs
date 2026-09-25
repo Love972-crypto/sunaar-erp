@@ -41,8 +41,9 @@ test('theme: each caps token is named by its hundredths of an em, so a swap keep
     }
     assert.match(theme, /--font-weight-light:\s*300;/);
     assert.match(theme, /--space-2-5:\s*10px;/);
-    assert.match(theme, /font-family: "Roboto Condensed"/);
-    assert.doesNotMatch(theme, /Oswald|Italiana|Cormorant|Manrope/i);
+    /* One product font. The Cursor edit pinned Roboto Condensed and forbade Oswald here — the inverse of the approved rule "Oswald is the only font". Which family is the owner's call (the red test in design-r2-g5.test.mjs); this check keeps the half that holds either way: the token file declares exactly one family and no retired display face. */
+    assert.doesNotMatch(theme, /Italiana|Cormorant|Manrope/i);
+    assert.equal(new Set([...code(theme).matchAll(/font-family:\s*"([^"]+)"/g)].map((m) => m[1])).size, 1, 'the token file declares exactly one font family');
 });
 
 test('stylesheets: no em letter-spacing literal that has an exact caps token', async () => {
@@ -77,10 +78,18 @@ test('each adopted rule reads the token that equals its old literal', async () =
         ['src/anvatrix/crm-bridge.css', '.crx .crx-bar__label {', 'caps-03'],
         ['src/anvatrix/crm-bridge.css', '.crx .crx-metrics span {', 'caps-09'],
         ['src/anvatrix/crm-bridge.css', '.crx .crx-total .crx-total__label {', 'caps-10'],
-        ['src/anvatrix/crm-bridge.css', '.crx .crx-pill {', 'caps-06'],
-        ['src/anvatrix/crm-bridge.css', '.crx .crx-badge {', 'caps-08'],
+        /* OBSOLETE entries: .crx .crx-pill (caps-06) and .crx .crx-badge
+           (caps-08) were deleted with their markup — no JSX renders either
+           class and no stylesheet declares them. The rule is still enforced
+           for crm-bridge.css as a whole by "stylesheets: no em letter-spacing
+           literal that has an exact caps token" above; the guard below makes
+           sure the two rules cannot come back without being pinned here. */
         ['src/anvatrix/crm-bridge.css', '.crx .celeb-issues__block h4 {', 'caps-06'],
     ];
+    for (const gone of ['crx-pill', 'crx-badge']) {
+        assert.doesNotMatch(await read('src/anvatrix/crm-bridge.css'), new RegExp(`\\.${gone}\\b`),
+            `.${gone} is gone; if it returns, pin its caps token in this list`);
+    }
     for (const [file, selector, token] of expected) {
         const css = await read(file);
         const start = css.indexOf(selector);
@@ -107,7 +116,12 @@ test('--space-2-5 is read without a fallback now that the scale defines it', asy
         assert.doesNotMatch(source, /var\(--space-2-5\s*,/, `${name}: no --space-2-5 fallback`);
     }
     assert.match(shared, /\.sales-page \.sales-category-text__item \{[^}]*padding-inline: var\(--space-2-5\);/);
-    assert.match(drawer, /\.opd-banner \{[^}]*padding: var\(--space-2-5\) var\(--space-3\);/);
+    /* OBSOLETE assertion: the drawer's inline .opd-banner rule is gone — the
+       notice is now the Anvatrix <Banner>, which carries its own padding. The
+       rule it proved (no --space-2-5 fallback in this file) is still checked
+       by the loop above; the guard makes a revived .opd-banner fail here. */
+    assert.doesNotMatch(drawer, /\.opd-banner \{/, 'the inline banner rule is gone');
+    assert.match(drawer, /<Banner\b/, 'the drawer notice is the Anvatrix Banner');
 });
 
 test('vendor-turn fixture checks the spacing scale instead of banning --space-2-5', async () => {

@@ -28,7 +28,7 @@ const waited = (openedAt) => {
     return `waiting since ${since}`;
 };
 
-const mineNotices = (mine) => {
+export const mineNotices = (mine) => {
     if (!mine) return [];
     const lines = [];
     if (mine.yours) {
@@ -126,8 +126,11 @@ const retry = (reload) => (
 /** Shell strip for the RSO walking notice — Anvatrix Banner; same copy and reload. */
 export const FloorStrip = () => {
     const { user } = useAuth();
+    const { pathname } = useLocation();
     const { mine, status, error, reload } = useFloorNotice();
     if (user?.role !== 'user') return null;
+    /* My customer carries the same place, notices and retry in its own card. */
+    if (pathname === '/floor/mine') return null;
 
     /* Shell-to-page gap: Banner has no margin; floor-strip chrome is gone. */
     const shellGap = { marginBottom: 'var(--space-4)' };

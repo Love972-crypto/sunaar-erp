@@ -534,14 +534,128 @@ export const prunePeriodsAbove = async (yyyyMM, keepMaxPeriodNo) => {
         [`${yyyyMM}-01`, keepMaxPeriodNo]);
 };
 
-/** Stored (window, row_count) per period_no — freshness/mismatch detection. */
+/** Stored (window, row_count) per period_no — freshness/mismatch detection.
+ *  period_no > 0: the day windows below share the table and are not periods. */
 export const getStoredPeriodWindows = async (yyyyMM) => {
     await ensureSchema();
     const { rows } = await pool.query(
         `SELECT period_no, MIN(period_start)::text AS period_start, MIN(period_end)::text AS period_end, COUNT(*)::int AS row_count
-           FROM kitty.period_performance WHERE period_month = $1 GROUP BY period_no ORDER BY period_no`,
+           FROM kitty.period_performance WHERE period_month = $1 AND period_no > 0 GROUP BY period_no ORDER BY period_no`,
         [`${yyyyMM}-01`]);
     return rows;
+};
+
+/* ─── Day windows (kitty.period_performance, window_kind = 'day') ───
+   Owner decision 24-Sep-2026 ("roz ka record lo"): the sync also runs the SP
+   over one IST calendar day so FTD shows that day's gross new and new
+   accounts. The rows sit beside the periods and are never mixed with them:
+   window_kind = 'day', period_no = −(day of month), period_start =
+   period_end = the day (CHECK in migrations/2026_10_01_kitty_day_windows.sql).
+   Period readers filter period_no > 0. Without that migration the column is
+   missing: dayWindowStorageReady() says so and the sync skips the days. */
+const DAY = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+const DAY_COLS = [...PERIOD_COLS, 'window_kind'];
+/** 'YYYY-MM-24' → −24: never a 1..K period number. */
+export const dayPeriodNo = (ymd) => -Number(String(ymd).slice(8, 10));
+
+let dayStorageReady = false;
+/** True once kitty.period_performance has window_kind (the migration ran). Only a yes is cached. */
+export const dayWindowStorageReady = async () => {
+    if (dayStorageReady) return true;
+    await ensureSchema();
+    const { rows } = await pool.query(
+        `SELECT EXISTS (SELECT 1 FROM pg_attribute
+                         WHERE attrelid = to_regclass('kitty.period_performance')
+                           AND attname = 'window_kind' AND NOT attisdropped) AS ok`);
+    dayStorageReady = rows[0]?.ok === true;
+    return dayStorageReady;
+};
+
+/** Replace ONE day's rows: DELETE that day → INSERT fresh. Same sync_log,
+ *  batching and de-dup as replacePeriod; the log row is month_key = the day,
+ *  sync_kind 'day', target_date = the day. Re-running a day replaces it. */
+export const replaceDay = async (ymd, serviceRows = [], { source = 'manual', spCalls = 1, spRows = 0 } = {}) => {
+    if (!DAY.test(String(ymd || ''))) throw new Error(`Invalid day "${ymd}".`);
+    await ensureSchema();
+    await loadHelpers();
+    const monthStart = `${ymd.slice(0, 7)}-01`;
+    const no = dayPeriodNo(ymd);
+
+    const startRes = await pool.query(
+        `INSERT INTO kitty.sync_log (month_key, target_date, sync_kind, source, sp_calls, sp_rows, status)
+         VALUES ($1, $2::date, 'day', $3, $4, $5, 'running') RETURNING id`,
+        [ymd, ymd, source, spCalls, spRows]);
+    const logId = startRes.rows[0].id;
+
+    let broken;
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        const delRes = await client.query(
+            `DELETE FROM kitty.period_performance WHERE window_kind = 'day' AND period_month = $1 AND period_no = $2`,
+            [monthStart, no]);
+
+        const seen = new Set();
+        const normalised = [];
+        for (const r of serviceRows) {
+            const base = finalizeRow(r, monthStart);
+            if (!base) continue;
+            const k = `${base.store_code}|${base.rso_name_raw}`;
+            if (seen.has(k)) continue;
+            seen.add(k);
+            normalised.push({ ...base, period_no: no, period_start: ymd, period_end: ymd, window_kind: 'day' });
+        }
+
+        let inserted = 0;
+        for (let i = 0; i < normalised.length; i += BATCH) {
+            const batch = normalised.slice(i, i + BATCH);
+            const params = [];
+            for (const r of batch) for (const c of DAY_COLS) {
+                if (c === 'schemes' || c === 'raw_row') params.push(JSON.stringify(r[c] ?? {}));
+                else params.push(r[c] ?? null);
+            }
+            let p = 1;
+            const values = batch.map(() => `(${DAY_COLS.map(() => `$${p++}`).join(',')})`).join(',');
+            const res = await client.query(
+                `INSERT INTO kitty.period_performance (${DAY_COLS.join(',')}) VALUES ${values}
+                 ON CONFLICT (period_month, period_no, store_code, rso_name_raw) DO NOTHING`, params);
+            inserted += res.rowCount;
+        }
+        await client.query('COMMIT');
+        await pool.query(`UPDATE kitty.sync_log SET finished_at=NOW(), inserted=$2, deleted=$3, status='success' WHERE id=$1`,
+            [logId, inserted, delRes.rowCount]);
+        return { day: ymd, periodNo: no, deleted: delRes.rowCount, inserted, success: true };
+    } catch (err) {
+        /* W1-08: a connection whose ROLLBACK failed is discarded, not returned to the pool. */
+        broken = await rollback(client);
+        await pool.query(`UPDATE kitty.sync_log SET finished_at=NOW(), status='failed', error=$2 WHERE id=$1`, [logId, safeSyncError(err)]);
+        throw err;
+    } finally {
+        client.release(broken);
+    }
+};
+
+/** Error text safe to keep in kitty.sync_log (GET /kitty/status shows it to
+ *  admins): no credentials, no server addresses, one line, bounded. Same rule
+ *  as salesStorage.service.js safeSyncError; an MSSQL driver message can
+ *  carry host:port. */
+const safeSyncError = (err, fallback = 'Day sync failed.') => {
+    const code = err?.code || err?.originalError?.code || null;
+    const text = String(err?.message || err || fallback)
+        .replace(/\b(pass(?:word)?|pwd|token|secret)\s*[=:]\s*\S+/gi, '$1=[redacted]')
+        .replace(/\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b/g, '[server]')
+        .replace(/\s+/g, ' ')
+        .trim() || fallback;
+    return (code && !text.includes(code) ? `${code}: ${text}` : text).slice(0, 500);
+};
+
+/** A day whose SP fetch failed before anything was written: one failed
+ *  sync_log row, so Sync history shows it. The day's stored rows stay. */
+export const logDaySyncFailure = async (ymd, { source = 'manual', error = '' } = {}) => {
+    await pool.query(
+        `INSERT INTO kitty.sync_log (month_key, target_date, sync_kind, source, status, error, finished_at)
+         VALUES ($1, $2::date, 'day', $3, 'failed', $4, NOW())`,
+        [ymd, ymd, source, safeSyncError(error)]);
 };
 
 export const listSyncLog = async (limit = 50) => {

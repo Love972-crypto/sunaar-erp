@@ -11,14 +11,17 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { prettyMonth } from '../../utils/numberFormat.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import {
-  LEAVE_WHILE_SAVING, STAFF_HEADS, TargetLoadFailure, TargetLoadingState, buildStaffIncentiveConfig, currentMonthKey, fieldId,
+  LEAVE_WHILE_SAVING, STAFF_HEADS, isBlankValue, slabLaddersForSave, slabsByThreshold, TargetLoadFailure, TargetLoadingState, buildStaffIncentiveConfig, currentMonthKey, fieldId,
   isStaleSave, reviewDialogMessage, reviewDialogTitle, reviewStaffIncentive, savedRowNotes, seedStaffIncentive,
   reasonRefusal, staffFieldForServerError, staffFingerprint, useLeaveGuard, useReasonPrompt } from
 './targetEditorModel.js';
+import { EditedBadge, MonthStatus, SummaryStrip, TargetCard, plainNumber, rupees } from './TargetCards.jsx';
 import { TargetMonthFilter } from './TargetMonthFilter.jsx';
 import { EntityHistoryPanel } from '../org/EntityHistoryPanel.jsx';
 
-import { Button } from '../../anvatrix/Button.jsx';
+import { Badge, Button } from '../../anvatrix/Button.jsx';
+import { Banner } from '../../anvatrix/Data.jsx';
+import { MISSING } from '../../anvatrix/format.js';
 
 
 const ADMIN_ROLES = ['super_admin', 'admin'];
@@ -40,6 +43,30 @@ const HEAD_HINTS = {
 const SECTION_ID = 'tgx-staff-slabs';
 
 const blankSlab = () => ({ threshold_pct: '', rate: '', rate_type: 'flat' });
+
+/* Read mode states each slab as a sentence, in the words of HEAD_HINTS. */
+const THRESHOLD_PHRASE = {
+  sale: (pct) => `Store sale achievement ≥ ${pct}%`,
+  diamond: (pct) => `Diamond ≥ ${pct}% of total sale`,
+  antique: (pct) => `Antique ≥ ${pct}% of total sale`,
+  kitty: (pct) => `Kitty achievement ≥ ${pct}%`
+};
+const RATE_BASIS = { sale: 'sale value', diamond: 'diamond value', antique: 'antique value', kitty: 'collection' };
+const staffRateText = (slug, row) => {
+  if (isBlankValue(row?.rate)) return MISSING.target;
+  return row.rate_type === 'flat' ? `${rupees(row.rate)} flat` : `${plainNumber(row.rate)}% of ${RATE_BASIS[slug]}`;
+};
+/* The rate alone, for the Rate column: the sentence beside it names the base. */
+const staffRateShort = (row) => {
+  if (isBlankValue(row?.rate)) return MISSING.target;
+  return row.rate_type === 'flat' ? `${rupees(row.rate)} flat` : `${plainNumber(row.rate)}%`;
+};
+const staffSentence = (slug, row) => {
+  if (!row || isBlankValue(row.threshold_pct) || isBlankValue(row.rate)) return 'Incomplete — this slab is not saved';
+  return `${THRESHOLD_PHRASE[slug](plainNumber(row.threshold_pct))} → ${staffRateText(slug, row)}`;
+};
+/* One head's slabs, compared for the card's edited marker. */
+const staffFingerprintOf = (config, slug) => staffFingerprint({ slabs: { [slug]: config?.slabs?.[slug] || [] } });
 
 export default function SetStaffIncentive() {
   const [params, setParams] = useSearchParams();
@@ -163,11 +190,11 @@ function StaffIncentiveEditor({ month, staffClass, onMonthChange, onClassChange 
     focusField.current = id;
   };
 
-  const persist = async () => {
-    if (!editing || !draft || !begin('save')) return;
+  const persist = async (config = draft) => {
+    if (!editing || !config || !begin('save')) return;
     try {
       await queryClient.cancelQueries({ queryKey: configKey, exact: true });
-      const reply = await targetsApi.saveStaffIncentive(month, staffClass, buildStaffIncentiveConfig(draft, loadedFrom));
+      const reply = await targetsApi.saveStaffIncentive(month, staffClass, buildStaffIncentiveConfig(config, loadedFrom));
       toast.success('Staff incentive saved');
       setRowNotes(savedRowNotes(reply));
       await refresh();
@@ -188,17 +215,22 @@ function StaffIncentiveEditor({ month, staffClass, onMonthChange, onClassChange 
   };
   const onSave = () => {
     if (!editing || !draft || pending.current || serverChanged) return;
-    const review = reviewStaffIncentive(draft);
+    /* Owner decision (24-Sep-2026): the save stores every ladder in threshold
+       order, so the draft is put in that order first — the review, the payload
+       and a server error's row then name the rung the screen shows. */
+    const next = { ...draft, slabs: slabLaddersForSave(draft.slabs) };
+    if (staffFingerprint(next) !== staffFingerprint(draft)) setDraft(next);
+    const review = reviewStaffIncentive(next);
     setErrors(review.errors);setFailure('');
     const first = Object.keys(review.errors)[0];
     if (first) {focusOn(first);return;}
     if (review.warnings.length) {
       setConfirm({ title: reviewDialogTitle(review.warnings), message: reviewDialogMessage(review.warnings),
-        label: 'Save anyway', cancelLabel: 'Go back', tone: 'primary', action: persist,
+        label: 'Save anyway', cancelLabel: 'Go back', tone: 'primary', action: () => persist(next),
         onCancel: () => focusOn(review.warnings[0].id) });
       return;
     }
-    persist();
+    persist(next);
   };
   /* Unlock is recorded in the target change history with a required reason;
      a lock may carry one (W9-01). null: did not start; a string: the server
@@ -243,52 +275,132 @@ function StaffIncentiveEditor({ month, staffClass, onMonthChange, onClassChange 
     tabRefs.current[CLASSES[target].v]?.focus();
   };
 
-  /* Slab rows are a dense grid: each control names itself for assistive tech
-     and the head box title above carries the visible name. */
+  /* Slab tables: the column header carries the visible name, and each
+     control names itself for assistive tech. */
   const numberField = (id, label, value, onChange, placeholder) =>
   <TextField id={id} aria-label={label} type="number" inputMode="decimal" step="any" placeholder={placeholder}
   value={value} disabled={ro} error={errors[id]}
   onChange={(next) => {clearError(id);onChange(next);}} />;
 
+  const startEditing = () => {setErrors({});setEditing(true);};
+  const slabsOf = (slug) => draft?.slabs?.[slug] || [];
+  const headChanged = (slug) => editing && staffFingerprintOf(draft, slug) !== staffFingerprintOf(baseline, slug);
+
+  const slabCard = (h) => {
+    const slabs = slabsOf(h.slug);
+    const edited = headChanged(h.slug);
+    return (
+      <TargetCard
+        key={h.slug}
+        id={`tgs-staff-${h.slug}`}
+        className={edited ? 'is-edited' : ''}
+        title={h.label}
+        meta={HEAD_HINTS[h.slug]}
+        headlineLabel="Slabs"
+        headline={slabs.length ? String(slabs.length) : 'No slabs'}
+        headlineMissing={!slabs.length}
+        badges={edited ? <EditedBadge edited /> : null}>
+        {slabs.length === 0 ? <p className="tgs-empty">No slabs</p> : editing ?
+        <table className="tgs-tiers">
+            <caption className="ax-sr">{`${activeLabel} ${h.label} incentive slabs`}</caption>
+            <thead>
+              <tr>
+                <th scope="col" className="tgs-tiers__n">Slab</th>
+                <th scope="col">≥ Threshold %</th>
+                <th scope="col">→ Rate</th>
+                <th scope="col">Type</th>
+                <th scope="col" className="tgs-tiers__act"><span className="ax-sr">Remove</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              {slabs.map((r, i) => {
+              const thresholdId = fieldId('staff', h.slug, i, 'threshold');
+              const rateId = fieldId('staff', h.slug, i, 'rate');
+              const unit = r.rate_type === 'flat' ? '₹' : '%';
+              return (
+                <tr key={i}>
+                    <td className="tgs-tiers__n">{`Slab ${i + 1}`}</td>
+                    <td data-label="≥ Threshold %">
+                      {numberField(thresholdId, `${h.label} slab ${i + 1} threshold (%)`, r.threshold_pct, (value) => setSlab(h.slug, i, { threshold_pct: value }), '%')}
+                    </td>
+                    <td data-label="→ Rate">
+                      {numberField(rateId, `${h.label} slab ${i + 1} rate (${unit})`, r.rate, (value) => setSlab(h.slug, i, { rate: value }), unit)}
+                    </td>
+                    <td data-label="Type">
+                      <SelectField ariaLabel={`${h.label} slab ${i + 1} rate type`} value={r.rate_type} disabled={ro}
+                    onChange={(value) => setSlab(h.slug, i, { rate_type: value })}
+                    options={[{ value: 'flat', label: '₹' }, { value: 'pct', label: '%' }]} />
+                    </td>
+                    <td className="tgs-tiers__act">
+                      {!ro ? <Button variant="ghost" size="sm" className="tgx-btn-danger" onClick={() => rmSlab(h.slug, i)} aria-label={`Remove ${h.label} slab ${i + 1}`}>Remove</Button> : null}
+                    </td>
+                  </tr>);
+
+            })}
+            </tbody>
+          </table> :
+        /* Read mode: the order the payout engine applies them (ascending
+           threshold, the highest threshold met pays), each rate exactly as
+           saved, and the slab as one sentence. */
+        <table className="tgs-tiers tgs-tiers--read">
+            <caption className="ax-sr">{`${activeLabel} ${h.label} incentive slabs`}</caption>
+            <thead>
+              <tr>
+                <th scope="col" className="tgs-tiers__n">Slab</th>
+                <th scope="col">≥ Threshold</th>
+                <th scope="col">→ Rate</th>
+                <th scope="col" className="tgs-tiers__wide">Reads as</th>
+              </tr>
+            </thead>
+            <tbody>
+              {slabsByThreshold(slabs).map(({ row: r, index }, rank) =>
+            <tr key={index}>
+                  <td className="tgs-tiers__n">{`Slab ${rank + 1}`}</td>
+                  <td data-label="≥ Threshold" className="tgs-tiers__fig">{isBlankValue(r.threshold_pct) ? MISSING.target : `≥ ${plainNumber(r.threshold_pct)}%`}</td>
+                  <td data-label="→ Rate" className="tgs-tiers__fig">{staffRateShort(r)}</td>
+                  <td data-label="Reads as" className="tgs-tiers__wide tgs-note">{staffSentence(h.slug, r)}</td>
+                </tr>
+            )}
+            </tbody>
+          </table>
+        }
+        {slabs.length > 1 ? <p className="tgs-note">{editing ? 'Slabs are put in threshold order when you save.' : 'Slabs apply from the highest threshold met.'}</p> : null}
+        {!ro ?
+        <div>
+            <Button variant="secondary" size="sm" aria-label={`Add ${h.label} slab`} onClick={() => addSlab(h.slug)}>Add slab</Button>
+          </div> :
+        null}
+      </TargetCard>);
+
+  };
 
   return (
-    <Surface className="tgx" themeControl={false}>
-            <PageHeader
-              title="Set Staff Incentive"
-              subtitle="Showroom Manager / Floor Manager / Other Staff — Sale / Diamond / Antique / Kitty slabs. Edit, save, lock per month."
-            />
-            <div className="tva-toolbar">
-                <TargetMonthFilter month={month} max={currentMonthKey()} disabled={busy}
-        onChange={(value) => {const next = value || currentMonthKey();if (next !== month) requestLeave(() => onMonthChange(next));}} />
-                <div className="tgx-toolbar-status">
-                    {scheme && (
-                      <span
-                        className="ax-list-meta"
-                        style={{ color: isLocked ? 'var(--success)' : 'var(--warning)' }}
-                      >
-                        {isLocked ? 'Locked' : 'Draft'} · {prettyMonth(month)}
-                      </span>
-                    )}
-                    {source && source !== 'saved' && (
-                      <span className="ax-list-meta" style={{ color: 'var(--warning)' }}>
-                        {source === 'last_month' ? 'from last month' : 'template'}
-                      </span>
-                    )}
-                    {dirty && (
-                      <span className="ax-list-meta" style={{ color: 'var(--warning)' }} role="status">
-                        Unsaved changes
-                      </span>
-                    )}
-                </div>
-                <span className="tva-toolbar__spacer" />
-                <Button variant="ghost" size="sm" onClick={() => leaveTo(`/targets/incentive?month=${month}`)}>RSO incentive</Button>
-                {isAdmin && !editing && <Button ref={editRef} variant="primary" size="sm" disabled={!loaded || busy} onClick={() => {setErrors({});setEditing(true);}}>Edit</Button>}
-                {isAdmin && !editing && <Button variant={isLocked ? 'secondary' : 'ghost'} size="sm" disabled={!data || busy} loading={operation === 'lock'} onClick={onLock}>{isLocked ? 'Unlock' : 'Lock month'}</Button>}
-            </div>
+    <Surface className={`tgx tgs${editing ? '' : ' tgs-readonly'}`} themeControl={false}>
+      <PageHeader
+        title="Set Staff Incentive"
+        subtitle="Showroom Manager, Floor Manager and Other Staff — Sale, Diamond, Antique / PJWS and Kitty slabs for the month."
+        primary={isAdmin && !editing ?
+        <Button ref={editRef} variant="primary" disabled={!loaded || busy} onClick={startEditing}>Edit</Button> :
+        null}
+        secondary={<Button variant="ghost" onClick={() => leaveTo(`/targets/incentive?month=${month}`)}>RSO incentive</Button>} />
+      <TargetMonthFilter month={month} max={currentMonthKey()} disabled={busy}
+      onChange={(value) => {const next = value || currentMonthKey();if (next !== month) requestLeave(() => onMonthChange(next));}} />
 
-            {/* staff-class tabs */}
-            <div className="tva-tabs" role="tablist" aria-label="Staff class">
-                {CLASSES.map((c, index) =>
+      <div className="tgs-top">
+        <MonthStatus scheme={scheme} isLocked={isLocked}>
+          {source && source !== 'saved' ? <Badge label={source === 'last_month' ? 'From last month' : 'Template'} tone="warning" /> : null}
+          {dirty ? <span role="status"><Badge label="Unsaved changes" tone="warning" /></span> : null}
+        </MonthStatus>
+        {isAdmin && !editing ?
+        <div className="tgs-actions" data-phone-row="">
+            <Button variant="secondary" size="sm" disabled={!data || busy} loading={operation === 'lock'} onClick={onLock}>{isLocked ? 'Unlock' : 'Lock month'}</Button>
+          </div> :
+        null}
+      </div>
+
+      {/* staff-class tabs */}
+      <div className="tva-tabs" role="tablist" aria-label="Staff class" data-phone-row="">
+        {CLASSES.map((c, index) =>
         <Button key={c.v}
         ref={(node) => {tabRefs.current[c.v] = node;}}
         role="tab" id={`staff-tab-${c.v}`} aria-selected={staffClass === c.v}
@@ -296,100 +408,78 @@ function StaffIncentiveEditor({ month, staffClass, onMonthChange, onClassChange 
         variant={staffClass === c.v ? 'secondary' : 'ghost'} size="sm"
         onKeyDown={onTabKeyDown(index)}
         onClick={() => {if (staffClass !== c.v) requestLeave(() => onClassChange(c.v));}}>
-                        {c.label}
-                    </Button>
+            {c.label}
+          </Button>
         )}
-            </div>
+      </div>
 
-            <div className="tva-tabpanel" role="tabpanel" id="staff-panel" aria-labelledby={`staff-tab-${staffClass}`}>
-            {failure && <p ref={failureRef} className="tgx-feedback" role="alert" tabIndex={-1}>{failure}</p>}
-            {hold && <p className="tgx-status-note" role="status">{hold}</p>}
-            {rowNotes.length > 0 &&
+      <div className="tva-tabpanel" role="tabpanel" id="staff-panel" aria-labelledby={`staff-tab-${staffClass}`}>
+        {loaded ?
+        <SummaryStrip
+          label={`${activeLabel} slab summary · ${prettyMonth(month)}`}
+          items={STAFF_HEADS.map((h) => {
+            const slabs = slabsOf(h.slug);
+            const top = slabsByThreshold(slabs).filter(({ row }) => !isBlankValue(row.threshold_pct)).at(-1)?.row;
+            /* "Antique / PJWS slabs" took two lines in a half-width phone tile. */
+            return { key: h.slug, label: `${h.label} slabs`, short: h.slug === 'antique' ? 'PJWS slabs' : undefined, value: String(slabs.length), missing: slabs.length ? undefined : 'No slabs',
+              caption: top ? `Top: ≥ ${plainNumber(top.threshold_pct)}% → ${staffRateShort(top)}` : undefined };
+          })} /> :
+        null}
+        {failure && <p ref={failureRef} className="tgx-feedback" role="alert" tabIndex={-1}>{failure}</p>}
+        {hold && <p className="tgx-status-note" role="status">{hold}</p>}
+        {rowNotes.length > 0 &&
         <div className="tgx-status-note tgx-rows-note" role="status">
-                    <div className="tgx-rows-note__head">
-                        <strong>{rowNotes.length} row{rowNotes.length === 1 ? '' : 's'} were not saved exactly as sent</strong>
-                        <Button variant="ghost" size="sm" onClick={() => setRowNotes([])}>Dismiss</Button>
-                    </div>
-                    <ul>{rowNotes.map((line, index) => <li key={index}>{line}</li>)}</ul>
-                </div>
+            <div className="tgx-rows-note__head">
+              <strong>{rowNotes.length} row{rowNotes.length === 1 ? '' : 's'} were not saved exactly as sent</strong>
+              <Button variant="ghost" size="sm" onClick={() => setRowNotes([])}>Dismiss</Button>
+            </div>
+            <ul>{rowNotes.map((line, index) => <li key={index}>{line}</li>)}</ul>
+          </div>
         }
-            {serverChanged &&
+        {serverChanged &&
         <div className="tgx-feedback" role="alert">
-                    <p>Saved {activeLabel} slabs changed while you were editing. Your draft is kept; Save stays off until you load the latest slabs.</p>
-                    <Button variant="secondary" size="sm" disabled={busy}
+            <p>Saved {activeLabel} slabs changed while you were editing. Your draft is kept; Save stays off until you load the latest slabs.</p>
+            <Button variant="secondary" size="sm" disabled={busy}
           onClick={() => requestLeave(discard, { title: 'Load the latest incentive slabs?', message: `Your unsaved ${activeLabel} slab changes for ${prettyMonth(month)} will be replaced by the saved slabs.`, label: 'Discard and load latest' })}>
-                        Load latest
-                    </Button>
-                </div>
+              Load latest
+            </Button>
+          </div>
         }
-            {data && cfgQ.backgroundError &&
+        {data && cfgQ.backgroundError &&
         <p className="tgx-status-note" role="status">Refresh failed. The slabs shown are the last loaded copy{editing ? ', and your draft is kept' : ''}.</p>
         }
-            {sourceLabel && <div className="tva-note tva-note--info">{sourceLabel}</div>}
-            {isLocked &&
-        <div className="tva-note">
-                    This month is <strong>locked</strong>. {isAdmin ? 'You can still amend as an admin (Edit).' : 'Ask an admin to unlock.'}
-                </div>
-        }
+        {sourceLabel && <Banner tone="info" title={sourceLabel} />}
+        {isLocked && <Banner tone="info" title="This month is locked" body={isAdmin ? 'You can still amend as an admin (Edit).' : 'Ask an admin to unlock.'} />}
 
-            <Section id={SECTION_ID} title={`${activeLabel} — incentive slabs`} sub={`≥ threshold → rate · ${prettyMonth(month)}`}>
-                {!loaded ?
+        <Section id={SECTION_ID} title={`${activeLabel} — incentive slabs`} sub={`≥ threshold → rate · ${prettyMonth(month)}`}>
+          {!loaded ?
           loadFailed ?
           <TargetLoadFailure title={`Could not load ${activeLabel} incentive slabs`} message={loadMessage}>
-                            <Button variant="secondary" loading={cfgQ.isFetching} onClick={() => cfgQ.refetch()}>Try again</Button>
-                        </TargetLoadFailure> :
+                <Button variant="secondary" loading={cfgQ.isFetching} onClick={() => cfgQ.refetch()}>Try again</Button>
+              </TargetLoadFailure> :
           <TargetLoadingState label={`Loading ${activeLabel} incentive slabs`} rows={6} /> :
-
           <>
-                        <div className="tva-store-grid">
-                            {STAFF_HEADS.map((h) =>
-              <div className="tva-head-box" key={h.slug}>
-                                    <div className="tva-head-box__title">
-                                        {h.label}
-                                        {!ro && <Button variant="secondary" size="sm" aria-label={`Add ${h.label} slab`} onClick={() => addSlab(h.slug)}>Add slab</Button>}
-                                    </div>
-                                    {(draft.slabs[h.slug] || []).length === 0 && <div className="tva-resolved">No slabs</div>}
-                                    {(draft.slabs[h.slug] || []).map((r, i) => {
-                  const thresholdId = fieldId('staff', h.slug, i, 'threshold');
-                  const rateId = fieldId('staff', h.slug, i, 'rate');
-                  const unit = r.rate_type === 'flat' ? '₹' : '%';
-                  return (
-                    <div className="tva-tier-row" key={i}>
-                                                <span className="tva-resolved">≥</span>
-                                                {numberField(thresholdId, `${h.label} slab ${i + 1} threshold (%)`, r.threshold_pct, (value) => setSlab(h.slug, i, { threshold_pct: value }), '%')}
-                                                <span className="tva-resolved">→</span>
-                                                {numberField(rateId, `${h.label} slab ${i + 1} rate (${unit})`, r.rate, (value) => setSlab(h.slug, i, { rate: value }), unit)}
-                                                <SelectField ariaLabel={`${h.label} slab ${i + 1} rate type`} value={r.rate_type} disabled={ro}
-                      onChange={(value) => setSlab(h.slug, i, { rate_type: value })}
-                      options={[{ value: 'flat', label: '₹' }, { value: 'pct', label: '%' }]} />
-                                                {!ro && <Button variant="ghost" size="sm" className="tgx-btn-danger" onClick={() => rmSlab(h.slug, i)} aria-label={`Remove ${h.label} slab ${i + 1}`}>Remove</Button>}
-                                            </div>);
-
-                })}
-                                    <p className="tva-card__hint">{HEAD_HINTS[h.slug]}</p>
-                                </div>
-              )}
-                        </div>
-                        <p className="tva-card__hint">
-                            “≥ X% → Y” = at or above X%, pay Y (flat ₹, or a % of that head's value). Diamond/Antique threshold = that category as a % of total store sale; Sale/Kitty threshold = achievement % against target. Gate: store total sale &lt; 80% → Diamond &amp; Antique drop one slab. Editable here every month.
-                        </p>
-                    </>
+                <div className="tgs-grid tgs-grid--wide">{STAFF_HEADS.map(slabCard)}</div>
+                <p className="tgs-note">
+                  “≥ X% → Y” = at or above X%, pay Y (flat ₹, or a % of that head's value). Diamond / Antique threshold = that category as a % of total store sale; Sale / Kitty threshold = achievement % against target. Gate: store total sale &lt; 80% → Diamond &amp; Antique drop one slab. Editable here every month.
+                </p>
+              </>
           }
-            </Section>
-            </div>
+        </Section>
+      </div>
 
-            {isAdmin && editing &&
+      {isAdmin && editing &&
       <div className="tgx-savebar">
-                    <span className="tgx-savebar__state" role="status">
-                        {serverChanged ? 'Saved slabs changed · load the latest before saving' :
+          <span className="tgx-savebar__state" role="status">
+            {serverChanged ? 'Saved slabs changed · load the latest before saving' :
           dirty ? `Unsaved ${activeLabel} slab changes` : 'No changes yet'}
-                    </span>
-                    <Button variant="secondary" size="sm" disabled={busy} onClick={() => requestLeave(discard)}>Cancel</Button>
-                    <Button variant="primary" size="sm" disabled={busy || serverChanged} loading={operation === 'save'} onClick={onSave}>Save {activeLabel}</Button>
-                </div>
+          </span>
+          <Button variant="secondary" size="sm" disabled={busy} onClick={() => requestLeave(discard)}>Cancel</Button>
+          <Button variant="primary" size="sm" disabled={busy || serverChanged} loading={operation === 'save'} onClick={onSave}>Save {activeLabel}</Button>
+        </div>
       }
 
-            <ConfirmDialog
+      <ConfirmDialog
         open={Boolean(confirm)}
         title={confirm?.title}
         message={confirm?.message}
@@ -399,13 +489,13 @@ function StaffIncentiveEditor({ month, staffClass, onMonthChange, onClassChange 
         fallbackFocusRef={editRef}
         onCancel={() => {const current = confirm;setConfirm(null);current?.onCancel?.();}}
         onConfirm={() => {const action = confirm?.action;setConfirm(null);action?.();}} />
-      
-            <ConfirmWithReasonDialog {...reasonPrompt.dialogProps} busy={busy} />
-            {/* OB-28 (owner decision, thirteenth batch, ref CLEANUP-R3-G3-FU3): who
+
+      <ConfirmWithReasonDialog {...reasonPrompt.dialogProps} busy={busy} />
+      {/* OB-28 (owner decision, thirteenth batch, ref CLEANUP-R3-G3-FU3): who
         changed this month's figures and when, from audit.entity_change_events.
         Same admin scope as this screen (TARGET_SET_ROLES); the panel checks that
         again itself and shows nothing while the month has no saved record. */}
-            <EntityHistoryPanel entityType="incentive_config" entityId={scheme?.id} recordLabel="this month’s incentive scheme" />
-        </Surface>);
+      <EntityHistoryPanel entityType="incentive_config" entityId={scheme?.id} recordLabel="this month’s incentive scheme" />
+    </Surface>);
 
 }

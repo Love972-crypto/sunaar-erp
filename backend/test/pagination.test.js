@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 
 import {
     operationalPagination,
@@ -93,8 +94,17 @@ test('operationalPagination normalizes a fractional page before calculating its 
     });
 });
 
-test('canonical operational pagination uses 50 records per page', () => {
-    assert.equal(PAGINATION_PAGE_SIZE, 50);
+/* The page size is ONE owner setting (approved as fixed 15; currently the value
+   below). It is not pinned here: every test derives from the constant. What is
+   pinned is that it is a positive whole number and that the web mirror
+   (web/src/constants/pagination.js) carries the same number, so the pager the
+   screen draws always matches the page the server returns. */
+test('canonical operational page size is one positive whole number, mirrored exactly by the web constant', async () => {
+    assert.ok(Number.isSafeInteger(PAGINATION_PAGE_SIZE) && PAGINATION_PAGE_SIZE > 0);
+    const web = await readFile(new URL('../../web/src/constants/pagination.js', import.meta.url), 'utf8');
+    const match = web.match(/export const PAGINATION_PAGE_SIZE\s*=\s*(\d+)\s*;/);
+    assert.ok(match, 'the web mirror declares PAGINATION_PAGE_SIZE as a literal number');
+    assert.equal(Number(match[1]), PAGINATION_PAGE_SIZE, 'backend and web page sizes must be changed together');
 });
 
 test('paged returns rows with complete pagination metadata', () => {

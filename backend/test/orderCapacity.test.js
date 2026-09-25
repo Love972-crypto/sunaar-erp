@@ -1,7 +1,10 @@
-﻿import test from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { pool } from '../src/config/db.js';
+/* Every page-size expectation below derives from the one shared constant, so
+   these tests stay strict whichever page size the owner chooses. */
+import { PAGINATION_PAGE_SIZE } from '../src/utils/pagination.js';
 import { requireDisposableUrl } from './helpers/disposableDatabase.js';
 import {
     calculateCapacity, remainingCommitment, assertSourceScopePeers, scopeHealth, positiveId,
@@ -105,8 +108,8 @@ const normOptionsFixture = (options = {}) => {
             assert.ok(sql.includes('NOT EXISTS (SELECT 1 FROM inventory.stock_norm_slabs'));
             assert.ok(sql.includes('(p.net_weight >= $4::numeric AND (p.net_weight < $5::numeric OR (p.net_weight = $5::numeric AND (($6::boolean) OR $4::numeric = $5::numeric))))'), 'candidates use the shared slab rule');
             assert.equal(params[2], 'gold-plain');
-            if (sql.includes('COUNT(*)')) return rowset([{ total: options.total ?? 16 }]);
-            assert.ok(sql.includes('LIMIT 15 OFFSET $7'));
+            if (sql.includes('COUNT(*)')) return rowset([{ total: options.total ?? PAGINATION_PAGE_SIZE + 1 }]);
+            assert.ok(sql.includes(`LIMIT ${PAGINATION_PAGE_SIZE} OFFSET $7`));
             assert.ok(sql.includes('AS open_order_pcs') && sql.includes('::int AS available_pcs'), 'each candidate carries its open and free pieces');
             return rowset(options.total === 0 ? [] : [{ id: 3, vendor_id: 2, name: 'Reviewed catalog ring', status: 'approved', stock_pcs: 5, open_order_pcs: 2, available_pcs: 3, primary_photo_id: 44 }]);
         }
@@ -166,7 +169,7 @@ test('norm vendor decision uses verified N/S/C and counts completed outstanding 
     assert.deepEqual([result.products[0].stock_pcs, result.products[0].open_order_pcs, result.products[0].available_pcs], [5, 2, 3], 'vendor count, held and free pieces');
     // OQ-17 (U244): an approved candidate photo is a signed staff link, never the unsigned public route or a file path.
     assert.match(result.products[0].primary_photo_url, /^\/api\/vendors\/products\/photos\/44\?exp=\d+&sig=[A-Za-z0-9_-]{43}$/);
-    assert.deepEqual(result.pagination, { page: 2, perPage: 15, total: 16, pages: 2 });
+    assert.deepEqual(result.pagination, { page: 2, perPage: PAGINATION_PAGE_SIZE, total: PAGINATION_PAGE_SIZE + 1, pages: 2 });
     assert.equal(db.calls.some(call => /INSERT|UPDATE inventory.order_commitments/.test(call.sql)), false);
 });
 test('PostgreSQL DATE calendar values keep their day when parsed as local midnight',async()=>{
@@ -227,6 +230,48 @@ test('all authorized roles including admin and super-admin obey the same cap',as
     for(const role of ['admin','super_admin','inventory','manager','branch_manager','floor_manager']){
         const db=setup({quantity:11});
         await assert.rejects(enforceOrderCapacityTx(db.client,{order:db.order,actor:{...actor,role}}),error=>error.code==='NORM_CAP_EXCEEDED');
+    }
+});
+
+/* Warehouse (core.branches.sells = FALSE, migration 2026_09_28_branch_sells.sql; KHO is one).
+   Added 2026-09-24. The gate treats a warehouse as uncapped: no selling norm describes it, so it
+   skips norm mapping, scope, stock proof, baseline and the N - S - C cap, and writes no commitment.
+   These tests pin what it does NOT skip, and that only an explicit FALSE uncaps a branch. */
+test('warehouse (sells = FALSE): uncapped at the gate, audited, and never writes a commitment',async()=>{
+    const warehouse=setup({quantity:1000,branch:{sells:false}});
+    assert.deepEqual(await enforceOrderCapacityTx(warehouse.client,{order:warehouse.order,actor,commit:true}),[]);
+    const roster=warehouse.calls.find(({sql})=>sql.includes('FROM core.v_active_branches'));
+    assert.match(roster.sql,/is_active=TRUE/,'the warehouse flag is read from the active roster row');
+    assert.match(roster.sql,/\bsells\b/);
+    assert.equal(warehouse.calls.some(({sql})=>/INSERT INTO inventory\.order_commitments|vendor_product_norm_mappings|order_capacity_scopes|stock_snapshots/.test(sql)),false,
+        'no norm, scope, stock or commitment is read or written for a warehouse');
+    const event=warehouse.calls.find(({sql,params})=>sql.includes('INSERT INTO audit.stock_order_events')&&params[0]==='order_capacity_committed');
+    assert.deepEqual(JSON.parse(event.params[7]),{warehouse:true,uncapped:true,branch_id:4},'the uncapped approval is audited as a warehouse decision');
+    assert.ok(warehouse.calls.some(({sql})=>sql.includes('pg_advisory_xact_lock')),'the capacity gate is still taken');
+
+    const draft=setup({quantity:1000,branch:{sells:false}});
+    assert.deepEqual(await enforceOrderCapacityTx(draft.client,{order:draft.order,actor}),[]);
+    assert.equal(draft.calls.some(({sql})=>sql.includes('INSERT INTO')),false,'a draft check writes nothing');
+});
+
+test('warehouse (sells = FALSE): permission, the active roster, trading and an empty order still refuse',async()=>{
+    const outsider={account_type:'employee',sub:9,role:'branch_manager',branch_ids:[5]};
+    const foreign=setup({branch:{sells:false}});
+    await assert.rejects(enforceOrderCapacityTx(foreign.client,{order:foreign.order,actor:outsider}),error=>error.status===403&&error.code==='BRANCH_PERMISSION_REQUIRED');
+    const closed=setup({branch:{sells:false},branchMissing:true});
+    await assert.rejects(enforceOrderCapacityTx(closed.client,{order:closed.order,actor}),error=>error.code==='BRANCH_UNMAPPED');
+    const registered=setup({branch:{sells:false,active_since:null}});
+    await assert.rejects(enforceOrderCapacityTx(registered.client,{order:registered.order,actor}),error=>error.code==='BRANCH_NOT_TRADING');
+    const empty=setup({branch:{sells:false},lines:[]});
+    await assert.rejects(enforceOrderCapacityTx(empty.client,{order:empty.order,actor,commit:true}),error=>error.code==='ORDER_EMPTY');
+    assert.equal(empty.calls.some(({sql})=>sql.includes('INSERT INTO')),false);
+});
+
+test('only an explicit sells = FALSE uncaps: TRUE, NULL or a roster row without the column stays capped',async()=>{
+    for(const branch of [{sells:true},{sells:null},{},{sells:'false'},{sells:0}]){
+        const db=setup({quantity:11,branch});
+        await assert.rejects(enforceOrderCapacityTx(db.client,{order:db.order,actor,commit:true}),error=>error.code==='NORM_CAP_EXCEEDED',JSON.stringify(branch));
+        assert.equal(db.calls.some(({sql})=>sql.includes('INSERT INTO inventory.order_commitments')),false,JSON.stringify(branch));
     }
 });
 
@@ -617,7 +662,7 @@ test('republish restamps a scope only from a complete certified branch snapshot'
     assert.equal(certified.calls.filter(({ sql, params }) => sql.includes('INSERT INTO audit.stock_order_events') && params[0] === 'capacity_scope_republished').length, 1);
 });
 
-/* â”€â”€â”€ W9-03: norm stock basis (OQ-09), over-norm approval (OQ-10b), staged lines â”€â”€â”€ */
+/* ─── W9-03: norm stock basis (OQ-09), over-norm approval (OQ-10b), staged lines ─── */
 
 const eligibleScope = { stock_basis: 'eligible_tags', stock_eligibility_column: 'STATUS', stock_eligible_values: ['AVAILABLE', ' available '] };
 const approver = { account_type: 'employee', sub: 7, role: 'inventory', branch_ids: [4] };
@@ -721,7 +766,7 @@ test('OQ-09: receipt reconciliation reflects only received tags inside the scope
            padded with no-break spaces: a JavaScript trim would call it AVAILABLE,
            but BTRIM trims spaces only, so publication never counted it in S. */
         const stock = [{ _tag_id: 'NEW-1', _branch_id: 4, product: 'RING', category: 'gold-plain', measurement: '5', eligibility: ' available ', eligible: true },
-            { _tag_id: 'NEW-2', _branch_id: 4, product: 'RING', category: 'gold-plain', measurement: '6', eligibility: 'Â AVAILABLEÂ ', eligible: false }];
+            { _tag_id: 'NEW-2', _branch_id: 4, product: 'RING', category: 'gold-plain', measurement: '6', eligibility: ' AVAILABLE ', eligible: false }];
         const db = reviewClient([lockRow,
             [/SELECT \* FROM vendors\.orders WHERE id=\$1 FOR UPDATE/, [{ id: 99, branch_id: 4, status: 'sent_to_vendor' }]],
             branchRow,
@@ -1121,14 +1166,17 @@ test('publication chronology is enforced before any norm scope exists',async()=>
     }
 });
 
-/* â”€â”€â”€ W4-03: readiness, review queue, scope remap, capacity map, legacy attribution â”€â”€â”€ */
+/* ─── W4-03: readiness, review queue, scope remap, capacity map, legacy attribution ─── */
 
 const inventoryActor = { account_type: 'employee', sub: 7, role: 'inventory', branch_ids: [] };
 const READ_ONLY_BEGIN = 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY';
 const lockingOrWriting = (calls) => calls.filter(({ sql }) => /pg_advisory_xact_lock|FOR UPDATE|INSERT INTO|UPDATE inventory\.|UPDATE vendors\./.test(sql));
 const istDay = (offsetDays = 0) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date(Date.now() + offsetDays * 86400000));
 
-const readinessFixture = ({ events = [], facts = [], counts = {}, mappings = 0, unattributed = 0 } = {}) => reviewClient([
+/* warehouses: roster ids whose sells flag is FALSE. Added 2026-09-24: readiness reads the flag from
+   the active roster view (SELECT id,sells ...); every other id answers sells = TRUE. */
+const readinessFixture = ({ events = [], facts = [], counts = {}, mappings = 0, unattributed = 0, warehouses = [], sellsRows = null } = {}) => reviewClient([
+    [/SELECT id,sells FROM core\.v_active_branches WHERE is_active=TRUE AND id=ANY/, (params) => sellsRows ?? params[0].map((id) => ({ id, sells: !warehouses.includes(Number(id)) }))],
     [/FROM core\.v_active_branches\s+WHERE is_active=TRUE ORDER BY code,id/, [
         { id: 31, code: 'FUTR', name: 'Future Showroom', active_since: istDay(10) },
         { id: 18, code: 'N18', name: 'Showroom N18', active_since: istDay(-31) },
@@ -1196,6 +1244,35 @@ test("readiness enables a showroom only with today's certified proof, a fresh re
     assert.equal(noMappings.ordering_enabled, false);
 });
 
+/* Added 2026-09-24. A warehouse is uncapped at the order gate (see the sells = FALSE tests above),
+   so readiness must not claim that stock proof or a reviewed scope blocks it: that would contradict
+   what the gate enforces. It still reports the proof it has, and a missing product mapping still
+   blocks. Only an explicit FALSE drops those blocks; a branch whose flag is not read keeps them. */
+test('readiness: a warehouse has no stock-proof or scope block; its proof is still shown; an unread flag keeps every block', async () => {
+    const db = readinessFixture({ mappings: 1, warehouses: [18] });
+    const readiness = await withPool(db.client, () => getCapacityReadiness(inventoryActor));
+    const byCode = Object.fromEntries(readiness.branches.map((branch) => [branch.code, branch]));
+    assert.deepEqual(byCode.N18.blocking, [], 'the warehouse is not blocked by stock proof or scope review');
+    assert.equal(byCode.N18.ordering_enabled, true);
+    assert.equal(byCode.N18.proof.state, 'missing', 'its missing proof is reported, not hidden');
+    assert.equal(byCode.N18.proof.complete, false);
+    assert.deepEqual(byCode.TEST.blocking.map((entry) => entry.code), ['STOCK_COVERAGE_UNVERIFIED', 'CAPACITY_SCOPE_NOT_REVIEWED'], 'a showroom keeps every block');
+    const sellsRead = db.calls.find(({ sql }) => /SELECT id,sells FROM core\.v_active_branches/.test(sql));
+    assert.match(sellsRead.sql, /is_active=TRUE/);
+    assert.deepEqual(sellsRead.params[0], [18, 4], 'the flag is read for the trading roster only');
+
+    const unmapped = readinessFixture({ mappings: 0, warehouses: [18] });
+    const noMappings = await withPool(unmapped.client, () => getCapacityReadiness(inventoryActor));
+    assert.deepEqual(noMappings.branches.find((branch) => branch.code === 'N18').blocking.map((entry) => entry.code), ['PRODUCT_MAPPING_MISSING']);
+
+    for (const sellsRows of [[], [{ id: 18, sells: null }], [{ id: 18 }]]) {
+        const unread = readinessFixture({ mappings: 1, sellsRows });
+        const blocked = await withPool(unread.client, () => getCapacityReadiness(inventoryActor));
+        assert.deepEqual(blocked.branches.find((branch) => branch.code === 'N18').blocking.map((entry) => entry.code),
+            ['STOCK_COVERAGE_UNVERIFIED', 'CAPACITY_SCOPE_NOT_REVIEWED'], JSON.stringify(sellsRows));
+    }
+});
+
 test('capacity review refuses branch-scoped roles with 403 and malformed input with 422 before any connection', async () => {
     await withPool(null, async (connections) => {
         for (const role of ['branch_manager', 'manager', 'floor_manager']) {
@@ -1224,9 +1301,9 @@ test('capacity review refuses branch-scoped roles with 403 and malformed input w
     assert.deepEqual([readinessRoute.state.status, readinessRoute.state.body.code], [403, 'CAPACITY_REVIEW_PERMISSION_REQUIRED']);
 });
 
-test('product review queue classifies by first failing rule, pages at a fixed 15 and suggests same-category norm products with their slab', async () => {
+test('product review queue classifies by first failing rule, pages at the fixed PAGINATION_PAGE_SIZE and suggests same-category norm products with their slab', async () => {
     const db = reviewClient([
-        [/SELECT reason,COUNT\(\*\)::int AS products FROM classified/, [{ reason: 'MAPPING_RETIRED', products: 1 }, { reason: 'NO_MAPPING', products: 15 }, { reason: 'SLAB_AMBIGUOUS', products: 1 }]],
+        [/SELECT reason,COUNT\(\*\)::int AS products FROM classified/, [{ reason: 'MAPPING_RETIRED', products: 1 }, { reason: 'NO_MAPPING', products: PAGINATION_PAGE_SIZE }, { reason: 'SLAB_AMBIGUOUS', products: 1 }]],
         [/SELECT \* FROM classified/, [
             { vendor_product_id: 3, vendor_id: 2, vendor_name: 'Fixture Vendor', name: 'Edited Ring', vendor_tag_id: 'VT-3', master_category: 'gold-plain', net_weight: '5.000', diamond_carat: null,
                 mapping_id: 9, mapping_active: false, norm_product_id: 6, norm_product_name: 'RING', norm_category: 'gold-plain', reason: 'MAPPING_RETIRED' },
@@ -1242,11 +1319,11 @@ test('product review queue classifies by first failing rule, pages at a fixed 15
             { id: 17, product_id: 16, min_weight: '0.000', max_weight: '1.000' }]],
     ]);
     const queue = await withPool(db.client, () => listCapacityReviewQueue({ type: 'products', page: '9' }, inventoryActor));
-    assert.deepEqual(queue.reason_counts, { MAPPING_RETIRED: 1, NO_MAPPING: 15, CATEGORY_MISMATCH: 0, NORM_PRODUCT_INELIGIBLE: 0, MEASUREMENT_MISSING: 0, NO_SLAB_MATCH: 0, SLAB_AMBIGUOUS: 1 });
-    assert.deepEqual(queue.pagination, { page: 2, perPage: 15, total: 17, pages: 2 }, 'a page past the end clamps to the last page');
+    assert.deepEqual(queue.reason_counts, { MAPPING_RETIRED: 1, NO_MAPPING: PAGINATION_PAGE_SIZE, CATEGORY_MISMATCH: 0, NORM_PRODUCT_INELIGIBLE: 0, MEASUREMENT_MISSING: 0, NO_SLAB_MATCH: 0, SLAB_AMBIGUOUS: 1 });
+    assert.deepEqual(queue.pagination, { page: 2, perPage: PAGINATION_PAGE_SIZE, total: PAGINATION_PAGE_SIZE + 2, pages: 2 }, 'a page past the end clamps to the last page');
     const rowsCall = db.calls.find(({ sql }) => sql.includes('SELECT * FROM classified'));
-    assert.ok(rowsCall.sql.includes('LIMIT 15 OFFSET $2'));
-    assert.equal(rowsCall.params[1], 15);
+    assert.ok(rowsCall.sql.includes(`LIMIT ${PAGINATION_PAGE_SIZE} OFFSET $2`));
+    assert.equal(rowsCall.params[1], PAGINATION_PAGE_SIZE, 'page 2 starts one page in');
     const ranked = ['NO_MAPPING', 'MAPPING_RETIRED', 'CATEGORY_MISMATCH', 'NORM_PRODUCT_INELIGIBLE', 'MEASUREMENT_MISSING', 'NO_SLAB_MATCH', 'SLAB_AMBIGUOUS'].map((code) => rowsCall.sql.indexOf(`'${code}'`));
     assert.ok(ranked.every((index) => index > 0));
     assert.deepEqual([...ranked].sort((a, b) => a - b), ranked, 'each product counts once, under its first failing rule');
@@ -1375,7 +1452,7 @@ test('legacy queue flags orders with no showroom as needing attribution; reviewi
     await withPool(draft.client, () => assert.rejects(reviewLegacyOrderCommitments(503, { reason: 'Fixture legacy review' }, reviewer), (error) => error.code === 'ORDER_NOT_COMMITTED'));
 });
 
-/* â”€â”€â”€ W8-01: legacy line dispositions and showroom attribution (owner decision OQ-07) â”€â”€â”€ */
+/* ─── W8-01: legacy line dispositions and showroom attribution (owner decision OQ-07) ─── */
 
 const legacyRing = { id: 71, order_id: 502, product_id: 3, quantity: 4, snapshot_net_weight: 5, snapshot_master_category: 'gold-plain', snapshot_vendor_tag_id: 'VT-3', snapshot_name: 'Fixture Ring' };
 // An Others item with no reviewed pieces-norm mapping.
@@ -1760,7 +1837,8 @@ const remapFixture = ({ lines, source = {}, destinations = [reviewedTarget], fin
     [/SELECT \* FROM inventory\.order_capacity_scopes WHERE id=\$1 FOR UPDATE/, [{ id: 8, branch_id: 4, norm_product_id: 6, norm_slab_id: 7, state: 'review_required',
         measurement_basis: 'net_weight_g', min_weight: '0.000', max_weight: '10.000', upper_inclusive: false, stock_category_value: 'gold-plain',
         stock_product_column: 'Product', stock_product_value: 'RING', stock_measurement_column: 'NW', ...source }]],
-    [/SELECT id,code,active_since::text FROM core\.v_active_branches/, [{ id: 4, code: 'TEST', active_since: '2020-01-01' }]],
+    // 2026-09-24: the order-branch roster read also selects sells (warehouse flag); TEST is a showroom.
+    [/SELECT id,code,active_since::text,sells FROM core\.v_active_branches/, [{ id: 4, code: 'TEST', active_since: '2020-01-01', sells: true }]],
     [/SELECT n\.id,n\.product_id,n\.min_weight,n\.max_weight,p\.main_category/, ringLayout],
     [/SELECT product_id FROM inventory\.stock_norm_slabs WHERE id=\$1/, otherSlab],
     [/WHERE branch_id=\$1 AND norm_slab_id=ANY\(\$2::int\[\]\) AND id<>\$3/, destinations],
@@ -1935,7 +2013,7 @@ test('a complete proposed slab layout plans every commitment of the norm product
     assert.deepEqual([plan.source_scope_ids, plan.blocked, plan.pending_receipt_order_ids], [[8, 12], [], []]);
     assert.deepEqual(plan.lines.map((line) => [line.commitment_id, line.moves, line.from_scope_id, line.to_scope_id, line.baseline_mode]),
         [[201, false, 8, 8, 'unchanged'], [202, true, 8, 12, 'extended'], [203, false, 12, 12, 'unchanged']]);
-    assert.deepEqual(plan.lines[1].after.baseline_stock_tag_ids, ['T1', 'T2', 'T5'], 'a moved baseline also covers the destination scopeâ€™s reviewed interval');
+    assert.deepEqual(plan.lines[1].after.baseline_stock_tag_ids, ['T1', 'T2', 'T5'], 'a moved baseline also covers the destination scope’s reviewed interval');
     assert.deepEqual(lockingOrWriting(planned.calls).map(({ sql }) => /FOR UPDATE OF [sc]\b/.test(sql)), [true, true], 'planning locks scopes and commitments and writes nothing');
 
     const applied = layoutClient(commitments);
@@ -2107,8 +2185,8 @@ test('disposable PostgreSQL: readiness before and after a manifest, retired mapp
     try {
         created = true;
         await db.query(`CREATE SCHEMA core; CREATE SCHEMA inventory; CREATE SCHEMA vendors; CREATE SCHEMA audit; CREATE SCHEMA analytics; CREATE SCHEMA orders;
-            CREATE TABLE core.branches(id INTEGER PRIMARY KEY,code TEXT,name TEXT,is_active BOOLEAN,active_since DATE,opened_on DATE);
-            CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE, is_active exposed
+            CREATE TABLE core.branches(id INTEGER PRIMARY KEY,code TEXT,name TEXT,is_active BOOLEAN,active_since DATE,opened_on DATE,sells BOOLEAN NOT NULL DEFAULT TRUE);
+            CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since,b.sells FROM core.branches b; -- production shape: no WHERE, is_active and sells exposed
             CREATE TABLE inventory.stock_norm_products(id INTEGER PRIMARY KEY,name TEXT,main_category TEXT,norm_type TEXT,is_active BOOLEAN);
             CREATE TABLE inventory.stock_norm_slabs(id INTEGER PRIMARY KEY,product_id INTEGER,min_weight NUMERIC(12,3),max_weight NUMERIC(12,3));
             CREATE TABLE inventory.stock_norm_values(id SERIAL PRIMARY KEY,slab_id INTEGER,branch_id INTEGER,norm_pcs INTEGER,UNIQUE(slab_id,branch_id));
@@ -2168,6 +2246,13 @@ test('disposable PostgreSQL: readiness before and after a manifest, retired mapp
         assert.deepEqual([showroomBefore.reviewed_scopes, showroomBefore.active_scopes, showroomBefore.review_required_scopes, showroomBefore.fresh_complete_scopes,
             showroomBefore.unreviewed_norm_slabs, showroomBefore.legacy_unreconciled_orders, showroomBefore.outstanding_commitment_pcs], [2, 1, 1, 0, 1, 1, 7]);
         assert.deepEqual([before.active_mappings, before.unattributed_legacy_orders], [8, 1]);
+        /* Added 2026-09-24: the warehouse flag is read from the real view. N18 marked sells = FALSE loses
+           its stock-proof and scope blocks, keeps its reported proof state, and TEST is unchanged. */
+        await db.query('UPDATE core.branches SET sells=FALSE WHERE id=18');
+        const asWarehouse = await getCapacityReadiness(admin);
+        assert.deepEqual(asWarehouse.branches.map((branch) => [branch.code, branch.ordering_enabled, branch.blocking.map((entry) => entry.code), branch.proof.state]),
+            [['N18', true, [], 'missing'], ['TEST', false, ['STOCK_COVERAGE_UNVERIFIED', 'CAPACITY_SCOPE_STOCK_UNPUBLISHED'], 'unverified']]);
+        await db.query('UPDATE core.branches SET sells=TRUE WHERE id=18');
 
         // 2. A product edit retires its mapping; the queue shows MAPPING_RETIRED. updateVendorProduct itself needs
         // the vendor catalog schema, so this runs its exact retirement statement, pinned to the service source.
@@ -2178,7 +2263,7 @@ test('disposable PostgreSQL: readiness before and after a manifest, retired mapp
         const products = await listCapacityReviewQueue({ type: 'products' }, admin);
         assert.deepEqual(products.data.map((row) => [row.vendor_product_id, row.reason]),
             [[3, 'MAPPING_RETIRED'], [30, 'NO_MAPPING'], [32, 'CATEGORY_MISMATCH'], [37, 'NORM_PRODUCT_INELIGIBLE'], [35, 'MEASUREMENT_MISSING'], [31, 'NO_SLAB_MATCH'], [36, 'SLAB_AMBIGUOUS']]);
-        assert.deepEqual(products.pagination, { page: 1, perPage: 15, total: 7, pages: 1 });
+        assert.deepEqual(products.pagination, { page: 1, perPage: PAGINATION_PAGE_SIZE, total: 7, pages: 1 });
         assert.deepEqual(products.data.find((row) => row.vendor_product_id === 30).suggested_norm_products.map((product) => [product.name, product.slab_resolution.slab_id]),
             [['CHAIN', 28], ['RING', 11]], 'an inactive norm product is never suggested');
 
@@ -2330,8 +2415,8 @@ test('disposable PostgreSQL (W9-03): an eligibility filter counts only matching 
     try {
         created = true;
         await db.query(`CREATE SCHEMA core; CREATE SCHEMA inventory; CREATE SCHEMA vendors; CREATE SCHEMA audit; CREATE SCHEMA analytics; CREATE SCHEMA orders;
-            CREATE TABLE core.branches(id INTEGER PRIMARY KEY,code TEXT,name TEXT,is_active BOOLEAN,active_since DATE,opened_on DATE);
-            CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE, is_active exposed
+            CREATE TABLE core.branches(id INTEGER PRIMARY KEY,code TEXT,name TEXT,is_active BOOLEAN,active_since DATE,opened_on DATE,sells BOOLEAN NOT NULL DEFAULT TRUE);
+            CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since,b.sells FROM core.branches b; -- production shape: no WHERE, is_active and sells exposed
             CREATE TABLE inventory.stock_norm_products(id INTEGER PRIMARY KEY,name TEXT,main_category TEXT,norm_type TEXT,is_active BOOLEAN);
             CREATE TABLE inventory.stock_norm_slabs(id INTEGER PRIMARY KEY,product_id INTEGER,min_weight NUMERIC(12,3),max_weight NUMERIC(12,3));
             CREATE TABLE inventory.stock_norm_values(id SERIAL PRIMARY KEY,slab_id INTEGER,branch_id INTEGER,norm_pcs INTEGER,UNIQUE(slab_id,branch_id));

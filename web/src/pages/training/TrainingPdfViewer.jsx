@@ -325,14 +325,19 @@ export default function TrainingPdfViewer({
                                 ? `${hasCurrentPage ? 'Page' : 'Loading page'} ${pageNumber} of ${pageCount}`
                                 : 'Loading pages'}
                         </span>
+                        {/* Button has no trailing-icon prop: `iconRight` reached the
+                            DOM as an unknown attribute (a React warning) and Next
+                            lost the arrow Previous has, so the pager's two ends
+                            differed (106px against 62px on a phone). The arrow
+                            follows the word as a child. */}
                         <Button
                             variant="secondary"
-                            iconRight={<IconArrowR />}
                             aria-label="Next page"
                             disabled={pageNumber >= pageCount || controlsDisabled}
                             onClick={() => setPageNumber((value) => Math.min(pageCount, value + 1))}
                         >
-                            Next
+                            <span>Next</span>
+                            <IconArrowR />
                         </Button>
                     </div>
                     <div className="training-pdf-viewer__toolbar-group">

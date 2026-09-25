@@ -162,7 +162,8 @@ export default function CrmDataFillRate() {
             { k: 'Customers', v: countText(r.total) },
             ...fields.map((fl) => ({
                 k: fl.label,
-                v: fillPctText(isNA(r, fl.key) ? null : pctOf(r, fl.key)),
+                /* Not applicable reads "—", the mark the legend under the list explains; never "No data". */
+                v: isNA(r, fl.key) ? '—' : fillPctText(pctOf(r, fl.key)),
             })),
             { k: 'Overall', v: fillPctText(r.fill_pct) },
         ],

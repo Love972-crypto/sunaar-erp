@@ -31,6 +31,7 @@ import assert from 'node:assert/strict';
 import { answerLiveEvents, liveEventsStats } from './helpers/liveEvents.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
 import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
+import { sweepPhoneAll } from './helpers/phone-sweep-all.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.SUNAAR_QA_NODE_MODULES ? path.join(process.env.SUNAAR_QA_NODE_MODULES, 'playwright') : 'playwright');
@@ -42,7 +43,10 @@ const WIDTHS = process.env.SUNAAR_QA_WIDTHS ? process.env.SUNAAR_QA_WIDTHS.split
 const KEY = '999/00012';
 const NAME = 'Synthetic Canvas Customer';
 const user = { id: 999999, role: 'super_admin', account_type: 'admin', full_name: 'QA Fixture', role_display: 'Super Admin', branch_ids: [] };
-const report = { fixtureOnly: true, checks: [], pageErrors: [], blockedExternal: [], unexpectedWrites: [], requests: [] };
+const report = { fixtureOnly: true, checks: [], pageErrors: [], blockedExternal: [], unexpectedWrites: [], requests: [], appFindings: [], phoneLayout: [] };
+/* A design rule the page's own stylesheet states but the page does not show
+   is recorded here and fails the run at the end, after every other check. */
+const finding = (text) => { if (!report.appFindings.includes(text)) report.appFindings.push(text); };
 const state = { tasksStorage: false };
 const modes = (values = {}) => Object.fromEntries(['cash', 'cc', 'cheque', 'cn', 'neft', 'upi', 'app', 'adv', 'bok', 'coa', 'gep', 'grn', 'ibt', 'sep', 'sls', 'credit'].map((key) => [key, values[key] ?? '0']));
 const envelope = (rows, extra = {}) => ({ rows, total: rows.length, pages: rows.length ? 1 : 0, page: 1, perPage: 15, status: 'ok', ...extra });
@@ -191,12 +195,12 @@ try {
 
     const header = () => page.getByRole('region', { name: 'Customer Identity', exact: true });
     const records = () => page.getByRole('region', { name: 'Customer records', exact: true });
-    const tab = (label) => records().getByRole('tab', { name: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\&]/g, '\\$&')}(\\s(\\d+|—))?$`) });
+    const tab = (label) => records().getByRole('tab', { name: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\&]/g, '\\$&')}(\\s(\\d+|—|No data))?$`) });
     const panel = (key) => page.locator(`#customer360-panel-${key}`);
     const token = (name) => page.evaluate((property) => {
         const probe = document.createElement('span');
         probe.style.color = `var(${property})`;
-        document.body.append(probe);
+        (document.querySelector('.ax-root') || document.body).append(probe);
         const value = getComputedStyle(probe).color;
         probe.remove();
         return value;
@@ -222,23 +226,25 @@ try {
         assert.equal(await back.evaluate((node) => getComputedStyle(node).textDecorationLine), 'none', 'The back control is not underlined');
 
         /* web-2: the header card is not collapsible; the name is the page's own h1. */
-        assert.equal(await header().locator('.sov-card__toggle').count(), 0, 'The identity header has no collapse toggle');
+        assert.equal(await header().locator('.ax-section-toggle').count(), 0, 'The identity header has no collapse toggle');
         const name = header().getByRole('heading', { level: 1, name: NAME });
         const nameSize = await name.evaluate((node) => getComputedStyle(node).fontSize);
         const expectedSize = await page.evaluate(() => {
-            const probe = document.createElement('span'); probe.style.fontSize = 'var(--fs-2xl)'; document.body.append(probe);
+            const probe = document.createElement('span'); probe.style.fontSize = 'var(--fs-2xl)'; (document.querySelector('.ax-root') || document.body).append(probe);
             const size = getComputedStyle(probe).fontSize; probe.remove(); return size;
         });
         assert.equal(nameSize, expectedSize, 'The customer name uses --fs-2xl');
-        assert.equal((await page.locator('.topbar-page-title').innerText()).trim(), 'Customer 360', 'The top bar keeps the page name, not the customer');
+        // Retired: pre-batch-18 design (a .topbar-page-title reading "Customer 360"; the anvatrix app bar carries the shell name only).
+        assert.doesNotMatch(await page.locator('.ax-appbar').innerText(), new RegExp(NAME), 'The app bar never carries the customer');
         const headerText = await header().innerText();
         assert.match(headerText, /Customer key 999\/00012 · Source code 00012 · JewelDB customer master/);
         if (width >= 768) {
             const avatar = header().locator('.customer360-avatar');
             const avatarStyle = await avatar.evaluate((node) => ({ w: node.getBoundingClientRect().width, bg: getComputedStyle(node).backgroundColor, color: getComputedStyle(node).color }));
             assert.equal(Math.round(avatarStyle.w), 60, 'A 60px avatar');
-            assert.equal(avatarStyle.bg, await page.evaluate(() => { const p = document.createElement('span'); p.style.backgroundColor = 'var(--color-surface-inset)'; document.body.append(p); const v = getComputedStyle(p).backgroundColor; p.remove(); return v; }));
-            assert.equal(avatarStyle.color, await token('--color-text-soft'));
+            /* crm-bridge.css .customer360-avatar: sunken surface, muted ink. */
+            assert.equal(avatarStyle.bg, await page.evaluate(() => { const p = document.createElement('span'); p.style.backgroundColor = 'var(--surface-sunken)'; (document.querySelector('.ax-root') || document.body).append(p); const v = getComputedStyle(p).backgroundColor; p.remove(); return v; }));
+            assert.equal(avatarStyle.color, await token('--ink-muted'));
             assert.equal(await avatar.innerText(), 'SC');
         }
         const actions = header().locator('.customer360-actions');
@@ -274,8 +280,9 @@ try {
         assert.match(footerText, /Linked bills as of/i);
         assert.match(footerText, /Stale/i);
         assert.equal(await footer.getByRole('link', { name: 'Correct date', exact: true }).count(), 1);
+        /* crm-bridge.css .customer360-ownership: the sunken (inset) surface. */
         assert.equal(await footer.evaluate((node) => getComputedStyle(node).backgroundColor),
-            await page.evaluate(() => { const p = document.createElement('span'); p.style.backgroundColor = 'var(--color-surface-inset)'; document.body.append(p); const v = getComputedStyle(p).backgroundColor; p.remove(); return v; }));
+            await page.evaluate(() => { const p = document.createElement('span'); p.style.backgroundColor = 'var(--surface-sunken)'; (document.querySelector('.ax-root') || document.body).append(p); const v = getComputedStyle(p).backgroundColor; p.remove(); return v; }));
 
         /* web-5: the Current strip counts Kitty accounts; no paid-to-date figure. */
         const current = page.getByRole('region', { name: 'Current', exact: true });
@@ -284,17 +291,30 @@ try {
 
         /* web-1: the Selected period is its own collapsed card, outside the records card. */
         const period = page.getByRole('region', { name: 'Selected period', exact: true });
-        assert.equal(await period.locator('.sov-card__toggle').getAttribute('aria-expanded'), 'false');
+        assert.equal(await period.locator('.ax-section-toggle').getAttribute('aria-expanded'), 'false');
         assert.equal(await records().getByRole('region', { name: 'Selected period', exact: true }).count(), 0);
 
         /* web-1: tab counts ("—" never 0) and the underline style. */
         const labels = await records().getByRole('tab').evaluateAll((tabs) => tabs.map((node) => node.textContent.replace(/\s+/g, ' ').trim()));
         assert.deepEqual(labels.map((label) => label.replace(/\s\d+$/, ' n')), ['Overview', 'Bills n', 'Payments n', 'Kitty n', 'Calls & follow-ups n', 'Timeline']);
         assert.equal(labels[4], 'Calls & follow-ups 2', 'Calls & follow-ups counts the open follow-ups');
+        /* C360-02 (owner decision 25-Sep-2026, restored in the new design's
+           own selected style): the open tab is the anvatrix .ax-tab selected
+           state - a brand-ink label on a 2px brand underline - and the others
+           muted labels on a transparent line. (The old ink underline stays
+           retired.) */
+        assert.equal(await tab('Overview').getAttribute('aria-selected'), 'true');
+        await page.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== 'running'));
         const selectedStyle = await tab('Overview').evaluate((node) => ({ color: getComputedStyle(node).borderBottomColor, width: getComputedStyle(node).borderBottomWidth, text: getComputedStyle(node).color }));
-        assert.equal(selectedStyle.color, await token('--color-text'), 'Ink underline on the selected tab');
-        assert.equal(selectedStyle.width, '2px');
-        assert.equal(await tab('Timeline').evaluate((node) => getComputedStyle(node).color), await token('--color-text-muted'), 'Muted labels on other tabs');
+        const otherStyle = await tab('Timeline').evaluate((node) => ({ color: getComputedStyle(node).borderBottomColor, width: getComputedStyle(node).borderBottomWidth, text: getComputedStyle(node).color }));
+        if (JSON.stringify(selectedStyle) === JSON.stringify(otherStyle)) {
+            finding(`Customer 360 records tabs: the selected tab looks like the others (selected ${JSON.stringify(selectedStyle)}, other ${JSON.stringify(otherStyle)})`);
+        }
+        assert.equal(selectedStyle.color, await token('--brand'), 'C360-02: the open tab has the brand underline');
+        assert.equal(selectedStyle.width, '2px', 'C360-02: a 2px underline');
+        assert.equal(selectedStyle.text, await token('--brand-ink'), 'C360-02: the open tab label is brand ink');
+        assert.equal(otherStyle.text, await token('--ink-muted'), 'C360-02: the other tabs are muted labels');
+        assert.notEqual(otherStyle.color, selectedStyle.color, 'C360-02: the other tabs carry no underline colour');
 
         /* web-1: Recent activity shows the latest six events as a rail. */
         const activity = panel('overview').getByRole('region', { name: 'Recent activity', exact: true });
@@ -302,13 +322,16 @@ try {
         await items.first().waitFor();
         assert.equal(await items.count(), 6, 'Six events, not the whole page');
         assert.equal(await activity.locator('ol').count(), 1);
-        assert.equal(await activity.locator('.customer360-status').count(), 6, 'Each event with a status shows a status chip');
+        /* The status chip is the anvatrix list meta beside the event title. */
+        assert.equal(await activity.locator('.customer360-activity__title .ax-list-meta').count(), 6, 'Each event with a status shows a status chip');
         const dot = (kind) => activity.locator(`.customer360-activity__item--${kind} .customer360-activity__dot`).first()
             .evaluate((node) => getComputedStyle(node, '::after').borderTopColor);
-        const colour = (property) => page.evaluate((name) => { const p = document.createElement('span'); p.style.borderTopColor = `var(${name})`; p.style.borderTopStyle = 'solid'; document.body.append(p); const v = getComputedStyle(p).borderTopColor; p.remove(); return v; }, property);
-        assert.equal(await dot('purchase'), await colour('--color-category-gold'));
-        assert.equal(await dot('return'), await colour('--color-category-pjws'));
-        assert.equal(await dot('overdue'), await colour('--color-danger'));
+        const colour = (property) => page.evaluate((name) => { const p = document.createElement('span'); p.style.borderTopColor = `var(${name})`; p.style.borderTopStyle = 'solid'; (document.querySelector('.ax-root') || document.body).append(p); const v = getComputedStyle(p).borderTopColor; p.remove(); return v; }, property);
+        /* crm-bridge.css .customer360-activity__item--*: purchase chart-4, return chart-2, overdue danger. */
+        assert.equal(await dot('purchase'), await colour('--chart-4'));
+        assert.equal(await dot('return'), await colour('--chart-2'));
+        assert.equal(await dot('overdue'), await colour('--danger'));
+        assert.notEqual(await dot('purchase'), await dot('return'), 'purchase and return dots differ');
         assert.match(await activity.innerText(), /19[- ]Aug[- ]2026(?:,| ·) 11:30 IST/, 'A timed event shows its IST time');
 
         /* web-1 + web-5: the Kitty card lists two accounts with source facts only. */
@@ -336,18 +359,21 @@ try {
         /* web-1: a recent bill opens its detail in the Bills tab. */
         const billsCard = panel('overview').getByRole('region', { name: 'Recent bills', exact: true });
         await billsCard.getByRole('button').filter({ hasText: 'Bill 1949' }).filter({ hasText: 'FY 2025-26' }).click();
-        await page.getByRole('region', { name: 'Bill detail for bill 1949 FY 2025-26 details', exact: true }).getByText(/DOC-CANVAS-1/).first().waitFor();
+        /* Batch-18: the bill is a record card in Bills; it opens (aria-expanded)
+           with its detail in the card body. */
+        const openBill = panel('bills').locator('.ax-list-card[data-open="true"]')
+            .filter({ has: page.locator('.ax-list-title', { hasText: '1949' }) }).filter({ has: page.locator('.ax-list-title', { hasText: 'FY 2025-26' }) });
+        await openBill.locator(':scope > .ax-list-body').getByText(/DOC-CANVAS-1/).first().waitFor();
         assert.equal(await tab('Bills').getAttribute('aria-selected'), 'true');
-        /* The list focuses the opened bill's Hide control one frame after the
+        assert.equal(await openBill.locator(':scope > .ax-list-head').getAttribute('aria-expanded'), 'true');
+        /* The list focuses the opened bill's disclosure one frame after the
            row renders, so poll rather than read once. */
-        let billFocus = null;
-        for (let attempt = 0; attempt < 40 && billFocus !== 'Hide Bill detail for bill 1949 FY 2025-26'; attempt += 1) {
-            billFocus = await page.evaluate(() => (document.activeElement
-                ? document.activeElement.getAttribute('aria-label') || `<${document.activeElement.tagName.toLowerCase()}>`
-                : 'none'));
-            if (billFocus !== 'Hide Bill detail for bill 1949 FY 2025-26') await page.waitForTimeout(100);
+        let billFocus = false;
+        for (let attempt = 0; attempt < 40 && !billFocus; attempt += 1) {
+            billFocus = await openBill.locator(':scope > .ax-list-head').evaluate((node) => node === document.activeElement);
+            if (!billFocus) await page.waitForTimeout(100);
         }
-        assert.equal(billFocus, 'Hide Bill detail for bill 1949 FY 2025-26', 'Focus moves to the opened bill');
+        assert.ok(billFocus, 'Focus moves to the opened bill');
         /* web-6: the bills list shows a zero return as ₹0. */
         assert.doesNotMatch(await panel('bills').innerText(), /-₹0\b/);
 
@@ -355,7 +381,7 @@ try {
         assert.equal(await panel('bills').getByRole('region', { name: 'Category Mix', exact: true }).count(), 1);
         assert.equal(await panel('bills').getByRole('region', { name: 'Possible Related Records', exact: true }).count(), 1);
         assert.equal(await panel('overview').getByRole('region', { name: 'Possible Related Records', exact: true }).count(), 0);
-        await panel('bills').getByRole('region', { name: 'Category Mix', exact: true }).locator('.sov-card__toggle').click();
+        await panel('bills').getByRole('region', { name: 'Category Mix', exact: true }).locator('.ax-section-toggle').click();
         const mixText = await panel('bills').getByRole('region', { name: 'Category Mix', exact: true }).innerText();
         assert.match(mixText, /₹320[\s\S]*₹0\b/, 'A zero category return reads ₹0');
         assert.doesNotMatch(mixText, /-₹0\b/);
@@ -363,7 +389,7 @@ try {
         /* The header's related-records link opens that section in Bills. */
         await tab('Overview').click();
         await header().getByRole('button', { name: /1 possible related record/ }).click();
-        await panel('bills').getByText('Synthetic Relative', { exact: true }).waitFor();
+        await panel('bills').getByText('Synthetic Relative', { exact: true }).first().waitFor();
         assert.equal(await tab('Bills').getAttribute('aria-selected'), 'true');
 
         /* web-1: the full-timeline link selects the Timeline tab. */
@@ -399,9 +425,37 @@ try {
     /* web-1: an unknown count shows "—", never 0 (follow-up storage not set up). */
     state.tasksStorage = true;
     await load(1440);
-    assert.equal((await tab('Calls & follow-ups').textContent()).replace(/\s+/g, ' ').trim(), 'Calls & follow-ups —');
+    assert.equal((await tab('Calls & follow-ups').textContent()).replace(/\s+/g, ' ').trim(), 'Calls & follow-ups No data');
     state.tasksStorage = false;
     report.checks.push({ unknownCountDash: 'pass' });
+
+    /* Phone layout (owner, 24-Sep-2026): the canvas header, facts and rail,
+       the related records opened in Bills, and the back row returning to the
+       directory, at 360 / 390 / 430 on a touch screen (helpers/mobile-probe.mjs). */
+    const openProfile = async () => {
+        await page.goto(`${base}/crm/customer/${KEY}`);
+        await header().getByRole('heading', { level: 1, name: NAME }).waitFor({ timeout: 45000 });
+    };
+    for (const [label, ready] of [
+        ['overview', openProfile],
+        ['related records', async () => {
+            await openProfile();
+            await header().getByRole('button', { name: /1 possible related record/ }).click();
+            await panel('bills').getByText('Synthetic Relative', { exact: true }).first().waitFor();
+        }],
+        ['returning to directory', async () => {
+            await page.goto(`${base}/crm/customers`);
+            await page.evaluate((key) => {
+                window.history.pushState({ usr: { customerDirectory: { q: 'canvas', page: 2 } }, key: 'fixture-state', idx: 1 }, '', `/crm/customer/${key}`);
+                window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
+            }, KEY);
+            await header().getByRole('heading', { level: 1, name: NAME }).waitFor({ timeout: 45000 });
+            await page.locator('.customer360-returning').waitFor();
+        }],
+    ]) {
+        await sweepPhoneAll(page, `customer360-canvas ${label}`, { results: report.phoneLayout, shots: output, open: ready });
+    }
+    report.checks.push({ phoneLayoutProbe: 'pass', widths: [360, 390, 430] });
 
     report.confirmCalls = await page.evaluate(() => window.__confirmCalls || 0);
     report.liveEvents = { ...liveEventsStats };
@@ -409,6 +463,7 @@ try {
     assert.equal(report.confirmCalls, 0, 'window.confirm is never used');
     assert.deepEqual(report.pageErrors, []);
     assert.deepEqual(report.blockedExternal, []);
+    assert.deepEqual(report.appFindings, [], 'design rules the page does not show (see report.appFindings)');
 } catch (error) {
     report.failure = error.message;
     if (page) await page.screenshot({ path: path.join(output, 'customer360-canvas-failure.png'), fullPage: true }).catch(() => {});

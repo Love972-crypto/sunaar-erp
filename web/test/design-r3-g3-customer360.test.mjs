@@ -59,7 +59,7 @@ const bundle = buildSync({
     platform: 'node',
     write: false,
     jsx: 'automatic',
-    loader: { '.css': 'empty', '.jsx': 'jsx', '.js': 'jsx', '.svg': 'empty', '.png': 'empty', '.jpg': 'empty', '.woff2': 'empty' },
+    loader: { '.css': 'empty', '.jsx': 'jsx', '.js': 'jsx', '.svg': 'empty', '.png': 'empty', '.jpg': 'empty', '.webp': 'empty', '.woff2': 'empty' },
     define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{}' },
     /* react-dom/server's CommonJS build requires Node built-ins at run time. */
     banner: { js: `import { createRequire } from 'node:module'; const require = createRequire(${JSON.stringify(pathToFileURL(path.join(web, 'package.json')).href)});` },
@@ -96,8 +96,18 @@ const PROFILE = {
 };
 /* The page reads window.history.state.idx to decide whether Back returns to
    the list it came from. On the server there is no window: the smallest shim
-   that lets the real component render, and nothing else. */
-globalThis.window = { history: { state: { idx: 0 } } };
+   that lets the real component render, and nothing else.
+   PREMISE CHANGE, stated openly (24-Sep-2026): since the Cursor rebuild the
+   page renders inside the Anvatrix Surface, whose theme hook reads the saved
+   theme from window.localStorage (anvatrix/theme.js readTheme). An empty
+   storage is added to the shim — it holds no theme, so the default 'light'
+   renders, exactly as for a first-time visitor. (The web build's own
+   esbuild loader list also gained '.webp' above, for the Anvatrix brand
+   images, as design-r2-g4-customer360 already had.) */
+globalThis.window = {
+    history: { state: { idx: 0 } },
+    localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+};
 const loadingMarkup = render();
 const loadedMarkup = render([[['crm', 'customer', { id: KEY }], PROFILE]]);
 const text = (html) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
@@ -108,15 +118,24 @@ const section = (html, name) => {
     return html.slice(html.lastIndexOf('<section', start), html.indexOf('</section>', start));
 };
 
+/* PREMISE CHANGE, stated openly (24-Sep-2026): the Cursor rebuild (724b0c0)
+   moved Customer 360 from SovCard / KpiCard / AppDataTable onto the Anvatrix
+   Section / Stat / RecordList / Pager / SkeletonRows. This file used to find
+   its facts by the old class names (sov-card__title, sov-card__right,
+   kpi__sk, app-data-table--compact). The behaviours are unchanged and are
+   asserted below in the new markup; only the spelling moved. (Before this
+   change the file did not run at all: the bundle had no '.webp' loader and
+   the window shim had no localStorage, so none of these checks ran.) */
 test('loading: the Current card is titled "Current" and carries no as-of chip', () => {
     const card = section(loadingMarkup, 'Current');
-    assert.match(card, /sov-card__title[^>]*>Current</, 'the plain title');
+    assert.match(card, /<h2[^>]*>Current<\/h2>/, 'the plain title');
     assert.doesNotMatch(text(card), /As of|As-of/i, 'no as-of stamp while the profile loads');
-    assert.doesNotMatch(card, /sov-card__right/, 'no header tools while the profile loads');
+    assert.doesNotMatch(text(card), /Retry current/, 'no header tools while the profile loads');
     /* Loaded, the chip states the real as-of time. */
     const loaded = section(loadedMarkup, 'Current');
-    assert.match(loaded, /sov-card__right/);
     assert.match(text(loaded), /As of 14-Sep-2026/);
+    assert.match(read('src/pages/crm/Customer360.jsx'), /right=\{firstLoad \? undefined : <>/,
+        'the header tools are gated on the first load');
 });
 
 /* The link-coverage list and Category Mix live in the Bills tab, which mounts
@@ -134,8 +153,13 @@ test('loading: the link-coverage list waits for the profile', () => {
 
 test('the summary strips still load as skeletons, and nothing invents a zero', () => {
     assert.match(loadingMarkup, /aria-busy="true"/, 'the identity header reports its load');
-    assert.match(loadingMarkup, /kpi--loading|kpi__sk|sov-card__sk-line/, 'the strips render skeletons');
-    assert.doesNotMatch(text(section(loadingMarkup, 'Current')), /₹0|\b0 /, 'no invented zero while loading');
+    /* An Anvatrix Stat has no skeleton of its own: a loading tile reads "…"
+       (axStat in Customer360.jsx), never a figure. */
+    const current = section(loadingMarkup, 'Current');
+    const values = [...current.matchAll(/class="ax-stat-value[^"]*">([^<]*)</g)].map((m) => m[1]);
+    assert.ok(values.length >= 4, 'the Current strip renders its tiles while loading');
+    assert.deepEqual([...new Set(values)], ['…'], 'every loading tile reads "…", never a figure');
+    assert.doesNotMatch(text(current), /₹0|\b0 /, 'no invented zero while loading');
 });
 
 /* ─── Why the pager is omitted, not zeroed ────────────────────────────────
@@ -150,30 +174,27 @@ test('the shared pager states a real 0 for a loaded empty list', () => {
 
 test('a related list with no record, or a failed one, passes no pagination', () => {
     const source = read('src/pages/crm/Customer360.jsx');
-    assert.match(source, /const noRecords = Boolean\(query\.error\) \|\| \(Boolean\(result\) && rows\.length === 0 && !\(Number\(result\.total\) > 0\)\)/);
-    assert.match(source, /pagination=\{noRecords \? undefined :/);
+    assert.match(source, /const noRecords = Boolean\(query\.error\) \|\| Boolean\(result\) && rows\.length === 0 && !\(Number\(result\.total\) > 0\);/);
+    /* The Pager sits inside the rows.length > 0 branch AND behind !noRecords. */
+    /* (The list may carry its open-row props and a comment; the Pager still follows it behind !noRecords.) */
+    assert.match(source, /\{rows\.length > 0 \?\s*<>\s*(?:\{\/\*[\s\S]*?\*\/\}\s*)?<RecordList\s+items=\{relatedRecordItems\(rows, config\)\}[^<]*?\/>\s*\{!noRecords \?\s*<Pager/);
     /* A bill's own in-memory lists (items, return lines, documents). */
-    assert.match(source, /const pagerTable = \(pager, ariaLabel\) => \(pager\.filteredTotal \? \{/);
-    assert.match(source, /\} : undefined\);/);
+    for (const pager of ['itemsPager', 'returnsPager', 'documentsPager']) {
+        assert.match(source, new RegExp(`\\{${pager}\\.filteredTotal \\?\\s*<Pager`), `${pager}: no pager for an empty list`);
+    }
 });
 
 test('short lists use the compact frame: three reserved rows, a two-row skeleton', () => {
     const source = read('src/pages/crm/Customer360.jsx');
     /* Possible related records (the shared_mobile section). */
     assert.match(source, /shortList: true/);
-    assert.match(source, /density=\{config\.shortList \? 'compact' : undefined\} minRows=\{config\.shortList \? \(rows\.length \|\| 2\) : undefined\}/);
+    /* The AppDataTable reserved-row frame (7 rows, 3 when compact) lived in
+       shared.css and no longer applies to this page: a RecordList grows with
+       its rows. What carries over is the skeleton — a short list loads as
+       two rows, an operational list as five. */
+    assert.match(source, /<SkeletonRows count=\{config\.shortList \? 2 : 5\} \/>/);
     /* Category Mix. */
-    assert.match(source, /rows=\{categoryMix\}[\s\S]{0,120}density="compact" minRows=\{categoryMix\.length \|\| 2\}/);
-    /* The operational minimum is seven rows; compact reserves three. */
-    const css = read('src/components/shared/shared.css');
-    const rule = (selector) => {
-        const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const match = new RegExp(`(?:^|[}\\s,])${escaped}\\s*\\{([^}]*)\\}`, 'm').exec(css);
-        return match ? match[1] : '';
-    };
-    assert.match(rule('.app-data-table'), /min-height:\s*calc\(var\(--control-h\) \* 7\)/);
-    assert.match(rule('.app-data-table--compact'), /min-height:\s*calc\(var\(--control-h\) \* 3\)/);
-    assert.match(rule('.app-data-table--compact.has-state > .app-data-table__content'), /height:\s*calc\(var\(--control-h\) \* 3\)/);
+    assert.match(source, /title="Category Mix"[\s\S]{0,200}\{firstLoad \? <SkeletonRows count=\{2\} \/> : null\}/);
 });
 
 test('the loaded Overview keeps its operational lists at the seven-row frame', () => {

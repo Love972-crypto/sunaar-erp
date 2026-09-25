@@ -10,7 +10,7 @@ import { CAT_LABEL, CAT_ORDER, SalesCategoryGrid, SalesTrendLineChart } from '..
 import { useAuth } from '../../context/AuthContext.jsx';
 import { Surface, PageHeader } from '../../anvatrix/Chrome.jsx';
 import { Button } from '../../anvatrix/Button.jsx';
-import { Banner, EmptyState, Pager, RecordList, SkeletonRows, Stat } from '../../anvatrix/Data.jsx';
+import { Banner, EmptyState, Pager, RecordList, SkeletonRows, Stat, keepDates } from '../../anvatrix/Data.jsx';
 import { SearchField } from '../../anvatrix/Fields.jsx';
 import { MISSING, formatMoney } from '../../anvatrix/format.js';
 import { canExportSales } from '../../utils/permissions.js';
@@ -292,7 +292,7 @@ export const SalesRsoDetail = () => {
                             <>
                                 <p className="ax-muted" role="note">
                                     {data.currentBranch
-                                        ? <>Latest observed showroom: <strong>{data.currentBranch.code} · {data.currentBranch.name}</strong> on {prettyDate(data.currentBranch.lastSaleDate)}. </>
+                                        ? <>Latest observed showroom: <strong>{data.currentBranch.code} · {data.currentBranch.name}</strong> on {keepDates(prettyDate(data.currentBranch.lastSaleDate))}. </>
                                         : 'No latest showroom observation is available. '}
                                     This is sales activity within the selected showrooms on or before the end date; it does not establish an employment assignment.
                                 </p>

@@ -208,10 +208,14 @@ function enclosingObjectStart(source, position) {
     return -1;
 }
 
-/** KpiCard `label` attributes and the labels of their `deltas`. */
+/** KpiCard / Stat `label` attributes and the labels of their `deltas`.
+ *  EXTRACTOR EXTENDED (24-Sep-2026): the Cursor rebuild (724b0c0) moved the
+ *  dashboards onto the Anvatrix layer, where a KPI tile is <Stat label=…>
+ *  rather than <KpiCard label=…>. Both are read, so the coverage guarantee is
+ *  the same one as before, not a narrower one. */
 function kpiLabels(source) {
     const labels = [];
-    for (const match of source.matchAll(/<KpiCard\b/g)) {
+    for (const match of source.matchAll(/<(?:KpiCard|Stat)\b/g)) {
         let index = match.index + match[0].length;
         while (index < source.length && !(source[index] === '/' && source[index + 1] === '>') && source[index] !== '>') {
             const char = source[index];
@@ -249,10 +253,22 @@ function objectLabels(source) {
     return labels;
 }
 
+/** Anvatrix RecordList facts, `{ k: 'Bills', v: … }` — the card-field labels
+ *  of the rebuilt dashboards (they replaced AppDataTable columns). */
+function factLabels(source) {
+    const labels = [];
+    for (const match of source.matchAll(/(?<![\w$.-])k\s*:/g)) {
+        const start = enclosingObjectStart(source, match.index);
+        if (start < 0 || !/(?<![\w$.-])v\s*:/.test(source.slice(start, skipBalanced(source, start)))) continue;
+        labels.push(...literalsIn(readValue(source, match.index + match[0].length)));
+    }
+    return labels;
+}
+
 const columnHeaders = (source) => [...source.matchAll(/role="columnheader"[^>]*>([^<{]+)</g)].map((match) => match[1].trim());
 
 export function dashboardLabels(source) {
-    return [...kpiLabels(source), ...objectLabels(source), ...columnHeaders(source)].filter(hasText);
+    return [...kpiLabels(source), ...objectLabels(source), ...factLabels(source), ...columnHeaders(source)].filter(hasText);
 }
 
 /** First string of each `[label, value]` element of an array literal; spreads

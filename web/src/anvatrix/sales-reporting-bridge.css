@@ -64,7 +64,11 @@
     .sales-reporting-filters .app-filter-bar__actions { margin-left: auto; }
 }
 @media (max-width: 767px) {
-    .sales-reporting-filters .sales-reporting-filters__apply { display: none; }
+    /* The Apply button used to be hidden here: the pre-batch-18 filter
+       drawer carried its own Apply. The anvatrix phone Filters sheet has only
+       Done, so Apply stays on the bar - hidden, a phone could draft a new
+       showroom or date range on the Showroom, RSO and category reports but
+       never apply it, and "Reset filters" stood alone in half a row. */
     .sales-reporting-filters__dates { flex: initial; }
 
     /* Phones (D-Main-Dashboard-mobile-39-16): in the CARD variant the filter
@@ -122,9 +126,7 @@
         gap: var(--app-space-3);
     }
 }
-@media (max-width: 1024px) {
-    .sales-reporting-filters.has-extra-fields .sales-reporting-filters__apply { display: none; }
-}
+
 
 /* ShowroomTargetTable (components/sales/ShowroomTargetTable.jsx). The Main and
    Sales dashboards both mount it beside these filters, and this is the one

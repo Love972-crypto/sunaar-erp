@@ -1,5 +1,6 @@
-﻿import test from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
+import { PAGINATION_PAGE_SIZE } from '../src/utils/pagination.js';
 import { readFile } from 'node:fs/promises';
 import { pool } from '../src/config/db.js';
 import { list as celebrationsList } from '../src/services/celebrations.service.js';
@@ -375,7 +376,7 @@ test('disposable PostgreSQL reconciles duplicate receipts, returns, unknown buye
             assert.deepEqual(unlinked.rows.map((row) => row.link_state).sort(), ['ambiguous', 'unlinked']);
             assert.equal(Number(unlinked.summary.net_amount), 120);
             assert.equal(unlinked.basis.in_scope, true);
-            assert.equal(unlinked.perPage, 50);
+            assert.equal(unlinked.perPage, PAGINATION_PAGE_SIZE);
 
             /* Kitty counts are account states, and the ledger figures stay null. */
             const kitty = await customerMisKitty(branch);
@@ -439,7 +440,7 @@ test('disposable PostgreSQL reconciles duplicate receipts, returns, unknown buye
            months of prior history before a first purchase could count as new;
            the owner replaced it with NO history-length rule. So the 40-month
            showroom classifies new exactly as the N = 36 rule would, and the
-           12-month showroom (which that rule called unknown) is also new â€”
+           12-month showroom (which that rule called unknown) is also new —
            labelled "new within available history" with its history start. */
         await t.test('OQ-14: 40 and 12 months of history both classify a first purchase in the period as new; the reconciliation holds', async () => {
             const historyStart = calendarMonthsBefore('2024-06-01', 40);

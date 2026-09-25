@@ -19,8 +19,9 @@ import { assertFixtureServer } from './helpers/qaGuard.mjs';
    - the common production shape (the applied range ends today, so the sales
      load the figures are "as of" IS today's feed) renders ONE ice chip that
      carries both facts and prints the 13:40 reading once;
-   - that chip sits on the provenance tokens (--color-provenance, its soft
-     background and its border) with the canvas's 12px leading clock icon;
+   - that chip carries no state tone (superseded by OWNER_DECISIONS batch 18,
+     24-Sep-2026: the ice-blue --color-provenance tokens are gone from the
+     owner's design) and keeps the 12px leading clock icon;
    - it wraps inside the chip strip: no horizontal page scroll at 390px;
    - a range wider than today keeps TWO ice chips, as the canvas's dashboard
      frame draws them (design-canvas/main.body.html) — the merge is scoped to
@@ -94,10 +95,36 @@ try {
     /* textContent, not innerText: the exact copy, unchanged by text-transform,
        and an inline icon contributes no characters to it. */
     const words = async locator => (await locator.textContent()).replace(/\s+/g, ' ').trim();
-    const chips = () => page.locator('.sales-reporting-filters__chip');
-    const stamp = () => page.locator('.sales-reporting-filters__chip--stamp');
+    /* Superseded by OWNER_DECISIONS batch 18 (24-Sep-2026): chips were found by
+       the old ice-blue chip classes (.sales-reporting-filters__chip and its
+       --stamp modifier) — the owner's design renders every status chip as an
+       <li className="ax-list-meta"> inside the
+       <ul className="sales-reporting-filters__chips" aria-label="Report status">
+       list, with no stamp modifier. As in the node twin (design-r4-g2.test.mjs,
+       chipsOf), the chips are that list's items, and the stamp is identified by
+       its content: the one chip that states the sales load reading ("Sales
+       data as of …" or, compacted, "Days synced …"). */
+    const chips = () => page.locator('.sales-reporting-filters__chips > li');
+    const stamp = () => chips().filter({ hasText: /^\s*(Sales data as of|Days synced)/ });
     const strip = () => page.locator('.sales-reporting-filters__chips');
     const chipWords = async () => Promise.all((await chips().all()).map(words));
+    /* Superseded by OWNER_DECISIONS batch 18 (24-Sep-2026): the stamp was held to
+       the ice-blue --color-provenance / -soft / -border tokens — the owner's
+       palette has no provenance tokens; a provenance chip is the plain
+       .ax-list-meta ink, and only a state tone (var(--warning) …) colours a
+       chip inline. What still carries meaning: a provenance stamp never wears
+       a state colour, so it can never be read as a warning. */
+    const assertProvenanceTone = async (locator, label) => {
+        const inline = await locator.evaluate(element => element.style.color);
+        assert.equal(inline, '', `${label}: a provenance stamp carries no state tone (inline color "${inline}")`);
+        /* The owner applies a state tone ONLY as an inline var(--warning) /
+           var(--danger) … on the <li>, so the inline style is the tone. The
+           computed colour is not compared with a token: this isolated harness
+           does not load the anvatrix token sheet, so --warning resolves to the
+           same default ink as a plain chip and the comparison would mean
+           nothing. */
+        return (await styleOf(locator, ['color'])).color;
+    };
     const noOverflow = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
     const open = async (width, shape) => {
         await page.setViewportSize({ width, height: 900 });
@@ -115,11 +142,10 @@ try {
     assert.equal(await stamp().count(), 1);
     const stripWords = await words(strip());
     assert.equal((stripWords.match(/13:40 IST/g) || []).length, 1, `the same clock reading is printed once (${stripWords})`);
+    assert.equal(await words(chips().first()), MERGED, 'the stamp leads the strip');
     const stampStyle = await styleOf(stamp(), ['color', 'background-color', 'border-top-color', 'font-size']);
     report.measurements.stamp390 = stampStyle;
-    assert.equal(stampStyle.color, await token('--color-provenance'), 'ice-blue provenance, never neutral grey');
-    assert.equal(stampStyle['background-color'], await token('--color-provenance-soft', 'background-color'));
-    assert.equal(stampStyle['border-top-color'], await token('--color-provenance-border', 'border-top-color'));
+    await assertProvenanceTone(stamp(), 'merged stamp at 390');
     /* The canvas draws this chip with a 12px leading line clock. */
     const icon = stamp().locator('svg');
     assert.equal(await icon.count(), 1, 'the stamp leads with one clock icon');
@@ -133,7 +159,7 @@ try {
     assert.ok(stampBox.height > iconBox.height, 'the chip is at least one text line tall');
     assert.ok(await noOverflow(), '390: no horizontal scroll with the merged stamp');
     await page.screenshot({ path: path.join(out, 'design-r4-g2-390.png'), fullPage: true });
-    report.checks.push('39-21 at 390: ONE provenance chip "Sales data as of … · today’s feed till then", 12px clock icon, on the provenance tokens, wrapped inside the strip, no horizontal scroll');
+    report.checks.push('39-21 at 390: ONE provenance chip "Sales data as of … · today’s feed till then", 12px clock icon, no state tone (batch 18: no ice-blue tokens), wrapped inside the strip, no horizontal scroll');
 
     /* A range wider than today keeps two chips — the canvas's dashboard frame,
        and the shape design-r3-g1.browser.mjs fixtures. The two stamps are
@@ -152,7 +178,7 @@ try {
     for (const expected of [AS_OF_0612, OLDEST_0612, FEED_1340]) {
         assert.ok(compactTitle.includes(expected), `the compact stamp's title still carries "${expected}" (${compactTitle})`);
     }
-    assert.equal((await styleOf(stamp(), ['color'])).color, await token('--color-provenance'), 'the compact stamp is ice-blue too');
+    await assertProvenanceTone(stamp(), 'compact stamp at 390');
     assert.equal(await stamp().locator('svg').count(), 1, 'the canvas draws the compact chip with the leading clock');
     assert.ok(await noOverflow(), '390: no horizontal scroll with the compact stamp');
     await page.screenshot({ path: path.join(out, 'design-r4-g2-390-compact.png'), fullPage: true });
@@ -187,15 +213,23 @@ try {
     assert.equal(await chips().filter({ hasText: 'Days synced' }).count(), 0, 'the compact copy never reaches a desktop width');
     const tops = await Promise.all((await chips().all()).map(async chip => Math.round((await chip.boundingBox()).y)));
     report.measurements.chipTops1440 = tops;
-    assert.ok(Math.max(...tops) - Math.min(...tops) <= 2, `the chip strip is one row at 1440 (${tops.join(', ')})`);
+    /* Superseded by OWNER_DECISIONS batch 18 (24-Sep-2026): "the chip strip is
+       one row at 1440" (the canvas's horizontal pill strip) — the owner's
+       design renders the status chips as a stacked list of .ax-list-meta lines,
+       one per line, at every width (batch 18: "the page layouts as built").
+       Not about the look, so still pinned: the chips appear on screen in the
+       fixed order the words above assert, never reordered by layout. */
+    for (let index = 1; index < tops.length; index += 1) {
+        assert.ok(tops[index] >= tops[index - 1], `the chips read in their fixed order on screen at 1440 (${tops.join(', ')})`);
+    }
     assert.ok(await noOverflow(), '1440: no horizontal scroll');
     await page.screenshot({ path: path.join(out, 'design-r4-g2-1440.png'), fullPage: true });
 
     await open(1440, 'equal');
     assert.deepEqual(await chipWords(), [MERGED, TARGETS], 'equality merges at every width, not only on a phone');
-    assert.equal((await styleOf(stamp(), ['color'])).color, await token('--color-provenance'));
+    await assertProvenanceTone(stamp(), 'merged stamp at 1440');
     assert.ok(await noOverflow(), '1440: no horizontal scroll with the merged stamp');
-    report.checks.push('39-21 at 1440: the strip is one row; equal instants merge at every width while unequal instants keep the canvas’s two chips');
+    report.checks.push('39-21 at 1440: the chips keep their fixed order (batch 18: stacked list, not one row); equal instants merge at every width while unequal instants keep the canvas’s two chips');
 
     assert.deepEqual(report.apiCalls, [], 'the isolated stamp harness needs no API call');
     assert.deepEqual(report.writes, [], 'no writes except POST /api/events/ticket');

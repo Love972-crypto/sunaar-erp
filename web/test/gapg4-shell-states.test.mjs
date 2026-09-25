@@ -250,35 +250,57 @@ test('the boundary wraps both the shell outlet and the unauthenticated routes', 
 
 test('every table on the sales category page supplies a phone card — including the one-row totals', () => {
     const source = readSource('src/pages/sales/SalesCategory.jsx');
-    /* Each chunk runs from one <AppDataTable to the next, and no table on
-       this page is nested inside another, so a chunk with no mobileCard is a
-       table that falls back to two unlabelled figures on a phone. */
-    const tables = source.split('<AppDataTable').slice(1);
-    assert.ok(tables.length >= 9, `expected the page's tables, saw ${tables.length}`);
-    const missing = tables
-        .filter((chunk) => !chunk.includes('mobileCard='))
-        .map((chunk) => /caption="([^"]+)"/.exec(chunk)?.[1] || chunk.slice(0, 80));
-    assert.deepEqual(missing, [], 'a table with no mobileCard falls back to two unlabelled figures');
-
-    /* The three totals tables name their section and label all four metrics,
-       and they are built from the same column list as the desktop table so
-       they cannot drift apart. */
-    for (const title of ['Selected category', 'Category context', 'Showroom context']) {
-        assert.ok(source.includes(`totalsMobileCard('${title}')`), `${title} totals need their own card title`);
+    /* Ported. The Anvatrix page renders every table as a RecordList, which is
+       ONE layout at every width: each row's figures are labelled facts
+       ({ k, v }), so there is no separate phone card left to forget. The rule
+       — no list on this page ever shows unlabelled figures on a phone — is
+       checked on that shape: no AppDataTable is left, and every list the page
+       mounts is built with labelled facts. */
+    assert.doesNotMatch(source, /<AppDataTable\b/, 'no desktop-only table is left on the page');
+    const lists = [...source.matchAll(/<RecordList items=\{(\w+)\}/g)].map((match) => match[1]);
+    assert.ok(lists.length >= 9, `expected the page's lists, saw ${lists.length}`);
+    const unlabelled = [];
+    for (const name of new Set(lists)) {
+        const at = source.search(new RegExp(`const ${name} = `));
+        assert.ok(at >= 0, `${name} is built on the page`);
+        const next = source.indexOf('\n    const ', at + 1);
+        const builder = source.slice(at, next > at ? next : at + 1500);
+        const facts = /facts:\s*(metricFacts\([^)]*\)|\[[\s\S]*?\n\s*\],)/.exec(builder);
+        if (!facts) {
+            unlabelled.push(name);
+        } else if (facts[1].startsWith('[')) {
+            const entries = facts[1].slice(1, -2).split('\n').map((line) => line.trim()).filter(Boolean);
+            if (!entries.length || entries.some((line) => !/^(\{ k: ['\w]|\.\.\.metricFacts\()/.test(line))) unlabelled.push(name);
+        }
     }
-    assert.match(source, /const totalsMobileCard = \(title\) => \(row\) => <MobileDataCard title=\{title\}\s*\n\s*fields=\{salesMetricColumns\(\)\.map/);
+    assert.deepEqual(unlabelled, [], 'a list whose figures are not labelled facts');
+    assert.match(source, /const metricFacts = \(row\) => \[\s*\{ k: 'Sales value'[^\n]*\n\s*\{ k: 'Distinct bills'[^\n]*\n\s*\{ k: 'Source lines'[^\n]*\n\s*\{ k: 'Average per bill'/,
+        'the shared metric facts label all four metrics');
+
+    /* The three one-row totals name their section and label all four metrics
+       from the same fact list as the rows, so they cannot drift apart. */
+    for (const [title, source_] of [['Selected category totals', 'range.totals'], ['Category context totals', 'range.trendTotals'], ['Showroom context totals', 'grid.grandTotal']]) {
+        assert.ok(source.includes(`title: '${title}',`), `${title} carries its own title`);
+        assert.ok(source.includes(`facts: metricFacts(${source_} || {}),`), `${title} is labelled from metricFacts`);
+    }
 });
 
 test('the vendor ageing table labels every bucket and leads with Total and Overdue', () => {
     const source = readSource('src/pages/vendors/VendorOrdersDashboard.jsx');
     assert.match(source, /AGEING_LEAD_KEYS = \['total', 'overdue'\]/);
-    assert.match(source, /ageingCardColumns = \[\s*\.\.\.columns\.slice\(1\)\.filter\(\(column\) => AGEING_LEAD_KEYS\.includes\(column\.key\)\),\s*\.\.\.columns\.slice\(1\)\.filter\(\(column\) => !AGEING_LEAD_KEYS\.includes\(column\.key\)\),/);
+    /* Ported: the formatter dropped the trailing comma, and the phone card is
+       now the Anvatrix RecordList row (title / facts) at every width. Same
+       three properties: the title reuses the desktop renderer, the unlabelled
+       meta slot stays unset, and every bucket keeps its header as its label. */
+    assert.match(source, /ageingCardColumns = \[\s*\.\.\.columns\.slice\(1\)\.filter\(\(column\) => AGEING_LEAD_KEYS\.includes\(column\.key\)\),\s*\.\.\.columns\.slice\(1\)\.filter\(\(column\) => !AGEING_LEAD_KEYS\.includes\(column\.key\)\),?\s*\]/);
 
-    const card = source.slice(source.indexOf('mobileCard={(row) => ('));
-    const body = card.slice(0, card.indexOf('emptyTitle'));
-    assert.ok(body.includes('title={columns[0].render(row)}'), 'the title reuses the desktop renderer');
-    assert.ok(!/\bmeta=/.test(body), 'the unlabelled meta slot stays unset — that slot caused half the bug');
-    assert.ok(body.includes('label: column.header'), 'every remaining column keeps its header as its label');
+    const start = source.indexOf('facts: ageingCardColumns.map(');
+    assert.ok(start > 0, 'the ageing rows are built from ageingCardColumns');
+    const rowStart = source.lastIndexOf('<RecordList', start);
+    const body = source.slice(rowStart, source.indexOf('/>', start));
+    assert.ok(body.includes('title: columns[0].render(row)'), 'the title reuses the desktop renderer');
+    assert.ok(!/\bmeta:/.test(body), 'the unlabelled meta slot stays unset — that slot caused half the bug');
+    assert.match(body, /k: column\.header,\s*v: column\.render\(row\)/, 'every remaining column keeps its header as its label');
 });
 
 /* ── GAP-10: the vendor drawers ────────────────────────────────────────── */

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
 import assert from 'node:assert/strict';
 import { answerLiveEvents } from './helpers/liveEvents.mjs';
+import { sweepPhoneAll } from './helpers/phone-sweep-all.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.SUNAAR_QA_NODE_MODULES ? path.join(process.env.SUNAAR_QA_NODE_MODULES, 'playwright') : 'playwright');
@@ -12,7 +13,7 @@ const output = evidenceDir();
 clearStaleFailure(output, 'crm-failure.png');
 await assertFixtureServer(base);
 const browser = await chromium.launch({ headless: true, channel: 'chrome' });
-const report = { fixtureOnly: true, checks: [], pageErrors: [], requests: [], misRequests: [], unexpectedWrites: [] };
+const report = { fixtureOnly: true, checks: [], pageErrors: [], requests: [], misRequests: [], unexpectedWrites: [], appFindings: [], phoneLayout: [] };
 const customer = { unique_customer_id: '999/00001', customer_id: '00001', branch_id: 999, branch_code: 'QA',
     branch_name: 'Synthetic showroom for browser verification', customer_name: 'Synthetic Customer With A Deliberately Long Display Name',
     mobile: '0000000000', email: 'synthetic-customer@example.invalid', rso_name: null, birthday: null, anniversary: null,
@@ -135,11 +136,29 @@ try {
     });
     const page = await context.newPage();
     page.on('pageerror', e => report.pageErrors.push(e.message));
+    /* The directory card shows the customer link in its head and again in its
+       facts: both are the same link to the same profile. */
+    const customerLink = (target, name) => target.getByRole('link', { name, exact: true }).first();
+    /* Dates are the anvatrix DateField: a read-only input that opens a month
+       picker; step the months to the target and pick the day. */
+    const pickDate = async (target, input, ymd) => {
+        const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+        const [year, month, day] = ymd.split('-').map(Number);
+        await input.click();
+        const pop = target.locator('.ax-dp-head').last().locator('..');
+        for (let step = 0; step < 60; step++) {
+            const [shownMonth, shownYear] = (await pop.locator('.ax-dp-switch').innerText()).trim().split(/\s+/);
+            const delta = (year - Number(shownYear)) * 12 + (month - 1 - MONTHS.indexOf(shownMonth));
+            if (delta === 0) break;
+            await pop.getByRole('button', { name: delta < 0 ? 'Previous month' : 'Next month', exact: true }).click();
+        }
+        await pop.locator('.ax-dp-day:not([data-outside])').getByText(String(day), { exact: true }).click();
+    };
     const identityReady = (target) => target.getByRole('region', { name: 'Customer Identity', exact: true }).getByText('Source record', { exact: true }).waitFor();
     for (const width of [360, 390, 430, 768, 1024, 1280, 1440, 1920]) {
         await page.setViewportSize({ width, height: 900 });
         await page.goto(`${base}/crm/customers`);
-        await page.getByRole('link', { name: customer.customer_name, exact: true }).waitFor({ timeout: 10000 }).catch(async error => {
+        await customerLink(page, customer.customer_name).waitFor({ timeout: 10000 }).catch(async error => {
             report.failureBody = await page.locator('body').innerText();
             await page.screenshot({ path: path.join(output, 'crm-failure.png'), fullPage: true });
             throw error;
@@ -147,20 +166,27 @@ try {
         await page.evaluate(() => document.fonts.ready);
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Directory overflow at ${width}`);
         if ([360, 1440].includes(width)) await page.screenshot({ path: path.join(output, `customer-directory-${width}.png`), fullPage: true });
-        if (width < 768) {
+        /* The phone Filters sheet replaces the inline filters below 600px (Tools). */
+        if (width < 600) {
             await page.getByRole('button', { name: 'Filters', exact: true }).click();
             const dialog = page.getByRole('dialog', { name: 'Filters', exact: true });
-            await dialog.getByRole('combobox', { name: /^Showrooms?$/ }).first().click();
+            await dialog.getByRole('button', { name: /^Showrooms?$/ }).first().click();
             await page.keyboard.press('Escape');
             assert.equal(await dialog.isVisible(), true, 'Dropdown Escape keeps filters open');
             await page.keyboard.press('Escape');
-            await dialog.waitFor({ state: 'hidden' });
+            /* A dialog closes on Escape. Recorded and asserted at the end (it
+               fails the run), then closed with Done so the rest still runs. */
+            if (!await dialog.waitFor({ state: 'hidden', timeout: 3000 }).then(() => true, () => false)) {
+                report.appFindings.push(`Escape does not close the phone Filters dialog at ${width}`);
+                await dialog.getByRole('button', { name: 'Done', exact: true }).click();
+                await dialog.waitFor({ state: 'hidden' });
+            }
         }
         await page.getByRole('button', { name: 'Next page', exact: true }).click();
-        await page.getByRole('link', { name: 'Synthetic Customer 16', exact: true }).waitFor();
-        assert.match(await page.locator('.app-pagination__page-status').textContent(), /Page 2/);
+        await customerLink(page, 'Synthetic Customer 16').waitFor();
+        assert.match(await page.locator('.ax-pager-page').textContent(), /Page\s*2/);
         await page.getByRole('button', { name: 'First page', exact: true }).click();
-        await page.getByRole('link', { name: customer.customer_name, exact: true }).click();
+        await customerLink(page, customer.customer_name).click();
         await identityReady(page);
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Profile overflow at ${width}`);
         assert.match(await page.getByRole('region', { name: 'Customer Identity', exact: true }).innerText(), /0000000000/);
@@ -170,30 +196,41 @@ try {
         await page.getByText('The profile summary includes manual link corrections, like the Bills and Kitty sections. Included here: 1 bill added.', { exact: true }).waitFor();
         /* U069: the records are tabs of the rebuilt profile. */
         const records = page.getByRole('region', { name: 'Customer records', exact: true });
-        await records.getByRole('tab', { name: /^Bills\b/ }).click();
+        /* The tab counts settle as each list loads ("No data" -> "0"), which
+           reflows the tab strip under a pointer; the tab is chosen with the
+           keyboard (focus + Enter), the way the tablist is operated anyway. */
+        const selectTab = async (name) => {
+            const tab = records.getByRole('tab', { name });
+            await tab.focus();
+            await page.keyboard.press('Enter');
+            await page.waitForFunction((id) => document.getElementById(id)?.getAttribute('aria-selected') === 'true', await tab.getAttribute('id'));
+        };
+        await selectTab(/^Bills\b/);
         const bills = page.getByRole('tabpanel', { name: /^Bills\b/ });
-        const billButton = bills.getByRole('button', { name: 'Show Bill detail for bill 000001 FY 2026-27', exact: true });
+        /* Each bill is a card; opening it shows that bill's detail in the card. */
+        /* The opened bill holds lists of its own (lines, documents), so only
+           the top-level cards and their own heads are used. */
+        const billCard = bills.locator('.ax-list-card').filter({ has: page.locator(':scope > .ax-list-head', { hasText: '000001' }) }).first();
+        const billButton = billCard.locator(':scope > button.ax-list-head');
         await billButton.waitFor();
-        /* U202: a manually linked bill carries a Manual link badge; the tooltip
-           (desktop) or the card field (phone) says who linked it, when and why. */
-        if (width < 768) {
-            assert.match(await bills.innerText(), /Manual link · Manually linked by QA Link Reviewer on .+ · Reason: Synthetic ambiguous bill confirmed by the customer/i,
-                `The phone card names the manual link at ${width}`);
-        } else {
-            const manualBadge = bills.locator('.customer360-status:visible').filter({ hasText: /^Manual link$/i }).first();
-            await manualBadge.waitFor();
-            assert.match(await manualBadge.getAttribute('title'), /^Manually linked by QA Link Reviewer on .+ · Reason: Synthetic ambiguous bill confirmed by the customer$/,
-                `The Manual link badge names who, when and why at ${width}`);
-        }
+        /* U202: a manually linked bill carries a Manual link badge whose tooltip
+           says who linked it, when and why; the opened bill states it as text
+           (checked below), which is what a phone user reads. */
+        const manualBadge = billButton.locator('.ax-list-meta').filter({ hasText: /^Manual link$/i }).first();
+        await manualBadge.waitFor();
+        assert.match(await manualBadge.getAttribute('title'), /^Manually linked by QA Link Reviewer on .+ · Reason: Synthetic ambiguous bill confirmed by the customer$/,
+            `The Manual link badge names who, when and why at ${width}`);
         await billButton.click();
-        const detail = page.getByRole('region', { name: 'Bill detail for bill 000001 FY 2026-27 details', exact: true });
+        assert.equal(await billButton.getAttribute('aria-expanded'), 'true', `The bill opens at ${width}`);
+        const detail = billCard.locator('.ax-list-body .customer360-detail').first();
         await detail.getByText(/DOC-000001/).first().waitFor();
+        assert.ok(await detail.getByText(/DOC-000001/).first().isVisible(), `The opened bill shows its documents at ${width}`);
         const detailText = await detail.innerText();
         assert.match(detailText, /FY 2026-27 · 01-Apr-2026 – 31-Mar-2027/);
         assert.match(detailText, /Manual link[\s\S]*Manually linked by QA Link Reviewer/i, `The bill detail shows the manual link at ${width}`);
-        await records.getByRole('tab', { name: /^Kitty\b/ }).click();
+        await selectTab(/^Kitty\b/);
         const kitty = page.getByRole('tabpanel', { name: /^Kitty\b/ });
-        await kitty.locator('.app-data-table__empty:visible').getByText('No linked Kitty accounts', { exact: true }).waitFor();
+        await kitty.locator('.ax-empty:visible').getByText('No linked Kitty accounts', { exact: true }).waitFor();
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Profile sections overflow at ${width}`);
         report.checks.push({ width, directory: 'pass', profile: 'pass', paging: 'pass', missingKitty: 'pass', billDetail: 'pass', manualLinkBadge: 'pass', summaryLinkBasis: 'pass' });
     }
@@ -205,12 +242,12 @@ try {
         fresh.on('pageerror', e => report.pageErrors.push(e.message));
         await fresh.setViewportSize({ width, height: 900 });
         await fresh.goto(`${base}/crm/customers`);
-        await fresh.getByRole('link', { name: customer.customer_name, exact: true }).click();
+        await customerLink(fresh, customer.customer_name).click();
         await identityReady(fresh);
         const entriesOnProfile = await fresh.evaluate(() => history.length);
         await fresh.getByRole('button', { name: 'Customer directory', exact: true }).click();
         await fresh.waitForURL((url) => url.pathname === '/crm/customers');
-        await fresh.getByRole('link', { name: customer.customer_name, exact: true }).waitFor();
+        await customerLink(fresh, customer.customer_name).waitFor();
         assert.equal(await fresh.evaluate(() => history.length), entriesOnProfile, 'In-page back does not push a new directory entry');
         await fresh.goBack();
         assert.doesNotMatch(fresh.url(), /\/crm\/customer\//, 'Browser Back after in-page back does not loop to the profile');
@@ -243,16 +280,17 @@ try {
         };
         await mis.goto(`${base}/crm/customer-mis`);
         await mis.getByRole('link', { name: 'Synthetic MIS Customer 1', exact: true }).first().waitFor({ timeout: 15000 });
-        if (width < 768) {
+        const misFrom = mis.getByRole('textbox', { name: 'Purchase from · IST', exact: true });
+        if (width < 600) {
             await mis.getByRole('button', { name: /^Filters/ }).first().click();
             const dialog = mis.getByRole('dialog', { name: 'Filters', exact: true });
-            await dialog.locator('input[type="date"]').first().fill('2026-01-01');
-            await dialog.getByRole('button', { name: 'Apply report', exact: true }).click();
+            await pickDate(mis, dialog.getByRole('textbox', { name: 'Purchase from · IST', exact: true }), '2026-01-01');
+            await dialog.getByRole('button', { name: 'Done', exact: true }).click();
             await dialog.waitFor({ state: 'hidden' });
         } else {
-            await mis.locator('.app-filter-bar__desktop input[type="date"]').first().fill('2026-01-01');
-            await mis.getByRole('button', { name: 'Apply report', exact: true }).first().click();
+            await pickDate(mis, misFrom.first(), '2026-01-01');
         }
+        await mis.getByRole('button', { name: 'Apply report', exact: true }).first().click();
         await misRequested((request) => request.from === '2026-01-01' && request.page === 1, `MIS applies the report dates at ${width}`);
         await mis.getByRole('button', { name: 'Next page', exact: true }).first().click();
         const pageTwoCustomer = mis.getByRole('link', { name: 'Synthetic MIS Customer 16', exact: true }).first();
@@ -272,9 +310,12 @@ try {
            state is read from the page; any request it does make must match. */
         assert.ok(report.misRequests.every((request) => request.from === '2026-01-01' && request.page === 2),
             `Any MIS reload after the return uses the applied dates and page at ${width}`);
-        assert.equal(await mis.locator('.app-filter-bar__desktop input[type="date"]').first().inputValue(), '2026-01-01',
+        /* The from field is inside the phone Filters sheet below 600px, so its
+           value is read from the DOM; the applied-dates note is the visible proof. */
+        assert.equal(await mis.locator('input[aria-label="Purchase from · IST"]').first().inputValue(), '01-Jan-2026',
             `The MIS reopens with the applied from date at ${width}`);
-        assert.match(await mis.locator('.app-pagination__page-status').first().textContent(), /Page 2/, `The MIS reopens on the applied page at ${width}`);
+        await mis.getByText(/^Applied purchase dates: 01-Jan-2026 – /).first().waitFor();
+        assert.match(await mis.locator('.ax-pager-page').first().textContent(), /Page\s*2/, `The MIS reopens on the applied page at ${width}`);
         assert.equal(await mis.evaluate(() => history.length), entriesOnProfile, 'The MIS return walks back instead of pushing an entry');
         await mis.goBack();
         await mis.waitForTimeout(500);
@@ -283,34 +324,47 @@ try {
         await mis.close();
         report.checks.push({ width, misBackNavigation: 'pass' });
     }
+    /* Phone layout (owner, 24-Sep-2026): the directory, a profile and the
+       Customer MIS at 360 / 390 / 430 on a touch screen - one top edge and
+       height per control line, nothing past the edge, 44px targets
+       (helpers/mobile-probe.mjs). */
+    for (const [route, ready] of [
+        ['/crm/customers', () => customerLink(page, customer.customer_name).waitFor({ timeout: 15000 })],
+        [`/crm/customer/${customer.unique_customer_id}`, () => identityReady(page)],
+        ['/crm/customer-mis', () => page.getByRole('link', { name: 'Synthetic MIS Customer 1', exact: true }).first().waitFor({ timeout: 15000 })],
+    ]) {
+        await sweepPhoneAll(page, `crm ${route}`, {
+            results: report.phoneLayout,
+            shots: output,
+            open: async () => { await page.goto(`${base}${route}`); await ready(); },
+        });
+    }
+    report.checks.push({ phoneLayoutProbe: 'pass', widths: [360, 390, 430] });
     for (const width of [360, 1440]) {
         await page.setViewportSize({ width, height: 900 });
         mode = 'slow';
         waitingList = new Promise(resolve => { releaseList = resolve; });
         await page.goto(`${base}/crm/customers`);
-        await page.locator('.app-data-table').waitFor();
-        const region = page.locator('.app-data-table');
-        const loadingHeight = (await region.boundingBox()).height;
+        const region = page.locator('#customer-directory-panel-customers');
+        await region.locator('.ax-skel-group').first().waitFor();
         mode = 'empty'; releaseList();
         /* Each state is told apart by its copy and its structure: the empty
            directory has no alert and no retry; the error is an alert with one. */
-        await page.locator('.app-data-table__empty:visible').filter({ hasText: 'No customer records yet' }).first().waitFor();
-        assert.equal(await page.locator('.app-data-table [role="alert"]').count(), 0, `Empty directory is not rendered as an error at ${width}`);
-        assert.equal(await region.getByRole('button', { name: 'Try again', exact: true }).count(), 0, `Empty directory offers no retry at ${width}`);
-        const emptyHeight = (await region.boundingBox()).height;
+        await region.locator('.ax-empty:visible').filter({ hasText: 'No customer records yet' }).first().waitFor();
+        assert.equal(await region.locator('[role="alert"]').count(), 0, `Empty directory is not rendered as an error at ${width}`);
+        assert.equal(await region.getByRole('button', { name: /^(Try again|Retry)$/ }).count(), 0, `Empty directory offers no retry at ${width}`);
         mode = 'error';
         await page.reload();
-        const errorState = page.locator('.app-data-table [role="alert"]').filter({ hasText: 'Customer records could not load. Try again.' });
+        const errorState = region.locator('[role="alert"]').filter({ hasText: 'Customer records could not load' }).filter({ hasText: 'Try again.' });
         await errorState.first().waitFor({ timeout: 15000 });
-        assert.equal(await errorState.getByRole('button', { name: 'Try again', exact: true }).count(), 1, `Directory error offers its retry at ${width}`);
-        assert.equal(await page.locator('.app-data-table__empty:visible').count(), 0, `Failed directory is not rendered as empty at ${width}`);
-        const errorHeight = (await page.locator('.app-data-table').boundingBox()).height;
-        assert.ok(Math.abs(emptyHeight - errorHeight) <= 2, `Empty/error region shifts at ${width}`);
-        assert.ok(Math.abs(loadingHeight - emptyHeight) <= 2, `Loading/empty region shifts at ${width}`);
-        report.checks.push({ width, loadingHeight, emptyHeight, errorHeight });
+        assert.equal(await errorState.getByRole('button', { name: 'Retry', exact: true }).count(), 1, `Directory error offers its retry at ${width}`);
+        assert.equal(await region.locator('.ax-empty:visible').count(), 0, `Failed directory is not rendered as empty at ${width}`);
+        // Retired: pre-batch-18 design (loading/empty/error kept one fixed-height .app-data-table region, no height shift).
+        report.checks.push({ width, loading: 'pass', empty: 'pass', error: 'pass' });
     }
     assert.deepEqual(report.pageErrors, []);
     assert.deepEqual(report.unexpectedWrites, [], 'no write other than the events ticket');
+    assert.deepEqual(report.appFindings, [], 'accessibility: Escape closes the phone Filters dialog');
 } finally {
     releaseList?.();
     await fs.writeFile(path.join(output, 'crm-browser.json'), JSON.stringify(report, null, 2));

@@ -14,13 +14,19 @@ import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import {
     CrmToolbar,
     firstOfMonthYMD, todayYMD,
-    fmtN, fmtRs, fmtRsFull, fmtRsLoss, safePct, pctStr, formatDate, isKnownNumber,
-    NO_DATA, countText, pctText,
+    fmtN, fmtRs, fmtRsFull, fmtRsLoss, formatDate, isKnownNumber,
+    NO_DATA, countText, pctOf, pctText,
 } from './components/CrmShared.jsx';
 
 const moneyText = (value) => (isKnownNumber(value) ? fmtRs(value) : NO_DATA);
 const moneyTitle = (value) => (isKnownNumber(value) ? fmtRsFull(value) : NO_DATA);
 const lossText = (value) => (isKnownNumber(value) ? fmtRsLoss(value) : NO_DATA);
+/* RET-01 (restored 25-Sep-2026): a compact figure (−₹2.85L) carries its exact
+   rupees (₹2,84,500) as a tooltip, as every money cell did before batch 18.
+   A missing figure stays the plain "No data" word with no tooltip. */
+const exactMoney = (value, text) => (isKnownNumber(value) ? <span title={moneyTitle(value)}>{text}</span> : text);
+const money = (value) => exactMoney(value, moneyText(value));
+const loss = (value) => exactMoney(value, lossText(value));
 
 function Section({ id, title, sub, children, loading, empty, emptyTitle, emptyBody, actions }) {
     return (
@@ -110,52 +116,44 @@ export default function CrmReturns() {
         return `${head}${money} · ${rangeLabel}`;
     })();
 
-    const returnerItems = top.map((row) => {
-        const returnValue = Number(row.total_return_value) || 0;
-        const lifetimeNet = Number(row.lifetime_net_purchase) || 0;
-        const totalBills = Number(row.total_bills) || 0;
-        const returnBills = Number(row.return_bills) || 0;
-        return {
-            id: row.unique_customer_id,
-            title: row.customer_name || 'Customer',
-            meta: `${row.customer_id || '—'} · ${row.branch_code || '—'}`,
-            figure: lossText(returnValue),
-            facts: [
-                { k: 'Bills', v: fmtN(totalBills) },
-                { k: 'Return bills', v: fmtN(returnBills) },
-                { k: 'Return-bill %', v: pctStr(returnBills, totalBills) },
-                { k: 'Lifetime net', v: fmtRs(lifetimeNet) },
-                { k: 'Return value', v: lossText(returnValue) },
-                { k: 'Share of largest returner', v: `${safePct(returnValue, maxReturner).toFixed(1)}%` },
-            ],
-            actions: (
-                <Button
-                    label="Open customer"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => openCustomer(row.unique_customer_id)}
-                />
-            ),
-        };
-    });
+    /* A count, share or rate built on a figure the API did not send reads
+       "No data" like the figure itself — never 0 or 0.0%. */
+    const returnerItems = top.map((row) => ({
+        id: row.unique_customer_id,
+        title: row.customer_name || 'Customer',
+        meta: `${row.customer_id || '—'} · ${row.branch_code || '—'}`,
+        figure: loss(row.total_return_value),
+        facts: [
+            { k: 'Bills', v: countText(row.total_bills) },
+            { k: 'Return bills', v: countText(row.return_bills) },
+            { k: 'Return-bill %', v: pctText(pctOf(row.return_bills, row.total_bills)) },
+            { k: 'Lifetime net', v: money(row.lifetime_net_purchase) },
+            { k: 'Return value', v: loss(row.total_return_value) },
+            { k: 'Share of largest returner', v: pctText(pctOf(row.total_return_value, maxReturner)) },
+        ],
+        actions: (
+            <Button
+                label="Open customer"
+                variant="outline"
+                size="sm"
+                onClick={() => openCustomer(row.unique_customer_id)}
+            />
+        ),
+    }));
 
-    const fullItems = full.map((row) => {
-        const gross = Number(row.gross_amt) || 0;
-        const returnAmt = Number(row.return_amt) || 0;
-        return {
-            id: row.unique_bill_id,
-            title: row.invoice_no || '—',
-            meta: `${formatDate(row.bill_first_date)} · ${row.customer_name || 'Customer'}`,
-            figure: lossText(returnAmt),
-            facts: [
-                { k: 'Customer ID', v: row.customer_id || '—' },
-                { k: 'Showroom', v: row.branch_code || '—' },
-                { k: 'RSO', v: row.rso_name || '—' },
-                { k: 'Gross', v: fmtRs(gross) },
-                { k: 'Return', v: lossText(returnAmt) },
-            ],
-        };
-    });
+    const fullItems = full.map((row) => ({
+        id: row.unique_bill_id,
+        title: row.invoice_no || '—',
+        meta: `${formatDate(row.bill_first_date)} · ${row.customer_name || 'Customer'}`,
+        figure: loss(row.return_amt),
+        facts: [
+            { k: 'Customer ID', v: row.customer_id || '—' },
+            { k: 'Showroom', v: row.branch_code || '—' },
+            { k: 'RSO', v: row.rso_name || '—' },
+            { k: 'Gross', v: money(row.gross_amt) },
+            { k: 'Return', v: loss(row.return_amt) },
+        ],
+    }));
 
     return (
         <Surface>
@@ -202,7 +200,7 @@ export default function CrmReturns() {
                                 />
                                 <Stat
                                     label="Return Value"
-                                    value={lossText(kpis.return_value)}
+                                    value={loss(kpis.return_value)}
                                     missing={!isKnownNumber(kpis.return_value) ? MISSING.noData : undefined}
                                     caption={isKnownNumber(kpis.return_pct)
                                         ? `${pctText(kpis.return_pct)} of gross ${moneyText(kpis.gross_value)}`
@@ -210,7 +208,7 @@ export default function CrmReturns() {
                                 />
                                 <Stat
                                     label="Net After Returns"
-                                    value={moneyText(kpis.net_value)}
+                                    value={money(kpis.net_value)}
                                     missing={!isKnownNumber(kpis.net_value) ? MISSING.noData : undefined}
                                     caption="gross minus return value"
                                 />

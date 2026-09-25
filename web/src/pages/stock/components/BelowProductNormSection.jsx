@@ -11,6 +11,7 @@ import { getApiErrorMessage } from '../../../utils/errorText.js';
 import { readBlobError } from '../../../utils/workbookDownload.js';
 import { fullN } from '../../../utils/numberFormat.js';
 import { PAGINATION_PAGE_SIZE as PAGE_SIZE } from '../../../constants/pagination.js';
+import { normVarianceTotals } from './normVarianceTotals.js';
 
 const compactNumberFormatter = new Intl.NumberFormat('en-IN', {
     notation: 'compact',
@@ -195,13 +196,16 @@ export default function BelowProductNormSection({ cat, date, allowExport, mode =
     const rows = report?.rows || [];
     const unit = report?.unit || (cat === 'diamond' ? 'ct' : 'g');
     const coverage = report?.coverage;
-    const summary = report?.summary;
     const incomingReasonKey = incomingUnknownKey(report);
     const earlierStockDate = Boolean(config.exposure && report?.commitmentsAvailable !== false && report?.commitmentsIncluded === false);
     const missingShowrooms = Array.isArray(coverage?.missingShowrooms)
         ? coverage.missingShowrooms
         : [];
     const empty = emptyCopy(coverage, Boolean(debouncedQuery), config);
+    /* SKC-05 (restored 25-Sep-2026): the section's totals from the server
+       summary — slabs, gap or excess pieces and, above norm, exposure —
+       labelled when coverage is partial or exposure counts stock only. */
+    const totals = normVarianceTotals(report, config, { searched: Boolean(debouncedQuery) });
 
     const listItems = rows.map((row) => {
         const facts = [
@@ -241,6 +245,18 @@ export default function BelowProductNormSection({ cat, date, allowExport, mode =
                 <div>
                     <h2 className="ax-section-title">{config.title}</h2>
                     <p className="ax-section-sub">{config.caption}</p>
+                    {/* Always one line, so the header (and its Export) never moves when
+                        the report lands: Loading…, the totals, or No data on a failure. */}
+                    <p className="ax-section-sub" data-norm-totals={mode}>
+                        {totals ? (
+                            <>
+                                {`${totals.label}: `}
+                                {totals.parts.map((part, index) => (
+                                    <span key={index}>{index ? ' · ' : ''}<span title={part.title}>{part.text}</span></span>
+                                ))}
+                            </>
+                        ) : `Total: ${reportQuery.error ? MISSING.noData : 'Loading…'}`}
+                    </p>
                 </div>
                 {allowExport ? (
                     <div className="ax-pagehead-actions">

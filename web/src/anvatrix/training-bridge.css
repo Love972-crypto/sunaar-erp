@@ -23,3 +23,38 @@
     gap: var(--space-3);
     min-width: 0;
 }
+
+/* Phones: the Tools row is nowrap under 600px, so the 200px-min search sat on
+   top of Apply filters / Refresh / Clear filters and those actions could not be
+   tapped. Give the search its own row and let the actions wrap below it. */
+@container (max-width: 599px) {
+    .training-library .ax-appbar-tools,
+    .training-manage .ax-appbar-tools,
+    .training-reports .ax-appbar-tools {
+        flex-wrap: wrap;
+    }
+    .training-library .ax-appbar-search,
+    .training-manage .ax-appbar-search,
+    .training-reports .ax-appbar-search {
+        flex-basis: 100%;
+    }
+}
+
+/* PDF viewer toolbar: the page status changes while a page renders
+   ("Loading page 1 of 2" -> "Page 1 of 2"). Squeezed and wrapped over several
+   lines, that changed the toolbar height, which resized the document area and
+   restarted the render - a loop on phones that kept Next/Zoom disabled. Keep
+   each status on one line, and stack the two control groups below 905px. */
+.ax-training-viewer .training-pdf-viewer .training-pdf-viewer__page-status {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+@media (max-width: 904px) {
+    .ax-training-viewer .training-pdf-viewer .training-pdf-viewer__toolbar {
+        flex-wrap: wrap;
+    }
+    .ax-training-viewer .training-pdf-viewer .training-pdf-viewer__toolbar-group {
+        flex-basis: 100%;
+    }
+}

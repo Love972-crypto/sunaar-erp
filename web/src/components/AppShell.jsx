@@ -5,8 +5,10 @@ import toast from 'react-hot-toast';
 import { useShellNav } from './Sidebar.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { Shell } from '../anvatrix/Chrome.jsx';
-import { Button } from '../anvatrix/Button.jsx';
-import { buildMoreLinks, buildPhoneNav } from '../anvatrix/shellNav.js';
+import { Badge, Button } from '../anvatrix/Button.jsx';
+import { useMedia } from '../anvatrix/theme.js';
+import { buildMoreSheet, buildPhoneNav } from '../anvatrix/shellNav.js';
+import { shellIdentity } from '../utils/shellIdentity.js';
 import { LiveEventsProvider } from '../realtime/LiveEventsProvider.jsx';
 import { FloorNoticeProvider, FloorStrip } from '../pages/floor/FloorNotice.jsx';
 import { GlobalEventNotifier } from '../realtime/GlobalEventNotifier.jsx';
@@ -34,10 +36,20 @@ const ShellLayout = () => {
         navigate('/login', { replace: true });
     };
 
-    const phoneNav = buildPhoneNav(user).map((item) => (
+    /* Who is signed in (SH-01): showroom PCs are shared, so the shell names
+       the account again - its name and role label beside Sign out. A phone
+       bar has no room for it (wordmark, theme switch and Sign out fill 360px),
+       so there it heads the More sheet instead: a heading-only group, which
+       anvatrix.css sets as an identity line rather than a caps nav heading. */
+    const phone = useMedia('(max-width: 904px)');
+    const identity = shellIdentity(user);
+    const phoneNav = buildPhoneNav(user, shellNav).map((item) => (
         item.to === '/floor/mine' && floorNotice ? { ...item, badge: floorNotice } : item
     ));
-    const moreLinks = buildMoreLinks(user);
+    const moreLinks = [
+        ...(identity ? [{ label: `Signed in as ${identity.label}`, items: [] }] : []),
+        ...buildMoreSheet(user, shellNav, phoneNav),
+    ];
 
     return (
         <Shell
@@ -45,7 +57,24 @@ const ShellLayout = () => {
             phoneNav={phoneNav}
             moreLinks={moreLinks}
             appBarEnd={(
-                <Button label="Sign out" variant="ghost" size="sm" onClick={onLogout} />
+                <>
+                    {identity && !phone ? (
+                        <span
+                            className="ax-shell-user"
+                            title={`Signed in as ${identity.label}`}
+                            style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-2)', minWidth: 0 }}
+                        >
+                            <span className="sr-only">Signed in as </span>
+                            {identity.name ? (
+                                <span className="ax-muted" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '16rem' }}>
+                                    {identity.name}
+                                </span>
+                            ) : null}
+                            {identity.role ? <Badge label={identity.role} /> : null}
+                        </span>
+                    ) : null}
+                    <Button label="Sign out" variant="ghost" size="sm" onClick={onLogout} />
+                </>
             )}
         >
             <a className="ax-shell-skip" href="#main-content">Skip to content</a>

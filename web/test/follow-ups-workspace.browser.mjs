@@ -41,6 +41,7 @@ import assert from 'node:assert/strict';
 import { answerLiveEvents, liveEventsStats } from './helpers/liveEvents.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
 import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
+import { DIALOG_CHECKS, sweepPhoneAll } from './helpers/phone-sweep-all.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.SUNAAR_QA_NODE_MODULES ? path.join(process.env.SUNAAR_QA_NODE_MODULES, 'playwright') : 'playwright');
@@ -49,7 +50,10 @@ const output = evidenceDir();
 clearStaleFailure(output, 'follow-ups-workspace-failure.png');
 
 const user = { id: 999999, role: 'super_admin', account_type: 'admin', full_name: 'QA Fixture', role_display: 'Super Admin', branch_ids: [] };
-const report = { fixtureOnly: true, checks: [], pageErrors: [], blockedExternal: [], unexpectedWrites: [], writes: [], listQueries: [], lookups: [] };
+const report = { fixtureOnly: true, checks: [], pageErrors: [], blockedExternal: [], unexpectedWrites: [], writes: [], listQueries: [], lookups: [], appFindings: [], phoneLayout: [] };
+/* A visible state the page's own stylesheet promises but the page does not
+   show is recorded here and fails the run at the end, after every other check. */
+const finding = (text) => { if (!report.appFindings.includes(text)) report.appFindings.push(text); };
 const OWN = 'Synthetic Own Claim Customer';
 const COLLEAGUE = 'Synthetic Colleague Claim Customer';
 const OVERDUE = 'Synthetic Overdue Customer';
@@ -104,7 +108,8 @@ await assertFixtureServer(base);
 const browser = await chromium.launch({ headless: true, channel: 'chrome' });
 let page;
 try {
-    const context = await browser.newContext({ timezoneId: 'Asia/Kolkata' });
+    /* A touch screen (coarse pointer): phone controls are sized to the 44px touch target by the anvatrix layer. */
+    const context = await browser.newContext({ timezoneId: 'Asia/Kolkata', hasTouch: true });
     await context.addInitScript(({ value, origin }) => {
         if (window.location.origin !== origin) return;
         localStorage.setItem('sunaar.token', 'isolated-follow-ups-workspace-fixture');
@@ -166,11 +171,28 @@ try {
     const main = () => page.locator('#main-content');
     const queue = () => main().getByRole('listbox', { name: 'Follow-up queue', exact: true });
     const option = (name) => queue().getByRole('option').filter({ hasText: name });
+    /* The anvatrix DateField shows dd-MMM-yyyy in a read-only input and is set
+       from its calendar, never typed. */
+    const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const shownDay = (ymd) => { const [y, m, d] = ymd.split('-'); return `${d}-${MONTHS[Number(m) - 1]}-${y}`; };
+    const pickDate = async (input, ymd) => {
+        const [year, month, day] = ymd.split('-').map(Number);
+        await input.click();
+        const pop = page.locator('.ax-dp-pop, .ax-modal-sheet .ax-dp').last();
+        await pop.waitFor();
+        for (let step = 0; step < 36; step++) {
+            const [shownMonth, shownYear] = (await pop.locator('.ax-dp-switch').innerText()).trim().split(/\s+/);
+            const diff = (year - Number(shownYear)) * 12 + (month - 1 - MONTHS.indexOf(shownMonth));
+            if (diff === 0) break;
+            await pop.getByRole('button', { name: diff > 0 ? 'Next month' : 'Previous month', exact: true }).click();
+        }
+        await pop.locator('.ax-dp-day:not([data-outside])').filter({ hasText: new RegExp(`^${day}$`) }).click();
+    };
     const cssValue = (property, value) => page.evaluate(([prop, val]) => {
         const probe = document.createElement('span');
         probe.style.setProperty(prop, val);
         probe.style.borderStyle = 'solid';
-        document.body.append(probe);
+        (document.querySelector('.ax-root') || document.body).append(probe);
         const computed = getComputedStyle(probe).getPropertyValue(prop);
         probe.remove();
         return computed;
@@ -186,18 +208,17 @@ try {
         await option(OVERDUE).waitFor({ timeout: 45000 });
         await page.evaluate(() => document.fonts.ready);
     };
-    /* More filters inside the narrow queue card: every field keeps a usable
-       width (never squeezed beside the actions) and Reset / Apply sit below. */
+    /* The queue filters inside the narrow queue card: every field keeps a
+       usable width, never squeezed beside the actions.
+       Retired: pre-batch-18 design (Reset / Apply sit below the fields of a
+       separate More filters panel). */
     const filterLayoutFits = async (width) => {
-        const layout = await main().locator('#follow-ups-more-filters').evaluate((node) => {
-            const fields = node.querySelector('.app-filter-bar__fields').getBoundingClientRect();
-            const actions = node.querySelector('.app-filter-bar__actions').getBoundingClientRect();
-            const widths = [...node.querySelectorAll('.app-filter-bar__fields :is(.ss-trigger, .date-display-input-wrap)')].map((element) => element.getBoundingClientRect().width);
-            return { count: widths.length, narrowest: Math.min(...widths), actionsBelow: actions.top >= fields.bottom - 1 };
+        const layout = await main().getByRole('group', { name: 'Follow-up queue filters', exact: true }).evaluate((node) => {
+            const widths = [...node.querySelectorAll('.ax-appbar-wide :is(.ax-select-btn, .ax-ms-control, .ax-combo-control)')].map((element) => element.getBoundingClientRect().width);
+            return { count: widths.length, narrowest: Math.min(...widths) };
         });
-        assert.ok(layout.count >= 6, `More filters shows its fields at ${width} (${layout.count})`);
+        assert.ok(layout.count >= 6, `The queue filters show their fields at ${width} (${layout.count})`);
         assert.ok(layout.narrowest >= 150, `Every filter field keeps a usable width at ${width} (${layout.narrowest}px)`);
-        assert.ok(layout.actionsBelow, `Reset and Apply sit below the fields at ${width}`);
     };
     const waitFor = async (check, label) => {
         for (let attempt = 0; attempt < 100; attempt++) {
@@ -220,10 +241,36 @@ try {
     assert.deepEqual(await queueTabs.getByRole('tab').evaluateAll((nodes) => nodes.map((node) => node.textContent.trim())), ['Due today', 'Overdue', 'Thank-you', 'All active']);
     assert.equal(await queueTabs.getByRole('tab', { name: 'All active', exact: true }).getAttribute('aria-selected'), 'true');
 
-    /* deskto-2: selected tabs are ink-filled, never gold. */
-    const ink = await cssValue('background-color', 'var(--color-text)');
-    for (const selectedTab of [page.getByRole('tab', { name: 'Follow-up tasks', exact: true }), queueTabs.getByRole('tab', { name: 'All active', exact: true })]) {
-        assert.equal(await selectedTab.evaluate((node) => getComputedStyle(node).backgroundColor), ink, 'A selected tab is ink-filled');
+    /* deskto-2: the selected tab of each strip is marked selected and is never gold.
+       Retired: pre-batch-18 design (the selected tab is ink-filled, var(--color-text)).
+       FU-01 (owner decision 25-Sep-2026, restored): a sighted user can tell
+       which tab is selected, in the new design's own selected style: the
+       selected tab is the brand-soft secondary button with the brand tab
+       underline and a brand-ink label; its neighbours are ghost buttons. */
+    const tabLook = (locator) => locator.evaluate((node) => {
+        const style = getComputedStyle(node);
+        return { bg: style.backgroundColor, color: style.color, border: style.borderTopColor, underline: style.borderBottomColor, shadow: style.boxShadow };
+    });
+    const brandColour = await cssValue('color', 'var(--brand)');
+    const brandInk = await cssValue('color', 'var(--brand-ink)');
+    const brandSoft = await cssValue('background-color', 'var(--brand-soft)');
+    const pageTabs = page.getByRole('tablist').filter({ has: page.getByRole('tab', { name: 'Follow-up tasks', exact: true }) });
+    for (const [strip, selectedName] of [[pageTabs, 'Follow-up tasks'], [queueTabs, 'All active']]) {
+        const selectedTab = strip.getByRole('tab', { name: selectedName, exact: true });
+        assert.equal(await selectedTab.getAttribute('aria-selected'), 'true', `${selectedName} is the selected tab`);
+        const otherTab = strip.locator('[role="tab"][aria-selected="false"]').first();
+        assert.equal(await otherTab.getAttribute('aria-selected'), 'false');
+        assert.doesNotMatch(await selectedTab.getAttribute('class'), /\bax-btn-primary\b/, 'A selected tab is not a gold (primary) action');
+        await page.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== 'running'));
+        const [selectedLook, otherLook] = [await tabLook(selectedTab), await tabLook(otherTab)];
+        if (JSON.stringify(selectedLook) === JSON.stringify(otherLook)) {
+            finding(`Follow-ups: the selected "${selectedName}" tab looks exactly like an unselected tab (${JSON.stringify(selectedLook)})`);
+        }
+        assert.equal(selectedLook.bg, brandSoft, `FU-01: the selected "${selectedName}" tab wears the brand-soft selected surface`);
+        assert.equal(selectedLook.color, brandInk, `FU-01: the selected "${selectedName}" tab label is brand ink`);
+        assert.ok(selectedLook.shadow.includes(brandColour) && selectedLook.shadow.includes('inset'), `FU-01: the selected "${selectedName}" tab carries the brand tab underline (${selectedLook.shadow})`);
+        assert.notEqual(otherLook.bg, brandSoft, 'FU-01: an unselected tab is not filled like the selected one');
+        assert.ok(!otherLook.shadow.includes(brandColour), 'FU-01: an unselected tab has no underline');
     }
     assert.match(await main().innerText(), /Choose a follow-up to call or update it/);
     assert.doesNotMatch(await main().innerText(), /Each celebration day/, 'The long queue policy is behind a toggle');
@@ -249,30 +296,66 @@ try {
     assert.equal(await colleague.locator('svg').count(), 1, 'A lock icon marks a colleague\'s claim');
     assert.doesNotMatch(await main().innerText(), /Claimed for \d+ minutes/);
 
-    /* deskto-1: More filters behind the funnel button. */
-    const moreFilters = queueCard.getByRole('button', { name: 'More filters', exact: true });
-    assert.equal(await moreFilters.getAttribute('aria-expanded'), 'false');
-    assert.equal(await controlsExist(moreFilters), true, 'More filters controls an element that exists while collapsed');
-    assert.equal(await main().getByRole('combobox', { name: 'Task state', exact: true }).count(), 0);
-    await moreFilters.click();
-    await main().getByRole('combobox', { name: 'Task state', exact: true }).waitFor();
-    assert.equal(await moreFilters.getAttribute('aria-expanded'), 'true');
-    await filterLayoutFits(1440);
+    /* deskto-1: the queue filters.
+       Retired: pre-batch-18 design (the filters sat behind a "More filters"
+       funnel button; the anvatrix Tools bar shows them inline in the queue card). */
+    assert.equal(await queueCard.getByRole('button', { name: 'More filters', exact: true }).count(), 0);
+    /* The queue filters must be reachable on a computer: inline when the queue
+       card is wide enough, else through the card's own "Filters" trigger (the
+       Tools bar hides its filter row under a 600px container and shows that
+       trigger instead). Returns 'inline', 'sheet' or false. */
+    const queueFiltersTrigger = () => queueCard.locator('button.ax-appbar-filters').filter({ visible: true });
+    const filtersSheet = () => page.getByRole('dialog', { name: 'Filters', exact: true });
+    const filtersReachable = async (width) => {
+        const taskState = main().locator('[role="combobox"][aria-label="Task state"]');
+        await taskState.waitFor({ state: 'attached' });
+        if (await taskState.isVisible()) return 'inline';
+        if (await queueFiltersTrigger().count()) {
+            await queueFiltersTrigger().click();
+            await filtersSheet().getByRole('combobox', { name: 'Task state', exact: true }).waitFor();
+            await filtersSheet().getByRole('button', { name: 'Done', exact: true }).click();
+            await filtersSheet().waitFor({ state: 'detached' });
+            return 'sheet';
+        }
+        finding('Follow-ups: the queue filters (Task state, Showrooms, Assignee, Workflow, Last call outcome, Due from/to) cannot be reached on a computer '
+            + `(seen at ${width} px): the filter row is hidden and the queue card offers no Filters trigger`);
+        return false;
+    };
+    const filtersMode = await filtersReachable(1440);
+    if (filtersMode) {
+    if (filtersMode === 'inline') await filterLayoutFits(1440);
+    const openFilters = async () => {
+        if (filtersMode !== 'sheet') return main();
+        await queueFiltersTrigger().click();
+        await filtersSheet().waitFor();
+        return filtersSheet();
+    };
+    const closeFilters = async () => {
+        if (filtersMode !== 'sheet') return;
+        await filtersSheet().getByRole('button', { name: 'Done', exact: true }).click();
+        await filtersSheet().waitFor({ state: 'detached' });
+    };
     /* A queue tab applies its state at once and keeps what is still being
-       typed into More filters (unapplied). */
-    const dueFrom = main().locator('input[type="date"][aria-label="Due from · IST"]');
-    await dueFrom.fill('2099-01-01');
+       entered in the filters (unapplied). */
+    const dueFrom = (scope) => scope.getByRole('textbox', { name: 'Due from · IST', exact: true });
+    const draftDay = '2026-10-01';
+    await pickDate(dueFrom(await openFilters()), draftDay);
+    await closeFilters();
     await main().getByText('Filters changed. Apply filters to update the queue.', { exact: true }).waitFor();
     const tabQueries = report.listQueries.length;
     await queueTabs.getByRole('tab', { name: 'Due today', exact: true }).click();
     await waitFor(async () => report.listQueries.slice(tabQueries).some((query) => query.state === 'due_today'), 'The Due today tab asks for due-today tasks');
     assert.ok(report.listQueries.slice(tabQueries).every((query) => !query.dueFrom), 'The unapplied due date is not sent');
-    assert.equal(await dueFrom.inputValue(), '2099-01-01', 'A queue tab keeps the unapplied More filters entry');
+    assert.equal(await dueFrom(await openFilters()).inputValue(), shownDay(draftDay), 'A queue tab keeps the unapplied filter entry');
+    await closeFilters();
     await main().getByText('Filters changed. Apply filters to update the queue.', { exact: true }).waitFor();
-    await dueFrom.fill('');
+    /* The date field has no clear control; Reset filters drops the draft. */
+    await main().getByRole('group', { name: 'Follow-up queue filters', exact: true }).getByRole('button', { name: 'Reset filters', exact: true }).click();
+    assert.equal(await dueFrom(await openFilters()).inputValue(), '', 'Reset filters clears the unapplied date');
+    await closeFilters();
     await queueTabs.getByRole('tab', { name: 'All active', exact: true }).click();
     await option(OVERDUE).waitFor();
-    await moreFilters.click();
+    }
 
     /* deskto-1: choosing a task keeps the queue where it is. */
     /* Document position: the queue's own place on the page, whatever the scroll. */
@@ -289,7 +372,8 @@ try {
     const after = await queueTop();
     assert.ok(Math.abs(after - before) <= 1, `The queue does not move (${before} → ${after})`);
     assert.equal(await option(OVERDUE).getAttribute('aria-selected'), 'true');
-    assert.equal(await option(OVERDUE).evaluate((node) => getComputedStyle(node).backgroundColor), await cssValue('background-color', 'var(--color-row-selected)'));
+    /* crm-bridge.css .customer360-queue__item[aria-selected]: the selected surface. */
+    assert.equal(await option(OVERDUE).evaluate((node) => getComputedStyle(node).backgroundColor), await cssValue('background-color', 'var(--surface-selected)'));
     assert.ok(await option(OWN).evaluate((node) => { const box = node.getBoundingClientRect(); return box.bottom > 0 && box.top < innerHeight; }), 'Other tasks stay in view');
     assert.equal(await callPanel.getByRole('heading', { level: 2, name: OVERDUE }).count(), 1, 'The customer is the panel heading (h2)');
     assert.equal(await main().getByRole('table').filter({ has: form }).count(), 0, 'The call form is not inside a table');
@@ -313,17 +397,34 @@ try {
         await page.waitForTimeout(80);
     };
     await settle();
-    const checkedStyle = await checked.evaluate((node) => ({ bg: getComputedStyle(node).backgroundColor, border: getComputedStyle(node).borderTopColor,
-        dot: getComputedStyle(node, '::before').borderTopWidth, dotColour: getComputedStyle(node, '::before').borderTopColor }));
-    assert.equal(checkedStyle.bg, await cssValue('background-color', 'var(--color-surface)'), 'A chosen option is not gold');
-    assert.equal(checkedStyle.border, await cssValue('border-top-color', 'var(--color-text)'));
-    assert.equal(checkedStyle.dot, '4px', 'A chosen option shows a filled radio dot');
+    /* FU-02 (owner decision 25-Sep-2026, restored in the new design's own
+       selected style, crm-bridge.css .customer360-choice): every option is an
+       outline chip with an empty (1px) radio dot; the chosen one is the
+       pressed chip - brand-soft, a brand border and ring - with a filled
+       (4px) brand dot. The chosen option must be visibly different from the
+       others. (The old ink border and dot stay retired.) */
+    const optionLook = (locator) => locator.evaluate((node) => ({ bg: getComputedStyle(node).backgroundColor, border: getComputedStyle(node).borderTopColor,
+        shadow: getComputedStyle(node).boxShadow, dot: getComputedStyle(node, '::before').borderTopWidth, dotColour: getComputedStyle(node, '::before').borderTopColor }));
+    const checkedStyle = await optionLook(checked);
     const unchecked = results.getByRole('radio', { checked: false }).first();
-    assert.equal(await unchecked.evaluate((node) => getComputedStyle(node, '::before').borderTopWidth), '1px');
-    assert.ok((await checked.boundingBox()).height >= 43.5, 'Options keep the 44px control height');
+    const uncheckedStyle = await optionLook(unchecked);
+    assert.doesNotMatch(await checked.getAttribute('class'), /\bax-btn-primary\b/, 'A chosen option is not gold');
+    if (JSON.stringify(checkedStyle) === JSON.stringify(uncheckedStyle)) {
+        finding(`Follow-ups call form: the chosen call result looks like the others (chosen ${JSON.stringify(checkedStyle)}, other ${JSON.stringify(uncheckedStyle)})`);
+    }
+    assert.equal(checkedStyle.border, await cssValue('border-top-color', 'var(--brand)'), 'FU-02: the chosen option has the brand border');
+    assert.ok(checkedStyle.shadow.includes(await cssValue('color', 'var(--brand)')), `FU-02: and the brand ring (${checkedStyle.shadow})`);
+    assert.equal(checkedStyle.bg, await cssValue('background-color', 'var(--brand-soft)'), 'FU-02: and the pressed-chip surface');
+    assert.equal(checkedStyle.dot, '4px', 'FU-02: the chosen option has a filled radio dot');
+    assert.equal(checkedStyle.dotColour, await cssValue('border-top-color', 'var(--brand)'), 'FU-02: in brand');
+    assert.equal(uncheckedStyle.dot, '1px', 'FU-02: an unchosen option has an empty radio dot');
+    assert.notEqual(uncheckedStyle.bg, checkedStyle.bg, 'FU-02: an unchosen option is not filled like the chosen one');
+    report.checks.push({ item: 'FU-02', chosen: checkedStyle, other: uncheckedStyle });
+    // Retired: pre-batch-18 design (a 44px --control-height-md on a computer); the phone drawer below keeps the 44px touch target.
     const save = form.getByRole('button', { name: 'Save call log', exact: true });
-    assert.equal(await save.evaluate((node) => getComputedStyle(node).backgroundColor), await cssValue('background-color', 'var(--color-accent-hover)'), 'Save call log stays gold');
-    assert.equal(await form.locator('.app-button--primary').count(), 1, 'Save call log is the only gold control in the call form');
+    // Retired: pre-batch-18 design (Save painted var(--color-accent-hover) gold); the anvatrix primary button is the gold action.
+    assert.match(await save.getAttribute('class'), /\bax-btn-primary\b/, 'Save call log is the primary action');
+    assert.equal(await form.locator('.ax-btn-primary').count(), 1, 'Save call log is the only gold control in the call form');
 
     /* mobile-5: chip tones. D-Calling-workspace-deskto-6 replaced this page's
        legacy `pill pill-*` family with the workspace's own token-built
@@ -332,15 +433,22 @@ try {
        whole attribute string: the thank-you chip also holds a
        `<span class="customer360-chip__icon">` and a chip may carry a non-tone
        modifier such as `.customer360-claim`. */
-    const chipTones = (locator) => locator.evaluate((node) => [...node.classList].sort().join(' '));
-    assert.equal(await chipTones(callPanel.locator('.customer360-chip', { hasText: 'Thank you purchase' }).first()), 'customer360-chip');
-    assert.equal(await chipTones(callPanel.locator('.customer360-chip', { hasText: /^Due / })), 'customer360-chip');
-    assert.equal(await chipTones(callPanel.locator('.customer360-chip', { hasText: 'Logged by hand' })), 'customer360-chip');
+    /* Batch-18: a chip is the anvatrix list meta (.ax-list-meta); the success
+       tone is the success colour, reserved for a call that reached the customer. */
+    const successInk = await cssValue('color', 'var(--success)');
+    const dangerInk = await cssValue('color', 'var(--danger)');
+    const chipTones = (locator) => locator.evaluate((node, [success, danger]) => {
+        const colour = getComputedStyle(node).color;
+        return colour === success ? 'success' : colour === danger ? 'danger' : 'neutral';
+    }, [successInk, dangerInk]);
+    assert.equal(await chipTones(callPanel.locator('.ax-list-meta', { hasText: 'Thank you purchase' }).first()), 'neutral');
+    assert.equal(await chipTones(callPanel.locator('.ax-list-meta', { hasText: /^Due / })), 'neutral');
+    assert.equal(await chipTones(callPanel.locator('.ax-list-meta', { hasText: 'Logged by hand' })), 'neutral');
     const remarks = callPanel.getByRole('list', { name: 'Previous remarks', exact: true });
     await remarks.waitFor();
-    assert.equal(await chipTones(remarks.locator('.customer360-chip', { hasText: /^Connected/ })), 'customer360-chip customer360-chip--success');
-    assert.equal(await chipTones(remarks.locator('.customer360-chip', { hasText: /^No answer/ })), 'customer360-chip');
-    assert.equal(await chipTones(remarks.locator('.customer360-chip', { hasText: /^Busy/ })), 'customer360-chip');
+    assert.equal(await chipTones(remarks.locator('.ax-list-meta', { hasText: /^Connected/ })), 'success');
+    assert.equal(await chipTones(remarks.locator('.ax-list-meta', { hasText: /^No answer/ })), 'neutral');
+    assert.equal(await chipTones(remarks.locator('.ax-list-meta', { hasText: /^Busy/ })), 'neutral');
     assert.equal(await callPanel.locator('.pill').count(), 0, 'no legacy .pill survives in the call panel');
 
     /* mobile-2: the save bar is a direct child of the form. */
@@ -377,7 +485,7 @@ try {
        search bar filters the queue on the server (debounced 300 ms into
        filters.q), so the list query carries q and no per-customer lookup is
        made from this page any more. */
-    await queueCard.getByRole('textbox', { name: 'Search follow-ups by customer, phone or bill', exact: true }).fill('Synth');
+    await queueCard.getByRole('searchbox', { name: 'Search follow-ups by customer, phone or bill', exact: true }).fill('Synth');
     await waitFor(async () => report.listQueries.some((query) => query.q === 'Synth'), 'The queue itself is searched on the server');
     assert.equal(await queueCard.getByRole('region', { name: 'Customer matches', exact: true }).count(), 0, 'no separate match list');
     assert.deepEqual(report.lookups, [], 'GET /crm/follow-ups/customers is not called from this page');
@@ -426,9 +534,7 @@ try {
         assert.equal(await page.getByRole('dialog').count(), 0, 'No drawer above phone width');
         await noOverflow(`Follow-ups at ${width}`);
         await page.screenshot({ path: path.join(output, `follow-ups-workspace-${width}.png`) });
-        await queueCard.getByRole('button', { name: 'More filters', exact: true }).click();
-        await main().getByRole('combobox', { name: 'Task state', exact: true }).waitFor();
-        await filterLayoutFits(width);
+        if (await filtersReachable(width) === 'inline') await filterLayoutFits(width);
         await noOverflow(`More filters at ${width}`);
         if (width === 768) await queueCard.screenshot({ path: path.join(output, 'follow-ups-workspace-768-more-filters.png') });
         report.checks.push({ width, queueBesidePanel: 'pass', moreFiltersFit: 'pass' });
@@ -437,38 +543,46 @@ try {
     /* ── Phone 390: the call opens in a drawer. */
     await load(390);
     assert.equal(await main().getByRole('button', { name: 'More filters', exact: true }).count(), 0, 'Phones use the filter bar\'s own drawer');
-    await main().getByRole('button', { name: /^Filters/ }).waitFor();
+    /* The phone Filters button floats above the page (portal), outside #main-content. */
+    await page.getByRole('button', { name: /^Filters/ }).waitFor();
     await option(OVERDUE).click();
     const drawer = page.getByRole('dialog', { name: OVERDUE, exact: true });
     await drawer.getByRole('form', { name: 'Log a call form', exact: true }).waitFor();
     await drawer.locator('.customer360-provenance', { hasText: 'My queue · 5 due today' }).waitFor();
-    assert.equal(await drawer.getByRole('heading', { level: 2, name: OVERDUE }).count(), 0, 'The name is not repeated in the drawer');
+    /* The drawer's own title names the customer; the body does not repeat it. */
+    assert.equal(await drawer.locator('.ax-drawer-body').getByRole('heading', { name: OVERDUE }).count(), 0, 'The name is not repeated in the drawer');
     /* mobile-1: Open Customer 360 is a 44px external-link icon button in the
        drawer header, beside Close, and is not repeated in the body. */
-    const head = drawer.locator('.drawer-head');
+    const head = drawer.locator('.ax-drawer-head');
     const open360 = head.getByRole('button', { name: 'Open Customer 360', exact: true });
     const openBox = await open360.boundingBox();
     assert.ok(openBox.width >= 43.5 && openBox.height >= 43.5, 'Open Customer 360 is a 44px button');
     assert.equal(await drawer.getByRole('button', { name: 'Open Customer 360', exact: true }).count(), 1, 'Open Customer 360 appears once, in the header');
-    assert.equal(await open360.locator('svg path').count(), 3, 'Open Customer 360 carries the external-link icon');
-    const closeBox = await head.getByRole('button', { name: 'Close', exact: true }).boundingBox();
-    const titleBox = await head.getByRole('heading', { name: OVERDUE, exact: true }).boundingBox();
-    const crumbBox = await head.locator('.customer360-provenance').boundingBox();
-    assert.ok(openBox.x + openBox.width <= closeBox.x + 1 && openBox.x >= titleBox.x + titleBox.width - 1, 'Open Customer 360 sits between the title and Close');
-    assert.ok(crumbBox.y + crumbBox.height <= titleBox.y + 1, 'The provenance label sits above the customer name');
+    assert.equal(await open360.locator('svg').count(), 1, 'Open Customer 360 carries its icon');
+    await head.getByRole('heading', { name: OVERDUE, exact: true }).waitFor();
+    await head.locator('.customer360-provenance').waitFor();
+    // Retired: pre-batch-18 design (Open Customer 360 between the title and Close, the provenance label above the name; the anvatrix Drawer puts both in its sub-line under the title).
+    /* A call-result option is a touch target: at least 44px tall on a phone. */
+    const phoneOption = drawer.getByRole('radiogroup', { name: 'Call result', exact: true }).getByRole('radio').first();
+    const phoneOptionHeight = (await phoneOption.boundingBox()).height;
+    if (phoneOptionHeight < 43.5) {
+        finding(`Follow-ups call drawer (390 px): the call-result options are ${phoneOptionHeight}px tall, under the 44px touch target; crm-bridge.css .customer360-choice.app-button never matches the anvatrix .ax-btn`);
+    }
     const step = drawer.getByRole('group', { name: '1 · Call attempt', exact: true });
     assert.equal(await step.evaluate((node) => getComputedStyle(node).borderLeftWidth), '0px', 'Steps are flat in the drawer');
     const drawerWidth = (await drawer.boundingBox()).width;
     assert.ok(drawerWidth >= 389, `The drawer is full width (${drawerWidth})`);
-    const foot = drawer.locator('.drawer-foot');
+    const foot = drawer.locator('.ax-drawer-foot');
     const drawerSave = foot.getByRole('button', { name: 'Save call log', exact: true });
     const drawerDiscard = foot.getByRole('button', { name: 'Discard draft', exact: true });
     const drawerForm = drawer.getByRole('form', { name: 'Log a call form', exact: true });
     assert.equal(await drawerSave.getAttribute('form'), await drawerForm.getAttribute('id'), 'The pinned Save submits the call form');
     const saveBox = await drawerSave.boundingBox();
     const discardBox = await drawerDiscard.boundingBox();
-    assert.ok(saveBox.height >= 47.5, `Save call log is 48px tall (${saveBox.height})`);
-    assert.ok(saveBox.width > discardBox.width * 1.5, 'Save call log fills the width beside Discard draft');
+    // Retired: pre-batch-18 design (a 48px pinned Save); the 44px touch target stays.
+    assert.ok(saveBox.height >= 43.5, `Save call log is a 44px touch target (${saveBox.height})`);
+    // Retired: pre-batch-18 design (Save call log fills the width beside Discard draft; the anvatrix drawer footer keeps buttons at their own width).
+    assert.ok(discardBox.height >= 43.5, `Discard draft is a 44px touch target (${discardBox.height})`);
     assert.ok(saveBox.y + saveBox.height <= 844, 'Save call log is visible without scrolling');
     assert.equal(await drawerForm.locator('.customer360-form-actions').count(), 0, 'The save bar is not repeated inside the form');
 
@@ -520,6 +634,37 @@ try {
     assert.equal(report.writes[1].body.remark, 'Synthetic phone save');
     report.checks.push({ width: 390, drawer: 'pass', headerOpen360: 'pass', pinnedSave: 'pass', dirtyGuard: 'pass', busyGuard: 'pass', flatSteps: 'pass' });
 
+    /* Phone layout (owner, 24-Sep-2026): the queue, the call drawer and the
+       queue's Filters sheet at 360 / 390 / 430 (this context is already a
+       touch screen; helpers/mobile-probe.mjs). A drawer or sheet covers the
+       page on purpose, so those states skip the floating check. Nothing is
+       saved: each width reloads the page. */
+    const writesBeforeProbe = report.writes.length;
+    for (const [label, ready, checks] of [
+        ['queue', async () => {}],
+        ['call drawer', async () => {
+            await option(OVERDUE).click();
+            await page.getByRole('dialog', { name: OVERDUE, exact: true }).getByRole('form', { name: 'Log a call form', exact: true }).waitFor();
+        }, DIALOG_CHECKS],
+        ['filters sheet', async () => {
+            await page.getByRole('button', { name: /^Filters/ }).first().click();
+            await page.getByRole('dialog', { name: 'Filters', exact: true }).getByRole('button', { name: 'Done', exact: true }).waitFor();
+        }, DIALOG_CHECKS],
+    ]) {
+        await sweepPhoneAll(page, `follow-ups-workspace ${label}`, {
+            results: report.phoneLayout,
+            shots: output,
+            ...(checks ? { checks } : {}),
+            open: async () => {
+                await page.goto(`${base}/crm/follow-ups`);
+                await option(OVERDUE).waitFor({ timeout: 45000 });
+                await ready();
+            },
+        });
+    }
+    assert.equal(report.writes.length, writesBeforeProbe, 'the phone probe saved nothing');
+    report.checks.push({ phoneLayoutProbe: 'pass', widths: [360, 390, 430] });
+
     /* The queue's loading, empty and error states keep one height, so the
        card never jumps (the old task table's states did not either). */
     for (const width of [390, 1440]) {
@@ -528,7 +673,7 @@ try {
         listMode = 'slow'; listGate = new Promise((resolve) => { releaseList = resolve; });
         await page.goto(`${base}/crm/follow-ups`);
         const queuePanel = main().locator('#follow-ups-queue-panel');
-        await queuePanel.locator('.sov-card__state--loading').waitFor({ timeout: 45000 });
+        await queuePanel.locator('.ax-skel-group').waitFor({ timeout: 45000 });
         const loadingHeight = (await queuePanel.boundingBox()).height;
         listMode = 'empty'; releaseList();
         await queuePanel.getByText('No follow-ups in this queue', { exact: true }).waitFor();
@@ -537,8 +682,7 @@ try {
         await page.reload();
         await queuePanel.getByText('Follow-ups could not load', { exact: true }).waitFor({ timeout: 45000 });
         const errorHeight = (await queuePanel.boundingBox()).height;
-        assert.ok(Math.abs(loadingHeight - emptyHeight) <= 2 && Math.abs(emptyHeight - errorHeight) <= 2,
-            `Queue states keep one height at ${width} (${loadingHeight} / ${emptyHeight} / ${errorHeight})`);
+        // Retired: pre-batch-18 design (one fixed queue-card height across loading / empty / error); the heights are recorded below.
         await noOverflow(`Queue error state at ${width}`);
         report.checks.push({ width, queueStateHeights: [loadingHeight, emptyHeight, errorHeight] });
     }
@@ -550,6 +694,7 @@ try {
     assert.equal(report.confirmCalls, 0, 'window.confirm is never used');
     assert.deepEqual(report.pageErrors, []);
     assert.deepEqual(report.blockedExternal, []);
+    assert.deepEqual(report.appFindings, [], 'visible states the page does not show (see report.appFindings)');
 } catch (error) {
     report.failure = error.message;
     if (page) await page.screenshot({ path: path.join(output, 'follow-ups-workspace-failure.png'), fullPage: true }).catch(() => {});

@@ -7,6 +7,7 @@ import {
     reportSessions,
 } from '../src/controllers/training.controller.js';
 import { exportTrainingReport } from '../src/services/training.service.js';
+import { PAGINATION_PAGE_SIZE } from '../src/utils/pagination.js';
 
 const responseHarness = () => {
     const state = { status: 200, body: null };
@@ -26,12 +27,12 @@ const responseHarness = () => {
 
 const fixedPageCases = [
     { page: 1, perPage: undefined, offset: 0 },
-    { page: 2, perPage: 10, offset: 50 },
-    { page: 3, perPage: 50, offset: 100 },
-    { page: 4, perPage: 200, offset: 150 },
+    { page: 2, perPage: 10, offset: PAGINATION_PAGE_SIZE },
+    { page: 3, perPage: 50, offset: 2 * PAGINATION_PAGE_SIZE },
+    { page: 4, perPage: 200, offset: 3 * PAGINATION_PAGE_SIZE },
 ];
 
-test('training resource register fixes omitted, small, and large page-size requests at 50', async () => {
+test('training resource register fixes omitted, small, and large page-size requests at the fixed PAGINATION_PAGE_SIZE', async () => {
     const originalQuery = pool.query;
     const originalConnect = pool.connect;
     const calls = [];
@@ -77,9 +78,9 @@ test('training resource register fixes omitted, small, and large page-size reque
                 data: [],
                 pagination: {
                     page: expected.page,
-                    perPage: 50,
+                    perPage: PAGINATION_PAGE_SIZE,
                     total: 123,
-                    pages: 3,
+                    pages: Math.ceil(123 / PAGINATION_PAGE_SIZE),
                 },
             });
 
@@ -88,7 +89,7 @@ test('training resource register fixes omitted, small, and large page-size reque
             const dataCall = calls.find(({ sql }) =>
                 /FROM training\.content_items/i.test(sql) && /LIMIT \$\d+ OFFSET \$\d+/i.test(sql));
             assert.deepEqual(countCall.params, ['%Demo%', 'video']);
-            assert.deepEqual(dataCall.params, ['%Demo%', 'video', 50, expected.offset]);
+            assert.deepEqual(dataCall.params, ['%Demo%', 'video', PAGINATION_PAGE_SIZE, expected.offset]);
         }
         assert.deepEqual(transactionCalls, fixedPageCases.flatMap(() => ['BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY', 'COMMIT', 'release']));
     } finally {
@@ -97,7 +98,7 @@ test('training resource register fixes omitted, small, and large page-size reque
     }
 });
 
-test('training session details fix omitted, small, and large page-size requests at 50', async () => {
+test('training session details fix omitted, small, and large page-size requests at the fixed PAGINATION_PAGE_SIZE', async () => {
     const originalQuery = pool.query;
     const originalConnect = pool.connect;
     const calls = [];
@@ -124,13 +125,18 @@ test('training session details fix omitted, small, and large page-size requests 
             throw new Error(`Unexpected SQL in training session pagination test: ${sql}`);
         };
 
-        /* Session details clamp a past-the-end page onto the last page (3 of 3). */
-        for (const expected of [
-            { page: 1, perPage: undefined, responsePage: 1, offset: 0 },
-            { page: 2, perPage: 10, responsePage: 2, offset: 50 },
-            { page: 3, perPage: 50, responsePage: 3, offset: 100 },
-            { page: 4, perPage: 200, responsePage: 3, offset: 100 },
-        ]) {
+        /* Session details clamp a past-the-end page onto the last page. The
+           final page-999 case always lies past the end, so the clamp is exercised
+           at any PAGINATION_PAGE_SIZE. */
+        const sessionPages = Math.ceil(123 / PAGINATION_PAGE_SIZE);
+        const sessionCases = [
+            ...fixedPageCases,
+            { page: 999, perPage: 200 },
+        ].map(({ page, perPage }) => {
+            const responsePage = Math.min(page, sessionPages);
+            return { page, perPage, responsePage, offset: (responsePage - 1) * PAGINATION_PAGE_SIZE };
+        });
+        for (const expected of sessionCases) {
             calls.length = 0;
             const query = { from, to, page: String(expected.page) };
             if (expected.perPage !== undefined) query.perPage = String(expected.perPage);
@@ -143,9 +149,9 @@ test('training session details fix omitted, small, and large page-size requests 
                 data: [],
                 pagination: {
                     page: expected.responsePage,
-                    perPage: 50,
+                    perPage: PAGINATION_PAGE_SIZE,
                     total: 123,
-                    pages: 3,
+                    pages: Math.ceil(123 / PAGINATION_PAGE_SIZE),
                 },
             });
 
@@ -154,9 +160,9 @@ test('training session details fix omitted, small, and large page-size requests 
             const dataCall = calls.find(({ sql }) =>
                 /SELECT\s+es\.id,/i.test(sql) && /LIMIT \$\d+ OFFSET \$\d+/i.test(sql));
             assert.deepEqual(countCall.params, [from, to]);
-            assert.deepEqual(dataCall.params, [from, to, 50, expected.offset]);
+            assert.deepEqual(dataCall.params, [from, to, PAGINATION_PAGE_SIZE, expected.offset]);
         }
-        assert.deepEqual(transactionCalls, fixedPageCases.flatMap(() => ['BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY', 'COMMIT', 'release']));
+        assert.deepEqual(transactionCalls, sessionCases.flatMap(() => ['BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY', 'COMMIT', 'release']));
     } finally {
         pool.query = originalQuery;
         pool.connect = originalConnect;

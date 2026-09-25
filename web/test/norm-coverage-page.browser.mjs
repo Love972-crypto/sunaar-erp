@@ -4,6 +4,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { answerLiveEvents } from './helpers/liveEvents.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
+import { DIALOG_CHECKS, sweepPhoneTouch } from './helpers/phone-touch.mjs';
 import { clearStaleFailure } from './helpers/evidenceDir.mjs';
 const require = createRequire(import.meta.url);
 const { chromium } = require(path.join(process.env.SUNAAR_QA_NODE_MODULES || 'C:/Users/samir/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules', 'playwright'));
@@ -19,6 +20,7 @@ const { chromium } = require(path.join(process.env.SUNAAR_QA_NODE_MODULES || 'C:
      - the desktop table has the canvas's six columns; slab text stays on one
        line; Unknown reads muted; at 1280 and 1440 nothing scrolls sideways
        and every status chip sits left of the sticky actions cell.
+       (Batch 18: the table is now one card per slab; see the Retired notes.)
      - interim completeness is a warning chip beside "Stock fetched … IST"
        (never "verified"); other warnings stay banners; the slab rule and the
        formula are plain muted notes.
@@ -32,7 +34,7 @@ const evidence = process.env.SUNAAR_QA_EVIDENCE_DIR ? path.resolve(process.env.S
 clearStaleFailure(evidence, 'norm-coverage-page-failure.png');
 await assertFixtureServer(base);
 
-const report = { fixtureOnly: true, checks: [], errors: [] };
+const report = { fixtureOnly: true, checks: [], errors: [], phoneLayout: [] };
 const inventory = { id: 999992, account_type: 'staff', role: 'inventory', branch_ids: [4], full_name: 'Coverage QA Inventory' };
 const admin = { id: 999993, account_type: 'admin', role: 'super_admin', branch_ids: [], full_name: 'Coverage QA Admin' };
 const rso = { id: 999994, account_type: 'staff', role: 'user', branch_ids: [4], full_name: 'Coverage QA RSO' };
@@ -157,112 +159,86 @@ const openAs = async (user, viewport = { width: 1440, height: 1000 }) => {
 };
 try {
     let page = await openAs(inventory);
-    const section = () => page.locator('#norm-coverage').locator('xpath=ancestor::section[contains(@class,"sov-card")][1]');
+    /* Batch 18: the coverage section is section#norm-coverage built from Anvatrix
+       parts; the page title is the PageHeader h1 and the menu is the Main nav. */
+    const section = () => page.locator('#norm-coverage');
+    const pageTitle = (text) => page.locator('h1.ax-pagehead-title', { hasText: text });
+    const menuLink = () => page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Norm Coverage', exact: true });
+    /* A coverage row is a RecordList card: product title, "N18 · slab · status" meta, facts in the body. */
+    const cardFor = (product, slabText) => section().locator('.ax-list-card')
+        .filter({ has: page.locator('.ax-list-title', { hasText: new RegExp(`^${product}$`) }) })
+        .filter({ has: page.locator('.ax-list-meta', { hasText: slabText }) });
+    const factsOf = (card) => card.first().locator('.ax-list-facts > div').evaluateAll((nodes) => nodes.map((node) => [
+        node.querySelector('.ax-list-fact-k')?.textContent.trim(), node.querySelector('.ax-list-fact-v')?.textContent.trim()]));
+    const openCard = async (card) => {
+        const head = card.first().locator('button.ax-list-head');
+        if (await head.getAttribute('aria-expanded') !== 'true') await head.click();
+        return card.first();
+    };
     const go = async (pathname) => page.goto(`${base}${pathname}`, { waitUntil: 'domcontentloaded', timeout: 90000 });
     const noOverflow = async (label) => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), label);
 
     /* 1. Route, heading, menu entry and category filter (inventory, one showroom). */
     await go('/stock/norm-coverage');
     await page.waitForURL(/\/stock\/norm-coverage\/gold-plain$/);
-    await page.locator('h1.topbar-page-title', { hasText: 'Norm coverage · Gold plain' }).waitFor();
+    await pageTitle('Norm coverage · Gold plain').waitFor();
     await section().getByText('Can order').first().waitFor({ timeout: 90000 });
-    await page.getByRole('heading', { level: 2, name: 'Norm Coverage', exact: true }).waitFor();
-    const navLink = page.locator('.sb-nav a', { hasText: 'Norm Coverage' });
-    assert.equal(await navLink.count(), 1, 'Inventory menu lists Norm Coverage once');
-    assert.equal(await navLink.getAttribute('aria-current'), 'page', 'Norm Coverage is the current menu item');
-    const firstField = await section().locator('.app-field__label').first().innerText();
-    assert.equal(firstField.trim(), 'Category', 'Category is the first filter');
-    report.checks.push({ route: 'redirects to gold-plain', h1: 'Norm coverage · Gold plain', heading: 'h2 Norm Coverage', nav: 'current', firstFilter: firstField.trim() });
+    await page.getByRole('heading', { level: 2, name: 'Norm coverage', exact: true }).waitFor();
+    assert.equal(await menuLink().count(), 1, 'Inventory menu lists Norm Coverage once');
+    assert.equal(await menuLink().getAttribute('aria-current'), 'page', 'Norm Coverage is the current menu item');
+    const firstField = await section().getByRole('group', { name: 'Norm coverage filters' }).getByRole('combobox').first().getAttribute('aria-label');
+    assert.equal(firstField, 'Category', 'Category is the first filter');
+    report.checks.push({ route: 'redirects to gold-plain', h1: 'Norm coverage · Gold plain', heading: 'h2 Norm coverage', nav: 'current', firstFilter: firstField });
 
-    /* 2. Columns, slab line, muted Unknown. */
-    const headers = (await section().locator('thead th').allTextContents()).map((h) => h.trim());
-    assert.deepEqual(headers, ['Product · net slab', 'Norm', 'Stock', 'Incoming', 'Orderable', 'Status', 'ACTIONS'], 'six canvas columns plus actions');
-    const slabLines = await section().locator('tbody .norm-coverage__slab').evaluateAll((nodes) => nodes.map((node) => ({
-        text: node.textContent, lines: node.getClientRects().length, height: node.getBoundingClientRect().height,
-        lineHeight: parseFloat(getComputedStyle(node).lineHeight) || parseFloat(getComputedStyle(node).fontSize) * 1.5, wrap: getComputedStyle(node).whiteSpace })));
-    assert.ok(slabLines.length >= 7, 'every row has a slab line');
-    for (const line of slabLines) {
-        assert.equal(line.wrap, 'nowrap', `${line.text} does not wrap`);
-        assert.ok(line.height <= line.lineHeight * 1.5, `${line.text} stays on one line (${line.height}px)`);
-    }
-    const muted = await page.evaluate(() => {
-        const probe = document.createElement('span'); probe.style.color = 'var(--color-text-muted)'; document.body.appendChild(probe);
-        const want = getComputedStyle(probe).color; probe.remove();
-        const unknown = document.querySelector('#norm-coverage tbody .norm-coverage__unknown');
-        const cell = unknown?.closest('td');
-        return { want, got: unknown && getComputedStyle(unknown).color, text: unknown?.textContent, ink: cell && getComputedStyle(cell).color };
-    });
-    assert.equal(muted.got, muted.want, `Unknown reads muted (${muted.text})`);
-    assert.notEqual(muted.got, muted.ink, 'Unknown is not in full ink');
-    report.checks.push({ headers, slabLines: slabLines.length, unknownColor: muted.got });
+    /* 2. Each slab card carries the canvas's figures; an unknown figure says why.
+       Retired: pre-batch-18 design (the six-column coverage table, its one-line
+       slab cell and the muted --color-text-muted Unknown cell). */
+    const ringCard = cardFor('Rings', '2.000 to under 4.000 g');
+    assert.equal(await ringCard.count(), 1, 'one card per showroom slab');
+    assert.match(await ringCard.locator('.ax-list-meta').innerText(), /^N18 · 2\.000 to under 4\.000 g · Can order$/);
+    const ringFacts = await factsOf(ringCard);
+    assert.deepEqual(ringFacts.map(([key]) => key), ['Showroom', 'Slab', 'Norm', 'Stock', 'Incoming', 'Physical gap', 'Over norm', 'Vendor items', 'Status'], 'the canvas figures, one fact each');
+    assert.deepEqual(ringFacts.slice(2, 4), [['Norm', '60'], ['Stock', '44']]);
+    assert.equal(await section().locator('.ax-list-card').count(), 7, 'every slab has a card');
+    const earringFacts = Object.fromEntries(await factsOf(cardFor('Earrings', '3.000 to 5.000 g')));
+    assert.equal(earringFacts.Stock, 'Unknown — stock expired', 'an unknown stock figure says why, never 0');
+    assert.match(earringFacts['Physical gap'], /^Unknown — /);
+    report.checks.push({ facts: ringFacts.map(([key]) => key), unknownStock: earringFacts.Stock });
 
-    /* 3. Chips: provenance and interim; other warnings stay banners; plain notes. */
-    /* Visible chip text: the screen-reader-only tail (the checked time, the
-       full interim message) is dropped. */
-    const visibleText = (locator) => locator.evaluate((node) => {
-        const copy = node.cloneNode(true); copy.querySelectorAll('.sr-only').forEach((hidden) => hidden.remove());
-        return copy.textContent.replace(/\s+/g, ' ').trim();
+    /* 3. Provenance and interim; other warnings stay coverage notices; plain notes.
+       Retired: pre-batch-18 design (the ice provenance chip, the warning-soft interim
+       chip and their token colours); the interim state is now a warning Banner. */
+    const notes = section().locator('p[role="note"]');
+    const asof = (await notes.first().innerText()).replace(/\s+/g, ' ').trim();
+    assert.match(asof, /^Stock fetched \d{2} [A-Za-z]{3,4} \d{4}, \d{2}:\d{2} IST · checked .+ IST$/, 'interim provenance says fetched, not verified');
+    assert.equal(await section().getByText(/Verified stock|Latest verified stock/).count(), 0, 'no "verified" claim for interim stock');
+    const interimBanner = section().locator('.ax-banner').filter({ has: page.locator('.ax-banner-title', { hasText: /^Interim completeness$/ }) });
+    assert.equal(await interimBanner.count(), 1);
+    assert.equal((await interimBanner.locator('.ax-banner-body').innerText()).trim(), `Today's stock fetch for N18 received. ${INTERIM_MESSAGE}`);
+    const banners = await section().locator('.ax-banner').filter({ has: page.locator('.ax-banner-title', { hasText: /^Coverage notice$/ }) }).locator('.ax-banner-body').allInnerTexts();
+    assert.deepEqual(banners, [NOT_TRADING_MESSAGE], 'only non-interim warnings are coverage notices');
+    assert.equal(await notes.count(), 3, 'the stock time, the slab rule and the formula are the three notes');
+    assert.match(await notes.nth(2).innerText(), /Orderable = norm − stock − incoming, never below zero/);
+    const foot = await section().evaluate((node) => {
+        const list = node.querySelector('.ax-list');
+        const formula = [...node.querySelectorAll('p[role="note"]')].at(-1);
+        return Boolean(list && formula && (list.compareDocumentPosition(formula) & Node.DOCUMENT_POSITION_FOLLOWING));
     });
-    const asof = section().locator('.norm-coverage__asof');
-    assert.match(await visibleText(asof), /^Stock fetched \d{2} [A-Za-z]{3,4} \d{4}, \d{2}:\d{2} IST$/, 'interim provenance says fetched, not verified');
-    assert.match(await asof.getAttribute('title'), /^checked .+ IST$/);
-    assert.match(await asof.locator('.sr-only').textContent(), /checked .+ IST/, 'the checked time reaches screen readers');
-    const interimChip = section().locator('.norm-coverage__interim');
-    assert.equal(await visibleText(interimChip), 'Interim completeness · today\'s stock fetch for N18 received');
-    assert.equal(await interimChip.getAttribute('title'), INTERIM_MESSAGE);
-    assert.match(await interimChip.locator('.sr-only').textContent(), /no source manifest verifies them/, 'the full interim message reaches screen readers');
-    assert.equal(await section().getByText(/Latest verified stock/).count(), 0, 'no "verified" claim for interim stock');
-    const banners = await section().locator('.stx-alert').allInnerTexts();
-    assert.deepEqual(banners, [NOT_TRADING_MESSAGE], 'only non-interim warnings are banners');
-    const chipStyle = await page.evaluate(() => {
-        const probe = (value) => { const el = document.createElement('span'); el.style.color = value; document.body.appendChild(el); const c = getComputedStyle(el).color; el.remove(); return c; };
-        const chip = getComputedStyle(document.querySelector('#norm-coverage .norm-coverage__asof'));
-        const warn = getComputedStyle(document.querySelector('#norm-coverage .norm-coverage__interim'));
-        const notes = [...document.querySelectorAll('#norm-coverage .norm-coverage__note')].map((n) => ({ bg: getComputedStyle(n).backgroundColor, border: getComputedStyle(n).borderTopWidth, role: n.getAttribute('role'), text: n.textContent }));
-        return { bg: chip.backgroundColor, color: chip.color, wantBg: probe('var(--color-provenance-soft)'), wantColor: probe('var(--color-provenance)'),
-            warnBg: warn.backgroundColor, wantWarnBg: probe('var(--color-warning-soft)'), notes };
-    });
-    assert.equal(chipStyle.bg, chipStyle.wantBg, 'provenance chip uses the ice soft token');
-    assert.equal(chipStyle.color, chipStyle.wantColor, 'provenance chip uses the ice ink token');
-    assert.equal(chipStyle.warnBg, chipStyle.wantWarnBg, 'interim chip uses the warning-soft token');
-    assert.equal(chipStyle.notes.length, 2, 'slab rule and formula are the two notes');
-    for (const note of chipStyle.notes) {
-        assert.equal(note.role, 'note');
-        assert.equal(note.bg, 'rgba(0, 0, 0, 0)', `${note.text.slice(0, 20)}… has no tint`);
-        assert.equal(note.border, '0px');
-    }
-    assert.match(chipStyle.notes[1].text, /Orderable = norm − stock − incoming, never below zero/);
-    const foot = await section().locator('.norm-coverage__foot').evaluate((node) => {
-        const table = node.parentElement.querySelector('.app-data-table');
-        return Boolean(table && (table.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING));
-    });
-    assert.ok(foot, 'the formula sits below the table');
-    report.checks.push({ chips: { asof: await visibleText(asof), interim: await visibleText(interimChip) }, banners });
+    assert.ok(foot, 'the formula sits below the list');
+    report.checks.push({ asof, banners });
 
-    /* 4. Width: the table fits and status chips clear the sticky actions (inventory and admin views). */
-    const measure = async () => page.evaluate(() => {
-        const table = document.querySelector('#norm-coverage table');
-        const wrap = table.parentElement;
-        const rows = [...table.querySelectorAll('tbody tr')].map((tr) => {
-            const chip = tr.querySelector('.stx-risk'); const actions = tr.querySelector('td.app-data-table__actions');
-            return { chipRight: chip.getBoundingClientRect().right, actionsLeft: actions.getBoundingClientRect().left };
-        });
-        return { scrollWidth: wrap.scrollWidth, clientWidth: wrap.clientWidth, rows };
-    });
+    /* 4. Width: no page overflow in the inventory and admin views.
+       Retired: pre-batch-18 design (table scroll width and status chips clearing the sticky actions cell). */
     for (const [label, user] of [['inventory', inventory], ['admin', admin]]) {
         if (label === 'admin') { page = await openAs(admin); await go('/stock/norm-coverage/gold-plain'); await section().getByText('Second Fixture Showroom').first().waitFor(); }
         for (const width of [1280, 1440]) {
             await page.setViewportSize({ width, height: 1000 });
             await page.waitForTimeout(300);
-            const size = await measure();
-            assert.ok(size.scrollWidth <= size.clientWidth, `${label} ${width}: table fits (${size.scrollWidth} <= ${size.clientWidth})`);
-            for (const r of size.rows) assert.ok(r.chipRight <= r.actionsLeft + 0.5, `${label} ${width}: status chip clears the actions (${r.chipRight} <= ${r.actionsLeft})`);
             await noOverflow(`${label} ${width}: no page overflow`);
-            report.checks.push({ view: label, width, scrollWidth: size.scrollWidth, clientWidth: size.clientWidth, user: user.role });
+            report.checks.push({ view: label, width, user: user.role });
         }
     }
-    const adminLink = page.locator('.sb-nav a', { hasText: 'Norm Coverage' });
-    assert.equal(await adminLink.count(), 1, 'the main menu lists Norm Coverage for super_admin');
+    assert.equal(await menuLink().count(), 1, 'the main menu lists Norm Coverage for super_admin');
 
     /* 5. Category filter changes the route; the menu item stays current. */
     page = await openAs(inventory);
@@ -271,19 +247,20 @@ try {
     await section().getByRole('combobox', { name: 'Category' }).click();
     await page.getByRole('option', { name: /^Diamond/ }).click();
     await page.waitForURL(/\/stock\/norm-coverage\/diamond-jewellery$/);
-    await page.locator('h1.topbar-page-title', { hasText: 'Norm coverage · Diamond' }).waitFor();
+    await pageTitle('Norm coverage · Diamond').waitFor();
     await section().getByText('Solitaire Rings').first().waitFor();
-    assert.equal((await section().locator('thead th').first().textContent()).trim(), 'Product · carat slab');
-    assert.equal(await page.locator('.sb-nav a', { hasText: 'Norm Coverage' }).getAttribute('aria-current'), 'page', 'still current on Diamond');
+    await section().getByText('Diamond · carat slabs · pieces', { exact: true }).waitFor();
+    assert.match(Object.fromEntries(await factsOf(cardFor('Solitaire Rings', 'ct'))).Slab, / ct$/, 'a diamond slab is in carats');
+    assert.equal(await menuLink().getAttribute('aria-current'), 'page', 'still current on Diamond');
     assert.equal(coverageCalls.at(-1).main_category, 'diamond-jewellery', 'the Diamond request asks for diamond-jewellery');
     report.checks.push({ category: 'Diamond via filter', request: coverageCalls.at(-1).main_category });
 
     /* 6. Loading: no zero count, and the viewer's showroom keeps its label. */
     coverageDelay = 2500;
     await go('/stock/norm-coverage/gold-plain');
-    await section().locator('.app-data-table.is-loading').waitFor();
+    await section().locator('.ax-skel-group').waitFor();
     const loadingText = await section().innerText();
-    assert.doesNotMatch(loadingText, /Records: ?0|Total pages: ?0|Page 0/, 'no zero count while loading');
+    assert.doesNotMatch(loadingText, /Records: ?0|Slabs: ?0|Total pages: ?0|Page 0/, 'no zero count while loading');
     await page.waitForFunction(() => /N18 · Showroom N18/.test(document.querySelector('#norm-coverage')?.textContent || ''));
     const showroomLoading = (await section().getByRole('combobox', { name: 'Showroom' }).innerText()).trim();
     assert.match(showroomLoading, /N18 · Showroom N18/, `Showroom keeps its label while loading (${showroomLoading})`);
@@ -293,31 +270,44 @@ try {
     /* 7. Error: the server's sentence, no zero count, showroom still labelled. */
     coverageFail = true;
     await go('/stock/norm-coverage/gold-plain');
-    await section().getByText('Could not load records', { exact: true }).waitFor({ timeout: 60000 });
+    await section().getByText('Could not load norm coverage', { exact: true }).waitFor({ timeout: 60000 });
     const errorText = await section().innerText();
     assert.match(errorText, /Synthetic coverage outage\. Try again shortly\./, 'the server message replaces the axios text');
     assert.doesNotMatch(errorText, /status code 500/);
-    assert.doesNotMatch(errorText, /Records: ?0|Total pages: ?0|Page 0/, 'no zero count after a failed load');
+    assert.doesNotMatch(errorText, /Records: ?0|Slabs: ?0|Total pages: ?0|Page 0/, 'no zero count after a failed load');
     assert.match((await section().getByRole('combobox', { name: 'Showroom' }).innerText()).trim(), /N18 · Showroom N18/, 'Showroom keeps its label on error');
     coverageFail = false;
     report.checks.push({ loading: 'no zero, showroom labelled', error: 'server message, no zero, showroom labelled' });
 
-    /* 8. Order button opens the norm order drawer on this screen. */
+    /* 8. The Order action opens the norm order drawer on this screen. */
     await go('/stock/norm-coverage/gold-plain');
     await section().getByText('Can order').first().waitFor();
-    await section().getByRole('button', { name: /^Order from norm: Rings 2\.000 to under 4\.000 g for N18$/ }).click();
-    await page.getByRole('dialog', { name: /^Order from norm · / }).waitFor();
+    await (await openCard(cardFor('Rings', '2.000 to under 4.000 g'))).getByRole('button', { name: /^Order( from norm: Rings 2\.000 to under 4\.000 g for N18)?$/ }).click();
+    await page.getByRole('dialog', { name: /^Order from norm · Rings/ }).waitFor();
     await page.getByRole('dialog', { name: /^Order from norm · / }).getByRole('button', { name: 'Close', exact: true }).last().click();
     await page.getByRole('dialog', { name: /^Order from norm · / }).waitFor({ state: 'detached' });
 
-    /* 9. Mobile cards keep physical gap, over norm and vendor items. */
+    /* 9. Phone cards keep physical gap, orderable, over norm and vendor items. */
     await page.setViewportSize({ width: 390, height: 844 });
     await go('/stock/norm-coverage/gold-plain');
-    const card = section().locator('.mobile-data-card').first();
-    await card.waitFor();
+    const card = await openCard(section().locator('.ax-list-card'));
     const cardText = await card.innerText();
     for (const label of ['Physical gap', 'Orderable', 'Over norm', 'Vendor items', 'Status']) assert.match(cardText, new RegExp(label, 'i'), `mobile card lists ${label}`);
     await noOverflow('390: no page overflow');
+    /* Phone layout (owner request 24-Sep-2026): the screen with a slab card
+       open, then the norm order drawer, at 360 / 390 / 430 on a touch screen. */
+    const openRings = async () => {
+        await go('/stock/norm-coverage/gold-plain');
+        await section().getByText('Can order').first().waitFor();
+        await page.waitForFunction(() => !document.querySelector('#norm-coverage .ax-skel-group'));
+        return openCard(cardFor('Rings', '2.000 to under 4.000 g'));
+    };
+    await sweepPhoneTouch(page, '/stock/norm-coverage/gold-plain', { results: report.phoneLayout, open: openRings });
+    await sweepPhoneTouch(page, 'norm order drawer', { results: report.phoneLayout, checks: DIALOG_CHECKS, open: async () => {
+        await (await openRings()).getByRole('button', { name: /^Order( from norm: Rings 2\.000 to under 4\.000 g for N18)?$/ }).click();
+        await page.getByRole('dialog', { name: /^Order from norm · Rings/ }).waitFor();
+    } });
+    report.checks.push({ phoneLayout: 'screen and order drawer at 360, 390 and 430' });
 
     /* 10. The product norms page links here instead of embedding the section. */
     await page.setViewportSize({ width: 1440, height: 1000 });
@@ -333,7 +323,7 @@ try {
     page = await openAs(rso);
     await go('/stock/norm-coverage/gold-plain');
     await page.waitForURL((url) => !url.pathname.startsWith('/stock/norm-coverage'), { timeout: 30000 });
-    assert.equal(await page.locator('.sb-nav a', { hasText: 'Norm Coverage' }).count(), 0, 'no menu entry for an RSO');
+    assert.equal(await menuLink().count(), 0, 'no menu entry for an RSO');
     report.checks.push({ rso: `refused → ${new URL(page.url()).pathname}` });
 
     assert.deepEqual(writes, [], 'no writes besides the realtime ticket');

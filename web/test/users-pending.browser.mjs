@@ -4,6 +4,7 @@ import path from 'node:path';
 import { evidenceDir } from './helpers/evidenceDir.mjs';
 import assert from 'node:assert/strict';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
+import { phoneSweep } from './helpers/phone-sweep.mjs';
 const require = createRequire(import.meta.url);
 const { chromium } = require(path.join(process.env.SUNAAR_QA_NODE_MODULES, 'playwright'));
 const base = process.env.SUNAAR_QA_BASE || 'http://127.0.0.1:5174';
@@ -12,7 +13,8 @@ const report = { fixtureOnly: true, checks: [], pageErrors: [], mutations: [], b
 let actorRole = 'super_admin';
 const actor = () => ({ id: 999999, role: actorRole, account_type: 'admin', full_name: 'Synthetic Administrator', email: 'operator@example.invalid', branch_ids: [] });
 const branchMeta = id => ({ id, code: id === 10 ? 'OLD' : id === 9 ? 'NEW' : id === 7 ? 'TEST' : null, name: id === 10 ? 'Historical showroom' : id === 9 ? 'Registered showroom' : id === 7 ? 'Trading showroom' : null });
-const seed = () => Array.from({ length: 16 }, (_, i) => {
+/* 56 rows: the page size is now 50 (PAGINATION_PAGE_SIZE), so the all-pages export still requests a second page. */
+const seed = () => Array.from({ length: 56 }, (_, i) => {
  const ids = i === 0 ? [10,999,7] : i === 2 ? [9,7] : [i % 2 ? 9 : 7];
  return { id: i === 4 ? 999999 : i + 101, account_type: 'employee', full_name: `Fixture user ${i + 1}`, email: i === 4 ? 'operator@example.invalid' : `fixture${i+1}@example.invalid`, emp_code: `FX${String(i+1).padStart(2,'0')}`, role: i === 0 ? 'inventory' : i === 1 ? 'floor_manager' : i === 2 ? 'branch_manager' : 'user', branch_id: ids[0], branch_ids: ids, branches: ids.map(branchMeta), branch_code: branchMeta(ids[0]).code, branch_name: branchMeta(ids[0]).name, is_active: i === 0 ? null : i % 2 ? false : true, created_at: '2024-06-01T00:00:00Z', updated_at: '2024-06-01T00:00:00Z', last_login_at: null };
 });
@@ -24,8 +26,9 @@ const browser = await chromium.launch({ channel: 'chrome', headless: true }); le
 const deadline = setTimeout(() => { report.failure = 'User fixture deadline exceeded'; browser.close().catch(() => {}); }, 300000);
 try {
  const context = await browser.newContext({ acceptDownloads: true });
- await context.addInitScript(() => { localStorage.setItem('sunaar.token', 'synthetic-users'); if (!localStorage.getItem('sunaar.user')) localStorage.setItem('sunaar.user', JSON.stringify({ id: 999999, role: 'super_admin', account_type: 'admin', full_name: 'Synthetic Administrator', email: 'operator@example.invalid' })); });
- await context.route('**/*', async route => {
+ const seedSession = () => { localStorage.setItem('sunaar.token', 'synthetic-users'); if (!localStorage.getItem('sunaar.user')) localStorage.setItem('sunaar.user', JSON.stringify({ id: 999999, role: 'super_admin', account_type: 'admin', full_name: 'Synthetic Administrator', email: 'operator@example.invalid' })); };
+ await context.addInitScript(seedSession);
+ const answer = async route => {
   const req = route.request(); const url = new URL(req.url()); const endpoint = url.pathname;
   if (!endpoint.startsWith('/api/')) { if (url.origin === new URL(base).origin) return route.continue(); report.blockedExternal.push(url.origin); return route.abort(); }
   report.apiRequests.push({ endpoint, method: req.method() });
@@ -62,7 +65,8 @@ try {
    if (req.method() === 'DELETE') { records = records.filter(row => row.id !== id); return route.fulfill({ json: { ok: true } }); }
   }
   return route.fulfill({ status: 503, json: { message: 'Synthetic unrelated endpoint unavailable' } });
- });
+ };
+ await context.route('**/*', answer);
  page = await context.newPage(); page.setDefaultTimeout(15000); page.setDefaultNavigationTimeout(60000); page.on('pageerror', error => report.pageErrors.push(error.message));
  const list = () => page.locator('#org-users-list'); const visibleButton = name => page.getByRole('button',{name,exact:true}).filter({visible:true});
  const overflow = async label => assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true,label);
@@ -74,11 +78,15 @@ try {
  const refreshFixture = ()=>page.evaluate(async()=>{const{queryClient}=await import('/src/api/queryClient.js');await queryClient.invalidateQueries({queryKey:['org','users']});});
  const draftSnapshot = ()=>page.evaluate(async()=>{const{queryClient}=await import('/src/api/queryClient.js');return queryClient.getQueryData(['org','directory-draft','admin:999999:super_admin:','users'])||null;});
 
- const dashboard = () => page.getByRole('button',{name:'Refresh dashboard',exact:true});
+ /* The org dashboard's header Refresh control is hidden below 905px; its title marks that the page has loaded. */
+ const dashboard = () => page.getByRole('heading',{name:'Org Dashboard',exact:true});
+ /* Batch 18 (anvatrix): each user is a RecordList card; its row actions sit in the collapsible body and no longer carry the row name. */
+ const card=name=>list().locator('.ax-list-card').filter({has:page.locator('.ax-list-title').getByText(name,{exact:true})}),head=name=>card(name).locator('button.ax-list-head');
+ const act=async(name,label)=>{if(await head(name).getAttribute('aria-expanded')!=='true')await head(name).click();await card(name).locator('.ax-list-actions').getByRole('button',{name:label,exact:true}).click();};
  const startDirectory = async () => {
   await page.goto(base+'/org/dashboard'); await dashboard().waitFor();
   await page.locator('a[href="/org/users"]').filter({visible:true}).first().click();
-  await list().getByText('Records: 16',{exact:false}).waitFor();
+  await list().getByText('Records: 56',{exact:false}).waitFor();
  };
  const awayAndBack = async () => {
   await page.goBack(); await dashboard().waitFor();
@@ -99,8 +107,8 @@ try {
   // Browser history navigation exercises route lifecycle; mobile drawer controls
   // themselves are covered by the full Users/shared matrices.
   await page.locator('a[href="/org/users"]').first().evaluate(link=>link.click());
-  await list().getByText('Records: 16',{exact:false}).waitFor();
-  await list().getByRole('button',{name:'Edit Fixture user 1',exact:true}).click();const edit=editDialog();
+  await list().getByText('Records: 56',{exact:false}).waitFor();
+  await act('Fixture user 1','Edit');const edit=editDialog();
   await edit.locator('#org-users-full_name').fill(`Pending review ${width}`);
   await edit.locator('#org-users-password').fill('SyntheticPending123');await edit.locator('#org-users-password2').fill('SyntheticPending123');
   const before=await holdRequest(edit.getByRole('button',{name:'Save changes',exact:true}));
@@ -124,13 +132,13 @@ try {
  await drawer.getByRole('combobox',{name:'Showroom access',exact:true}).click();await page.getByRole('option',{name:'NEW · Registered showroom',exact:true}).click();
  let count=await holdRequest(drawer.getByRole('button',{name:'Add user',exact:true}),'success');await awayAndBack();await drawer.waitFor();await safeSnapshot();
  assert.equal(await drawer.getByRole('button',{name:'Add user',exact:true}).isDisabled(),true);settle();await drawer.waitFor({state:'hidden'});assert.equal(await draftSnapshot(),null);assert.equal(report.mutations.length,count+1);
- records=seed();await refreshFixture();await list().getByRole('button',{name:'Deactivate Fixture user 3',exact:true}).click();
+ records=seed();await refreshFixture();await act('Fixture user 3','Deactivate');
  const confirm=page.getByRole('alertdialog',{name:'Deactivate user?',exact:true});count=await holdRequest(confirm.getByRole('button',{name:'Deactivate',exact:true}));
  await awayAndBack();await confirm.waitFor();assert.equal(await confirm.getByRole('button',{name:'Deactivate',exact:true}).isDisabled(),true);settle();await confirm.getByText('The change could not be saved. Try again.',{exact:true}).waitFor();
  operationMode='success';await confirm.getByRole('button',{name:'Deactivate',exact:true}).click();await confirm.waitFor({state:'hidden'});assert.equal(report.mutations.length,count+2);
  report.checks.push({pendingCreateSuccessClearsRestoredForm:'pass',pendingConfirmationFailureRetry:'pass'});
 
- await list().getByRole('button',{name:'Delete Fixture user 15',exact:true}).click();const deletion=page.getByRole('alertdialog',{name:'Delete user?',exact:true});
+ await act('Fixture user 15','Delete');const deletion=page.getByRole('alertdialog',{name:'Delete user?',exact:true});
  count=await holdRequest(deletion.getByRole('button',{name:'Delete',exact:true}),'success');await awayAndBack();await deletion.waitFor();assert.equal(await deletion.getByRole('button',{name:'Delete',exact:true}).isDisabled(),true);settle();await deletion.waitFor({state:'hidden'});assert.equal(report.mutations.length,count+1);records=seed();await refreshFixture();
  console.log('Pending export and cleared owner download suppression');
  holdExport=true;exportWait=new Promise(resolve=>{exportRelease=resolve;});let exportReady=new Promise(resolve=>{exportReached=resolve;});
@@ -138,7 +146,7 @@ try {
  let downloaded=page.waitForEvent('download');holdExport=false;exportRelease();await downloaded;await page.waitForFunction(async()=>{const{queryClient}=await import('/src/api/queryClient.js');return !queryClient.getQueryData(['org','directory-draft','admin:999999:super_admin:','users'])?.operation;});
  holdExport=true;exportWait=new Promise(resolve=>{exportRelease=resolve;});exportReady=new Promise(resolve=>{exportReached=resolve;});
  await visibleButton('Export filtered').click();await exportReady;await page.goBack();await dashboard().waitFor();
- await page.evaluate(async()=>{const{queryClient}=await import('/src/api/queryClient.js');queryClient.clear();});await page.goForward();await list().getByText('Records: 16',{exact:false}).waitFor();
+ await page.evaluate(async()=>{const{queryClient}=await import('/src/api/queryClient.js');queryClient.clear();});await page.goForward();await list().getByText('Records: 56',{exact:false}).waitFor();
  await visibleButton('Add user').click();drawer=page.getByRole('dialog',{name:'Add user',exact:true});await drawer.locator('#org-users-full_name').fill('Export replacement draft');
  let lateDownload=false;const captureDownload=()=>{lateDownload=true;};page.on('download',captureDownload);const exportResponse=page.waitForResponse(res=>res.url().includes('/api/org/users?')&&new URL(res.url()).searchParams.get('page')==='2');
  holdExport=false;exportRelease();await exportResponse;await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));page.off('download',captureDownload);
@@ -161,15 +169,27 @@ try {
  assert.equal(report.mutations.length,count+2);await bulk.getByRole('button',{name:'Done',exact:true}).click();
  report.checks.push({pendingUploadResultRestored:'pass',uploadFileNeverCachedOrRestored:'pass',untrustedResponseEchoNotCached:'pass',failedUploadRequiresFileReselect:'pass',partialResultRetry:'pass'});
  console.log('Late save after sign-out and same-actor sign-in');records=seed();await startDirectory();
- await list().getByRole('button',{name:'Edit Fixture user 1',exact:true}).click();let edit=editDialog();await edit.locator('#org-users-full_name').fill('Old session edit');
+ await act('Fixture user 1','Edit');let edit=editDialog();await edit.locator('#org-users-full_name').fill('Old session edit');
  count=await holdRequest(edit.getByRole('button',{name:'Save changes',exact:true}),'success');await page.goBack();await dashboard().waitFor();await page.getByRole('button',{name:'Sign out',exact:true}).click();
  await page.waitForURL(url=>url.pathname==='/login');assert.equal(await draftSnapshot(),null);
- await page.locator('#email').fill('operator@example.invalid');await page.locator('#password').fill('SyntheticPending123');await page.getByRole('button',{name:'Sign in',exact:true}).click();await page.waitForURL(url=>url.pathname!=='/login');await page.getByRole('button',{name:'Organization',exact:true}).click();
- await page.locator('a[href="/org/users"]').filter({visible:true}).first().click();await list().getByText('Records: 16',{exact:false}).waitFor();await visibleButton('Add user').click();drawer=page.getByRole('dialog',{name:'Add user',exact:true});await drawer.locator('#org-users-full_name').fill('New session draft');
+ await page.locator('#email').fill('operator@example.invalid');await page.locator('#password').fill('SyntheticPending123');await page.getByRole('button',{name:'Sign in',exact:true}).click();await page.waitForURL(url=>url.pathname!=='/login');/* The anvatrix side navigation has no collapsible Organization group; its links are always listed. */
+ await page.locator('a[href="/org/users"]').filter({visible:true}).first().click();await list().getByText('Records: 56',{exact:false}).waitFor();await visibleButton('Add user').click();drawer=page.getByRole('dialog',{name:'Add user',exact:true});await drawer.locator('#org-users-full_name').fill('New session draft');
  const response=page.waitForResponse(res=>res.url().includes('/api/org/users/employee/101')&&res.request().method()==='PUT');settle();await response;
  await page.waitForFunction(async()=>{const{queryClient}=await import('/src/api/queryClient.js');const data=queryClient.getQueryData(['org','directory-draft','admin:999999:super_admin:','users']);return data?.form?.full_name==='New session draft'&&!data.operation;});
  assert.equal(await drawer.locator('#org-users-full_name').inputValue(),'New session draft');assert.equal(await page.getByText('User updated.',{exact:true}).count(),0);await safeSnapshot();
  await closeDirty(drawer);report.checks.push({logoutClearsOwner:'pass',sameActorLoginGetsNewOwner:'pass',lateSuccessCannotClearNewDraftOrToast:'pass'});
+ /* Phone layout (owner 24-Sep-2026): the Edit user drawer with a new password typed (the sign-out note shows), on a touch phone at 360 / 390 / 430. Nothing is saved. */
+ records=seed();operationMode='success';hold=false;report.phoneLayout=[];
+ await phoneSweep(browser,{name:'users-pending',output,results:report.phoneLayout,contextOptions:{acceptDownloads:true},
+  prepare:async phoneContext=>{await phoneContext.addInitScript(seedSession);await phoneContext.route('**/*',answer);},
+  onPage:phone=>phone.on('pageerror',error=>report.pageErrors.push(error.message)),
+  states:[{label:'edit drawer with password',checks:['overflow','edges','rows','touch'],open:async phone=>{
+   await phone.goto(base+'/org/users');await phone.locator('#org-users-list').getByText('Records: 56',{exact:false}).waitFor();
+   const phoneCard=phone.locator('#org-users-list .ax-list-card').filter({has:phone.locator('.ax-list-title').getByText('Fixture user 1',{exact:true})});
+   await phoneCard.locator('button.ax-list-head').click();await phoneCard.locator('.ax-list-actions').getByRole('button',{name:'Edit',exact:true}).click();
+   const drawer=phone.getByRole('dialog',{name:'Edit user',exact:true});await drawer.locator('#org-users-password').fill('SyntheticPending123');await drawer.locator('#org-users-password2').fill('SyntheticPending123');
+  }}]});
+ report.checks.push({phoneLayoutProbe:'pass',widths:[360,390,430]});
  assert.deepEqual(report.pageErrors,[]);
 }catch(error){report.failure=error.message;if(page)report.failureBody=await page.locator('body').innerText().catch(()=>'');throw error;}
 finally{clearTimeout(deadline);release?.();listRelease?.();exportRelease?.();await browser.close();await fs.writeFile(path.join(output,'users-pending-browser.json'),JSON.stringify(report,null,2));}

@@ -1,4 +1,4 @@
-﻿import test, { after } from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { pool } from '../src/config/db.js';
@@ -390,7 +390,7 @@ test('disposable PostgreSQL proves migration replay, request deduplication, vers
         assert.deepEqual((await db.query(`SELECT event_type FROM crm.customer_activity_events
             WHERE request_key LIKE 'postgres-reassign-0004%' ORDER BY id`)).rows.map((row) => row.event_type), ['task_claim_takeover', 'task_assign']);
 
-        /* â”€â”€â”€ W5-01 â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+        /* ─── W5-01 ─────────────────────────────────────────────────────── */
         await db.query(`INSERT INTO payments.bill_facts VALUES
                 ('2026/7/000001','7/0012',7,'000001','2026-08-09',150,25,FALSE,'7/0012'),
                 ('2026/9/000003','9/0012',9,'000003','2026-03-03',999,0,FALSE,'9/0012');

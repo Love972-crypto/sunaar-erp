@@ -6,7 +6,7 @@ import { pool } from '../config/db.js';
 import { emit } from '../realtime/eventBus.js';
 import { linkableMobile } from './mobileIdentity.service.js';
 import {
-    EXCEPTION_CLOSE_ROLES, GATE_ROLES, applyExceptionClose, applyGive, applyPersonal,
+    EXCEPTION_CLOSE_ROLES, GATE_ROLES, WALKING_BAND_ROLES, applyExceptionClose, applyGive, applyPersonal,
     applyQueue, applyRsoClose, applyRsoDraft, applySendBack, gateNoteError, mineView, orderPeople,
     arrivedBefore, planGive, queueArrival, walkingCount,
 } from './floorWheel.js';
@@ -84,7 +84,7 @@ const lockRotation = async (client, branchId) => {
         `INSERT INTO crm.floor_rotation (branch_id) VALUES ($1) ON CONFLICT (branch_id) DO NOTHING`,
         [branchId]);
     const { rows } = await client.query(
-        `SELECT last_employee_id, last_full_name, last_emp_code, last_visit_id
+        `SELECT last_employee_id, last_full_name, last_emp_code, last_visit_id, walking_band
            FROM crm.floor_rotation WHERE branch_id = $1 FOR UPDATE`,
         [branchId]);
     return rows[0];
@@ -125,9 +125,28 @@ const lockHomeAndWaiters = async (client, homeBranchId, employeeId) => {
     return lockRotation(client, homeBranchId);
 };
 
+/* Walking band entries still in force at this showroom, by RSO. The column
+   keeps every change; an entry is in force until removed_at is filled. */
+const activeBands = (rotation) => {
+    const list = Array.isArray(rotation?.walking_band) ? rotation.walking_band : [];
+    const bands = new Map();
+    for (const entry of list) {
+        const id = Number(entry?.employee_id);
+        if (!Number.isSafeInteger(id) || id <= 0 || entry?.removed_at != null) continue;
+        bands.set(id, {
+            setById: entry.set_by == null ? null : Number(entry.set_by),
+            setByName: entry.set_by_name || null,
+            setAt: entry.set_at || null,
+        });
+    }
+    return bands;
+};
+
 const loadSnapshot = async (client, branchId, day, rotation) => {
+    const bands = activeBands(rotation);
     const people = await client.query(
-        `SELECT e.id, e.full_name, e.emp_code, COALESCE(r.present, FALSE) AS present
+        `SELECT e.id, e.full_name, e.emp_code, COALESCE(r.present, FALSE) AS present,
+                COALESCE(r.no_walking, FALSE) AS no_walking
            FROM hr.employees e
            JOIN core.v_active_branches b ON b.id = $1 AND b.is_active = TRUE AND b.sells = TRUE AND b.id = ANY(e.branch_ids)
            LEFT JOIN crm.floor_roster r
@@ -140,7 +159,7 @@ const loadSnapshot = async (client, branchId, day, rotation) => {
                 counts_as_walking, customer_name, customer_mobile, purchased,
                 kitty_enrolled, source, source_detail, close_reason, closed_by,
                 closed_by_name, closed_at, opened_at, created_by, send_back_from_id,
-                skipped_employee_id, empty_form
+                skipped_employee_id, empty_form, not_purchased_reason, not_purchased_note
            FROM crm.floor_visits
           WHERE branch_id = $1
             AND (
@@ -186,6 +205,8 @@ const loadSnapshot = async (client, branchId, day, rotation) => {
         kittyEnrolled: row.kitty_enrolled,
         source: row.source,
         sourceOther: row.source_detail,
+        notPurchasedReason: row.not_purchased_reason || null,
+        notPurchasedNote: row.not_purchased_note || null,
         sendBackFromId: row.send_back_from_id == null ? null : Number(row.send_back_from_id),
         skippedId: row.skipped_employee_id == null ? null : Number(row.skipped_employee_id),
         visitDate: row.visit_date,
@@ -218,6 +239,8 @@ const loadSnapshot = async (client, branchId, day, rotation) => {
                 name: row.full_name,
                 empCode: row.emp_code,
                 present: row.present === true,
+                noWalking: row.present === true && row.no_walking === true,
+                band: bands.get(personId) || null,
                 blocked: open.length > 0 || other.length > 0,
                 heldElsewhere: remoteHold.length > 0,
                 remoteMissed: remoteHold.map((item) => ({
@@ -333,6 +356,8 @@ const visitChanged = (before, after) => (
     || before.kittyEnrolled !== after.kittyEnrolled
     || (before.source || null) !== (after.source || null)
     || (before.sourceOther || null) !== (after.sourceOther || null)
+    || (before.notPurchasedReason || null) !== (after.notPurchasedReason || null)
+    || (before.notPurchasedNote || null) !== (after.notPurchasedNote || null)
 );
 
 const persist = async (client, branchId, day, before, after, actor) => {
@@ -374,14 +399,14 @@ const persist = async (client, branchId, day, before, after, actor) => {
                     counts_as_walking, customer_name, customer_mobile, purchased,
                     kitty_enrolled, source, source_detail, close_reason, closed_by,
                     closed_by_name, opened_at, created_by, send_back_from_id,
-                    skipped_employee_id, empty_form
+                    skipped_employee_id, empty_form, not_purchased_reason, not_purchased_note
                  ) VALUES (
                     $1, $2::date, $3, $4, $5,
                     $6, $7, $8,
                     $9, $10, $11, $12,
                     $13, $14, $15, $16, $17,
                     $18, COALESCE($19::timestamptz, NOW()), $20, $21,
-                    $22, $23
+                    $22, $23, $24, $25
                  ) RETURNING id, token_no`,
                 [
                     branchId, day, token, visit.status, visit.kind,
@@ -390,6 +415,7 @@ const persist = async (client, branchId, day, before, after, actor) => {
                     visit.kittyEnrolled ?? null, visit.source || null, visit.sourceOther || null, visit.closeReason || null, visit.closedBy ?? null,
                     visit.closedByName || null, visit.openedAt || null, actorId(actor), visit.sendBackFromId ?? null,
                     visit.skippedId ?? null, visit.empty !== false,
+                    visit.notPurchasedReason || null, visit.notPurchasedNote || null,
                 ]);
             idMap.set(visit.id, Number(rows[0].id));
             visit.id = Number(rows[0].id);
@@ -406,7 +432,8 @@ const persist = async (client, branchId, day, before, after, actor) => {
                         closed_by_name = $16,
                         closed_at = CASE WHEN $2 IN ('closed', 'void') THEN COALESCE($17::timestamptz, NOW()) ELSE closed_at END,
                         send_back_from_id = $18, skipped_employee_id = $19, empty_form = $20,
-                        visit_date = $22::date
+                        visit_date = $22::date,
+                        not_purchased_reason = $23, not_purchased_note = $24
                   WHERE id = $1 AND branch_id = $21`,
                 [
                     visit.id, visit.status, visit.kind, visit.requestedId,
@@ -418,6 +445,7 @@ const persist = async (client, branchId, day, before, after, actor) => {
                     (visit.status === 'closed' || visit.status === 'void') ? (visit.closedAt || null) : null,
                     visit.sendBackFromId ?? null, visit.skippedId ?? null, visit.empty !== false,
                     branchId, visit.visitDate || day,
+                    visit.notPurchasedReason || null, visit.notPurchasedNote || null,
                 ]);
         }
     }
@@ -631,6 +659,7 @@ const boardFrom = async (client, branchId, state) => {
         receiver: plan.receiver ? { id: plan.receiver.id, name: plan.receiver.name, empCode: plan.receiver.empCode } : null,
         skipped: plan.skipped === true,
         waiting: plan.ok === true && !plan.receiver,
+        noTaker: plan.noTaker === true,
         message: plan.message || null,
         people: ordered.map((person) => {
             const attending = state.visits.find((visit) => visit.status === 'attending' && visit.assignedId === person.id) || null;
@@ -647,6 +676,8 @@ const boardFrom = async (client, branchId, state) => {
                 name: person.name,
                 empCode: person.empCode,
                 present: person.present === true,
+                noWalking: person.noWalking === true,
+                walkingBand: person.band ? { setByName: person.band.setByName, setAt: person.band.setAt } : null,
                 blocked: person.blocked === true,
                 held: person.held === true,
                 away: person.away === true,
@@ -831,7 +862,7 @@ export const getBoard = async (user, branchId) => {
     try {
         const day = await businessDay(client);
         const rotation = await client.query(
-            `SELECT last_employee_id, last_full_name, last_emp_code, last_visit_id
+            `SELECT last_employee_id, last_full_name, last_emp_code, last_visit_id, walking_band
                FROM crm.floor_rotation WHERE branch_id = $1`, [showroom.id]);
         const state = await loadSnapshot(client, showroom.id, day, rotation.rows[0] || null);
         return boardFrom(client, showroom.id, state);
@@ -840,9 +871,16 @@ export const getBoard = async (user, branchId) => {
     }
 };
 
-export const saveRoster = async (user, branchId, presentIds) => {
+/* "In · no walking" is today's choice and is saved with who is in. A save
+   that does not send the list keeps today's marks for whoever stays in. */
+export const saveRoster = async (user, branchId, presentIds, noWalkingIds) => {
     const ids = [...new Set((Array.isArray(presentIds) ? presentIds : []).map(Number))];
     if (ids.some((id) => !Number.isSafeInteger(id) || id <= 0)) throw fail(422, 'Choose the people who are in.', 'roster');
+    const sentOff = noWalkingIds !== undefined && noWalkingIds !== null;
+    if (sentOff && !Array.isArray(noWalkingIds)) throw fail(422, 'Choose who is in but not taking walkings.', 'no_walking');
+    const offIds = sentOff ? [...new Set(noWalkingIds.map(Number))] : [];
+    if (offIds.some((id) => !Number.isSafeInteger(id) || id <= 0)) throw fail(422, 'Choose who is in but not taking walkings.', 'no_walking');
+    if (offIds.some((id) => !ids.includes(id))) throw fail(422, 'Only someone who is in can be marked no walking.', 'no_walking');
     const outcome = await withTx(async (client) => {
         await assertShowroom(user, branchId, client);
         const day = await businessDay(client);
@@ -865,14 +903,17 @@ export const saveRoster = async (user, branchId, presentIds) => {
         const arrived = [];
         for (const person of state.people) {
             const present = ids.includes(person.id);
+            const noWalking = present && (sentOff ? offIds.includes(person.id) : person.noWalking === true);
             if (present && person.present !== true) arrived.push(person.id);
             await client.query(
-                `INSERT INTO crm.floor_roster (branch_id, roster_date, employee_id, present, marked_by)
-                 VALUES ($1, $2::date, $3, $4, $5)
+                `INSERT INTO crm.floor_roster (branch_id, roster_date, employee_id, present, no_walking, marked_by)
+                 VALUES ($1, $2::date, $3, $4, $5, $6)
                  ON CONFLICT (branch_id, roster_date, employee_id)
-                 DO UPDATE SET present = EXCLUDED.present, marked_by = EXCLUDED.marked_by, marked_at = NOW()`,
-                [branchId, day, person.id, present, actorId(user)]);
+                 DO UPDATE SET present = EXCLUDED.present, no_walking = EXCLUDED.no_walking,
+                               marked_by = EXCLUDED.marked_by, marked_at = NOW()`,
+                [branchId, day, person.id, present, noWalking, actorId(user)]);
             person.present = present;
+            person.noWalking = noWalking;
         }
         state.rosterMarked = true;
         for (const employeeId of arrived) await preferOlderRemoteWaiter(client, state, employeeId, branchId);
@@ -882,6 +923,59 @@ export const saveRoster = async (user, branchId, presentIds) => {
         return { board, state, handedElsewhere };
     });
     publishElsewhere(outcome.handedElsewhere);
+    return afterWheel(Number(branchId), outcome);
+};
+
+/* Walking band: this RSO is skipped by the walking order at this showroom
+   until it is removed. Written under the showroom's rotation lock, so it
+   cannot land between a Give reading the floor and writing it. Each change
+   is kept on the row with who made it and when. */
+export const setWalkingBand = async (user, branchId, employeeId, band) => {
+    if (!WALKING_BAND_ROLES.includes(user?.role)) {
+        throw fail(403, 'A manager sets or removes a walking band.', 'role');
+    }
+    if (band !== true && band !== false) throw fail(422, 'Say whether the walking band is on or off.', 'band');
+    const id = Number(employeeId);
+    if (!Number.isSafeInteger(id) || id <= 0) throw fail(422, 'Choose an RSO.', 'unknown_rso');
+    const outcome = await withTx(async (client) => {
+        await assertShowroom(user, branchId, client);
+        const day = await businessDay(client);
+        const rotation = await lockRotation(client, branchId);
+        const before = await loadSnapshot(client, branchId, day, rotation);
+        const person = before.people.find((item) => item.id === id);
+        if (band && !person) throw fail(422, 'Only an active RSO of this showroom can be given a walking band.', 'unknown_rso');
+        const active = activeBands(rotation).has(id);
+        let saved = rotation;
+        if (band && !active) {
+            const { rows } = await client.query(
+                `UPDATE crm.floor_rotation
+                    SET walking_band = walking_band || jsonb_build_array(jsonb_build_object(
+                            'employee_id', $2::int, 'set_by', $3::int, 'set_by_name', $4::text,
+                            'set_by_role', $5::text, 'set_at', NOW(),
+                            'removed_by', NULL, 'removed_by_name', NULL, 'removed_at', NULL))
+                  WHERE branch_id = $1
+              RETURNING last_employee_id, last_full_name, last_emp_code, last_visit_id, walking_band`,
+                [branchId, id, actorId(user), actorName(user), user.role]);
+            saved = rows[0];
+        } else if (!band && active) {
+            const { rows } = await client.query(
+                `UPDATE crm.floor_rotation r
+                    SET walking_band = (
+                        SELECT COALESCE(jsonb_agg(
+                                   CASE WHEN (t.e->>'employee_id')::int = $2 AND t.e->>'removed_at' IS NULL
+                                        THEN t.e || jsonb_build_object('removed_by', $3::int, 'removed_by_name', $4::text,
+                                                                       'removed_by_role', $5::text, 'removed_at', NOW())
+                                        ELSE t.e END
+                                   ORDER BY t.n), '[]'::jsonb)
+                          FROM jsonb_array_elements(r.walking_band) WITH ORDINALITY AS t(e, n))
+                  WHERE branch_id = $1
+              RETURNING last_employee_id, last_full_name, last_emp_code, last_visit_id, walking_band`,
+                [branchId, id, actorId(user), actorName(user), user.role]);
+            saved = rows[0];
+        }
+        const state = await loadSnapshot(client, branchId, day, saved);
+        return { state, board: await boardFrom(client, branchId, state) };
+    });
     return afterWheel(Number(branchId), outcome);
 };
 
@@ -1010,6 +1104,8 @@ export const saveRsoDraft = async (user, visitId, fields) => {
                 kittyEnrolled: yesNo(fields?.kitty_enrolled),
                 source: fields?.source,
                 sourceOther: fields?.source_detail,
+                notPurchasedReason: fields?.not_purchased_reason,
+                notPurchasedNote: fields?.not_purchased_note,
             },
         });
         if (!result.ok) throw fail(409, result.message, result.code);
@@ -1090,9 +1186,11 @@ export const closeAsRso = async (user, visitId, fields) => {
                 kittyEnrolled: fields?.kitty_enrolled,
                 source: fields?.source,
                 sourceOther: fields?.source_detail,
+                notPurchasedReason: fields?.not_purchased_reason,
+                notPurchasedNote: fields?.not_purchased_note,
             },
         });
-        if (!result.ok) throw fail(409, result.message, result.code);
+        if (!result.ok) throw fail(result.code === 'not_purchased_reason' || result.code === 'not_purchased_note' ? 422 : 409, result.message, result.code);
         result.visit.closedByName = actorName(user);
         const askedElsewhere = await handFreedAsker(client, result.state, branchId, result.visit);
         await persist(client, branchId, day, before, result.state, user);
@@ -1167,21 +1265,34 @@ const branchForEmployee = async (user, client, day) => {
     return rows[0] ? Number(rows[0].id) : null;
 };
 
+/* The RSO's own customers at this showroom today, oldest first: every
+   token they were handed, including one sent back and one still open from
+   an earlier day. A customer still waiting for them is a notice, not a row. */
+const myVisitsToday = (state, employeeId) => state.visits
+    .filter((visit) => visit.assignedId === employeeId
+        && ['attending', 'closed', 'void'].includes(visit.status)
+        && (visit.today || visit.status === 'attending'))
+    .sort((left, right) => queueArrival(left) - queueArrival(right) || left.id - right.id);
+
 export const myFloor = async (user) => {
     if (user?.role !== 'user') throw fail(403, 'You do not have permission to do that.', 'role');
     const client = await pool.connect();
     try {
         const day = await businessDay(client);
         const branchId = await branchForEmployee(user, client, day);
-        if (!branchId) return { branchId: null, rosterMarked: false, nextName: null, ahead: null, walkingCount: 0, yours: null, nextTurn: null, gateNext: null, missed: [], openVisit: null, askedHand: null };
+        if (!branchId) return { branchId: null, rosterMarked: false, nextName: null, ahead: null, walkingCount: 0, yours: null, nextTurn: null, gateNext: null, missed: [], openVisit: null, askedHand: null, today: [] };
         const rotation = await client.query(
-            `SELECT last_employee_id, last_full_name, last_emp_code, last_visit_id
+            `SELECT last_employee_id, last_full_name, last_emp_code, last_visit_id, walking_band
                FROM crm.floor_rotation WHERE branch_id = $1`, [branchId]);
         const state = await loadSnapshot(client, branchId, day, rotation.rows[0] || null);
         const view = mineView(state, actorId(user));
         const open = state.visits.find((visit) => visit.status === 'attending' && visit.assignedId === actorId(user)) || null;
         const names = new Map(state.people.map((person) => [person.id, person.name]));
-        const extra = await employeeNames(client, view.missed.map((line) => line.assignedId));
+        const today = myVisitsToday(state, actorId(user));
+        const extra = await employeeNames(client, [
+            ...view.missed.map((line) => line.assignedId),
+            ...today.map((visit) => visit.requestedId),
+        ]);
         for (const [id, fullName] of extra) if (!names.has(id)) names.set(id, fullName);
         return {
             branchId,
@@ -1189,6 +1300,9 @@ export const myFloor = async (user) => {
             anyonePresent: view.anyonePresent === true,
             nextName: view.nextName,
             present: view.present,
+            noWalking: view.noWalking,
+            walkingBand: view.walkingBand,
+            noTaker: view.noTaker,
             ahead: view.ahead,
             walkingCount: view.walkingCount,
             inVisit: view.inVisit,
@@ -1210,8 +1324,30 @@ export const myFloor = async (user) => {
                 kittyEnrolled: open.kittyEnrolled,
                 source: open.source || '',
                 sourceDetail: open.sourceOther || '',
+                notPurchasedReason: open.notPurchasedReason || '',
+                notPurchasedNote: open.notPurchasedNote || '',
             } : null,
             askedHand: consentAskerHand(state, open),
+            today: today.map((visit) => ({
+                id: visit.id,
+                token: visit.token,
+                kind: visit.kind,
+                status: visit.status,
+                counts: visit.counts === true,
+                openedAt: visit.openedAt || null,
+                closedAt: visit.closedAt || null,
+                customerName: visit.customerName || null,
+                customerMobile: visit.customerMobile || null,
+                purchased: typeof visit.purchased === 'boolean' ? visit.purchased : null,
+                kittyEnrolled: typeof visit.kittyEnrolled === 'boolean' ? visit.kittyEnrolled : null,
+                notPurchasedReason: visit.notPurchasedReason || null,
+                notPurchasedNote: visit.notPurchasedNote || null,
+                closeReason: visit.closeReason || null,
+                closedByName: visit.closeReason ? (visit.closedByName || null) : null,
+                askedForName: visit.requestedId && visit.requestedId !== actorId(user)
+                    ? (names.get(visit.requestedId) || null)
+                    : null,
+            })),
         };
     } finally {
         client.release();

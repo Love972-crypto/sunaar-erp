@@ -28,3 +28,14 @@
 @import './photo-lightbox-bridge.css';
 @import './bulk-upload-bridge.css';
 @import './confirm-bridge.css';
+/* Phone and tablet arrangement of the shared chrome (<= 904px); loaded last. */
+@import './phone-layout.css';
+
+/* Phone More sheet: it now lists every sidebar page for the role (24-Sep-2026),
+   so it can be taller than the phone. Cap it and let the list scroll. */
+.ax-modal-sheet:has(.ax-more-sheet) { max-height: 85dvh; }
+.ax-modal-sheet:has(.ax-more-sheet) .ax-modal-body { overflow-y: auto; overscroll-behavior: contain; }
+/* SH-01: the sheet opens with who is signed in. AppShell passes it as a
+   heading-only group, but it is an identity line, not a nav-section heading:
+   no caps (the name keeps its own case), at the muted meta size. */
+.ax-more-sheet > [role="group"][aria-label^="Signed in as"] > .ax-sidenav-group { font-size: 13px; line-height: 20px; font-weight: 400; letter-spacing: normal; text-transform: none; }

@@ -322,3 +322,112 @@
     .sov-table--rsos      .sov-tr { grid-template-columns: minmax(0, 1.5fr) 78px minmax(60px, 1fr); }
     .sov-table--vendors   .sov-tr { grid-template-columns: minmax(0, 1.6fr) 78px minmax(60px, 1fr); }
 }
+
+/* ---------- Phones (owner, 24-Sep-2026: "Mobile me UI ache se align nahi
+   hai ... bariki se Mobile ke layouts ko sahi karo") ---------- */
+
+/* What Is Sold - the five queue figures sat in two columns with Attention
+   alone in a half row, and each caption was cut to "Rule-matched pie…" in a
+   narrow tile. As on every phone tile grid (phone-layout.css): an odd first
+   tile spans the row, captions wrap, and the tiles of a row share the lines
+   of their label, figure and caption. */
+@media (max-width: 767px) {
+    .wis-summary > :first-child:nth-last-child(odd) { grid-column: 1 / -1; }
+    .wis-summary > .ax-stat {
+        container-type: normal; /* a size container cannot be a subgrid */
+        display: grid;
+        grid-row: span 3;
+        grid-template-rows: subgrid;
+    }
+    .wis-summary > .ax-stat > .ax-stat-foot { align-self: start; }
+    .wis-summary .ax-stat-foot > span:not([class]) {
+        white-space: normal;
+        overflow: visible;
+        text-overflow: clip;
+    }
+    /* A rule chip that wraps to two lines is a rounded box, not an oval. */
+    .wis-rule { border-radius: var(--radius-md); }
+}
+@media (max-width: 599px) {
+    .wis-summary > .ax-stat { padding: var(--space-4); }
+    /* A queue card's actions (Select, Send order, Skip, History) are one
+       two-column grid of equal cells instead of a row that left History
+       alone on a second line; an odd first action spans the row. */
+    .wis-results .ax-list-actions {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        align-items: center;
+    }
+    .wis-results .ax-list-actions > :first-child:nth-last-child(odd) { grid-column: 1 / -1; }
+    .wis-results .ax-list-actions > .ax-btn { width: 100%; min-width: 0; }
+}
+
+/* Category contribution tiles (SalesCategoryGrid): under 768px the share
+   moved under the label but kept the label's indent past the dot, so it
+   started 16px right of the amount and the line count below it. It starts
+   at the tile's left edge like them. */
+@media (max-width: 767px) {
+    .sales-cat-grid .sales-cat-grid__cell-pct { grid-column: 1 / -1; }
+}
+
+/* A figure grid right under a record list, and the note right under the
+   grid, sat flush on a phone (Showroom coverage → Sales value on a showroom
+   report; Period comparison and Selected category on a category report). */
+@media (max-width: 904px) {
+    #branch-coverage + .ax-field-grid,
+    :is(#sc-periods, #sc-summary) .ax-list + .ax-field-grid,
+    :is(#sc-periods, #sc-summary) .ax-field-grid + .ax-muted {
+        margin-top: var(--space-3);
+    }
+}
+
+/* More flush joins the phone screenshots showed (0px between a control and
+   the block under it). A breakdown that a "Show ..." button reveals is one
+   stack with the card gap, one gap below its button; a register search keeps
+   that gap from the first card under it. The rules above name
+   "#branch-rsos > .ax-search", but a Section renders its children inside
+   .ax-section-body, so they never matched. */
+@media (max-width: 904px) {
+    :is(#rso-month-rows, #branch-month-rows, #sc-month-rows, #sc-showroom-rows, #sc-tx-body) {
+        display: grid;
+        gap: var(--space-3);
+        min-width: 0;
+        margin-top: var(--space-3);
+    }
+    :is(#branch-rsos, #branch-products) > .ax-section-body > .ax-search { margin-bottom: var(--space-3); }
+    /* RSO profile: a product card's "Hide sub-categories" sat on the
+       sub-category search. */
+    .ax-list-actions .rso-subcats { margin-top: var(--space-3); }
+}
+
+/* The monthly cadence chart's head is styled only inside Home (.dbx) and the
+   old .sales-page shell, so on the RSO profile, showroom report and category
+   pages its title and figures ran together ("Monthly sales valueMin -₹200 ·
+   Max ₹251"). On a phone it gets Home's head; the figures take their own line
+   under the title, and each "Avg ₹62" stays whole. */
+@media (max-width: 904px) {
+    .sales-trend-line-chart__head:not(.dbx *, .sales-page *) {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: var(--space-1) var(--space-3);
+        margin-bottom: var(--space-2);
+    }
+    .sales-trend-line-chart__head:not(.dbx *, .sales-page *) > strong { font-size: var(--fs-sm); font-weight: var(--font-weight-heading); color: var(--ink); }
+    .sales-trend-line-chart__head:not(.dbx *, .sales-page *) > span { font-size: var(--fs-helper); color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+    .sales-trend-line-chart__head:not(.dbx *, .sales-page *) b { color: var(--ink); font-weight: var(--font-weight-heading); }
+    .sales-trend-line-chart__head > span { flex: 1 1 100%; }
+    .sales-trend-line-chart__stat { white-space: nowrap; }
+}
+
+/* Target vs Achievement (Sales Dashboard): the honesty lines above the
+   showroom targets - the target window, the achievement rule, the coverage
+   ("1 of 2 targeted showrooms · 1 without actual records") - were cut to an
+   ellipsis on a phone ("…actuals 01-A…"), losing the caveat. They wrap. */
+@media (max-width: 904px) {
+    .showroom-target-table .ax-list-meta:not(.ax-list-card *) {
+        white-space: normal;
+        overflow: visible;
+        text-overflow: clip;
+    }
+}

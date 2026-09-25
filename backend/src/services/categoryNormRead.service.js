@@ -1,4 +1,4 @@
-﻿import { stockReport, stockContext, stockReadDb as db, stockTradingSql } from './stockReadContext.service.js';
+import { stockReport, stockContext, stockReadDb as db, stockTradingSql } from './stockReadContext.service.js';
 import { stockNumericSql, stockSumSql } from './stockReporting.rules.js';
 
 const MAIN = new Set(['gold-plain', 'diamond-jewellery', 'pjws', 'others']);
@@ -18,7 +18,12 @@ const previousFy = date => {
  * or treats a report-name match as a reviewed order-capacity mapping. */
 export const readCategoryNormGrid = stockReport(async ({ main_category: main, norm_type: type = 'product', date }) => {
     if (!MAIN.has(main) || !['product', 'mfg_type'].includes(type)) throw Object.assign(new Error('Choose a valid norm category and type.'), { status: 400 });
-    const context = stockContext(), branches = context.roster.map(branch => ({ ...branch, active_since: branch.activeSince }));
+    /* sells (24-Sep-2026): a warehouse (the roster sells flag is FALSE, e.g.
+       KHO) holds stock but never sells, so it is never compared with a selling
+       norm - its stock is not surplus. Only an explicit FALSE is a warehouse;
+       NULL or a missing column keeps the safe default of a selling showroom,
+       as branchRoster.service.js does. */
+    const context = stockContext(), branches = context.roster.map(branch => ({ ...branch, active_since: branch.activeSince, sells: branch.sells !== false }));
     const ids = branches.map(branch => branch.id), branchStates = new Map(context.coverage.branches.map(branch => [branch.branchId, branch]));
     const schema = (await db.query(`SELECT table_schema,table_name,column_name FROM information_schema.columns
         WHERE (table_schema='inventory' AND table_name=ANY($1::text[])) OR (table_schema='sales' AND table_name='transactions')`,
@@ -67,7 +72,7 @@ export const readCategoryNormGrid = stockReport(async ({ main_category: main, no
     }
     products.push(...[...discovered.values()].sort((a, b) => a.name.localeCompare(b.name)));
     const observedByCell = new Map(observed.map(row => [`${row.name_key}\n${row.branch_id}`, row]));
-    const actuals = {}, actualStates = {}, norms = {}, autoNorms = {}, sales = {};
+    const actuals = {}, actualStates = {}, norms = {}, autoNorms = {}, autoNormSlabs = {}, sales = {};
     for (const product of products) for (const branch of branches) {
         const state = branchStates.get(branch.id), observedCell = observedByCell.get(`${nameKey(product.name)}\n${branch.id}`);
         const ambiguous = (nameCounts.get(nameKey(product.name)) || 0) > 1;
@@ -79,7 +84,7 @@ export const readCategoryNormGrid = stockReport(async ({ main_category: main, no
             : !productColumn || !weightColumn ? 'source_field_missing' : observedCell?.unknown_measurements ? 'measurement_unknown'
             : observedCell ? state.state : state.complete ? 'complete' : 'missing',
             complete: Boolean(state.complete && value !== null), observedRecords: observedCell?.observed_records ?? null });
-        put(norms, product.id, branch.id, null); put(autoNorms, product.id, branch.id, null); put(sales, product.id, branch.id, null);
+        put(norms, product.id, branch.id, null); put(autoNorms, product.id, branch.id, null); put(autoNormSlabs, product.id, branch.id, null); put(sales, product.id, branch.id, null);
     }
     const configuredIds = products.filter(product => product.configured).map(product => product.id);
     if (has('inventory.stock_cat_norm_values', ['product_id', 'branch_id', 'norm_value'])) {
@@ -96,12 +101,21 @@ export const readCategoryNormGrid = stockReport(async ({ main_category: main, no
            Mirrors categoryProductAutoNorm / product-editor NORM WEIGHT: skip a
            slab that lacks pcs or usable avg; do not wipe siblings. Null only
            when zero complete pairs exist (SUM FILTER yields NULL). No invented
-           grams. MFG keeps the stricter every-slab rule below. */
+           grams. MFG keeps the stricter every-slab rule below.
+
+           Disclosure (24-Sep-2026): a norm made of 3 of 5 slabs understates what
+           the showroom needs, so the same row also reports how many slabs were
+           counted and how many the product has. `usableSlab` is the ONE
+           predicate for both the sum and the count, so the value and its
+           coverage cannot disagree. */
+        const usableSlab = `v.norm_pcs IS NOT NULL AND s.avg_weight IS NOT NULL
+                    AND v.norm_pcs>=0 AND s.avg_weight>=0
+                    AND s.avg_weight::text NOT IN ('NaN','Infinity','-Infinity')`;
         const query = type === 'product'
             ? `SELECT s.product_id AS product_id,b.branch_id,
-                SUM(v.norm_pcs::numeric*s.avg_weight) FILTER (WHERE v.norm_pcs IS NOT NULL AND s.avg_weight IS NOT NULL
-                    AND v.norm_pcs>=0 AND s.avg_weight>=0
-                    AND s.avg_weight::text NOT IN ('NaN','Infinity','-Infinity'))::text AS auto_norm
+                SUM(v.norm_pcs::numeric*s.avg_weight) FILTER (WHERE ${usableSlab})::text AS auto_norm,
+                COUNT(*) FILTER (WHERE ${usableSlab})::integer AS norm_slabs_counted,
+                COUNT(*)::integer AS norm_slabs_total
                 FROM inventory.stock_norm_slabs s CROSS JOIN UNNEST($2::integer[]) b(branch_id)
                 LEFT JOIN inventory.stock_norm_values v ON v.slab_id=s.id AND v.branch_id=b.branch_id
                 WHERE s.product_id=ANY($1::integer[]) GROUP BY s.product_id,b.branch_id`
@@ -112,7 +126,12 @@ export const readCategoryNormGrid = stockReport(async ({ main_category: main, no
                 LEFT JOIN inventory.stock_norm_mfg_values v ON v.slab_id=s.id AND v.branch_id=b.branch_id AND v.mfg_type_id=m.mfg_type_id
                 WHERE s.product_id=ANY($3::integer[]) GROUP BY m.mfg_type_id,b.branch_id`;
         const values = (await db.query(query, type === 'product' ? [configuredIds, ids] : [configuredIds, ids, parentIds])).rows;
-        for (const row of values) put(autoNorms, row.product_id, row.branch_id, row.auto_norm);
+        for (const row of values) {
+            put(autoNorms, row.product_id, row.branch_id, row.auto_norm);
+            /* MFG rows carry no counts: that rule is all-or-nothing, so a
+               non-null MFG norm is always complete. */
+            if (type === 'product') put(autoNormSlabs, row.product_id, row.branch_id, { counted: row.norm_slabs_counted, total: row.norm_slabs_total });
+        }
     } else warnings.push('Auto norms need stored slab averages and piece targets. Missing configuration remains not set.');
 
     const fy = previousFy(date), salesFields = columns('sales.transactions');
@@ -143,7 +162,10 @@ export const readCategoryNormGrid = stockReport(async ({ main_category: main, no
                 carat: (nameCounts.get(nameKey(product.name)) || 0) > 1 ? null : row.carat, completeness: 'unverified' });
         }
     } else warnings.push('The previous financial year sales source or its required fields are unavailable.');
-    return { products, branches, norms, actuals, actualStates, autoNorms, sales,
+    /* autoNormSlabs[p][b]: { counted, total } slabs behind a product-mode auto
+       norm, or null (no slabs, unconfigured, or MFG mode). counted < total means
+       the auto norm is partial; counted 0 always pairs with a null auto norm. */
+    return { products, branches, norms, actuals, actualStates, autoNorms, autoNormSlabs, sales,
         // Category weight/carat targets are for monitoring; ordering limits use Product PCS norms.
         meta: { main_category: main, norm_type: type, unit, productColumn, weightColumn, snapshotDate: date, capacityRelevant: false,
             salesFyLabel: fy.label, salesRange: { from: fy.from, to: fy.to },

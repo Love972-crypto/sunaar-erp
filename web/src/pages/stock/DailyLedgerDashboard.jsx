@@ -21,6 +21,7 @@ import { fullN, prettyDate } from '../../utils/numberFormat.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { CAT_META, CAT_ORDER } from './ledger/ledgerCats.js';
 import { LedgerAnomaliesCard } from './ledger/LedgerAnomaliesCard.jsx';
+import { branchMovement, branchMovementTotal, branchMovementTotalText, signedPcs } from './ledger/ledgerFlows.js';
 
 /* ─── Local helpers ───────────────────────────────────────────────────── */
 
@@ -135,6 +136,54 @@ const coverageNotice = (coverage) => {
     const codes = (coverage.missingShowrooms || []).map((m) => m.code || `Showroom ${m.id}`).join(', ');
     return `Built for ${fullN(coverage.coveredShowrooms, 0)} of ${fullN(coverage.eligibleShowrooms, 0)} showrooms · missing: ${codes}`;
 };
+
+/* ─── Showroom movement by category (LED-01, restored 25-Sep-2026) ───────
+   Inside each showroom card: per visible category, what came in and what
+   went out, with the unexplained out (the stock-loss signal) in the danger
+   tone whenever pieces left that way. A category with no ledger rows reads
+   No data; ledgerFlows.js holds the figures. */
+const RISK_TITLES = {
+    unexp: 'Left stock with no sale, return or transfer. Review as a stock adjustment.',
+    unv: 'More verified receipts than arrivals in this category. See Anomalies.',
+};
+const MovementLine = ({ direction, sum, parts }) => (
+    <div className="ax-list-fact-v" data-ledger-direction={direction.toLowerCase()}>
+        {`${direction} ${signedPcs(direction === 'Out' && sum !== null ? -sum : sum)}: `}
+        {parts.map((part, index) => (
+            <span key={part.key}>
+                {index ? ' · ' : ''}
+                <span
+                    data-flow={part.key}
+                    style={part.risk ? { color: 'var(--danger)' } : undefined}
+                    title={part.risk ? RISK_TITLES[part.key] : undefined}
+                >
+                    {`${part.label} ${signedPcs(part.pcs)}`}
+                </span>
+            </span>
+        ))}
+    </div>
+);
+const CategoryMovement = ({ code, cells }) => (
+    <div
+        role="group"
+        aria-label={`${code || 'Showroom'} movement by category`}
+        style={{ display: 'grid', gap: 'var(--space-3)', paddingBottom: 'var(--space-2)' }}
+    >
+        {cells.map((cell) => (
+            <div key={cell.slug} role="group" aria-label={`${cell.label} movement`} data-ledger-category={cell.slug}>
+                <div className="ax-list-fact-k">{cell.label} movement</div>
+                {cell.missing ? (
+                    <div className="ax-list-fact-v">{MISSING.noData}</div>
+                ) : (
+                    <>
+                        <MovementLine direction="In" sum={cell.inSum} parts={cell.inParts} />
+                        <MovementLine direction="Out" sum={cell.outSum} parts={cell.outParts} />
+                    </>
+                )}
+            </div>
+        ))}
+    </div>
+);
 
 /* ─── Verified inward drill (RCPT-24) ─────────────────────────────────── */
 const DRILL_LIMIT = 500;
@@ -530,8 +579,12 @@ export const DailyLedgerDashboard = () => {
                 facts: [{ k: 'Coverage', v: 'No data for this date' }, { k: 'Type', v: warehouse ? 'Warehouse' : 'Selling showroom' }],
             };
         }
-        const cats = (branch.categories || []).filter((c) => visibleCategories.includes(c.main_category));
         const reconTone = branch.recon_status === 'FAIL' ? 'danger' : branch.recon_status === 'OK' ? 'success' : 'warning';
+        /* LED-01 / LED-02: the showroom's movement per visible category and
+           its total (the plain sum of those cells, "partial" when one is
+           missing or incomplete). */
+        const movement = branchMovement(branch.categories, visibleCategories, { verificationAvailable });
+        const movementTotal = branchMovementTotal(movement);
         return {
             id: String(branch._branch_id),
             title: branch.branch_name || branch.branch_code || `Showroom ${branch._branch_id}`,
@@ -547,8 +600,13 @@ export const DailyLedgerDashboard = () => {
                 { k: 'Open', v: known(branch.open_pcs) ? fmtN(branch.open_pcs) : MISSING.noData },
                 { k: 'Close', v: known(branch.close_pcs) ? fmtN(branch.close_pcs) : MISSING.noData },
                 { k: 'Close weight', v: known(branch.close_net_weight) ? `${fmtWt(branch.close_net_weight)} g` : MISSING.noData },
-                ...cats.map((c) => {
-                    const meta = CAT_META[c.main_category] || { label: c.main_category, weightLabel: 'g' };
+                { k: movementTotal.label, v: branchMovementTotalText(movementTotal) },
+                /* Every visible category gets a cell; one the showroom has no
+                   ledger rows for reads No data, never a silent gap or a 0. */
+                ...visibleCategories.map((slug) => {
+                    const c = (branch.categories || []).find((row) => row.main_category === slug);
+                    const meta = CAT_META[slug] || { label: slug, weightLabel: 'g' };
+                    if (!c) return { k: meta.label, v: MISSING.noData };
                     const wt = meta.weightKey === 'carat' ? c.close_carat : c.close_net_weight;
                     return {
                         k: meta.label,
@@ -556,6 +614,7 @@ export const DailyLedgerDashboard = () => {
                     };
                 }),
             ],
+            detail: <CategoryMovement code={branch.branch_code} cells={movement} />,
         };
     });
 
@@ -629,6 +688,10 @@ export const DailyLedgerDashboard = () => {
                             <Stat label="Opening pcs" value={figureOrMissing(flows.open)} missing={missingFig(flows.open)} caption={`${known(totals?.open_net_weight) ? `${fmtWt(totals.open_net_weight)} g` : 'weight not reported'} at day start`} />
                             <Stat label="Inflows" value={figureOrMissing(flows.inSum, (v) => `+${fmtN(v)}`)} missing={missingFig(flows.inSum)} caption={verificationAvailable ? `verified ${partText(totals?.verified_inward_pcs)} · unverified ${partText(totals?.unverified_arrival_pcs)}` : `arrivals · returns · transfers in`} />
                             <Stat label="Outflows" value={figureOrMissing(flows.outSum, (v) => `−${fmtN(v)}`)} missing={missingFig(flows.outSum)} caption={`sales ${partText(totals?.sale_pcs)} · transfers out ${partText(totals?.transfer_out_pcs)} · unexplained ${partText(totals?.unknown_out_pcs)}`} />
+                            {/* LED-03 (restored 25-Sep-2026): the owner's decision tile between
+                                Out and Closing — pieces that left with no sale, return or
+                                transfer, and their weight. */}
+                            <Stat label="Unexplained out" value={figureOrMissing(totals?.unknown_out_pcs)} missing={missingFig(totals?.unknown_out_pcs)} caption={`${weightText(totals?.unknown_out_weight)} · adjustment candidates`} />
                             <Stat label="Closing pcs" value={figureOrMissing(flows.close)} missing={missingFig(flows.close)} caption={`${known(totals?.close_net_weight) ? `${fmtWt(totals.close_net_weight)} g` : 'weight not reported'} · recon ${totals?.recon_status || 'NO STATUS'}`} />
                         </div>
                     )}

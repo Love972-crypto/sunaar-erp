@@ -1423,7 +1423,7 @@ const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSav
             onClick={() => onOpenPhoto?.(photos[0].url, detail.name, detail.name)}>
                                 <SafeProductImg src={photos[0].url} alt={detail.name} />
                             </div>
-                            <div className="vp-thumb-strip">
+                            <div className="vp-thumb-strip" data-phone-scroller="">
                                 {photos.map((p, i) =>
             <div key={p.id} className="vp-thumb-wrap">
                                         <Button type="button" variant="ghost"
@@ -1650,10 +1650,16 @@ const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSav
 
 };
 
+/* The app's date words in IST ("25-Sep-2026, 06:32 IST"), not the
+   browser's own locale ("9/25/2026, 6:32:50 AM" on a US phone). */
+const TIMESTAMP_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const TIMESTAMP_PARTS = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const fmtDateTime = (s) => {
   if (!s) return '—';
-  try {return new Date(s).toLocaleString();}
-  catch {return s;}
+  const date = new Date(s);
+  if (!Number.isFinite(date.getTime())) return String(s);
+  const p = Object.fromEntries(TIMESTAMP_PARTS.formatToParts(date).map((part) => [part.type, part.value]));
+  return `${p.day}-${TIMESTAMP_MONTHS[Number(p.month) - 1]}-${p.year}, ${p.hour}:${p.minute} IST`;
 };
 
 

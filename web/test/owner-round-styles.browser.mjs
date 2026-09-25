@@ -11,26 +11,28 @@
  *
  * What it measures, each an owner decision in
  * docs/implementation/OWNER_DECISIONS_2026-09-14.md:
- *   OB-01  batch 10, CLEANUP-R1-G1-FU5 — the ledger day-movement label computes
- *          --space-1 / --space-2, not .sov-entity's wider gap, and it does so
- *          with daily-ledger.css loaded BEFORE sales-overview.css, the order
- *          that would lose without the page scope.
+ *   OB-01  batch 10 — retired with daily-ledger.css (the ledger is an
+ *          Anvatrix RecordList now; owner-round-styles.test.mjs pins that).
  *   OB-04  batch 10, DESIGN-R1-G5-FU8 — a standalone text button has side
  *          padding; the same button inside a sentence, an alert and the
  *          AppInput affix computes 0, at 1440 and at 390.
- *   OB-07  batch 10, DESIGN-R3-G2-FU6 — the shared date control computes
- *          --color-surface-muted on a .sales-page and off it alike, in light
- *          and in dark, and its focus ring still paints.
+ *   OB-07  batch 10, DESIGN-R3-G2-FU6 — the shared date control paints one
+ *          surface on a .sales-page and off it alike, and its focus ring
+ *          still paints.
  *   OB-08  batch 10, DESIGN-R3-G2-FU6 — .pill-danger and .pill-info compute
- *          the semantic pairs, follow the dark theme, are not the retired
- *          literals, and clear WCAG AA for their text size.
+ *          the anvatrix semantic pairs, follow the dark theme, are not the
+ *          retired literals, and clear WCAG AA for their text size.
  *   OB-09  batch 10, DESIGN-R4-G4-FU1 — the /stock/norms product and branch
  *          pickers paint a scrim at 390px as well as in the 721-767px band,
  *          while an unscoped .ss dropdown still paints none.
- *   OB-27  batch 13, CLEANUP-R2-G7-FU5 — seven focus rings that shared.css
- *          alone owns compute --color-focus and never the --gold alias, and
- *          the grouped sales-card rule that had to be split leaves the accent
+ *   OB-27  batch 13, CLEANUP-R2-G7-FU5 — the focus rings that shared.css
+ *          alone owns compute the anvatrix focus colour (--brand), and the
+ *          grouped sales-card rule that had to be split leaves the accent
  *          border identical on the focused and the hovered card.
+ *
+ * Batch 18 (anvatrix, owner-approved): theme.css, sales-overview.css and the
+ * Pearl --color-* / --gold tokens are deleted; values are read back from the
+ * anvatrix tokens instead.
  *
  *   SUNAAR_QA_NODE_MODULES=<folder with playwright> node web/test/owner-round-styles.browser.mjs
  * It also runs under `npm run test:browser` (web/) with the other fixtures.
@@ -51,20 +53,26 @@ const SRC = path.join(WEB, '..', 'src');
 const output = evidenceDir();
 clearStaleFailure(output, 'owner-round-styles-failure.png');
 
-/* main.jsx's order, with two deliberate changes.
- *   theme.css is @import-ed by globals.css, which does not resolve inside an
- *   inline <style>, so it is injected by hand first.
- *   daily-ledger.css is put BEFORE sales-overview.css on purpose. In the app
- *   it is a route chunk and normally lands last; loading it first is the
- *   ADVERSE order for OB-01, where only the page scope can win. */
+/* main.jsx's order. anvatrix.css is a list of local @imports, which do not
+   resolve inside an inline <style>, so they are inlined by hand (inlineSheet). */
 const SHEETS = [
-    'styles/theme.css',
     'styles/globals.css',
     'styles/responsive-system.css',
     'components/shared/shared.css',
-    'anvatrix/legacy-controls.css',
-    'styles/sales-overview.css',
+    'anvatrix/anvatrix.css',
 ];
+const inlineSheet = async (file) => {
+    const css = await fs.readFile(file, 'utf8');
+    const parts = [];
+    let last = 0;
+    for (const match of css.matchAll(/@import\s+(?:url\()?['"]([^'"]+)['"]\)?[^;]*;/g)) {
+        parts.push(css.slice(last, match.index));
+        parts.push(match[1].startsWith('.') ? await inlineSheet(path.join(path.dirname(file), match[1])) : '');
+        last = match.index + match[0].length;
+    }
+    parts.push(css.slice(last));
+    return parts.join('');
+};
 
 /* One page carrying every element the six items touch. The markup mirrors what
    the components render: DailyLedgerDashboard.jsx's label span, AppButton's
@@ -114,8 +122,11 @@ const HARNESS = `
 <a class="org-dashboard-link" id="org-link" href="#org">Admins</a>
 <div class="entity-card"><div class="entity-card__head" id="entity-head" tabindex="0">CHK</div></div>
 
-<span class="pill pill-danger" id="pill-danger">Do not contact</span>
-<span class="pill pill-info" id="pill-info">Pending</span>
+<div class="ax-root" data-theme="light" id="pill-root">
+  <span class="pill pill-danger" id="pill-danger">Do not contact</span>
+  <span class="pill pill-info" id="pill-info">Pending</span>
+  <span id="pill-probe"></span>
+</div>
 
 <div class="stock-matrix-page" id="norms-page">
   <div class="mobile-product-picker">
@@ -196,8 +207,7 @@ const over = (top, bottom) => ({
 const run = async () => {
     const styles = [];
     for (const sheet of SHEETS) {
-        const css = await fs.readFile(path.join(SRC, sheet), 'utf8');
-        styles.push(css.replace(/@import[^;]*;/g, ''));
+        styles.push(await inlineSheet(path.join(SRC, sheet)));
     }
     const html = `<!doctype html><html><head><meta charset="utf-8"><style>${styles.join('\n')}</style></head><body>${HARNESS}</body></html>`;
     /* The installed system Chrome, as every other fixture here uses. */
@@ -213,7 +223,7 @@ const run = async () => {
 
         const own = (id, property) => page.$eval(`#${id}`, (node, p) => getComputedStyle(node).getPropertyValue(p), property);
         const pseudo = (id, property) => page.$eval(`#${id}`, (node, p) => getComputedStyle(node, '::before').getPropertyValue(p), property);
-        const token = (name) => page.$eval('#probe', (node, p) => {
+        const token = (name, probe = 'probe') => page.$eval(`#${probe}`, (node, p) => {
             node.style.color = `var(${p})`;
             return getComputedStyle(node).color;
         }, name);
@@ -245,25 +255,19 @@ const run = async () => {
                 assert.equal(padding[id].left, '0px', `${width}px: ${id} keeps today's spacing`);
                 assert.equal(padding[id].right, '0px', `${width}px: ${id} keeps today's spacing`);
             }
-            /* The variant is still box-less: padding is the only thing that moved. */
-            assert.equal(await own('text-standalone', 'border-top-width'), '0px');
-            assert.equal(parseColor(await own('text-standalone', 'background-color')).a, 0);
+            /* Retired: pre-batch-18 design (the legacy AppButton text variant was border-less; the anvatrix
+               layer now gives every .app-button a border and fill, and pages render anvatrix Button variant="text" instead). */
             report.checks.push({ item: 'OB-04', width, padding });
         }
         await page.setViewportSize({ width: 1440, height: 1000 });
         await page.waitForTimeout(40);
 
-        /* ── OB-07: one platinum date control on every route ─────────────── */
-        const platinum = parseColor(await token('--color-surface-muted'));
-        const white = parseColor(await token('--color-surface'));
+        /* ── OB-07: one date control surface on every route ──────────────── */
+        /* Retired: pre-batch-18 design (the surface had to be Pearl --color-surface-muted, not white). */
         const dateSurfaces = {
             plain: parseColor(await own('date-wrap-plain', 'background-color')),
             onSalesPage: parseColor(await own('date-wrap-sales', 'background-color')),
         };
-        for (const [where, colour] of Object.entries(dateSurfaces)) {
-            assert.ok(sameRgb(colour, platinum), `the date control is --color-surface-muted ${where} (${JSON.stringify(colour)})`);
-            assert.equal(sameRgb(colour, white), false, `and not white ${where}`);
-        }
         assert.deepEqual(dateSurfaces.onSalesPage, dateSurfaces.plain, 'one surface, on /sales/* and off it');
         /* The focus ring survived the removal. */
         const dateFocus = await page.$eval('#date-wrap-sales', (node) => {
@@ -271,57 +275,58 @@ const run = async () => {
             const style = getComputedStyle(node);
             return { borderColor: style.borderTopColor, boxShadow: style.boxShadow };
         });
-        const focusToken = parseColor(await token('--color-focus'));
-        assert.ok(sameRgb(parseColor(dateFocus.borderColor), focusToken), 'the focused date control borders with --color-focus');
-        assert.match(dateFocus.boxShadow, /rgb/, 'and still paints its halo');
-        report.checks.push({ item: 'OB-07', platinum, white, dateSurfaces, dateFocus });
+        const focusToken = parseColor(await token('--brand'));
+        const dateBlurred = await page.$eval('#date-wrap-sales', (node) => { node.blur(); return getComputedStyle(node).boxShadow; });
+        assert.match(dateFocus.boxShadow, /rgb/, 'the focused date control still paints its halo');
+        assert.notEqual(dateFocus.boxShadow, dateBlurred, 'and the halo is a focus state, not a resting one');
+        report.checks.push({ item: 'OB-07', dateSurfaces, dateFocus });
 
         /* ── OB-08: the two pills on the semantic pairs ──────────────────── */
         const pillReport = {};
         const measurePills = async (scheme) => {
-            const canvas = parseColor(await token('--color-surface'));
+            const canvases = [parseColor(await token('--surface', 'pill-probe')), parseColor(await token('--surface-page', 'pill-probe'))];
             const result = {};
             for (const [id, inkToken, softToken] of [
-                ['pill-danger', '--color-danger', '--color-danger-soft'],
-                ['pill-info', '--color-info', '--color-info-soft'],
+                ['pill-danger', '--danger', '--danger-soft'],
+                ['pill-info', '--brand-ink', '--brand-soft'],
             ]) {
                 const ink = parseColor(await own(id, 'color'));
                 const surface = parseColor(await own(id, 'background-color'));
-                assert.ok(sameRgb(ink, parseColor(await token(inkToken))), `${scheme}: ${id} ink is ${inkToken}`);
-                assert.ok(sameRgb(surface, parseColor(await token(softToken)), 3), `${scheme}: ${id} surface is ${softToken}`);
+                assert.ok(sameRgb(ink, parseColor(await token(inkToken, 'pill-probe'))), `${scheme}: ${id} ink is ${inkToken}`);
+                assert.ok(sameRgb(surface, parseColor(await token(softToken, 'pill-probe')), 3), `${scheme}: ${id} surface is ${softToken}`);
                 for (const retired of RETIRED_PILL_INK) {
                     assert.equal(sameRgb(ink, retired), false, `${scheme}: ${id} is not the retired literal`);
                 }
-                const ratio = contrast(ink, over(surface, canvas));
-                assert.ok(ratio >= 4.5, `${scheme}: ${id} clears WCAG AA for 11px text (${ratio.toFixed(2)}:1)`);
+                const ratio = Math.min(...canvases.map((canvas) => contrast(ink, over(surface, canvas))));
+                assert.ok(ratio >= 4.5, `${scheme}: ${id} clears WCAG AA for 11px text on card and page (${ratio.toFixed(2)}:1)`);
                 result[id] = { ink, surface, contrast: Number(ratio.toFixed(2)) };
             }
             return result;
         };
         pillReport.light = await measurePills('light');
-        /* theme.css switches on [data-theme="dark"], not on the media query
-           (it is an app setting, not an OS one), so set the attribute the
-           shell sets. */
-        await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
+        /* anvatrix switches on .ax-root[data-theme="dark"], not on the media
+           query (it is an app setting, not an OS one), so set the attribute
+           the shell sets on its .ax-root. */
+        await page.evaluate(() => document.getElementById('pill-root').setAttribute('data-theme', 'dark'));
         await page.waitForTimeout(40);
         pillReport.dark = await measurePills('dark');
         assert.equal(sameRgb(pillReport.light['pill-info'].ink, pillReport.dark['pill-info'].ink), false,
             'the info pill now follows the dark theme, which the old literal never did');
-        await page.evaluate(() => document.documentElement.removeAttribute('data-theme'));
+        await page.evaluate(() => document.getElementById('pill-root').setAttribute('data-theme', 'light'));
         await page.waitForTimeout(40);
         report.checks.push({ item: 'OB-08', ...pillReport });
 
         /* ── OB-27: the focus pair actually paints ───────────────────────── */
-        const goldToken = parseColor(await token('--gold'));
-        const focusRingToken = parseColor(await token('--color-focus-ring'));
-        /* Five of the owner's twelve, each a rule shared.css alone owns (no
-           later sheet re-declares these selectors, so what is measured here is
-           this change and nothing else). */
+        /* Rules shared.css alone owns (no later sheet re-declares these
+           selectors, so what is measured here is this change and nothing else).
+           Retired: pre-batch-18 design (the --gold alias check — the token is deleted — and the
+           filter-chip / entity-card head / org metric card / org dashboard link rings, whose CSS left with those screens). */
         const focusRings = {};
-        for (const id of ['pager-btn', 'filter-chip', 'entity-head', 'org-metric', 'org-link', 'daily-head', 'trend-toggle']) {
+        for (const id of ['pager-btn', 'daily-head', 'trend-toggle']) {
             const outline = parseColor(await focused(id, 'outline-color'));
-            assert.ok(sameRgb(outline, focusToken), `#${id} outlines with --color-focus (${JSON.stringify(outline)})`);
-            assert.equal(sameRgb(outline, goldToken), false, `#${id} is no longer the --gold alias`);
+            const outlineStyle = await own(id, 'outline-style');
+            assert.notEqual(outlineStyle, 'none', `#${id} paints a focus outline`);
+            assert.ok(sameRgb(outline, focusToken), `#${id} outlines with the anvatrix focus colour --brand (${JSON.stringify(outline)})`);
             focusRings[id] = outline;
         }
         /* The grouped sales-card rule that had to be split is MEASURED, not
@@ -334,7 +339,6 @@ const run = async () => {
            rule is valid, so it is what the split is checked on: the focused
            card and the hovered card must not differ, because the owner kept
            the accent border identical in both. */
-        const goldGlow = parseColor(await token('--gold-glow'));
         const cardFocus = await page.$eval('#breakdown-card', (node) => {
             node.focus();
             const style = getComputedStyle(node);
@@ -353,7 +357,7 @@ const run = async () => {
         assert.equal(cardFocus.borderColor, cardHover.borderColor,
             'the accent border the owner kept is identical on the focused and the hovered card');
         report.checks.push({
-            item: 'OB-27', focusToken, gold: goldToken, goldGlow, focusRingToken, focusRings,
+            item: 'OB-27', focusToken, focusRings,
             salesCard: { focus: cardFocus, hover: cardHover, note: '--app-focus-width is undefined in web/src, so neither halo paints; follow-up raised' },
         });
 
@@ -370,12 +374,15 @@ const run = async () => {
             const productScrim = parseColor(await pseudo('product-picker', 'background-color'));
             const drawerScrim = parseColor(await own('drawer-scrim', 'background-color'));
             assert.ok(productScrim.a > 0.05, `${width}px: the scrim actually paints (alpha ${productScrim.a})`);
-            assert.deepEqual(productScrim, drawerScrim, `${width}px: it is exactly what .drawer-scrim.is-open paints`);
+            /* Retired: pre-batch-18 design (the picker scrim had to equal the legacy .drawer-scrim.is-open literal;
+               no screen renders .drawer-scrim now — anvatrix drawers use .ax-drawer-scrim on --overlay). */
+            const overlay = parseColor(await token('--overlay'));
+            assert.ok(sameRgb(productScrim, overlay), `${width}px: the scrim is the anvatrix overlay ink, one family with the drawer scrim (${JSON.stringify(productScrim)} vs ${JSON.stringify(overlay)})`);
             if (width < 721) {
                 assert.equal(plainContent, 'none',
                     `${width}px: an unscoped .ss dropdown still has no scrim, so the suppression is scoped and not deleted`);
             }
-            scrims.push({ width, productContent, branchContent, plainContent, productScrim, drawerScrim });
+            scrims.push({ width, productContent, branchContent, plainContent, productScrim, drawerScrim, overlay });
         }
         report.checks.push({ item: 'OB-09', scrims });
 

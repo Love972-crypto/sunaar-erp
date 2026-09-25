@@ -603,7 +603,7 @@ export const getRsoSaved = async ({ month, user, scheme: schemeArg }) => {
  *  users), branch taken from the employee record, paginated. Saved salary +
  *  multiples (if any) are merged in. Employees without an emp code are
  *  flagged (no_emp_code) so the page can alert. */
-export const getRsoGrid = async ({ month, user, page = 1, perPage = PAGINATION_PAGE_SIZE, q = '' }) => {
+export const getRsoGrid = async ({ month, user, page = 1, perPage = PAGINATION_PAGE_SIZE, q = '', unpaged = false }) => {
     const scheme = await getScheme(month);
     const allow = allowedBranchIds(user);
     if (allow !== null && !allow.length) return { scheme, rows: [], page: 1, perPage, total: 0 };
@@ -659,6 +659,10 @@ export const getRsoGrid = async ({ month, user, page = 1, perPage = PAGINATION_P
         ? all.filter((r) => `${r.rso_name || ''} ${r.emp_code || ''} ${r.branch_code || ''}`.toLowerCase().includes(needle))
         : all;
 
+    /* unpaged: the RSO targets template needs every RSO in scope. The page cap
+       (200) is for the screen; applied to the template it silently dropped the
+       201st RSO onward, leaving them no row to be given a target from. */
+    if (unpaged) return { scheme, total: filtered.length, page: 1, perPage: filtered.length, rows: filtered };
     const p  = Math.max(1, Number(page) || 1);
     const pp = Math.max(1, Math.min(200, Number(perPage) || PAGINATION_PAGE_SIZE));
     return { scheme, total: filtered.length, page: p, perPage: pp,
@@ -1262,11 +1266,25 @@ const HEAD_NAMES = { sale: 'Sale', diamond: 'Diamond', antique: 'Antique', kitty
 const headName = (slug) => HEAD_NAMES[slug] || String(slug);
 const notAnEntry = (label, details) => httpError(400, `${label} is not a valid entry.`, { code: 'INVALID_TARGET_INPUT', details });
 
-/** One head's slab ladder → [head, tier, threshold, rate, rate_type] rows.
- *  A slab with a blank threshold or rate is skipped (as it always was) and
- *  reported; a value that is not a number is a 400 naming the slab. */
+/** Owner decision (24-Sep-2026, "Sort slabs by threshold on save"): a ladder
+ *  is stored in the order the payout engine applies it — ascending by its
+ *  threshold, equal thresholds keeping their entry order — so Slab 1, 2, 3
+ *  (and a tag bonus's "From slab") mean the same rung on every screen. The
+ *  engine already sorts every ladder this way before it picks a rung
+ *  (computeIncentive, computeStaffPayout, scoringConfigFor), and Array sort is
+ *  stable, so the stored order changes and no payout does. `key` reads the
+ *  threshold; null sorts last (a scoring tier with no "up to" is the top band). */
+export const sortLadder = (rows, key) => rows
+    .map((row, index) => ({ row, index, at: key(row) == null ? Infinity : Number(key(row)) }))
+    .sort((a, b) => (a.at - b.at) || (a.index - b.index))
+    .map(({ row }) => row);
+
+/** One head's slab ladder → [head, tier, threshold, rate, rate_type] rows,
+ *  numbered in ascending threshold order (sortLadder). A slab with a blank
+ *  threshold or rate is skipped (as it always was) and reported; a value that
+ *  is not a number is a 400 naming the slab by its position as sent. */
 const collectSlabRows = (list, head, inserts, skipped) => {
-    let tier = 1;
+    const ladder = [];
     list.forEach((r, index) => {
         const row = index + 1;
         const where = { label: `${headName(head)} slab ${row}`, details: { list: 'slabs', head_slug: head, row } };
@@ -1278,8 +1296,10 @@ const collectSlabRows = (list, head, inserts, skipped) => {
             skipped.push({ ...where.details, reason: threshold === null ? 'blank_threshold' : 'blank_rate' });
             return;
         }
-        inserts.push([head, tier++, threshold, rate, r.rate_type === 'flat' ? 'flat' : 'pct']);
+        ladder.push([threshold, rate, r.rate_type === 'flat' ? 'flat' : 'pct']);
     });
+    sortLadder(ladder, ([threshold]) => threshold)
+        .forEach(([threshold, rate, rateType], index) => inserts.push([head, index + 1, threshold, rate, rateType]));
 };
 
 /** Validate an RSO incentive payload before any write. Every list the save
@@ -1612,13 +1632,18 @@ export const computeStaffPayout = async ({ month, staffClass, user }) => {
     const empty = () => ({ month: normMonth(month).slice(0, 7), scheme: cfg.scheme || null, locked: cfg.locked, staff_class: staffClass, grandTotal: 0, rows: [], finalized: false });
     if (user?.role === 'user') return empty();                 // RSOs have no staff payout
 
+    /* OWNER_DECISIONS batch 19: every synced source is read through
+       incentiveSources() - a failed read refuses the payout (409, source
+       named), a table absent by design (42P01) keeps today's 0. */
+    const src = incentiveSources();
     const [storeAct, storeTargets, kitty, kittyNetBranch, maps] = await Promise.all([
-        storeAchievement({ month, user }),
-        getStoreTargets({ month, user }),
-        kittyAchievement({ month }).then((k) => k.byBranch),   // GROSS new → slab basis (= dashboard ach%)
-        kittyNetByBranch({ month }),                           // NET (new − pre-matured) → SM payout base
+        src.read('store_sale', () => storeAchievement({ month, user }), { empty: new Map() }),
+        src.read('store_targets', () => getStoreTargets({ month, user }), { empty: { rows: [] } }),
+        src.read('kitty', () => kittyAchievement({ month }).then((k) => k.byBranch), { optional: true, empty: new Map() }),   // GROSS new → slab basis (= dashboard ach%)
+        src.read('kitty_net_branch', () => kittyNetByBranch({ month }), { optional: true, empty: new Map() }),               // NET (new − pre-matured) → SM payout base
         liveBranchMaps(),
     ]);
+    src.assertAllRead();
 
     const stTarget = new Map();
     for (const t of storeTargets.rows) { const m = stTarget.get(t.branch_id) || {}; m[t.head_slug] = Number(t.resolved_value || 0); stTarget.set(t.branch_id, m); }
@@ -1709,8 +1734,9 @@ export const computeStaffPayout = async ({ month, staffClass, user }) => {
        month with no scorecard keeps paying and keeps finalizing. */
     let scoreByBranch = new Map();
     let scoringUnavailable = false;
+    let scoringFailedSources = null;   // batch 19: WHICH source could not be read, when known
     try { scoreByBranch = await computeStaffScoring({ month, staffClass, user }); }
-    catch (e) { scoringUnavailable = true; console.warn('[staff-scoring] unavailable:', e.message); }
+    catch (e) { scoringUnavailable = true; scoringFailedSources = e?.failedSources ?? null; console.warn('[staff-scoring] unavailable:', e.message); }
     for (const r of rows) {
         r.base_incentive = r.total;
         if (scoringUnavailable) {
@@ -1718,7 +1744,7 @@ export const computeStaffPayout = async ({ month, staffClass, user }) => {
                ₹ stays on base_incentive and total is null — never ₹0, and never
                the un-scored figure dressed up as the amount to pay. */
             r.scoring_unavailable = true;
-            r.scoring = { unavailable: true };
+            r.scoring = scoringFailedSources ? { unavailable: true, failed_sources: scoringFailedSources } : { unavailable: true };
             r.total = null;
             continue;
         }
@@ -1736,7 +1762,8 @@ export const computeStaffPayout = async ({ month, staffClass, user }) => {
     return { month: normMonth(month).slice(0, 7), scheme: cfg.scheme || null, locked: cfg.locked, staff_class: staffClass,
         grandTotal: scoringUnavailable ? null : r2(rows.reduce((a, r) => a + r.total, 0)),
         ...(scoringUnavailable
-            ? { scoring_unavailable: true, base_grand_total: r2(rows.reduce((a, r) => a + (Number(r.base_incentive) || 0), 0)) }
+            ? { scoring_unavailable: true, ...(scoringFailedSources ? { scoring_failed_sources: scoringFailedSources } : {}),
+                base_grand_total: r2(rows.reduce((a, r) => a + (Number(r.base_incentive) || 0), 0)) }
             : {}),
         rows, finalized: false };
 };
@@ -1783,7 +1810,13 @@ const SCORING_UNAVAILABLE_MESSAGE =
     + 'Nothing was saved. Try finalizing again in a moment.';
 const refuseIfScoringUnavailable = (computed) => {
     if (!computed?.scoring_unavailable) return;
-    throw Object.assign(new Error(SCORING_UNAVAILABLE_MESSAGE), { status: 409, code: 'SCORING_UNAVAILABLE' });
+    /* OWNER_DECISIONS batch 19: when a scoring SOURCE failed, say which one, so
+       the admin knows what to fix before finalizing again. */
+    const failed = Array.isArray(computed.scoring_failed_sources) ? computed.scoring_failed_sources : [];
+    if (!failed.length) throw Object.assign(new Error(SCORING_UNAVAILABLE_MESSAGE), { status: 409, code: 'SCORING_UNAVAILABLE' });
+    throw Object.assign(
+        new Error(`${SCORING_UNAVAILABLE_MESSAGE} Could not read: ${failed.map((f) => f.label || f.source).join(', ')}.`),
+        { status: 409, code: 'SCORING_UNAVAILABLE', details: { failed_sources: failed } });
 };
 
 /** Finalize a staff class's payout: compute (all, unscoped) → snapshot into
@@ -2229,8 +2262,9 @@ export const saveScoringConfig = async ({ month, staffClass, payload, user, expe
                         target_value=EXCLUDED.target_value, target_method=EXCLUDED.target_method, weightage=EXCLUDED.weightage, is_active=EXCLUDED.is_active, sort_order=EXCLUDED.sort_order`,
                     [scheme.id, staffClass, ...values]);
             }
+            /* Stored in the order payoutFor reads them: ascending "up to %", the top band last. */
             let tier = 1;
-            for (const [upTo, payout] of input.slabs) {
+            for (const [upTo, payout] of sortLadder(input.slabs, ([upTo]) => upTo)) {
                 await client.query(`INSERT INTO targets.score_payout_slabs (scheme_id, staff_class, tier, up_to_pct, payout_pct) VALUES ($1,$2,$3,$4,$5)`,
                     [scheme.id, staffClass, tier++, upTo, payout]);
             }
@@ -2272,6 +2306,93 @@ const monthEndStr = (pm) => {
     return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(last).padStart(2, '0')}`;
 };
 
+/* SCORING SOURCES — a failed read is never a 0 (OWNER_DECISIONS batch 19,
+   24-Sep-2026, "Rok do, 0 mat maano"). Every AUTO parameter source of the RSO
+   and showroom scorecards is read through `scoringSources()`:
+     - ABSENT BY DESIGN: the source's table does not exist in this deployment
+       (PostgreSQL 42P01, undefined_table) on a source marked `optional` -
+       that parameter's actual stays 0, exactly as before.
+     - READ FAILED: anything else (connection lost, timeout, permission, a
+       JavaScript error thrown inside a helper, or a 42P01 on a source that is
+       NOT optional) - the source is recorded and, once every read has
+       settled, the scorecard THROWS a SCORING_SOURCE_UNREADABLE error naming
+       every failed source. computeIncentive / computeStaffPayout turn that
+       into `scoring_unavailable` + `scoring_failed_sources` with no payable
+       figure, and refuseIfScoringUnavailable makes both finalizes answer 409.
+   Only 42P01 means "absent". 3F000 (undefined schema) is deliberately NOT
+   included: every source here reads a schema-qualified TABLE, and PostgreSQL
+   reports a missing schema on a FROM read as 42P01 (verified on PostgreSQL
+   18); 3F000 only arises for a bare function reference, which would be a
+   broken deployment, not an optional module. 42883 (undefined function, e.g.
+   crm.valid_mobile) likewise means the table IS there but broken - a failure. */
+const SCORING_SOURCE_LABELS = Object.freeze({
+    rso_sales: 'RSO sales',
+    category_split: 'Category sales and special tags',
+    primary_branch: 'RSO selling showroom (from sales)',
+    kitty_net: 'Kitty net value',
+    kitty_net_branch: 'Showroom kitty net value',
+    kitty_period_windows: 'Kitty period windows',
+    kitty_periods: 'Kitty period values',
+    collection: 'Collection (App payment base)',
+    app_collection: 'App payment collection',
+    showroom_collection: 'Showroom collection',
+    store_sale: 'Store sale',
+    store_targets: 'Showroom targets',
+    kitty: 'Kitty',
+    data_fill: 'Customer data fill',
+    reference: 'References',
+    google_review: 'Google reviews',
+    celebration: 'Celebrations',
+    rso_count: 'Showroom RSO count',
+});
+const sourceReader = (tag) => {
+    const failed = [];
+    /* `load` is a thunk so a helper that throws synchronously is caught too. */
+    const read = (source, load, { optional = false, empty = [] } = {}) =>
+        Promise.resolve().then(load).catch((e) => {
+            if (optional && e?.code === '42P01') return empty;          // absent by design: today's 0
+            if (!failed.some((f) => f.source === source)) {
+                failed.push({ source, label: SCORING_SOURCE_LABELS[source] || source, ...(e?.code ? { code: String(e.code) } : {}) });
+            }
+            console.warn(`[${tag}] source "${source}" could not be read:`, e?.message);
+            return empty;
+        });
+    return { read, failed };
+};
+const scoringSources = () => {
+    const { read, failed } = sourceReader('scoring');
+    /* Call after Promise.all: never score on a partly-read scorecard. */
+    const assertAllRead = () => {
+        if (!failed.length) return;
+        throw Object.assign(
+            new Error(`Scoring source(s) could not be read: ${failed.map((f) => f.label).join(', ')}.`),
+            { code: 'SCORING_SOURCE_UNREADABLE', failedSources: failed.map((f) => ({ ...f })) });
+    };
+    return { read, assertAllRead };
+};
+/* BASE incentive (OWNER_DECISIONS batch 19, extended 24-Sep-2026: the base
+   collection and kitty heads ARE the incentive). Same two cases as scoring.
+   A failed base read has no roster-level fallback - the heads themselves
+   cannot be worked out - so the whole payout is refused with a 409 that names
+   every failed source (the page shows the message; `details` carries the
+   list). computeIncentive / computeStaffPayout throw it, so both finalizes,
+   which compute first, refuse before anything is written. */
+const INCENTIVE_UNAVAILABLE_MESSAGE =
+    'The incentive cannot be worked out because some data could not be read just now. '
+    + 'No figure is shown and nothing was saved. Try again in a moment.';
+const incentiveSources = () => {
+    const { read, failed } = sourceReader('incentive');
+    const assertAllRead = () => {
+        if (!failed.length) return;
+        const list = failed.map((f) => ({ ...f }));
+        throw Object.assign(
+            new Error(`${INCENTIVE_UNAVAILABLE_MESSAGE} Could not read: ${list.map((f) => f.label).join(', ')}.`),
+            { status: 409, code: 'INCENTIVE_UNAVAILABLE', failedSources: list,
+                details: { incentive_unavailable: true, failed_sources: list } });
+    };
+    return { read, assertAllRead };
+};
+
 /** Phase-3 RSO SCORING — per-RSO scorecard for the month (owner spec
  *  2026-06-13). Reads the locked Scoring config (rso) + live actuals from each
  *  parameter's source, applies Score = (Actual ÷ (Base×Target%)) [Sec-1] or
@@ -2299,37 +2420,32 @@ export const computeRsoScoring = async ({ month, user }) => {
     const rsoTgtMap = new Map();
     for (const t of targets) { const m = rsoTgtMap.get(t.rso_key) || {}; m[t.head_slug] = Number(t.resolved_value || 0); rsoTgtMap.set(t.rso_key, m); }
 
-    /* OPEN HAZARD, recorded not fixed (GAP-02 follow-up, 21-Sep-2026). Every
-       AUTO parameter source below is read with `.catch(() => [])`. If one of
-       them fails, this read does NOT throw: that parameter's actual silently
-       becomes 0, TotalScore drops, a lower payout slab is picked, and everyone
-       in the class is UNDER-paid with `scoring_unavailable` never set and the
-       page showing an ordinary, finalizable payout. The right answer is either
-       to mark that parameter's actual as UNKNOWN (partial coverage) or to
-       propagate, so a partly-failed scorecard read cannot quietly move the
-       payout percentage. It is not done here because it changes the rupees
-       actually paid and needs an owner decision, and because some of these
-       sources (customer_reference.referrals, google_reviews.reviews) may be
-       absent by design in a deployment - "table not there" and "read failed"
-       must be told apart first, or every payout would be blocked. Do not read
-       the scorecard-failure hole as closed. */
+    /* The OPEN HAZARD once recorded here (GAP-02 follow-up, 21-Sep-2026) is
+       CLOSED by OWNER_DECISIONS batch 19: no source is read with
+       `.catch(() => [])` any more. A source whose table is absent by design
+       (42P01, `optional`) scores 0 as before; ANY other failed read throws
+       (assertAllRead), so the payout is marked scoring_unavailable, names the
+       source, and cannot be finalized - nobody is paid less because a read
+       failed. See scoringSources() above. */
+    const src = scoringSources();
     const [collAct, appRows, storeActMap, storeTargets, kittyByRso, fillRows, refRows, gRows, celRows] = await Promise.all([
         /* App Payment BASE = the RSO's actual collection — computed the SAME way
            as the Collection achievement (SUM collection_value over the month),
            so a collection with NO collection-target still scores (owner rule). */
-        collectionAchievement({ month }),
-        pool.query(`SELECT rso_key, COALESCE(SUM(COALESCE((raw_row->>'APPCOLLECTION')::numeric,0)),0)::float app
+        src.read('collection', () => collectionAchievement({ month }), { optional: true, empty: new Map() }),
+        src.read('app_collection', () => pool.query(`SELECT rso_key, COALESCE(SUM(COALESCE((raw_row->>'APPCOLLECTION')::numeric,0)),0)::float app
                       FROM collections.daily_performance
                      WHERE collection_date >= $1 AND collection_date < ($1::date + INTERVAL '1 month') AND rso_key IS NOT NULL
-                     GROUP BY rso_key`, [pm]).then((r) => r.rows).catch(() => []),
-        storeAchievement({ month, user: su }),
-        getStoreTargets({ month, user: su }),
-        kittyAchievement({ month }).then((k) => k.byRso),
-        crmDataFill.scoringActuals({ user: su, from: pm, to: monthEndStr(pm) }).then((d) => d.byRso || []).catch(() => []),
-        pool.query(`SELECT rso_emp_code AS emp, COUNT(*)::int n FROM customer_reference.referrals WHERE ref_date>=$1 AND ref_date<($1::date + INTERVAL '1 month') GROUP BY rso_emp_code`, [pm]).then((r) => r.rows).catch(() => []),
-        pool.query(`SELECT rso_emp_code AS emp, COUNT(*)::int n FROM google_reviews.reviews WHERE review_ts>=$1 AND review_ts<($1::date + INTERVAL '1 month') AND rso_emp_code IS NOT NULL GROUP BY rso_emp_code`, [pm]).then((r) => r.rows).catch(() => []),
-        pool.query(`SELECT c.rso_emp_code AS emp, COUNT(*)::int n FROM crm.celebrations ce JOIN crm.customers c ON c.branch_id=ce.branch_id AND c.cust_id=ce.cust_id WHERE ce.celebrated=TRUE AND ce.photo_data IS NOT NULL AND ce.celebration_date>=$1 AND ce.celebration_date<($1::date + INTERVAL '1 month') GROUP BY c.rso_emp_code`, [pm]).then((r) => r.rows).catch(() => []),
+                     GROUP BY rso_key`, [pm]).then((r) => r.rows), { optional: true }),
+        src.read('store_sale', () => storeAchievement({ month, user: su }), { empty: new Map() }),
+        src.read('store_targets', () => getStoreTargets({ month, user: su }), { empty: { rows: [] } }),
+        src.read('kitty', () => kittyAchievement({ month }).then((k) => k.byRso), { optional: true, empty: new Map() }),
+        src.read('data_fill', () => crmDataFill.scoringActuals({ user: su, from: pm, to: monthEndStr(pm) }).then((d) => d.byRso || []), { optional: true }),
+        src.read('reference', () => pool.query(`SELECT rso_emp_code AS emp, COUNT(*)::int n FROM customer_reference.referrals WHERE ref_date>=$1 AND ref_date<($1::date + INTERVAL '1 month') GROUP BY rso_emp_code`, [pm]).then((r) => r.rows), { optional: true }),
+        src.read('google_review', () => pool.query(`SELECT rso_emp_code AS emp, COUNT(*)::int n FROM google_reviews.reviews WHERE review_ts>=$1 AND review_ts<($1::date + INTERVAL '1 month') AND rso_emp_code IS NOT NULL GROUP BY rso_emp_code`, [pm]).then((r) => r.rows), { optional: true }),
+        src.read('celebration', () => pool.query(`SELECT c.rso_emp_code AS emp, COUNT(*)::int n FROM crm.celebrations ce JOIN crm.customers c ON c.branch_id=ce.branch_id AND c.cust_id=ce.cust_id WHERE ce.celebrated=TRUE AND ce.photo_data IS NOT NULL AND ce.celebration_date>=$1 AND ce.celebration_date<($1::date + INTERVAL '1 month') GROUP BY c.rso_emp_code`, [pm]).then((r) => r.rows), { optional: true }),
     ]);
+    src.assertAllRead();
 
     const appByKey = new Map(appRows.map((r) => [r.rso_key, Number(r.app) || 0]));
     const stTarget = new Map();
@@ -2399,22 +2515,26 @@ export const computeStaffScoring = async ({ month, staffClass, user }) => {
     const pm = normMonth(month);
     const su = user?.role === 'user' ? { role: 'super_admin' } : user;
 
-    /* Same OPEN HAZARD as computeRsoScoring above: every auto source here is
-       read with `.catch(() => [])`, so one failed read silently scores that
-       parameter 0 and under-pays the whole class with no signal. Recorded, not
-       fixed: it moves the rupees actually paid and needs an owner decision. */
+    /* Same rule as computeRsoScoring (OWNER_DECISIONS batch 19 closes the
+       OPEN HAZARD once recorded here): absent-by-design table (42P01 on an
+       `optional` source) = 0 as before; any other failed read stops the
+       scorecard, names the source, and blocks finalize. The showroom RSO count
+       is NOT optional: `employees` is the staff roster itself, and a 0 there
+       would silently zero every per_rso_multiple target. */
+    const src = scoringSources();
     const [collRows, storeActMap, storeTargets, kittyBranch, fillShow, refRows, gRows, celRows, rsoCntRows] = await Promise.all([
-        pool.query(`SELECT _branch_id bid, COALESCE(SUM(collection_value),0)::float total, COALESCE(SUM(COALESCE((raw_row->>'APPCOLLECTION')::numeric,0)),0)::float app
-                      FROM collections.daily_performance WHERE collection_date>=$1 AND collection_date<($1::date + INTERVAL '1 month') AND _branch_id IS NOT NULL GROUP BY _branch_id`, [pm]).then((r) => r.rows).catch(() => []),
-        storeAchievement({ month, user: su }),
-        getStoreTargets({ month, user: su }),
-        kittyAchievement({ month }).then((k) => k.byBranch),
-        crmDataFill.scoringActuals({ user: su, from: pm, to: monthEndStr(pm) }).then((d) => d.byShowroom || []).catch(() => []),
-        pool.query(`SELECT branch_id bid, COUNT(*)::int n FROM customer_reference.referrals WHERE ref_date>=$1 AND ref_date<($1::date + INTERVAL '1 month') GROUP BY branch_id`, [pm]).then((r) => r.rows).catch(() => []),
-        pool.query(`SELECT branch_id bid, COUNT(*)::int n FROM google_reviews.reviews WHERE review_ts>=$1 AND review_ts<($1::date + INTERVAL '1 month') GROUP BY branch_id`, [pm]).then((r) => r.rows).catch(() => []),
-        pool.query(`SELECT c.branch_id bid, COUNT(*)::int n FROM crm.celebrations ce JOIN crm.customers c ON c.branch_id=ce.branch_id AND c.cust_id=ce.cust_id WHERE ce.celebrated=TRUE AND ce.photo_data IS NOT NULL AND ce.celebration_date>=$1 AND ce.celebration_date<($1::date + INTERVAL '1 month') GROUP BY c.branch_id`, [pm]).then((r) => r.rows).catch(() => []),
-        pool.query(`SELECT branch_id bid, COUNT(*)::int n FROM employees WHERE role='user' AND is_active=TRUE AND branch_id IS NOT NULL GROUP BY branch_id`).then((r) => r.rows).catch(() => []),
+        src.read('showroom_collection', () => pool.query(`SELECT _branch_id bid, COALESCE(SUM(collection_value),0)::float total, COALESCE(SUM(COALESCE((raw_row->>'APPCOLLECTION')::numeric,0)),0)::float app
+                      FROM collections.daily_performance WHERE collection_date>=$1 AND collection_date<($1::date + INTERVAL '1 month') AND _branch_id IS NOT NULL GROUP BY _branch_id`, [pm]).then((r) => r.rows), { optional: true }),
+        src.read('store_sale', () => storeAchievement({ month, user: su }), { empty: new Map() }),
+        src.read('store_targets', () => getStoreTargets({ month, user: su }), { empty: { rows: [] } }),
+        src.read('kitty', () => kittyAchievement({ month }).then((k) => k.byBranch), { optional: true, empty: new Map() }),
+        src.read('data_fill', () => crmDataFill.scoringActuals({ user: su, from: pm, to: monthEndStr(pm) }).then((d) => d.byShowroom || []), { optional: true }),
+        src.read('reference', () => pool.query(`SELECT branch_id bid, COUNT(*)::int n FROM customer_reference.referrals WHERE ref_date>=$1 AND ref_date<($1::date + INTERVAL '1 month') GROUP BY branch_id`, [pm]).then((r) => r.rows), { optional: true }),
+        src.read('google_review', () => pool.query(`SELECT branch_id bid, COUNT(*)::int n FROM google_reviews.reviews WHERE review_ts>=$1 AND review_ts<($1::date + INTERVAL '1 month') GROUP BY branch_id`, [pm]).then((r) => r.rows), { optional: true }),
+        src.read('celebration', () => pool.query(`SELECT c.branch_id bid, COUNT(*)::int n FROM crm.celebrations ce JOIN crm.customers c ON c.branch_id=ce.branch_id AND c.cust_id=ce.cust_id WHERE ce.celebrated=TRUE AND ce.photo_data IS NOT NULL AND ce.celebration_date>=$1 AND ce.celebration_date<($1::date + INTERVAL '1 month') GROUP BY c.branch_id`, [pm]).then((r) => r.rows), { optional: true }),
+        src.read('rso_count', () => pool.query(`SELECT branch_id bid, COUNT(*)::int n FROM employees WHERE role='user' AND is_active=TRUE AND branch_id IS NOT NULL GROUP BY branch_id`).then((r) => r.rows)),
     ]);
+    src.assertAllRead();
     const collByBranch = new Map(collRows.map((r) => [Number(r.bid), r]));
     const stTarget = new Map();
     for (const t of storeTargets.rows) { const m = stTarget.get(t.branch_id) || {}; m[t.head_slug] = Number(t.resolved_value || 0); stTarget.set(t.branch_id, m); }
@@ -2635,8 +2755,9 @@ const collectionAchievement = async ({ month, dashboard = false }) => {
         );
         for (const r of rows) map.set(r.rso_key, dashboard && r.v == null ? null : Number(r.v || 0));
     } catch (e) {
-        if (dashboard) throw e;
-        if (e.code !== '42P01') console.warn('[targets] collectionAchievement:', e.message);  // 42P01 = table not yet created
+        /* OWNER_DECISIONS batch 19: only a missing table (42P01) is an empty
+           answer; any other failure reaches the caller, never a silent 0. */
+        if (dashboard || e.code !== '42P01') throw e;
     }
     return map;
 };
@@ -2683,12 +2804,10 @@ const kittyAchievement = async ({ month, dashboard = false }) => {
                 );
                 accumulate(rows);
             } catch (e2) {
-                if (dashboard) throw e2;
-                if (e2.code !== '42P01') console.warn('[targets] kittyAchievement (legacy):', e2.message);
+                if (dashboard || e2.code !== '42P01') throw e2;   // batch 19: a failed read is not a 0
             }
         } else {
-            if (dashboard) throw e;
-            console.warn('[targets] kittyAchievement:', e.message);
+            throw e;                                         // batch 19: a failed read is not a 0
         }
     }
     return { byRso, byBranch };
@@ -3186,7 +3305,7 @@ export const importStoreTemplate = async ({ month, buffer, user, reason = null, 
 };
 
 export const buildRsoTemplate = async ({ month, user }) => {
-    const grid = await getRsoGrid({ month, user, page: 1, perPage: 10000 });
+    const grid = await getRsoGrid({ month, user, unpaged: true });
     /* Kitty Periods = month-level setting (÷K), pre-filled on every row for
        visibility — the import reads the FIRST filled value. Same source the
        engine uses (saved → last month → default). */
@@ -3304,7 +3423,7 @@ const kittyNetByRso = async ({ month }) => {
             `SELECT rso_key, COALESCE(SUM(net_value_total), 0)::float AS v
                FROM kitty.monthly_performance WHERE period_month = $1 AND rso_key IS NOT NULL GROUP BY rso_key`, [pm]);
         for (const r of rows) map.set(r.rso_key, Number(r.v || 0));
-    } catch (e) { if (e.code !== '42P01') console.warn('[targets] kittyNet:', e.message); }
+    } catch (e) { if (e.code !== '42P01') throw e; }   // 42P01 = table absent by design; anything else is NOT a 0 (batch 19)
     return map;
 };
 
@@ -3318,7 +3437,7 @@ const kittyNetByBranch = async ({ month }) => {
             `SELECT _branch_id, COALESCE(SUM(net_value_total), 0)::float AS v
                FROM kitty.monthly_performance WHERE period_month = $1 AND _branch_id IS NOT NULL GROUP BY _branch_id`, [pm]);
         for (const r of rows) map.set(Number(r._branch_id), Number(r.v || 0));
-    } catch (e) { if (e.code !== '42P01') console.warn('[targets] kittyNetBranch:', e.message); }
+    } catch (e) { if (e.code !== '42P01') throw e; }   // 42P01 = table absent by design; anything else is NOT a 0 (batch 19)
     return map;
 };
 
@@ -3358,9 +3477,9 @@ const kittyStoredWindows = async ({ month }) => {
     try {
         const { rows } = await pool.query(
             `SELECT period_no, MIN(period_start)::text AS s, MIN(period_end)::text AS e, COUNT(*)::int AS n
-               FROM kitty.period_performance WHERE period_month = $1 GROUP BY period_no`, [pm]);
+               FROM kitty.period_performance WHERE period_month = $1 AND period_no > 0 GROUP BY period_no`, [pm]);   // period_no < 0 = FTD day windows, never periods
         for (const r of rows) map.set(Number(r.period_no), { start: r.s, end: r.e, rows: Number(r.n) });
-    } catch (e) { if (e.code !== '42P01') console.warn('[targets] kittyStoredWindows:', e.message); }
+    } catch (e) { if (e.code !== '42P01') throw e; }   // 42P01 = table absent by design; anything else is NOT a 0 (batch 19)
     return map;
 };
 
@@ -3374,14 +3493,14 @@ const kittyPeriodsByRso = async ({ month }) => {
                     COALESCE(SUM(new_value_total), 0)::float AS gross,
                     COALESCE(SUM(net_value_total), 0)::float AS net
                FROM kitty.period_performance
-              WHERE period_month = $1 AND rso_key IS NOT NULL
+              WHERE period_month = $1 AND period_no > 0 AND rso_key IS NOT NULL
               GROUP BY rso_key, period_no`, [pm]);
         for (const r of rows) {
             const inner = map.get(r.rso_key) || new Map();
             inner.set(Number(r.period_no), { gross: Number(r.gross) || 0, net: Number(r.net) || 0 });
             map.set(r.rso_key, inner);
         }
-    } catch (e) { if (e.code !== '42P01') console.warn('[targets] kittyPeriodsByRso:', e.message); }
+    } catch (e) { if (e.code !== '42P01') throw e; }   // 42P01 = table absent by design; anything else is NOT a 0 (batch 19)
     return map;
 };
 
@@ -3460,18 +3579,26 @@ export const computeIncentive = async ({ month, user }) => {
        carry no branch, which branch-scoping would otherwise drop). */
     const su = user?.role === 'user' ? { role: 'super_admin' } : user;
 
+    /* OWNER_DECISIONS batch 19: every synced source is read through
+       incentiveSources() - a failed read refuses the payout (409, source
+       named, no head reported), a table absent by design (42P01, `optional`)
+       keeps today's 0. The app's own saved targets and branch maps are not
+       synced sources; they reject the request as they always did. */
+    const src = incentiveSources();
+    const emptyKitty = { byRso: new Map(), byBranch: new Map() };
     const [saved, rsoAct, collAct, kittyNet, storeActMap, storeTargets, kittyGross, split, primary, maps] = await Promise.all([
         getRsoSaved({ month, user: su }),
-        rsoAchievement({ month }),
-        collectionAchievement({ month }),
-        kittyNetByRso({ month }),
-        storeAchievement({ month, user: su }),
-        getStoreTargets({ month, user: su }),
-        kittyAchievement({ month }),
-        categorySplit({ month, schemeId, tagThresholds }),
-        rsoPrimaryBranch({ month }),
+        src.read('rso_sales', () => rsoAchievement({ month }), { empty: new Map() }),
+        src.read('collection', () => collectionAchievement({ month }), { optional: true, empty: new Map() }),
+        src.read('kitty_net', () => kittyNetByRso({ month }), { optional: true, empty: new Map() }),
+        src.read('store_sale', () => storeAchievement({ month, user: su }), { empty: new Map() }),
+        src.read('store_targets', () => getStoreTargets({ month, user: su }), { empty: { rows: [] } }),
+        src.read('kitty', () => kittyAchievement({ month }), { optional: true, empty: emptyKitty }),
+        src.read('category_split', () => categorySplit({ month, schemeId, tagThresholds }), { empty: new Map() }),
+        src.read('primary_branch', () => rsoPrimaryBranch({ month }), { empty: new Map() }),
         liveBranchMaps(),
     ]);
+    src.assertAllRead();
     const { salaries, targets } = saved;
     /* Kitty has TWO numbers: GROSS new value (= the achievement % shown on the
        dashboard, owner rule 2026-06-09) drives the SLAB; NET value (new −
@@ -3486,7 +3613,11 @@ export const computeIncentive = async ({ month, user }) => {
     const kPeriods = Math.max(1, Math.trunc(Number(cfg.settings?.kitty_periods_count) || 1));
     let periodWindows = null, periodData = new Map(), periodsStale = false;
     if (kPeriods > 1) {
-        const [storedWin, byRso] = await Promise.all([kittyStoredWindows({ month }), kittyPeriodsByRso({ month })]);
+        const [storedWin, byRso] = await Promise.all([
+            src.read('kitty_period_windows', () => kittyStoredWindows({ month }), { optional: true, empty: new Map() }),
+            src.read('kitty_periods', () => kittyPeriodsByRso({ month }), { optional: true, empty: new Map() }),
+        ]);
+        src.assertAllRead();   // a failed period read must not fall back to the monthly path or pay 0
         periodWindows = kittyPeriodWindows(normMonth(month), kPeriods);
         periodData = byRso;
         periodsStale = storedWin.size > periodWindows.length
@@ -3699,8 +3830,9 @@ export const computeIncentive = async ({ month, user }) => {
        month with no scorecard keeps paying and keeps finalizing. */
     let scoringMap = new Map();
     let scoringUnavailable = false;
+    let scoringFailedSources = null;   // batch 19: WHICH source could not be read, when known
     try { scoringMap = await computeRsoScoring({ month, user: su }); }
-    catch (e) { scoringUnavailable = true; console.warn('[scoring] unavailable:', e.message); }
+    catch (e) { scoringUnavailable = true; scoringFailedSources = e?.failedSources ?? null; console.warn('[scoring] unavailable:', e.message); }
     for (const r of rows) {
         r.base_incentive = r.total;
         if (scoringUnavailable) {
@@ -3708,7 +3840,7 @@ export const computeIncentive = async ({ month, user }) => {
                ₹ stays on base_incentive and total is null — never ₹0, and never
                the un-scored figure dressed up as the amount to pay. */
             r.scoring_unavailable = true;
-            r.scoring = { unavailable: true };
+            r.scoring = scoringFailedSources ? { unavailable: true, failed_sources: scoringFailedSources } : { unavailable: true };
             r.total = null;
             continue;
         }
@@ -3733,7 +3865,8 @@ export const computeIncentive = async ({ month, user }) => {
     return { month: normMonth(month).slice(0, 7), scheme: cfg.scheme || null, locked: cfg.locked, tagThreshold,
         grandTotal: scoringUnavailable ? null : r2(scoped.reduce((a, r) => a + r.total, 0)),
         ...(scoringUnavailable
-            ? { scoring_unavailable: true, base_grand_total: r2(scoped.reduce((a, r) => a + (Number(r.base_incentive) || 0), 0)) }
+            ? { scoring_unavailable: true, ...(scoringFailedSources ? { scoring_failed_sources: scoringFailedSources } : {}),
+                base_grand_total: r2(scoped.reduce((a, r) => a + (Number(r.base_incentive) || 0), 0)) }
             : {}),
         rows: scoped };
 };

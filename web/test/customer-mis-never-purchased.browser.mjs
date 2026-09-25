@@ -26,6 +26,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { clearStaleFailure } from './helpers/evidenceDir.mjs';
 import { answerLiveEvents, liveEventsStats } from './helpers/liveEvents.mjs';
+import { sweepPhoneAll } from './helpers/phone-sweep-all.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
 
 const require = createRequire(import.meta.url);
@@ -33,7 +34,7 @@ const { chromium } = require(path.join(process.env.SUNAAR_QA_NODE_MODULES || 'C:
 const base = process.env.SUNAAR_QA_BASE || 'http://127.0.0.1:5441';
 const evidenceDir = process.env.SUNAAR_QA_EVIDENCE_DIR ? path.resolve(process.env.SUNAAR_QA_EVIDENCE_DIR) : null;
 clearStaleFailure(evidenceDir, 'customer-mis-never-purchased-failure.png');   // null when evidence is not requested: a no-op
-const report = { fixtureOnly: true, checks: [], pageErrors: [], blockedExternal: [], unexpectedWrites: [], misRequests: [], routeErrors: [] };
+const report = { fixtureOnly: true, checks: [], pageErrors: [], blockedExternal: [], unexpectedWrites: [], misRequests: [], routeErrors: [], phoneLayout: [] };
 
 const user = { id: 999996, role: 'super_admin', account_type: 'admin', full_name: 'MIS History QA Fixture', role_display: 'Super Admin' };
 const emptyEnvelope = { rows: [], total: 0, pages: 0, page: 1, perPage: 50 };
@@ -160,15 +161,24 @@ try {
         const url = new URL(request.url());
         return url.pathname === '/api/crm/customer-mis' && predicate(url.searchParams);
     });
-    const filterBar = page.locator('.customer360-mis-filters');
+    /* The report's own Tools bar (Apply report, Reset filters, Refresh, Export CSV). */
+    const filterBar = page.locator('form .ax-appbar-tools');
     const barButton = (name) => filterBar.getByRole('button', { name, exact: true }).filter({ visible: true }).first();
     const ageBox = page.getByRole('combobox', { name: 'Age of latest observed purchase', exact: true });
     const option = (label) => page.getByRole('option', { name: new RegExp(`^${label}`) });
-    const customerTable = page.getByRole('table', { name: 'Customer purchase history segments', exact: true });
-    const customerLinks = () => customerTable.getByRole('link', { name: /^MIS History Customer \d+$/ }).count();
+    /* The customer list: the record list whose cards open a customer. One
+       link per card head (the card body repeats it inside its facts). */
+    const customerTable = page.locator('.ax-list').filter({ has: page.locator('.ax-list-head').getByRole('link', { name: /^MIS History Customer \d+$/ }) });
+    const customerLinks = () => customerTable.locator('.ax-list-head').getByRole('link', { name: /^MIS History Customer \d+$/ }).count();
+    /* A card's history age is one of its facts, shown once the card is open. */
+    const historyAgeShown = async (label) => {
+        const card = customerTable.locator('.ax-list-card').first();
+        if ((await card.getAttribute('data-open')) !== 'true') await card.locator('.ax-list-caret').click();
+        await card.locator('.ax-list-facts').getByText(label, { exact: true }).first().waitFor();
+    };
     const records = async (count, message) => {
         await page.waitForFunction((expected) => {
-            const summary = document.querySelector('.app-pagination__summary');
+            const summary = document.querySelector('.ax-pager .ax-pager-stats');
             return Boolean(summary) && new RegExp(`Records:\\s*${expected}(?!\\d)`).test(summary.textContent || '');
         }, count, { timeout: 15000 }).catch(() => { throw new Error(message); });
     };
@@ -181,7 +191,7 @@ try {
     let loaded = misRequest();
     await page.goto(`${base}/crm/customer-mis`);
     await loaded;
-    await customerTable.getByText('MIS History Customer 2', { exact: true }).first().waitFor({ timeout: 20000 });
+    await customerTable.getByRole('link', { name: 'MIS History Customer 2', exact: true }).first().waitFor({ timeout: 20000 });
 
     /* 1. Start not configured: Never purchased disabled with its reason. */
     await openAges();
@@ -196,13 +206,13 @@ try {
     await option(UNKNOWN_LABEL).click();
     await barButton('Apply report').click();
     await applied;
-    await customerTable.getByText(UNKNOWN_LABEL, { exact: true }).first().waitFor();
+    await historyAgeShown(UNKNOWN_LABEL);
     await records(TOTAL, 'the history-unknown view lists every matching customer');
     assert.equal(await customerLinks(), 50, 'fixed 50 rows per page');
     applied = misRequest((params) => params.get('recency') === 'history_unknown' && params.get('page') === '2');
     await page.getByRole('button', { name: 'Next page', exact: true }).first().click();
     await applied;
-    await customerTable.getByText('MIS History Customer 51', { exact: true }).waitFor();
+    await customerTable.getByRole('link', { name: 'MIS History Customer 51', exact: true }).first().waitFor();
     assert.equal(await customerLinks(), TOTAL - 50, 'page 2 holds the remaining rows, filtered by the server');
     assert.equal(state.refused, 0, 'the page never asked for Never purchased while the start was not set');
     report.checks.push({ step: 'start not set: Never purchased disabled with a hint; History unknown filters server-side in pages of 50', status: 'pass' });
@@ -237,7 +247,7 @@ try {
     await closeAges();
     state.hold = deferred();
     const held = misRequest((params) => params.get('q') === 'History');
-    await page.getByRole('textbox', { name: 'Customer name or ID', exact: true }).fill('History');
+    await page.getByRole('searchbox', { name: 'Customer name or ID', exact: true }).fill('History');
     await barButton('Apply report').click();
     await held;
     await openAges();
@@ -249,8 +259,10 @@ try {
     state.hold.resolve();
     state.hold = null;
     await applied;
-    await customerTable.getByText(NEVER_LABEL, { exact: true }).first().waitFor();
-    await page.locator('.app-filter-chip[aria-label="Remove Never purchased · complete history filter"]').waitFor({ state: 'attached' });
+    await historyAgeShown(NEVER_LABEL);
+    /* The applied history age is named on the bar itself, with no unapplied change pending. */
+    assert.ok(((await ageBox.textContent()) || '').includes(NEVER_LABEL), 'the bar names the applied history age');
+    assert.equal(await page.getByText('Filters changed. Apply report to update the data.', { exact: true }).count(), 0);
     report.checks.push({ step: 'start configured: Never purchased enabled, not flickering while loading, and applies as a filter', status: 'pass' });
 
     /* 3. A transient failure is a load error, not "the start is not set". */
@@ -269,7 +281,7 @@ try {
           retried, and the option is disabled again. */
     state.historyStart = null;
     const refusedBefore = state.refused;
-    await page.getByRole('button', { name: 'Try again', exact: true }).first().click();
+    await page.getByRole('button', { name: 'Retry', exact: true }).first().click();
     await page.getByText(BLOCKED, { exact: true }).first().waitFor({ timeout: 20000 });
     await page.waitForTimeout(2500); // longer than the 1.5 s retry delay
     assert.equal(state.refused - refusedBefore, 1, 'a refusal is not retried');
@@ -282,8 +294,23 @@ try {
         await page.screenshot({ path: path.join(evidenceDir, 'customer-mis-never-purchased-refused-1440.png'), fullPage: true });
     }
     await barButton('Reset filters').click();
-    await customerTable.getByText('MIS History Customer 2', { exact: true }).first().waitFor();
+    await customerTable.getByRole('link', { name: 'MIS History Customer 2', exact: true }).first().waitFor();
     report.checks.push({ step: 'a refusal is explained once, not retried, and disables Never purchased again', status: 'pass' });
+
+    /* 5. Phone layout (owner, 24-Sep-2026): the report with its first card
+          opened on its history age, at 360 / 390 / 430 on a touch screen
+          (helpers/mobile-probe.mjs). */
+    await sweepPhoneAll(page, 'customer-mis-never-purchased', {
+        results: report.phoneLayout,
+        shots: evidenceDir,
+        open: async () => {
+            await page.goto(`${base}/crm/customer-mis`);
+            const card = customerTable.locator('.ax-list-card').first();
+            await card.locator('.ax-list-caret').click();
+            await card.locator('.ax-list-facts').waitFor();
+        },
+    });
+    report.checks.push({ step: 'phone layout probe at 360 / 390 / 430', status: 'pass' });
 
     assert.deepEqual(report.pageErrors, []);
     assert.deepEqual(report.blockedExternal, []);

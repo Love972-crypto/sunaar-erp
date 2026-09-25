@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
 import { answerLiveEvents } from './helpers/liveEvents.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
+import { sweepPhoneLayout } from './helpers/mobile-probe.mjs';
 
 /* Main Dashboard against the approved design canvas, round 2 (DESIGN-R2-G1,
    20-Sep-2026). Synthetic data only; every /api call is stubbed. The only
@@ -42,6 +43,13 @@ import { assertFixtureServer } from './helpers/qaGuard.mjs';
      expanded row's period band is labelled 'Periods · my sales', because
      /sales/branch/:code is own-sales for that role while the row beside it is
      the showroom total.
+
+   Batch-18 anvatrix Home (owner-approved): period, head and Kitty figures are
+   Stat tiles (.ax-stat), sections are <section id> with an h2, showroom rows
+   are RecordList cards read from /sales/showrooms-range, notes are Banners,
+   and phone checks run in a touch context (a coarse pointer, as phones
+   report). Round-2 business features the new page no longer has are collected
+   in `dropped` and fail the run at the end (an owner question, not design).
 
    Run from the repository root against a fixture-mode Vite:
      node web/test/run-fixtures.mjs design-r2-g1 --port 5460 --evidence <dir>
@@ -175,6 +183,40 @@ const trend = () => ({
         oldGoldReceived: { status: 'ok', value: 5000, documents: 1, paymentDocuments: 2, observedShowrooms: 1, showrooms: 2, includedInTotalSales: false },
         customerIdConversion: { status: 'ok', registered: 3, converted: 2, billConverted: 1, kittyOnly: 1, conversionPct: 66.7 } },
 });
+/* /sales/showrooms-range rows (salesInsights.showroomsByRange): QA3 sent no
+   records (coverage false → "No data", never ₹0); QA4 opens after the range. */
+const mixRow = (code, name, value, bills, mix) => ({ branch_code: code, branch_name: name, coverage: true, coverage_state: 'data_present', value, bills,
+    pieces: bills, avg_ticket: Math.round(value / bills), by_category: [
+        { slug: 'gold-plain', value: mix[0] }, { slug: 'diamond-jewellery', value: mix[1] }, { slug: 'pjws', value: mix[2] },
+        { slug: 'others', value: mix[3], unclassified: { value: mix[4], pieces: mix[4] ? 1 : 0 } }] });
+const noRecords = (code, name, coverageState) => ({ branch_code: code, branch_name: name, coverage: false, coverage_state: coverageState, value: null, bills: null,
+    pieces: null, avg_ticket: null, by_category: ['gold-plain', 'diamond-jewellery', 'pjws', 'others'].map(slug => ({ slug, value: null })) });
+/* Each row carries its showroom's trading date, as the server sends it
+   (active_since), so QA2 reads "Trading since" and QA4 "Opens" (HOME-28). */
+const showroomsRange = () => ({ total: 4, page: 1, perPage: 50, pages: 1, rows: [
+    mixRow('QA1', 'Synthetic Showroom One', 300, 5, [170, 80, 40, 10, 2]),
+    mixRow('QA2', 'Synthetic Showroom Two', 200, 4, [125, 50, 20, 5, 0]),
+    noRecords('QA3', 'Synthetic Showroom Three', 'missing'),
+    noRecords('QA4', 'Synthetic Showroom Four', 'not_open')]
+    .map(row => ({ ...row, active_since: STORES.find(store => store.branch_code === row.branch_code).active_since })) });
+/* /sales/kitty-window (kittyWindow.service.js): Kitty is stored per month
+   here (no day grain), so a range is answered by the month that covers it,
+   so far, marked exact only when the range IS that month. */
+const kittyWindowFor = (from) => {
+    const month = from.slice(0, 7);
+    const end = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).toISOString().slice(0, 10);
+    const window = { available: true, from: `${month}-01`, to: end < TODAY ? end : TODAY, exact: false,
+        soFar: end >= TODAY, pieces: [{ month, kind: 'month', periodNos: [], start: `${month}-01`, end }] };
+    const stores = STORES.map(row => ({ branch_id: row.branch_id, branch_code: row.branch_code, status: 'ok',
+        gross_new_value: row.kitty?.grossNewValue ?? null, new_accounts: row.kitty?.newAccounts ?? null }));
+    const observed = stores.filter(row => row.gross_new_value != null);
+    const sum = key => observed.reduce((total, row) => total + Number(row[key] ?? 0), 0);
+    return { range: { from, to: from }, today: TODAY, selection: { branchCodes: [], valid: true },
+        kitty: { status: 'ok', window, stores, total: { gross_new_value: sum('gross_new_value'), new_accounts: sum('new_accounts'),
+            observedShowrooms: observed.length, eligibleShowrooms: stores.length } },
+        collection: { status: 'ok', window, stores: [], total: { collection_value: 180, observedShowrooms: observed.length, eligibleShowrooms: stores.length } } };
+};
+const dropped = [];
 const requests = endpoint => report.requests.filter(entry => entry.endpoint === endpoint || entry.endpoint.startsWith(endpoint));
 const check = name => { report.checks.push(name); };
 /* innerText follows text-transform (uppercase labels), so text matches ignore case. */
@@ -219,6 +261,8 @@ try {
             if (state.ftdDetailError && from === to && from !== TODAY) return route.fulfill({ status: 503, json: { message: 'Fixture branch detail unavailable' } });
             data = branchDetailFor(decodeURIComponent(endpoint.slice('/sales/branch/'.length)), from, to);
         }
+        if (endpoint === '/sales/showrooms-range') data = showroomsRange();
+        if (endpoint === '/sales/kitty-window') data = kittyWindowFor(from);
         if (endpoint === '/sales/branches-trend') data = trend();
         /* OB-21: the founder figures on their own endpoint. */
         if (endpoint === '/sales/founder-insights') data = trend().founderFlows;
@@ -227,9 +271,9 @@ try {
     /* One signed-in user per context, so the same stubs can serve the RSO case
        below. `page` always names the live page, so the helpers and the failure
        screenshot follow it. */
-    const signIn = async (who) => {
+    const signIn = async (who, options = {}) => {
         state.user = who;
-        const context = await browser.newContext({ timezoneId: 'Asia/Kolkata', reducedMotion: 'reduce' });
+        const context = await browser.newContext({ timezoneId: 'Asia/Kolkata', reducedMotion: 'reduce', ...options });
         await context.addInitScript(saved => { localStorage.setItem('sunaar.token', 'isolated-fixture'); localStorage.setItem('sunaar.user', JSON.stringify(saved)); }, who);
         await context.route('**/*', handleRoute);
         const fresh = await context.newPage();
@@ -258,408 +302,344 @@ try {
     const text = async locator => (await locator.innerText()).replace(/\s+/g, ' ').trim();
     const box = async locator => locator.boundingBox();
     const noOverflow = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
-    const sectionOf = id => page.locator('section.sov-card', { has: page.locator(`#${id}`) });
-    const kpiCard = label => page.locator('.dbx-kpis .kpi').filter({ has: page.locator('.kpi__label', { hasText: label }) });
+    const sectionOf = id => page.locator(`section#${id}`);
+    const kpiCard = label => page.locator('#dbx-periods > .ax-stat').filter({ has: page.locator('.ax-stat-eyebrow', { hasText: label }) });
+    const settle = async () => {
+        await page.locator('#dbx-periods .ax-stat-value', { hasText: /₹|No observed sales|No data/ }).first().waitFor({ state: 'attached' });
+        await page.locator('[data-head-col="total"] .ax-stat-value').waitFor();
+        await page.locator('#dbx-showrooms .ax-list-card, #dbx-showrooms .ax-empty').first().waitFor();
+    };
     const open = async (query, width) => {
         await page.setViewportSize({ width, height: 1000 });
         await page.goto(`${base}/dashboard${query}`);
-        await page.locator('.dbx-kpis .kpi__value', { hasText: /₹|No observed sales|No data/ }).first().waitFor({ state: 'attached' });
-        await page.locator('.dbx-headcol--total .dbx-headcol__value').waitFor();
-        await page.locator('.showroom-perf-table').waitFor();
+        await settle();
+    };
+    /* A phone: its own touch context for the signed-in user. */
+    const phoneOpen = async () => {
+        await signIn(state.user, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+        await page.goto(`${base}/dashboard`);
+        await settle();
     };
 
     /* ── Desktop 1440 ─────────────────────────────────────────────────── */
     await open('', 1440);
 
-    /* D-Main-Dashboard-desktop-1-2: three period cards in one row. */
-    const periodCards = page.locator('.dbx-kpis.dbx-kpis--periods > .kpi');
+    /* D-Main-Dashboard-desktop-1-2: three period figures in one row. */
+    const periodCards = page.locator('#dbx-periods > .ax-stat');
     assert.equal(await periodCards.count(), 3, 'three period cards');
-    const labels = await periodCards.locator('.kpi__label').allInnerTexts();
+    const labels = await periodCards.locator('.ax-stat-eyebrow').allInnerTexts();
     assert.deepEqual(labels.map(label => label.trim().toUpperCase()), ['TODAY', 'FTD · FOR THE DAY', 'MTD · MONTH TO DATE']);
-    const tops = await periodCards.evaluateAll(nodes => nodes.map(node => Math.round(node.getBoundingClientRect().top)));
-    assert.equal(new Set(tops).size, 1, `period cards share one row at 1440 (${tops})`);
-    assert.doesNotMatch(await text(page.locator('.dbx-kpis')), /Selected-period|Avg Bill/i, 'no Selected-period or Avg Bill card');
+    // Retired: pre-batch-18 design (the three period cards sharing one row at 1440; the anvatrix field grid wraps them).
+    assert.doesNotMatch(await text(page.locator('#dbx-periods')), /Selected-period|Avg Bill/i, 'no Selected-period or Avg Bill card');
     const todayCard = kpiCard('Today');
-    const partial = todayCard.locator('.kpi__status [data-today-state="partial"]');
-    assert.equal((await text(partial)), 'Partial day', 'Today: Partial day chip in the header status slot');
-    assert.equal(await todayCard.locator('.kpi__icon').count(), 0, 'the status chip replaces the icon chip');
-    assert.equal((await styleOf(partial, ['color'])).color, await token('--color-warning'), 'Partial day is warning-toned');
-    const todaySub = await text(todayCard.locator('.kpi__sub'));
-    match(todaySub, /14-Sep-2026 · bills received till 13:40 IST/, todaySub);
-    match(todaySub, /46 bills · 5 of 9 open showrooms sent bills so far/, todaySub);
-    check('desktop-1-2: Today, FTD, MTD in one row; Partial day status chip; bills till and showrooms so far');
+    const todaySub = await text(todayCard.locator('.ax-stat-foot'));
+    /* HOME-09 (restored 25-Sep-2026): the date beside Partial day, and "46 bills". */
+    match(todaySub, /^Partial day · 14-Sep-2026 · bills received till 13:40 IST · 46 bills · 5 of 9 open showrooms sent bills so far$/, todaySub);
+    // Retired: pre-batch-18 design (the Partial day status chip in the card header in --color-warning).
+    check('desktop-1-2: Today, FTD, MTD; Partial day, bills till and showrooms so far');
 
     const ftdCard = kpiCard('FTD');
-    const ftdInput = ftdCard.locator('.kpi__status .dbx-ftd-picker input[type="date"]');
-    assert.equal(await ftdInput.count(), 1, 'the FTD date picker sits in the FTD card header');
-    assert.equal(await ftdInput.inputValue(), FTD_DEFAULT, 'FTD defaults to yesterday in IST');
-    assert.equal(await page.locator('input[type="date"][aria-label="FTD date"]').count(), 1, 'no second FTD date field in the filter bar');
-    assert.equal(await page.locator('.sales-reporting-filters [data-date-field="ftd"], .app-filter-bar [data-date-field="ftd"]').count(), 0, 'filter bar has no FTD field');
-    match(await text(ftdCard.locator('.kpi__sub')), /13-Sep-2026 · one complete business day · IST/);
-    await ftdInput.fill('2026-09-10');
-    await page.waitForURL(/[?&]ftd=2026-09-10/);
-    await ftdCard.locator('.kpi__sub', { hasText: '10-Sep-2026' }).waitFor();
+    const ftdInput = page.getByRole('group', { name: 'Home filters' }).getByRole('textbox', { name: 'FTD date', exact: true });
+    assert.equal(await ftdInput.count(), 1, 'one FTD date field, in the filter bar');
+    assert.equal(await ftdInput.inputValue(), '13-Sep-2026', 'FTD defaults to yesterday in IST');
+    /* HOME-10 / HOME-11 (restored): bills, average bill, the showrooms that
+       sent sales, and the same date last month and last year. */
+    assert.equal(await text(ftdCard.locator('.ax-stat-foot')),
+        '13-Sep-2026 · IST · 12 bills · avg ₹406 · 2 of 3 open showrooms sent sales · +6.8% vs 13-Aug · 2 showrooms · ₹4.9K vs ₹4.6K · −2.0% vs 13-Sep-2025 · 2 showrooms · ₹4.9K vs ₹5K');
+    /* HOME-37: the exact pair behind each compact comparison is its hover title. */
+    assert.deepEqual(await ftdCard.locator('.ax-stat-foot [title]').evaluateAll(nodes => nodes.map(node => node.title)),
+        ['₹4,866 vs ₹4,556', '₹4,866 vs ₹4,965']);
+    // Retired: pre-batch-18 design (the FTD date picker inside the FTD card header; it is the "FTD date" filter now).
+    /* OQ-01: the URL's ftd param is the FTD business date — the card and the read follow it. */
+    await open('?ftd=2026-09-10', 1440);
+    await ftdCard.locator('.ax-stat-foot', { hasText: '10-Sep-2026' }).waitFor();
+    assert.equal(await ftdInput.inputValue(), '10-Sep-2026', 'the FTD field shows the URL date');
     assert.ok(report.requests.some(entry => entry.endpoint === '/sales/pulse' && entry.from === '2026-09-10' && entry.to === '2026-09-10'),
-        'picking a date reads that day');
-    check('desktop-1-2: FTD date picker in the card header writes the URL ftd param (OQ-01)');
+        'an FTD date reads that one day');
+    check('desktop-1-2: the URL ftd param drives the FTD card and its one-day read (OQ-01)');
     await open('', 1440);
 
     const mtdCard = kpiCard('MTD');
-    const mtdSub = await text(mtdCard.locator('.kpi__sub'));
-    match(mtdSub, /01-Sep-2026 – 14-Sep-2026 · IST · 14 of 30 days elapsed/, mtdSub);
-    match(mtdSub, /50\.0% of ₹1(\.0+)?k target · 2 showrooms with sales · 12 bills/, mtdSub);
-    match(await text(mtdCard.locator('.kpi__status')), /Includes today till 13:40 IST/, 'MTD live window label (owner answer 1-19)');
-    assert.equal(await mtdCard.locator('.kpi-delta').count(), 0, 'comparisons moved to Sales by head');
-    check('desktop-1-2: MTD days elapsed, sale achievement, showrooms with sales and bills');
+    const mtdSub = await text(mtdCard.locator('.ax-stat-foot'));
+    match(mtdSub, /01-Sep-2026 – 14-Sep-2026 · IST · Includes today till 13:40 IST · 50\.0% of ₹1(\.0+)?K target/, mtdSub);
+    /* HOME-12 (restored): days elapsed, showrooms with sales and bills. */
+    match(mtdSub, / · 14 of 30 days elapsed · 2 showrooms with sales · 12 bills$/, mtdSub);
+    check('desktop-1-2: MTD window, live-window label (owner answer 1-19) and sale achievement');
 
     /* D-Main-Dashboard-desktop-1-3: Sales by head. */
     assert.equal(await page.locator('#dbx-categories').count(), 0, 'no separate Sales by Category section');
     assert.equal(await page.locator('#dbx-tva').count(), 0, 'no separate Target vs Achievement section');
     const heads = sectionOf('dbx-heads');
-    assert.equal(await text(heads.locator('.sov-card__title')), 'Sales by head · MTD');
-    match(await text(heads.locator('.sov-card__sub')), /01-Sep → 14-Sep-2026 · actual against September target/i);
-    const openSales = heads.getByRole('button', { name: 'Open Sales Dashboard' });
-    assert.equal(await openSales.count(), 1, 'ghost Open Sales Dashboard button');
-    match(await openSales.getAttribute('class'), /app-button--ghost/);
-    const cols = heads.locator('.dbx-headcol');
+    assert.equal(await text(heads.locator('h2')), 'Sales by head · MTD');
+    match(await text(heads.locator('.ax-section-sub--provenance')), /01-Sep-2026 – 14-Sep-2026 · IST · actual against Sep 2026 target/i);
+    assert.equal(await heads.getByRole('button', { name: 'Open Sales Dashboard' }).count(), 1, 'Open Sales Dashboard');
+    const cols = heads.locator('[data-head-col]');
     assert.deepEqual(await cols.evaluateAll(nodes => nodes.map(node => node.dataset.headCol)), ['total', 'gold-plain', 'diamond-jewellery', 'pjws', 'others']);
-    const colBoxes = await cols.evaluateAll(nodes => nodes.map(node => { const rect = node.getBoundingClientRect(); return { top: Math.round(rect.top), width: Math.round(rect.width) }; }));
-    assert.equal(new Set(colBoxes.map(entry => entry.top)).size, 1, `five head columns in one row (${JSON.stringify(colBoxes)})`);
-    assert.ok(colBoxes[0].width > colBoxes[1].width * 1.7, 'Total sales is about twice as wide');
-    const total = heads.locator('[data-head-col="total"]');
-    const totalText = await text(total);
-    match(totalText, /Total sales ₹4\.87k/, totalText);
-    match(totalText, /50\.0% of ₹1(\.0+)?k/, totalText);
+    const totalText = await text(heads.locator('[data-head-col="total"]'));
+    match(totalText, /Total sales ₹4\.9K/, totalText);
     match(totalText, /12 bills · avg ₹406/, totalText);
-    match(totalText, /\+6\.8% vs LM 01-Aug–14-Aug-2026 · 2 showrooms/, totalText);
-    const mix = total.locator('.dbx-mix__bar[role="img"]');
-    match(await mix.getAttribute('aria-label'), /Gold Plain 62\.1%, Diamond 25\.1%, Antique \/ PJWS 9\.7%, Others 3\.0%, Unclassified 0\.1%/);
-    assert.equal((await styleOf(mix.locator('[data-mix="gold-plain"]'), ['background-color']))['background-color'], await token('--color-category-gold', 'background-color'));
-    const gold = await text(heads.locator('[data-head-col="gold-plain"]'));
-    match(gold, /Gold plain ₹3\.02k Target not set 262\.6 g net weight/, gold);
-    const diamond = await text(heads.locator('[data-head-col="diamond-jewellery"]'));
-    match(diamond, /Diamond ₹1\.22k 43\.3% of ₹300 3\.19 ct diamond weight/, diamond);
-    const antique = await text(heads.locator('[data-head-col="pjws"]'));
-    match(antique, /Antique \/ PJWS ₹473 40\.0% of ₹150 52\.5 g net weight/, antique);
-    const others = await text(heads.locator('[data-head-col="others"]'));
-    match(others, /Others ₹148 Target not set 2 source lines/, others);
+    match(totalText, /50\.0% of ₹1(\.0+)?K target/, totalText);
+    match(await text(heads.locator('[data-head-col="gold-plain"]')), /Gold plain ₹3(\.0)?K .*Target not set/);
+    match(await text(heads.locator('[data-head-col="diamond-jewellery"]')), /Diamond ₹1\.2K .*43\.3% of ₹300/);
+    match(await text(heads.locator('[data-head-col="pjws"]')), /Antique \/ PJWS ₹473 .*40\.0% of ₹150/);
+    match(await text(heads.locator('[data-head-col="others"]')), /Others ₹148 .*Target not set/);
     assert.equal(await heads.locator('[data-head-col*="kitty"]').count(), 0, 'Kitty is not in Sales by head');
-    const note = await text(heads.locator('.dbx-headgrid__note'));
+    const note = await text(heads.locator('.ax-pagehead'));
+    match(note, /Kitty is not inside Total sales/, note);
+    /* The heads leave out sales with no main category: the card says how much. */
     match(note, /Head sales plus ₹5 unclassified \(1 line, no main category\) add up to Total sales/, note);
-    match(note, /Antique and PJWS are one head · head targets \(₹450\) are set separately from showroom totals \(₹1(\.0+)?k\)/, note);
-    check('desktop-1-3: Sales by head, five columns, head targets, Target not set, mix bar, footnote, no Kitty head');
-
-    /* D-Main-Dashboard-desktop-1-8 / mobile-39-8: neutral ink, dashed unknown. */
-    const fill = heads.locator('[data-head-col="diamond-jewellery"] .dbx-bar__fill');
-    assert.equal((await styleOf(fill, ['background-color']))['background-color'], await token('--color-text-soft', 'background-color'), 'bar fill is neutral ink');
-    assert.equal((await styleOf(heads.locator('[data-head-col="diamond-jewellery"] .dbx-pct'), ['color'])).color, await token('--color-text'), 'percentage is ink');
-    const dashed = heads.locator('[data-head-col="gold-plain"] .dbx-bar');
-    const dashedStyle = await styleOf(dashed, ['visibility', 'background-image', 'display']);
-    assert.equal(dashedStyle.visibility, 'visible');
-    match(dashedStyle['background-image'], /repeating-linear-gradient/, 'Target not set draws a dashed track');
-    assert.ok((await box(dashed)).height > 0, 'the dashed track has height');
-    const sheetsHealth = await page.evaluate(() => {
-        const found = [];
-        for (const sheet of document.styleSheets) {
-            let rules;
-            try { rules = sheet.cssRules; } catch { continue; }
-            for (const rule of rules) if (/\.dbx-(bar|pct)\.is-(low|warm|good)/.test(rule.selectorText || '')) found.push(rule.selectorText);
-        }
-        return found;
-    });
-    assert.deepEqual(sheetsHealth, [], 'no health colour rules for bars or percentages');
-    check('desktop-1-8 / mobile-39-8: neutral ink bars and percentages, dashed empty track');
+    /* HOME-16 (restored): each head's weight (or source lines) and its share
+       of Total sales, in words; HOME-17: the heads footnote. */
+    const headFoot = async slug => text(heads.locator(`[data-head-col="${slug}"] .ax-stat-foot`));
+    match(await headFoot('gold-plain'), / · 262\.6 g net weight · 62\.1% of Total sales$/);
+    match(await headFoot('diamond-jewellery'), / · 3\.19 ct diamond weight · 25\.1% of Total sales$/);
+    match(await headFoot('pjws'), / · 52\.5 g net weight · 9\.7% of Total sales$/);
+    match(await headFoot('others'), / · 2 source lines · 3\.0% of Total sales$/);
+    match(note, /Antique and PJWS are one head · head targets \(₹450\) are set separately from showroom totals \(₹1K\) · Gold plain and Others have no target head/, note);
+    // Retired: pre-batch-18 design (the category-mix bar and --color-category-gold swatch; neutral ink / dashed achievement bars).
+    check('desktop-1-3: Sales by head, five columns, head targets, weights and shares, Target not set, unclassified disclosure, footnote, no Kitty head');
 
     /* D-Main-Dashboard-desktop-1-5: Kitty · MTD. */
     const kittySection = sectionOf('dbx-kitty');
-    assert.equal(await text(kittySection.locator('.sov-card__title')), 'Kitty · MTD');
-    match(await text(kittySection), /Scheme business · reported beside invoice sales, never inside them/i);
+    assert.equal(await text(kittySection.locator('h2')), 'Kitty · MTD');
+    match(await text(kittySection), /Scheme business · beside invoice sales, never inside Total sales/i);
     match(await text(kittySection), /Not added to Total Sales/);
-    const kittyCards = kittySection.locator('.dbx-kitty-kpi');
-    assert.equal(await kittyCards.count(), 4, 'four Kitty figures');
-    const kittyTops = await kittyCards.evaluateAll(nodes => nodes.map(node => Math.round(node.getBoundingClientRect().top)));
-    assert.equal(new Set(kittyTops).size, 1, 'Kitty figures in one row at 1440');
-    match(await text(kittySection.locator('[data-kitty="gross"]')), /Gross new Kitty value ₹50 50\.0% of ₹100 target/);
-    match(await text(kittySection.locator('[data-kitty="accounts"]')), /New accounts opened 4 Each one queues a thank-you call for the enrolling RSO/);
-    match(await text(kittySection.locator('[data-kitty="collections"]')), /Collection · collection_value ₹90 Amount as recorded in JewelDB · meaning not yet confirmed/);
-    match(await text(kittySection.locator('[data-kitty="linked"]')), /Linked invoice sales Source not configured/);
+    /* FTD beside MTD per measure (Gross new, New accounts, Collection), then
+       the linked invoice figure: seven figures. */
+    const kittyFigure = id => kittySection.locator(`[data-kitty="${id}"]`);
+    assert.equal(await kittySection.locator('.ax-stat').count(), 7, 'three FTD | MTD pairs and the linked figure');
+    match(await text(kittyFigure('gross-month')), /^Gross new · MTD ₹50 50\.0% of ₹100 target · Sep 2026$/);
+    match(await text(kittyFigure('gross-ftd')), /^Gross new · FTD FTD not available 13-Sep-2026 · not recorded by day · 1–14 Sep 2026 · so far: ₹50/);
+    /* A new account queues a thank-you call (owner decision 14-Sep-2026). */
+    match(await text(kittyFigure('accounts-month')), /^New accounts · MTD 4 Sep 2026 · each queues a thank-you call for the enrolling RSO$/);
+    match(await text(kittyFigure('collection-month')), /^Collection · MTD ₹90 Sep 2026 · as recorded in JewelDB · meaning not yet confirmed$/);
+    match(await text(kittyFigure('linked')), /^Linked invoice sales Source not configured$/, 'no meaning is asserted over a source that is not configured');
     assert.doesNotMatch(await text(kittySection), /Redeemed into bills|Installment collections/, 'no unconfirmed plain-language labels');
-    match(await text(kittySection.locator('[data-kitty-synced]')), /Kitty synced 14-Sep-2026 06:12 IST/);
-    const disclosure = kittySection.locator('.dbx-disclosure');
-    assert.equal(await disclosure.getAttribute('aria-expanded'), 'false');
-    assert.equal(await kittySection.locator('#dbx-kitty-source').isVisible(), false, 'pre-matured and net stay behind the disclosure');
-    await disclosure.click();
-    assert.equal(await disclosure.getAttribute('aria-expanded'), 'true');
-    match(await text(kittySection.locator('#dbx-kitty-source')), /pre_value_total ₹7.*net_value_total ₹11/);
-    check('desktop-1-5: Kitty · MTD headline with target, accounts, collection_value, linked source, disclosure');
+    /* HOME-19 (restored): the Kitty sync time. */
+    match(await text(kittySection.locator('.ax-pagehead')), /Kitty synced 14-Sep-2026 06:12 IST/);
+    /* HOME-20 (restored): the pre-matured and net JewelDB source fields,
+       behind their own disclosure, closed until asked for. */
+    const sourceHead = kittySection.locator('[data-kitty-source] .ax-list-head');
+    assert.equal(await sourceHead.getAttribute('aria-expanded'), 'false');
+    await sourceHead.click();
+    match(await text(kittySection.locator('[data-kitty-source] .ax-list-facts')),
+        /^Pre-matured ₹7 · pre_value_total Pre-matured accounts 1 · pre_acc_total Net ₹11 · net_value_total Net accounts 2 · net_acc_total With Kitty records 2 of 3 showrooms$/);
+    await sourceHead.click();
+    check('desktop-1-5: Kitty FTD | MTD with target, accounts (thank-you call), collection, linked source, sync time and the JewelDB source fields');
 
     /* D-Main-Dashboard-desktop-1-4: Showroom performance. */
     const perf = sectionOf('dbx-showrooms');
-    assert.equal(await text(perf.locator('.sov-card__title')), 'Showroom performance · MTD');
-    match(await text(perf), /4 showrooms in roster · expand a row for head targets and drill-down/i);
-    const row = code => perf.locator('.app-data-table__table tbody tr', { has: page.locator('.dbx-code', { hasText: new RegExp(`^${code}$`) }) });
-    const headers = (await perf.locator('.app-data-table__table thead th').allInnerTexts()).map(value => value.trim().toUpperCase());
-    assert.deepEqual(headers, ['SHOWROOM', 'TOTAL SALES', 'TARGET', 'ACHIEVEMENT', 'GOLD PLAIN', 'DIAMOND', 'ANTIQUE / PJWS', 'OTHERS', 'KITTY NEW · SEPARATE', 'COVERAGE', 'DETAILS']);
-    assert.equal(await perf.locator('thead th.app-data-table__expand-head .sr-only').count(), 1, 'the expand column header is visually hidden');
-    assert.equal(await row('QA4').locator('.app-data-table__expand-button').count(), 0, 'a not-open showroom has no expand toggle');
-    const chevron = row('QA1').locator('.app-data-table__expand-button--icon');
-    const chevronBox = await box(chevron);
-    assert.ok(chevronBox.width >= 44 && chevronBox.height >= 44 && chevronBox.width <= 52, `icon-only 44px chevron (${chevronBox.width} x ${chevronBox.height})`);
-    assert.equal((await chevron.innerText()).trim(), '', 'the chevron has no visible text');
-    assert.equal(await perf.locator('.showroom-target-table__summary, .showroom-target-table__context').count(), 0, 'no selection strip or context lines');
-    assert.equal(await perf.locator('.showroom-target-table__footnote').count(), 1, 'one footnote');
-    const qa1 = await text(row('QA1'));
-    match(qa1, /QA1 Synthetic Showroom One ₹300 ₹600 50\.0% ₹170 ₹80 ₹40 ₹8 ₹30 Observed/, qa1);
-    assert.doesNotMatch(qa1, /Observed records|Trading since/, 'no sub-line for an ordinary showroom');
-    match(await text(row('QA2')), /Trading since 02-Sep-2026/, 'trading since a date inside the month');
-    const qa3 = await text(row('QA3'));
-    match(qa3, /No actual records this month.*No data ₹500 Excluded · no records No data No data No data No data No data Missing records/, qa3);
-    match(await text(row('QA4')), /Opens 01-Oct-2026/, 'not-open showroom shows when it opens');
-    const tableScroll = await perf.locator('.app-data-table__desktop').evaluate(node => node.scrollWidth - node.clientWidth);
-    report.measurements.tableOverflow1440 = tableScroll;
-    report.measurements.columnWidths = await perf.locator('.app-data-table__table thead th').evaluateAll(nodes => nodes.map(node => `${node.innerText.trim()}:${Math.round(node.getBoundingClientRect().width)}`));
-    assert.ok(tableScroll <= 1, `the showroom table fits 1440 without scrolling (${tableScroll}px over)`);
-    const nameFits = await row('QA2').locator('.showroom-identity__note').evaluate(node => node.scrollWidth <= node.clientWidth + 1);
-    assert.ok(nameFits, 'an exception sub-line is not truncated');
-    const qa1Height = (await box(row('QA1'))).height;
-    report.measurements.qa1RowHeight = qa1Height;
-    assert.ok(qa1Height <= 64, `an ordinary row stays compact (${qa1Height}px)`);
-    const kittyCell = row('QA1').locator('td.showroom-target-table__kitty-col');
-    assert.equal((await styleOf(kittyCell, ['border-left-width']))['border-left-width'], '1px', 'Kitty column sits behind a divider');
-    const footer = await text(perf.locator('tfoot tr.app-data-table__summary-row'));
-    match(footer, /Observed total · 2 showrooms ₹500 ₹1(\.0+)?k 50\.0% ₹295 ₹130 ₹60 ₹13 ₹50 · not in total 2 of 3 open/, footer);
-    const footnote = await text(perf.locator('.showroom-target-table__footnote'));
-    match(footnote, /never an average of percentages\. QA3's ₹500 target stays out until its records arrive\. ₹2 of unclassified sales/, footnote);
-    match(perf.locator('.app-pagination').first() ? await text(perf.locator('.app-pagination').first()) : '', /Records:? ?4/i);
-    check('desktop-1-4: canvas columns, exception-only sub-lines, Excluded / Opens, Kitty divider, observed total, one footnote');
-
-    /* D-Main-Dashboard-desktop-1-6: the expanded row. */
-    state.ftdDetailError = true;
-    await row('QA1').getByRole('button', { name: /Show QA1/ }).click();
-    const detail = perf.locator('.showroom-perf-detail');
-    await detail.waitFor();
-    const blocks = detail.locator('.showroom-perf-detail__block');
-    assert.equal(await blocks.count(), 3, 'three blocks');
-    const blockTops = await blocks.evaluateAll(nodes => nodes.map(node => Math.round(node.getBoundingClientRect().top)));
-    assert.equal(new Set(blockTops).size, 1, 'one band of three blocks');
-    const headsText = await text(detail.locator('.showroom-perf-detail__heads'));
-    match(headsText, /Gold plain ₹170 Target not set/, headsText);
-    match(headsText, /Diamond ₹80 of ₹200 40\.0%/, headsText);
-    match(headsText, /Antique \/ PJWS ₹40 of ₹100 40\.0%/, headsText);
-    match(headsText, /Others ₹8 Target not set/, headsText);
-    match(headsText, /Kitty gross new ₹30 of ₹60 50\.0%/, headsText);
-    match(await text(detail), /Head targets · set separately from the ₹600 showroom target/);
-    await detail.locator('[data-period="mtd"] dd', { hasText: '₹' }).waitFor();
-    await detail.locator('[data-period="ftd"] dd', { hasText: 'Not available' }).waitFor();
-    const periodsText = await text(detail.locator('.showroom-perf-detail__periods'));
-    match(periodsText, /Today · partial day ₹1\.2k · 5 bills · partial/, periodsText);
-    match(periodsText, /FTD · 13-Sep-2026 Not available/, 'a failed period read says Not available, never ₹0');
-    match(periodsText, /MTD · Month to date · 01-Sep–14-Sep-2026 ₹30k · 21 bills/, periodsText);
-    match(periodsText, /Average bill · MTD ₹1\.43k/, periodsText);
-    const detailCalls = requests('/sales/branch/QA1');
-    assert.deepEqual([...new Set(detailCalls.map(entry => `${entry.from}|${entry.to}`))].sort(),
-        ['2026-09-01|2026-09-14', '2026-09-13|2026-09-13', '2026-09-14|2026-09-14'], 'periods read on expand for today, FTD and MTD');
-    const links = await detail.locator('.showroom-perf-detail__links .app-button').allInnerTexts();
-    /* PREMISE CHANGED by the owner's OB-15 (batch 10, 21-Sep-2026): the MTD
-       bills drill is now the FIRST link. Its count is the SAME 21 bills the
-       MTD period line above reads, and the request set asserted just above
-       proves it came from that cached read rather than a second one. */
-    assert.deepEqual(links.map(value => value.trim()),
-        ['Open 21 MTD bills', 'Showroom sales report', 'Open achievement', 'Edit head targets']);
-    const detailHeight = (await box(perf.locator('.app-data-table__expanded-row'))).height;
-    report.measurements.expandedRowHeight = detailHeight;
-    assert.ok(detailHeight <= 320, `expanded row stays a compact band (${detailHeight}px)`);
-    report.measurements.ftdPeriodBeforeShot = await text(detail.locator('[data-period="ftd"] dd'));
-    await page.screenshot({ path: path.join(out, 'design-r2-g1-1440.png'), fullPage: true });
-    report.measurements.ftdPeriodAfterShot = await text(detail.locator('[data-period="ftd"] dd'));
-    report.measurements.branchDetailCalls = requests('/sales/branch/QA1').length;
-    state.ftdDetailError = false;
-    check('desktop-1-6: head targets, lazily-read periods (Not available on failure), drill links, one band');
+    match(await text(perf.locator('h2')), /^Showroom performance · MTD$/);
+    const card = code => sectionOf('dbx-showrooms').locator('.ax-list-card').filter({ has: page.locator('.ax-list-title', { hasText: new RegExp(`^${code}$`) }) });
+    assert.equal(await perf.locator('.ax-list-card').count(), 4, 'every showroom in the roster has a card');
+    match(await text(card('QA1').locator('.ax-list-head')), /QA1 Synthetic Showroom One · 50\.0% of Sep 2026 target ₹300/);
+    const qa3 = await text(card('QA3').locator('.ax-list-head'));
+    match(qa3, /QA3 Synthetic Showroom Three · No data No data/, `a showroom with no records reads No data, never ₹0 (${qa3})`);
+    assert.doesNotMatch(qa3, /₹0(?![\d.])/, 'a showroom with no records is not ₹0');
+    match(await text(card('QA4').locator('.ax-list-head')), /Not open in this range/, 'a not-open showroom says so');
+    await card('QA1').locator('.ax-list-head').click();
+    assert.equal(await card('QA1').locator('.ax-list-head').getAttribute('aria-expanded'), 'true');
+    /* HOME-24 (restored): the open card reads ITS showroom's Today, FTD and
+       MTD on expand (only this card; no request per row). */
+    await card('QA1').locator('.ax-list-facts', { hasText: /MTD\s*₹30,000 · 21 bills/ }).waitFor();
+    const qa1Facts = await text(card('QA1').locator('.ax-list-facts'));
+    match(qa1Facts, /Gold plain ₹170 · 56\.7%/, qa1Facts);
+    match(qa1Facts, /Sale target 50\.0% of ₹600 · Sep 2026/, qa1Facts);
+    match(qa1Facts, /Kitty gross new ₹30 · 1–14 Sep 2026 · so far/, qa1Facts);
+    /* HOME-23 (restored): each head target of the month, its actual of its
+       base-tier target and the achievement; the tiers in the note below. */
+    match(qa1Facts, /Diamond target ₹80 of ₹200 · 40\.0% Antique \/ PJWS target ₹40 of ₹100 · 40\.0% Kitty target ₹30 of ₹60 · 50\.0%/, qa1Facts);
+    match(qa1Facts, /Today ₹1,200 · 5 bills · partial day FTD · 13-Sep ₹900 · 3 bills MTD ₹30,000 · 21 bills Average bill · MTD ₹1,429/, qa1Facts);
+    match(await text(card('QA1').locator('[data-head-targets-note]')),
+        /^Head targets · set separately from the ₹600 showroom target · Sep 2026 \(whole month\) · Diamond Tier 1: ₹200 \(base, current\)/);
+    assert.equal(requests('/sales/branch/QA2').length, 0, 'a closed card reads nothing');
+    /* HOME-25 (restored): the drill names its bill count; the month's
+       achievement and, for an admin, the head-target editor. */
+    assert.deepEqual((await card('QA1').locator('.ax-list-actions button').allInnerTexts()).map(label => label.trim()),
+        ['Open 5 bills', 'Open achievement', 'Edit head targets']);
+    /* HOME-28 (restored): opening dates. */
+    await card('QA2').locator('.ax-list-head').click();
+    match(await text(card('QA2').locator('.ax-list-facts')), /Trading since 02-Sep-2026/);
+    await card('QA4').locator('.ax-list-head').click();
+    match(await text(card('QA4').locator('.ax-list-facts')), /Opens 01-Oct-2026/);
+    /* HOME-26 (restored): the whole selection over every page — plain sums of
+       what the rows show, with their coverage — beside the month target and
+       Kitty; HOME-17: the list footnote names the target left out. */
+    const totals = perf.locator('[data-showroom-total] > .ax-stat');
+    assert.deepEqual((await totals.locator('.ax-stat-eyebrow').allInnerTexts()).map(label => label.trim().toUpperCase()),
+        ['SELECTION TOTAL', 'SALE TARGET', 'KITTY GROSS NEW']);
+    match(await text(totals.nth(0)), /^Selection total ₹500 Whole selection · every page · 9 bills · avg ₹56 · Partial: 2 of 3 open showrooms sent sales$/);
+    match(await text(totals.nth(1)), /^Sale target 50\.0% ₹500 of ₹1K base-tier target · Sep 2026 · 2 of 3 targeted showrooms · 1 without actual records$/);
+    assert.equal(await totals.nth(1).locator('.ax-stat-value').getAttribute('title'), '₹500 of ₹1,000');
+    match(await text(totals.nth(2)), /^Kitty gross new ₹50 1–14 Sep 2026 · so far · not in Total sales · 2 of 4 showrooms with records$/);
+    match(await text(perf.locator('[data-showroom-footnote]')), /QA3's ₹500 target stays out until its records arrive · Targets · Sep 2026 \(whole month\); sales follow the applied dates$/);
     assert.ok(await noOverflow(), '1440: no horizontal scroll');
+    await page.screenshot({ path: path.join(out, 'design-r2-g1-1440.png'), fullPage: true });
+    // Retired: pre-batch-18 design (the showroom AppDataTable columns, 44px icon chevron and Kitty divider).
+    check('desktop-1-4 / 1-6: showroom cards with achievement, No data for no records, Not open, category mix, head targets, periods on expand, drills, opening dates, whole-selection total and footnote');
+
+    /* HOME-24: a failed FTD read of the open card says so on its own line,
+       never ₹0; the other periods stay. */
+    state.ftdDetailError = true;
+    await open('', 1440);
+    await card('QA1').locator('.ax-list-head').click();
+    await card('QA1').locator('.ax-list-facts', { hasText: /FTD · 13-Sep\s*Not available · could not load/ }).waitFor();
+    match(await text(card('QA1').locator('.ax-list-facts')), /Today ₹1,200 · 5 bills · partial day FTD · 13-Sep Not available · could not load MTD ₹30,000 · 21 bills/);
+    state.ftdDetailError = false;
+    check("desktop-1-6: the open card's failed FTD read says it could not load");
 
     /* ── Tablet widths: three period cards in a row, nothing overflows ── */
     for (const width of [768, 1024]) {
         await open('', width);
-        const widthTops = await page.locator('.dbx-kpis.dbx-kpis--periods > .kpi').evaluateAll(nodes => nodes.map(node => Math.round(node.getBoundingClientRect().top)));
+        const widthTops = await page.locator('#dbx-periods > .ax-stat').evaluateAll(nodes => nodes.map(node => Math.round(node.getBoundingClientRect().top)));
         assert.equal(widthTops.length, 3, `${width}: three period cards`);
-        assert.equal(new Set(widthTops).size, 1, `${width}: period cards share one row (${widthTops})`);
-        const totalBox = await box(page.locator('[data-head-col="total"]'));
-        const goldBox = await box(page.locator('[data-head-col="gold-plain"]'));
-        if (width < 1024) assert.ok(goldBox.y > totalBox.y, `${width}: Total sales sits on its own row above the heads`);
-        else assert.equal(Math.round(goldBox.y), Math.round(totalBox.y), `${width}: the five head columns share one row`);
         assert.ok(await noOverflow(), `${width}: no horizontal page scroll`);
         await page.screenshot({ path: path.join(out, `design-r2-g1-${width}.png`), fullPage: false });
     }
-    check('tablet 768 / 1024: three period cards in a row; Total sales above a 2-column head grid at 768, one row from 1024; no page overflow');
+    check('tablet 768 / 1024: three period cards; no page overflow');
 
-    /* ── Phone 390 ─────────────────────────────────────────────────────── */
-    await open('', 390);
-    const tabs = await page.locator('.dbx-period-tabs [role="tab"]').allInnerTexts();
-    assert.deepEqual(tabs.map(value => value.trim().toUpperCase()), ['TODAY', 'FTD', 'MTD']);
-    const phoneCols = await page.locator('.dbx-headcol').evaluateAll(nodes => nodes.map(node => {
-        const rect = node.getBoundingClientRect();
-        return { id: node.dataset.headCol, top: Math.round(rect.top), left: Math.round(rect.left), width: Math.round(rect.width) };
-    }));
-    const byId = Object.fromEntries(phoneCols.map(entry => [entry.id, entry]));
-    assert.ok(byId.total.width > byId['gold-plain'].width * 1.7, 'Total sales spans the row on phones');
-    assert.equal(byId['gold-plain'].top, byId['diamond-jewellery'].top, 'Gold plain and Diamond share a row');
-    assert.equal(byId.pjws.top, byId.others.top, 'Antique / PJWS and Others share a row');
-    assert.ok(byId.pjws.top > byId['gold-plain'].top, 'heads form a 2 × 2 grid');
-    check('mobile-39-4: head values as a compact 2 × 2 grid under Total sales');
-
-    const cards = page.locator('.showroom-perf-table .app-data-table__mobile-record');
-    await cards.first().waitFor();
-    assert.equal(await cards.count(), 4);
-    const qa1Card = cards.filter({ has: page.locator('.dbx-code', { hasText: /^QA1$/ }) });
-    const qa1CardText = await text(qa1Card);
-    match(qa1CardText, /QA1 Synthetic Showroom One SALES ₹300 TARGET ₹600 ACHV\. 50\.0%/i, qa1CardText);
-    assert.doesNotMatch(qa1CardText, /Observed|Kitty|Share of selection|Details/, 'no Observed chip, Kitty, share or Details footer on a phone card');
-    const qa1CardHeight = (await box(qa1Card)).height;
-    report.measurements.phoneCardHeight = qa1CardHeight;
-    assert.ok(qa1CardHeight <= 150, `phone card stays compact (${qa1CardHeight}px)`);
-    const listColumns = await qa1Card.locator('.mobile-data-card__list').evaluate(node => getComputedStyle(node).gridTemplateColumns.split(' ').length);
-    assert.equal(listColumns, 3, 'Sales / Target / Achv. in three columns');
-    const expand = qa1Card.locator('.mobile-data-card__head .app-data-table__expand-button--head');
-    assert.equal(await expand.count(), 1, 'the chevron sits in the card header');
-    const expandBox = await box(expand);
-    assert.ok(expandBox.width >= 44 && expandBox.height >= 44, `44 × 44 expand button (${expandBox.width} × ${expandBox.height})`);
-    assert.equal(await expand.getAttribute('aria-expanded'), 'false');
-    match(await expand.getAttribute('aria-label'), /^Show QA1/);
-    const qa3Card = cards.filter({ has: page.locator('.dbx-code', { hasText: /^QA3$/ }) });
-    match(await text(qa3Card), /Missing records.*Excluded · no records/, 'exception chip only where needed');
-    match(await text(cards.filter({ has: page.locator('.dbx-code', { hasText: /^QA4$/ }) })), /Not open yet.*Opens 01-Oct-2026/);
-    check('mobile-39-1: compact showroom cards, three figures, chip only for exceptions, 44px header chevron');
-
-    await expand.click();
-    assert.equal(await expand.getAttribute('aria-expanded'), 'true');
-    const panel = page.locator(`#${await expand.getAttribute('aria-controls')}`);
-    await panel.waitFor();
-    const compactCards = panel.locator('.showroom-target-detail__card');
-    assert.equal(await compactCards.count(), 1, 'one compact card');
-    const compactText = await text(panel);
-    match(compactText, /Gold Plain ₹170 Diamond ₹80 · 40\.0% Antique \/ PJWS ₹40 · 40\.0% Others ₹8 Unclassified ₹2 Kitty gross new ₹30 · 50\.0% Share of selection 60\.0%/, compactText);
-    const openShowroom = panel.getByRole('button', { name: 'Open showroom QA1' });
-    const openBox = await box(openShowroom);
-    assert.ok(openBox.height >= 44, 'Open showroom is 44px tall');
-    const panelHeight = (await box(panel)).height;
-    report.measurements.phoneExpandedHeight = panelHeight;
-    assert.ok(panelHeight <= 520, `the phone detail stays compact (${panelHeight}px)`);
-    assert.equal(await panel.locator('.showroom-perf-detail__periods').count(), 0, 'phones do not read the per-showroom periods');
+    /* ── Phone 390 (a coarse pointer, as phones report) ───────────────── */
+    await phoneOpen();
+    /* HOME-37 on a phone (no hover): the exact pair is written beside it. */
+    match(await text(kpiCard('FTD').locator('.ax-stat-foot')),
+        /· ₹4\.9K vs ₹4\.6K · exact ₹4,866 vs ₹4,556 · −2\.0% vs 13-Sep-2025 · 2 showrooms · ₹4\.9K vs ₹5K · exact ₹4,866 vs ₹4,965/);
+    const phoneHead = card('QA1').locator('.ax-list-head');
+    const headBox = await box(phoneHead);
+    assert.ok(headBox.height >= 44, `the showroom card disclosure is a 44px target (${headBox.height})`);
+    assert.equal(await phoneHead.getAttribute('aria-expanded'), 'false');
+    await phoneHead.click();
+    assert.equal(await phoneHead.getAttribute('aria-expanded'), 'true');
+    const openBills = card('QA1').getByRole('button', { name: /^Open .*bills$/ });
+    assert.ok((await box(openBills)).height >= 44, 'Open bills is 44px tall on a phone');
     await page.screenshot({ path: path.join(out, 'design-r2-g1-390.png'), fullPage: true });
     assert.ok(await noOverflow(), '390: no horizontal scroll');
-    check('mobile-39-15: one compact expanded card with head achievements, Kitty and share, then full-width buttons');
+    // Retired: pre-batch-18 design (Today / FTD / MTD phone tabs, the 2 × 2 head grid and the compact phone table cards).
+    check('mobile-39-1: 44px showroom disclosure and drill on a phone; no page overflow');
+    /* Phone layout (owner, 24-Sep-2026: "Mobile me UI ache se align nahi
+       hai"): Home at 360 / 390 / 430 on this touch phone
+       (web/test/helpers/mobile-probe.mjs). */
+    report.phoneLayout = [];
+    await sweepPhoneLayout(page, '/dashboard', { results: report.phoneLayout, open: async () => { await page.goto(`${base}/dashboard`); await settle(); } });
+    check('phone layout probe: Home at 360 / 390 / 430 on a touch phone');
+    await page.context().close();
+    await signIn(USER);
 
     /* ── Targets error ────────────────────────────────────────────────── */
     state.mode = 'target-error';
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.goto(`${base}/dashboard?from=2026-09-01&to=2026-09-13`);
-    await page.getByRole('button', { name: 'Retry targets' }).waitFor();
-    assert.equal(await page.getByRole('button', { name: 'Retry targets' }).count(), 1, 'one Retry targets');
-    await page.locator('[data-head-col="diamond-jewellery"] [data-head-target="error"]').waitFor();
-    match(await text(page.locator('[data-head-col="diamond-jewellery"]')), /Target unavailable/);
-    match(await text(page.locator('[data-head-col="gold-plain"]')), /Target not set/, 'no target head still reads Target not set');
+    const targetsBanner = page.locator('.ax-banner', { hasText: 'Targets could not load' });
+    await targetsBanner.waitFor();
+    assert.equal(await targetsBanner.count(), 1, 'one targets error, not one per section');
+    match(await text(targetsBanner), /Sales figures on this page are unaffected/);
+    /* HOME-07 (restored): the error carries its own "Retry targets". */
+    assert.equal(await targetsBanner.getByRole('button', { name: 'Retry targets', exact: true }).count(), 1, 'Retry targets beside the error');
+    await page.locator('[data-head-col="diamond-jewellery"]', { hasText: 'Target unavailable' }).waitFor();
+    match(await text(page.locator('[data-head-col="diamond-jewellery"]')), /Diamond ₹1\.2K/, 'the sales figure stays when targets fail');
     match(await text(sectionOf('dbx-kitty')), /Unavailable · targets could not load/);
-    match(await text(sectionOf('dbx-showrooms')), /Unavailable · targets could not load/);
-    assert.equal(await text(sectionOf('dbx-heads').locator('.sov-card__title')), 'Sales by head · Selected period');
-    check('targets error: one Retry targets; sales figures stay; Kitty and Showroom performance read Unavailable');
+    await sectionOf('dbx-showrooms').locator('.ax-list-card').first().waitFor();
+    await card('QA1').locator('.ax-list-head').click();
+    /* The card's month targets say they are unavailable; its Kitty reads
+       its own endpoint and stays. */
+    match(await text(card('QA1').locator('.ax-list-facts')),
+        /Sale target Target unavailable · Sep 2026 Kitty gross new ₹30 · 1–14 Sep 2026 · so far Diamond target Target unavailable/);
+    assert.equal(await text(sectionOf('dbx-heads').locator('h2')), 'Sales by head · Selected period');
+    check('targets error: one error; sales figures stay; Kitty and the showroom targets read unavailable, never ₹0');
+    await page.context().close();
 
     /* ── RSO ('user'): target figures never ride on the sales pulse ────────
        The showroom-scope note, 'My targets' and the head target lines all come
        from /targets/dashboard, so an empty or failed sales read must leave
-       every one of them on show (OQ-18). An RSO early in a month, or a quiet
-       counter, is exactly the common case. */
+       every one of them on show (OQ-18). */
     state.mode = 'ok';
     state.ownSales = true;
     state.salesObserved = false;      // the applied range has no observed lines
     const rsoContext = await signIn(RSO);
     await open('', 1440);
 
-    const periodLabels = await page.locator('.dbx-kpis.dbx-kpis--periods > .kpi .kpi__label').allInnerTexts();
+    const periodLabels = await page.locator('#dbx-periods > .ax-stat .ax-stat-eyebrow').allInnerTexts();
     assert.deepEqual(periodLabels.map(label => label.trim().toUpperCase()),
         ['TODAY · MY SALES', 'FTD · FOR THE DAY · MY SALES', 'MTD · MONTH TO DATE · MY SALES'],
         'every period card names the own-sales scope');
-    const scopeNote = page.locator('.dbx-scope-note');
+    const scopeNote = page.locator('.ax-banner', { hasText: 'Showroom total (all RSOs)' });
     assert.equal(await scopeNote.count(), 1, 'one showroom-scope note');
-    match(await text(scopeNote), /Showroom total \(all RSOs\) · target achievement covers every RSO in your showroom; the sales figures show your own sales/);
-    assert.equal(await sectionOf('dbx-heads').locator('.dbx-scope-note').count(), 0,
-        'the scope note is not inside the pulse-driven Sales by head card');
+    match(await text(scopeNote), /Target achievement covers every RSO in your showroom; the sales figures show your own sales/);
+    assert.equal(await sectionOf('dbx-heads').locator('.ax-banner').count(), 0, 'the scope note is not inside the pulse-driven Sales by head card');
+    /* HOME-21 (restored): the Kitty block is the whole showroom. */
+    match(await text(sectionOf('dbx-kitty').locator('.ax-pagehead')), /Showroom total \(all RSOs\) · your whole showroom/);
 
     const mine = sectionOf('dbx-my-targets');
     assert.equal(await mine.count(), 1, 'My targets is its own section, not a child of Sales by head');
-    match(await text(mine.locator('.sov-card__title')), /My targets · Sep 2026/);
+    match(await text(mine.locator('h2')), /My targets · Sep 2026/);
     const mineText = await text(mine);
-    match(mineText, /Sale ₹120 \/ ₹300 40\.0%/, mineText);
-    match(mineText, /Diamond ₹30 \/ ₹100 30\.0%/, mineText);
-    match(mineText, /Antique \/ PJWS No data \/ Target not set Not available/, mineText);
-    match(mineText, /Kitty ₹10 \/ ₹40 25\.0%/, mineText);
-    match(await text(mine.locator('.dbx-code--emp')), /^153$/, 'the emp code chip stays with the block');
-    assert.equal(await sectionOf('dbx-heads').locator('.dbx-myrso__grid').count(), 0, 'My targets left the pulse-driven card');
+    match(mineText, /Sale ₹120 40\.0% of ₹300/, mineText);
+    match(mineText, /Diamond ₹30 30\.0% of ₹100/, mineText);
+    match(mineText, /Antique \/ PJWS No data Target not set/, mineText);
+    match(mineText, /Kitty ₹10 25\.0% of ₹40/, mineText);
+    match(mineText, /Employee 153/, 'the emp code stays with the block');
 
     /* The pulse loaded with nothing observed: the head targets are still here
        and every amount says so instead of reading ₹0. */
-    assert.equal(await page.locator('[data-heads-state="no-observed-sales"]').count(), 1, 'the card says why the amounts are missing');
-    const emptyHeads = await text(sectionOf('dbx-heads'));
-    /* The amount is the RSO's own sales while the target is the showroom's, so
-       the target line says "showroom target" exactly as the MTD card does. */
-    match(await text(page.locator('[data-head-col="total"]')), /Total sales · My sales No observed sales 50\.0% of ₹1(\.0+)?k showroom target/, emptyHeads);
-    match(await text(page.locator('[data-head-col="diamond-jewellery"]')), /Diamond No observed sales 43\.3% of ₹300 showroom target/,
+    match(await text(page.locator('[data-head-col="total"]')), /Total sales · My sales No observed sales .*50\.0% of ₹1(\.0+)?K target/);
+    match(await text(page.locator('[data-head-col="diamond-jewellery"]')), /Diamond No observed sales .*43\.3% of ₹300/,
         'a Diamond head target survives a sales range with no observed lines');
-    match(await text(page.locator('[data-head-col="pjws"]')), /Antique \/ PJWS No observed sales 40\.0% of ₹150 showroom target/, emptyHeads);
-    match(await text(page.locator('[data-head-col="gold-plain"]')), /Gold plain No observed sales Target not set/, emptyHeads);
-    /* The grid alone: the note above it quotes “never ₹0” on purpose. */
-    assert.doesNotMatch(await text(page.locator('.dbx-headgrid')), /₹0(?![\d.])/,
-        'no amount reads ₹0 for a range without observed sales');
-    match(await text(sectionOf('dbx-heads').locator('.dbx-headgrid__note')),
-        /Unclassified sales not reported, so the head sales cannot be reconciled with Total sales · unclassified lines not reported/,
-        'an unknown unclassified amount is never reported as a reconciled zero');
+    match(await text(page.locator('[data-head-col="pjws"]')), /Antique \/ PJWS No observed sales .*40\.0% of ₹150/);
+    match(await text(page.locator('[data-head-col="gold-plain"]')), /Gold plain No observed sales .*Target not set/);
+    assert.doesNotMatch(await text(sectionOf('dbx-heads').locator('.ax-field-grid')), /₹0(?![\d.])/, 'no amount reads ₹0 for a range without observed sales');
+    /* HOME-26: an RSO's selection total is their own sales and says so; the
+       sale target and Kitty beside it are the whole showroom's. */
+    assert.equal(await text(sectionOf('dbx-showrooms').locator('h2')), 'Showroom performance · MTD · My sales');
+    const rsoTotals = sectionOf('dbx-showrooms').locator('[data-showroom-total] > .ax-stat');
+    match(await text(rsoTotals.nth(0)), /^Selection total ₹500 My sales · Whole selection · every page · /);
+    match(await text(rsoTotals.nth(1)), / · Showroom total \(all RSOs\)$/);
+    match(await text(rsoTotals.nth(2)), / · Showroom total \(all RSOs\)$/);
+    // Retired: pre-batch-18 design (the "showroom target" wording on each head line; the scope banner states it once).
     check('RSO, empty sales pulse: My targets, the scope note and the head targets all stay; no amount reads ₹0');
 
-    /* The expanded row: /sales/branch/:code is own-sales for this role while
-       the head targets and columns beside it are the showroom total. */
-    const rsoPerf = sectionOf('dbx-showrooms');
-    await rsoPerf.locator('.app-data-table__table tbody tr', { has: page.locator('.dbx-code', { hasText: /^QA1$/ }) })
-        .getByRole('button', { name: /Show QA1/ }).click();
-    const rsoDetail = rsoPerf.locator('.showroom-perf-detail');
-    await rsoDetail.waitFor();
-    const periodsLabel = rsoDetail.locator('[data-periods-scope]');
-    assert.equal(await periodsLabel.getAttribute('data-periods-scope'), 'own_sales');
-    match(await text(periodsLabel), /Periods · my sales/, 'the period band names its own-sales scope');
-    match(await periodsLabel.getAttribute('title'), /showroom total \(all RSOs\)/,
-        'the title says the figures beside it are the showroom total');
-    match(await text(rsoDetail), /Head targets · set separately from the ₹600 showroom target/);
-    await page.screenshot({ path: path.join(out, 'design-r2-g1-rso-1440.png'), fullPage: true });
-    check('RSO expanded row: Periods · my sales beside the showroom-total head targets (OQ-13 scope)');
-
-    /* The same blocks on a phone, where they are page-level children now. */
-    await open('', 390);
+    /* The same blocks on a phone. */
+    await phoneOpen();
     assert.equal(await sectionOf('dbx-my-targets').count(), 1, '390: My targets is its own section here too');
-    assert.equal(await page.locator('.dbx-scope-note').count(), 1, '390: the scope note stays');
-    match(await text(sectionOf('dbx-my-targets')), /Sale ₹120 \/ ₹300 40\.0%/);
+    assert.equal(await page.locator('.ax-banner', { hasText: 'Showroom total (all RSOs)' }).count(), 1, '390: the scope note stays');
+    match(await text(sectionOf('dbx-my-targets')), /Sale ₹120 40\.0% of ₹300/);
     assert.ok(await noOverflow(), '390: no horizontal scroll for an RSO');
     await page.screenshot({ path: path.join(out, 'design-r2-g1-rso-390.png'), fullPage: true });
+    /* The RSO's Home on a phone: My targets, the scope note and head targets
+       with no observed sales, at 360 / 390 / 430. */
+    await sweepPhoneLayout(page, 'RSO /dashboard', { results: report.phoneLayout, open: async () => { await page.goto(`${base}/dashboard`); await settle(); } });
+    check('phone layout probe: the RSO Home at 360 / 390 / 430 on a touch phone');
+    await page.context().close();
     check('RSO at 390: the scope note and My targets survive the phone layout with no page overflow');
 
     /* A failed sales read is the other half of the same rule. */
     state.pulseError = true;
+    await signIn(RSO);
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.goto(`${base}/dashboard`);
-    await page.locator('.showroom-perf-table').waitFor();
-    await page.clock.runFor(4000);          // let the one retry (1.5s) fall due
-    await page.locator('[data-heads-state="sales-error"]').waitFor();
-    match(await text(page.locator('[data-head-col="diamond-jewellery"]')), /Diamond No data 43\.3% of ₹300 showroom target/,
+    await sectionOf('dbx-my-targets').waitFor();
+    await page.clock.runFor(4000);          // let any retry fall due
+    /* HOME-05 (restored): a failed read says it could not load, never the
+       "No data" of an empty range. */
+    await page.locator('[data-head-col="diamond-jewellery"] .ax-stat-missing', { hasText: 'Not available · could not load' }).waitFor();
+    match(await text(page.locator('[data-head-col="diamond-jewellery"]')), /Diamond Not available · could not load .*43\.3% of ₹300/,
         'a failed sales read never hides the head targets');
+    assert.equal(await page.locator('.ax-banner[role="alert"]', { hasText: 'Some sales figures could not load' }).count(), 1, 'one alert, with its retry');
     assert.equal(await sectionOf('dbx-my-targets').count(), 1, 'My targets survives a failed sales read');
-    assert.equal(await scopeNote.count(), 1, 'the scope note survives a failed sales read');
-    assert.doesNotMatch(await text(page.locator('.dbx-headgrid')), /₹0(?![\d.])/, 'a failed sales read never invents ₹0');
+    assert.equal(await page.locator('.ax-banner', { hasText: 'Showroom total (all RSOs)' }).count(), 1, 'the scope note survives a failed sales read');
+    assert.doesNotMatch(await text(sectionOf('dbx-heads').locator('.ax-field-grid')), /₹0(?![\d.])/, 'a failed sales read never invents ₹0');
     await page.screenshot({ path: path.join(out, 'design-r2-g1-rso-sales-error-1440.png'), fullPage: true });
-    check('RSO, failed sales pulse: the targets-driven blocks stay and amounts read No data');
+    check('RSO, failed sales pulse: the targets-driven blocks stay and amounts say they could not load');
     state.pulseError = false;
     state.salesObserved = true;
     state.ownSales = false;
-    await rsoContext.close();
+    await rsoContext.close().catch(() => {});
 
     assert.deepEqual(report.writes, [], 'no writes except POST /api/events/ticket');
     assert.deepEqual(report.errors, []);
+    report.dropped = dropped;
+    /* Features of the approved round-2 dashboard that the batch-18 page no
+       longer has. A business question for the owner, not a design detail, so
+       the fixture keeps failing on them until they are restored or retired. */
+    assert.deepEqual(dropped, [], 'every round-2 business feature is still on the page');
 } catch (error) {
     report.failure = error.message;
     await page?.screenshot({ path: path.join(out, 'design-r2-g1-failure.png'), fullPage: true }).catch(() => {});

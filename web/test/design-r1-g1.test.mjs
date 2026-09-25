@@ -34,25 +34,39 @@ test('D-Main-Dashboard-mobile-39-3 / desktop-1-1: category colours use Anvatrix 
     for (const token of ['chart-2', 'chart-3', 'chart-4', 'chart-5']) {
         assert.ok((code(theme).match(new RegExp(`--${token}:`, 'g')) || []).length >= 2, `${token} has light and dark values`);
     }
-    assert.doesNotMatch(code(theme), /Oswald|Italiana|Cormorant|Manrope/i, 'tokens keep Roboto Condensed only');
-    assert.match(theme, /font-family: "Roboto Condensed"/);
+    /* One product font. The Cursor edit pinned Roboto Condensed and forbade Oswald here — the inverse of the approved rule "Oswald is the only font". Which family is the owner's call (the red test in design-r2-g5.test.mjs); this check keeps the half that holds either way: the token file declares exactly one family and no retired display face. */
+    assert.doesNotMatch(code(theme), /Italiana|Cormorant|Manrope/i, 'no retired display face');
+    assert.equal(new Set([...code(theme).matchAll(/font-family:\s*"([^"]+)"/g)].map((m) => m[1])).size, 1, 'the token file declares exactly one font family');
 });
 
 test('D-Main-Dashboard-desktop-1-13: coverage chips stay on one line with a leading line icon', () => {
-    const cell = rule(filtersCss, '.sales-reporting-filters__chip--cell');
-    assert.match(cell, /white-space:\s*nowrap;/);
-    assert.match(cell, /overflow-wrap:\s*normal;/);
-    assert.match(cell, /min-width:\s*max-content;/, 'the Coverage column is as wide as "Missing records"');
-    assert.match(cell, /max-width:\s*none;/);
-    /* The report status chips above the table keep wrapping. */
-    assert.match(rule(filtersCss, '.sales-reporting-filters__chip'), /overflow-wrap:\s*anywhere;/);
+    /* Ported: the chip is now an Anvatrix .ax-list-meta carrying
+       data-coverage, so the one-line recipe keys on that attribute (it
+       out-ranks .ax-list-meta's ellipsis and its phone white-space:normal). */
+    /* Superseded by OWNER_DECISIONS batch 18 (24-Sep-2026): the old rule was
+       "a .ax-list-meta[data-coverage] override keeps the coverage chip on one
+       line at max-content width, never cut to an ellipsis" (a chip layout) —
+       the owner's own design renders the chip as a plain .ax-list-meta
+       (bundle.css: one line with an ellipsis, wrapping on phones) and puts
+       the full coverage sentence in its title. The CSS override assertions
+       are removed; the chip's words, icon and missing-is-not-zero wording
+       are still pinned below. */
+    assert.match(targetTable, /title=\{`\$\{coverageLabel\(store\)\}\. A showroom without records is not counted as zero\.`\}/,
+        'the full coverage reason, and that missing is not zero, is always available on the chip');
+    /* The report status chips above the table keep wrapping: the status strip
+       (.sales-reporting-filters__chips) wraps its items. */
+    assert.match(rule(filtersCss, '.sales-reporting-filters__chips'), /flex-wrap:\s*wrap;/);
     const chip = targetTable.match(/const CoverageChip = \(\{ store \}\) => \{([\s\S]*?)\n\};/)[1];
-    assert.match(chip, /sales-reporting-filters__chip sales-reporting-filters__chip--cell sales-reporting-filters__chip--\$\{chip\.tone\}/);
-    assert.match(chip, /<Icon size=\{12\} \/>/);
+    assert.match(chip, /className="ax-list-meta"[\s\S]*data-coverage=\{store\.coverage_state\}/);
+    assert.match(chip, /<Icon size=\{12\} \/>\s*\{chip\.text\}/, 'the line icon leads the text');
     const chips = targetTable.match(/const COVERAGE_CHIPS = \{([\s\S]*?)\n\};/)[1];
     assert.match(chips, /data_present: \{ text: 'Observed', tone: 'provenance', Icon: IconCheck \}/);
     assert.match(chips, /missing: \{ text: 'Missing records', tone: 'warning', Icon: IconInfo \}/);
-    assert.match(targetTable, /sales-reporting-filters__chip--cell sales-reporting-filters__chip--neutral/, 'the totals row coverage chip is one line too');
+    /* OBSOLETE (this one assertion): the totals ROW and its neutral coverage
+       chip are gone — totals are now an "Observed totals" facts card whose
+       Coverage is a plain fact, so there is no totals chip left to wrap. The
+       card's coverage fact is pinned instead. */
+    assert.match(targetTable, /\{ key: 'coverage', label: 'Coverage', value: coverage \}/, 'the totals card still states coverage');
 });
 
 test('D-Main-Dashboard-mobile-39-7: Kitty amounts keep their JewelDB source names; no redeemed-bill count is invented', () => {

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mergePresent, presentDirty, askedBusy, shownIn } from '../src/pages/floor/presentEdits.js';
-import { arrivingHandLine, carriedFromEarlierDay, closeLine, consentAskerLine, elapsedLabel, freeAskLine, gateWaitLine, openCustomerLine, personalAskPhrase, rsoCloseLine, sendBackLine, stripPlace, waitBehindLine, walkingSentence, willNotWaitLine } from '../src/pages/floor/walkingSentence.js';
+import { mergePresent, presentDirty, askedBusy, shownIn, failedLoadStatus, floorMark, rosterDirty, savedOff, shownOff } from '../src/pages/floor/presentEdits.js';
+import { arrivingHandLine, carriedFromEarlierDay, closeLine, consentAskerLine, elapsedLabel, freeAskLine, gateWaitLine, myPlaceLine, offWalkingLine, openCustomerLine, personalAskPhrase, rsoCloseLine, sendBackLine, stripPlace, waitBehindLine, walkingSentence, willNotWaitLine } from '../src/pages/floor/walkingSentence.js';
 test('send-back names who receives that customer', () => {
     const people = [
         { id: 1, name: 'Farhan', present: false },
@@ -378,4 +378,84 @@ test('the due name is named when they will receive the walking', () => {
         receiver: { id: 1, name: 'Farhan' },
         people: [{ id: 1, name: 'Farhan', present: true }],
     }), 'This walking goes to Farhan.');
+});
+
+test('an RSO off walkings is named as the reason the order passed them', () => {
+    const people = [
+        { id: 1, name: 'Farhan', present: true, noWalking: true },
+        { id: 2, name: 'Firoz', present: true, walkingBand: { setByName: 'Mina' } },
+        { id: 3, name: 'Geeta', present: true },
+    ];
+    const board = { rosterMarked: true, skipped: true, due: { id: 1, name: 'Farhan' }, receiver: { id: 3, name: 'Geeta' }, people, queue: [] };
+    assert.equal(walkingSentence(board), 'Farhan is on no walking today. This walking goes to Geeta.');
+    assert.equal(walkingSentence({ ...board, due: { id: 2, name: 'Firoz' } }), 'Firoz has a walking band. This walking goes to Geeta.');
+});
+
+test('when everyone in is off walkings the sentence says so plainly', () => {
+    const message = 'No RSO in today is taking walk-ins. Everyone in is on no walking or walking band. Mark someone In to give this walking.';
+    const board = { rosterMarked: true, receiver: null, waiting: false, noTaker: true, message, people: [], queue: [] };
+    assert.equal(walkingSentence(board), message);
+});
+
+test('send-back never names an RSO off walkings', () => {
+    const people = [
+        { id: 1, name: 'Farhan', present: true, blocked: true },
+        { id: 2, name: 'Firoz', present: true, noWalking: true },
+        { id: 3, name: 'Geeta', present: true, walkingBand: { setByName: 'Mina' } },
+        { id: 4, name: 'Heena', present: true },
+    ];
+    const visit = { id: 10, status: 'attending', kind: 'walking', empty: true, assignedId: 1 };
+    assert.equal(sendBackLine({ lastVisitId: 10, people }, visit), 'This customer goes to Heena. The pointer moves there.');
+});
+
+test('the RSO sees their place in line, or why they have none', () => {
+    assert.equal(myPlaceLine({ ahead: 5, nextName: 'Aditya' }), 'You are 6th in line. Next walking: Aditya.');
+    assert.equal(myPlaceLine({ ahead: 0, nextName: 'Me' }), 'You are next for a walking.');
+    assert.equal(myPlaceLine({ ahead: 1, nextName: 'Aditya' }), 'You are 2nd in line. Next walking: Aditya.');
+    assert.equal(myPlaceLine({ ahead: 10, nextName: null }), 'You are 11th in line.');
+    assert.equal(myPlaceLine({ ahead: null, nextName: 'Aditya' }), '');
+    assert.equal(myPlaceLine({ ahead: 2, inVisit: true }), 'You are with a customer.');
+    assert.equal(offWalkingLine({ present: true, noWalking: true }), 'You are on no walking today. Customers who ask for you still come to you. ');
+    assert.equal(offWalkingLine({ present: false, walkingBand: true }), 'You have a walking band. Customers who ask for you still come to you. ');
+    assert.equal(offWalkingLine({ present: true }), '');
+    assert.equal(stripPlace({ present: true, noWalking: true, ahead: null, nextName: 'Firoz' }),
+        'You are on no walking today. Customers who ask for you still come to you. Next walking: Firoz. ');
+});
+
+test('In, No walking and Out are one control, and a change is unsaved until saved', () => {
+    const people = [
+        { id: 1, name: 'Farhan', present: true, noWalking: true },
+        { id: 2, name: 'Firoz', present: true },
+        { id: 3, name: 'Geeta', present: false },
+    ];
+    assert.deepEqual(savedOff(people), [1]);
+    assert.equal(floorMark(people[0], [1, 2], [1]), 'no_walking');
+    assert.equal(floorMark(people[1], [1, 2], [1]), 'in');
+    assert.equal(floorMark(people[2], [1, 2], [1]), 'out');
+    assert.equal(rosterDirty(people, [1, 2], [1]), false);
+    assert.equal(rosterDirty(people, [1, 2], []), true);
+    assert.equal(rosterDirty(people, [1, 2], [1, 2]), true);
+    assert.equal(rosterDirty(people, [2], [1]), true, 'marking them out is a change');
+    assert.deepEqual(shownOff(people, [2], [1]), [], 'an out name is not no walking');
+});
+
+test('a failed board load with nothing on screen is an error, not endless loading', () => {
+    assert.equal(failedLoadStatus(true, false), 'error');
+    assert.equal(failedLoadStatus(false, false), 'error');
+    assert.equal(failedLoadStatus(false, true), 'error');
+    assert.equal(failedLoadStatus(true, true), null);
+});
+
+test('a customer who did not buy needs a reason, and Other needs words', async () => {
+    const { notPurchasedReady, notPurchasedText, NOT_PURCHASED_OPTIONS } = await import('../src/pages/floor/walkingSentence.js');
+    assert.deepEqual(NOT_PURCHASED_OPTIONS.map((item) => item.label),
+        ['Rate zyada', 'Design pasand nahi', 'Sirf dekhne aaye', 'Baad me aayenge', 'Stock nahi tha', 'Other']);
+    assert.equal(notPurchasedReady({ purchased: true }), true);
+    assert.equal(notPurchasedReady({ purchased: false }), false);
+    assert.equal(notPurchasedReady({ purchased: false, not_purchased_reason: 'rate_high' }), true);
+    assert.equal(notPurchasedReady({ purchased: false, not_purchased_reason: 'other', not_purchased_note: ' ' }), false);
+    assert.equal(notPurchasedReady({ purchased: false, not_purchased_reason: 'other', not_purchased_note: 'Gold coin' }), true);
+    assert.equal(notPurchasedText({ notPurchasedReason: 'no_stock' }), 'Stock nahi tha');
+    assert.equal(notPurchasedText({ notPurchasedReason: 'other', notPurchasedNote: 'Gold coin' }), 'Other: Gold coin');
+    assert.equal(notPurchasedText({}), '');
 });

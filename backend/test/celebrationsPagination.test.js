@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { pool } from '../src/config/db.js';
+import { PAGINATION_PAGE_SIZE } from '../src/utils/pagination.js';
 import { list } from '../src/controllers/celebrations.controller.js';
 import {
     filterOptions as getFilterOptions,
@@ -24,7 +25,7 @@ const responseHarness = () => {
     return { res, state };
 };
 
-test('Celebrations register fixes omitted, 10, 50, and 200 requests at 50 with stable metadata and offsets', async () => {
+test('Celebrations register fixes omitted, 10, 50, and 200 requests at the fixed PAGINATION_PAGE_SIZE with stable metadata and offsets', async () => {
     const originalQuery = pool.query;
     const calls = [];
     const rows = [{ branch_id: 1, customer_id: 'C-1', customer_name: 'Test Customer' }];
@@ -45,9 +46,9 @@ test('Celebrations register fixes omitted, 10, 50, and 200 requests at 50 with s
 
         for (const expected of [
             { page: 1, perPage: undefined, offset: 0 },
-            { page: 2, perPage: 10, offset: 50 },
-            { page: 3, perPage: 50, offset: 100 },
-            { page: 4, perPage: 200, offset: 150 },
+            { page: 2, perPage: 10, offset: 1 * PAGINATION_PAGE_SIZE },
+            { page: 3, perPage: 50, offset: 2 * PAGINATION_PAGE_SIZE },
+            { page: 4, perPage: 200, offset: 3 * PAGINATION_PAGE_SIZE },
         ]) {
             calls.length = 0;
             const query = { ...range, page: String(expected.page) };
@@ -64,7 +65,7 @@ test('Celebrations register fixes omitted, 10, 50, and 200 requests at 50 with s
                 rows,
                 total: 123,
                 page: expected.page,
-                perPage: 50,
+                perPage: PAGINATION_PAGE_SIZE,
                 year: 2026,
                 kpis,
             });
@@ -74,7 +75,7 @@ test('Celebrations register fixes omitted, 10, 50, and 200 requests at 50 with s
             assert.ok(summaryCall);
             assert.ok(dataCall);
             assert.deepEqual(summaryCall.params, [range.from, range.to, 2026]);
-            assert.deepEqual(dataCall.params, [range.from, range.to, 2026, 50, expected.offset]);
+            assert.deepEqual(dataCall.params, [range.from, range.to, 2026, PAGINATION_PAGE_SIZE, expected.offset]);
         }
     } finally {
         pool.query = originalQuery;
@@ -115,7 +116,7 @@ test('Celebrations register applies role, showroom, RSO, call-status, and submit
         assert.equal(state.status, 200);
         assert.equal(state.body.total, 1);
         assert.equal(state.body.page, 2);
-        assert.equal(state.body.perPage, 50);
+        assert.equal(state.body.perPage, PAGINATION_PAGE_SIZE);
         assert.deepEqual(state.body.kpis, kpis);
 
         const summaryCall = calls.find(({ sql }) => /count\(\*\)::int\s+AS total/i.test(sql));
@@ -133,8 +134,8 @@ test('Celebrations register applies role, showroom, RSO, call-status, and submit
         ]);
         assert.deepEqual(dataCall.params, [
             ...summaryCall.params,
-            50,
-            50,
+            PAGINATION_PAGE_SIZE,
+            (2 - 1) * PAGINATION_PAGE_SIZE,
         ]);
 
         for (const { sql } of [summaryCall, dataCall]) {
@@ -184,7 +185,7 @@ test('Celebrations register treats missing state as pending/unsubmitted and supp
         const summaryCall = calls.find(({ sql }) => /count\(\*\)::int\s+AS total/i.test(sql));
         const dataCall = calls.find(({ sql }) => /ORDER BY g\.celebration_date ASC, g\.customer_name ASC/i.test(sql));
         assert.deepEqual(summaryCall.params, [range.from, range.to, 2026, 'pending']);
-        assert.deepEqual(dataCall.params, [range.from, range.to, 2026, 'pending', 50, 0]);
+        assert.deepEqual(dataCall.params, [range.from, range.to, 2026, 'pending', PAGINATION_PAGE_SIZE, 0]);
         for (const { sql } of [summaryCall, dataCall]) {
             assert.match(sql, /WHERE g\.rso_emp_code IS NULL\s+AND COALESCE\(ce\.call_status, 'pending'\) = \$4\s+AND ce\.photo_data IS NULL/i);
         }
@@ -308,7 +309,7 @@ test('Celebrations filter options return complete manager-scoped and RSO-scoped 
     }
 });
 
-test('Celebrations aggregate reports keep every showroom and RSO row while issue-detail export pages at fixed 50', async () => {
+test('Celebrations aggregate reports keep every showroom and RSO row while issue-detail export pages at the fixed PAGINATION_PAGE_SIZE', async () => {
     const originalQuery = pool.query;
     const calls = [];
     const reportShowrooms = Array.from({ length: 55 }, (_, index) => ({ branch_id: index + 1, showroom_code: `BR${index + 1}`, total: 1 }));
@@ -356,8 +357,8 @@ test('Celebrations aggregate reports keep every showroom and RSO row while issue
         assert.equal(issues.byRso.length, 105);
         assert.equal(issues.total, 105);
         assert.equal(issues.page, 1);
-        assert.equal(issues.perPage, 50);
-        assert.equal(issues.pages, 3);
+        assert.equal(issues.perPage, PAGINATION_PAGE_SIZE);
+        assert.equal(issues.pages, Math.ceil(105 / PAGINATION_PAGE_SIZE));
 
         const aggregateCalls = calls.filter(({ sql }) =>
             /FROM (?:done|affected) GROUP BY (?:showroom_code|rso_emp_code)/i.test(sql));
@@ -367,7 +368,7 @@ test('Celebrations aggregate reports keep every showroom and RSO row while issue
         const issueRowsCall = calls.find(({ sql }) =>
             /FROM affected ORDER BY showroom_code, name\s+LIMIT \$\d+ OFFSET \$\d+/i.test(sql));
         assert.ok(issueRowsCall);
-        assert.deepEqual(issueRowsCall.params, [50, 0]);
+        assert.deepEqual(issueRowsCall.params, [PAGINATION_PAGE_SIZE, 0]);
     } finally {
         pool.query = originalQuery;
     }

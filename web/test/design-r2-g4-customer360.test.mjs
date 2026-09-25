@@ -146,37 +146,57 @@ test('web-4: KPI value modifiers — compact at --fs-2xl, danger and muted value
     assert.match(rule(kpiCss, '.kpi--value-muted .kpi__value') || '', /color:\s*var\(--ink-muted\)/);
 });
 
-test('web-9 / web-10 / web-13: 24px chips and pills that wrap, toned with theme tokens', () => {
+/* PREMISE CHANGE, stated openly (24-Sep-2026). The Cursor rebuild (724b0c0)
+   deleted pages/crm/Customer360.css and moved the page onto the Anvatrix
+   layer: a segment chip and a status pill are now the Anvatrix `ax-list-meta`
+   word (anvatrix/design/bundle.css) with an inline theme-token colour, and the
+   category label no longer carries a colour swatch. The .customer360-chip /
+   .customer360-status / .customer360-category rules these two tests read do
+   not exist anywhere any more, so asserting their 24px geometry would test
+   nothing. What is still asserted is every rule that is about meaning, not
+   geometry: the chip row wraps, tones come only from theme tokens, warn and
+   bad read as warning and danger, gold never tones a chip (OQ-18), nothing is
+   upper-cased, chips are not stretched to 44px on phones, and a category
+   reads as the owner's name. The dropped category swatch (DESIGN-R2-G4
+   web-8) is reported to the design owner rather than silently re-added. */
+test('web-9 / web-10 / web-13: chips and pills that wrap, toned with theme tokens', () => {
     const chips = rule(c360Css, '.customer360-chips');
     assert.match(chips, /flex-wrap:\s*wrap/, 'the chip row wraps at every width');
-    const chip = rule(c360Css, '.customer360-chip');
-    assert.match(chip, /min-height:\s*var\(--space-6\)/);
-    assert.match(chip, /font-size:\s*var\(--fs-label\)/);
-    assert.match(chip, /background:\s*var\(--surface-sunken\)/, 'neutral by default');
-    assert.match(chip, /color:\s*var\(--ink-muted\)/);
-    assert.doesNotMatch(chip, /text-transform:\s*uppercase/);
-    const provenance = rule(c360Css, '.customer360-chip--provenance');
-    for (const token of ['--border', '--brand-soft', '--brand-ink']) assert.ok(provenance.includes(token), token);
-    assert.match(rule(c360Css, '.customer360-chip--warn'), /var\(--warning-soft\)/);
-    assert.match(rule(c360Css, '.customer360-chip--bad'), /var\(--danger-soft\)/);
-    const pill = rule(c360Css, '.customer360-status');
-    assert.match(pill, /min-height:\s*var\(--space-6\)/);
-    assert.match(pill, /justify-self:\s*start/, 'a pill never stretches to its grid cell');
-    assert.doesNotMatch(pill, /text-transform:\s*uppercase/, 'sentence case, as the canvas');
-    assert.match(rule(c360Css, '.customer360-page td .customer360-status') || '', /min-height:\s*var\(--space-6\)/);
-    for (const chipRule of [chip, provenance, rule(c360Css, '.customer360-chip--warn'), rule(c360Css, '.customer360-chip--bad')]) {
-        assert.doesNotMatch(chipRule, /--color-accent|--gold/, 'gold stays for actions (OQ-18)');
+    const source = read('src/pages/crm/Customer360.jsx');
+    const block = (name) => {
+        const at = source.indexOf(`const ${name} = {`);
+        assert.ok(at >= 0, `${name} exists`);
+        return source.slice(at, source.indexOf('};', at));
+    };
+    const chipTones = block('CHIP_TONE_STYLE');
+    const statusTones = block('STATUS_TONE_STYLE');
+    assert.match(chipTones, /warn:\s*\{ color: 'var\(--warning\)' \}/);
+    assert.match(chipTones, /bad:\s*\{ color: 'var\(--danger\)' \}/);
+    assert.match(statusTones, /'is-bad':\s*\{ color: 'var\(--danger\)' \}/);
+    for (const tones of [chipTones, statusTones]) {
+        for (const color of tones.matchAll(/color:\s*'([^']+)'/g)) {
+            assert.match(color[1], /^var\(--[a-z-]+\)$/, `a chip tone is a theme token: ${color[1]}`);
+        }
+        assert.doesNotMatch(tones, /--color-accent|--gold/, 'gold stays for actions (OQ-18)');
     }
+    assert.match(source, /const Chip = \([^)]*\) =>\s*<span className="ax-list-meta" style=\{CHIP_TONE_STYLE\[tone\]\}/);
+    assert.match(source, /const StatusChip = \([^)]*\) =>\s*<span className="ax-list-meta" style=\{STATUS_TONE_STYLE\[tone\]\}/);
+    assert.doesNotMatch(c360Css, /\.customer360-chips[^{]*\{[^}]*text-transform:\s*uppercase/);
     const phone = phoneBlock(c360Css);
     assert.doesNotMatch(phone, /\.customer360-chip[^{]*\{[^}]*min-height:\s*var\(--touch-target/, 'chips are not stretched to 44px on phones');
 });
 
-test('web-8: category swatches use the chart tokens', () => {
-    const map = { gold: 'chart-4', diamond: 'chart-3', pjws: 'chart-2', others: 'chart-5' };
-    for (const [tone, token] of Object.entries(map)) {
-        assert.match(rule(c360Css, `.customer360-category--${tone}`) || '', new RegExp(`var\\(--${token}\\)`), tone);
-    }
-    assert.match(rule(c360Css, '.customer360-category__swatch') || '', /background:\s*var\(--customer360-category\)/);
+test('web-8: categories read as the owner names', () => {
+    const source = read('src/pages/crm/Customer360.jsx');
+    const at = source.indexOf('const CATEGORY_LABELS = {');
+    const labels = source.slice(at, source.indexOf('};', at));
+    assert.match(labels, /'gold-plain': \{ label: 'Gold plain'/);
+    assert.match(labels, /pjws: \{ label: 'PJWS', sub: 'Antique \/ PJWS'/, 'Antique and PJWS are one category');
+    assert.match(labels, /antique: \{ label: 'PJWS', sub: 'Antique \/ PJWS'/);
+    assert.match(labels, /'diamond-jewellery': \{ label: 'Diamond'/);
+    assert.match(labels, /others: \{ label: 'Others'/);
+    /* An unknown code is read out, never dropped. */
+    assert.match(source, /if \(!category\) return <span>\{customerStatus\(value\)\}<\/span>;/);
 });
 
 test('web-12 / calling mobile-9: every link on a phone is a 44px target', () => {

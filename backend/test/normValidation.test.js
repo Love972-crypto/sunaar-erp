@@ -1,5 +1,6 @@
-﻿import test, { after } from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
+import { PAGINATION_PAGE_SIZE } from '../src/utils/pagination.js';
 import { readFile } from 'node:fs/promises';
 import * as XLSX from 'xlsx';
 import { pool } from '../src/config/db.js';
@@ -177,7 +178,7 @@ test('retrying a slab create after an uncertain response reuses its exact range 
     } finally { pool.query = oldQuery; pool.connect = oldConnect; }
 });
 
-/* â”€â”€â”€ W3-02: slab integrity, stranded commitments, read-only GETs â”€â”€â”€â”€â”€â”€â”€ */
+/* ─── W3-02: slab integrity, stranded commitments, read-only GETs ─────── */
 
 const rowsOf = (list) => ({ rows: list, rowCount: list.length });
 const PRODUCT_ROW = Object.freeze({ id: 1, main_category: 'gold-plain', name: 'RING', norm_type: 'product', parent_product_id: null,
@@ -419,7 +420,7 @@ test('a failing grid query propagates and rolls back instead of returning empty 
 
 test('variance reads the active roster with opening dates and proven coverage, and the export writes blank unknown cells', async () => {
     const row = { _key: '7:1:7', branchId: 7, branchCode: 'BR7', branchName: 'Fixture', productId: 1, product: 'RING', slabId: 7,
-        minWeight: 0, maxWeight: 10, slabLabel: '0â€“10 g', normPcs: 4, actualPcs: 1, shortagePcs: 3, differencePcs: -3,
+        minWeight: 0, maxWeight: 10, slabLabel: '0–10 g', normPcs: 4, actualPcs: 1, shortagePcs: 3, differencePcs: -3,
         actualWeight: 2.5, avgWeight: null, normWeight: null, unit: 'g' };
     const answer = (sql) => {
         if (/WITH scoped_branches AS/.test(sql)) {
@@ -448,7 +449,7 @@ test('variance reads the active roster with opening dates and proven coverage, a
         const details = XLSX.utils.sheet_to_json(workbook.Sheets['Below Norm'], { header: 1, raw: true });
         assert.equal(details[1][details[0].indexOf('Norm Weight (g)')], undefined);
         assert.equal(details[1][details[0].indexOf('Average Weight (g)')], undefined);
-        assert.equal(details[1][details[0].indexOf('Physical Gap PCS (norm âˆ’ stock)')], 3);
+        assert.equal(details[1][details[0].indexOf('Physical Gap PCS (norm − stock)')], 3);
         assert.equal(details[0].includes('Shortage PCS'), false, 'the below-norm column carries the Norm Coverage label (W5-04)');
         const summary = new Map(XLSX.utils.sheet_to_json(workbook.Sheets.Summary, { header: 1, raw: true }));
         assert.equal(summary.get('Norm Weight (g)'), undefined);
@@ -458,9 +459,9 @@ test('variance reads the active roster with opening dates and proven coverage, a
     });
 });
 
-test('variance pages hold 50 rows, the above report is strictly greater than an explicit norm, and workbooks keep their sheets, filename and formula-safe text', async () => {
+test('variance pages hold PAGINATION_PAGE_SIZE rows, the above report is strictly greater than an explicit norm, and workbooks keep their sheets, filename and formula-safe text', async () => {
     const row = { _key: '7:10:20', branchId: 7, branchCode: 'BR7', branchName: '@Unsafe Showroom', productId: 10, product: '=1+1', slabId: 20,
-        minWeight: 0, maxWeight: 5, slabLabel: '0â€“5 g', normPcs: 0, actualPcs: 2, excessPcs: 2, shortagePcs: 0, differencePcs: 2,
+        minWeight: 0, maxWeight: 5, slabLabel: '0–5 g', normPcs: 0, actualPcs: 2, excessPcs: 2, shortagePcs: 0, differencePcs: 2,
         actualWeight: 4.5, avgWeight: 2, normWeight: 0, unit: 'g' };
     const answer = (sql, params) => {
         if (/WITH scoped_branches AS/.test(sql)) {
@@ -479,10 +480,10 @@ test('variance pages hold 50 rows, the above report is strictly greater than an 
         const below = await getProductNormShortages({ user: { role: 'manager', branch_ids: [7], branch_id: 99 }, cat: 'gold-plain', date: pastDay, page: 2, perPage: 1 });
         const above = await getProductNormOverages({ user: { role: 'manager', branch_ids: [], branch_id: 9 }, cat: 'pjws', date: pastDay, page: 3, perPage: 500 });
         const [belowSql, aboveSql] = reports();
-        assert.deepEqual(belowSql.params, ['gold-plain', pastDay, false, [7], '', [], 50, 50], 'a requested page size is ignored: 50 rows per page');
-        assert.deepEqual(aboveSql.params, ['pjws', pastDay, false, [9], '', [], 50, 100], 'branch_id is the scope when branch_ids is empty');
+        assert.deepEqual(belowSql.params, ['gold-plain', pastDay, false, [7], '', [], PAGINATION_PAGE_SIZE, PAGINATION_PAGE_SIZE], 'a requested page size is ignored: the fixed page');
+        assert.deepEqual(aboveSql.params, ['pjws', pastDay, false, [9], '', [], PAGINATION_PAGE_SIZE, 2 * PAGINATION_PAGE_SIZE], 'branch_id is the scope when branch_ids is empty');
         assert.match(belowSql.sql, /LIMIT \$7::int OFFSET \$8::int/);
-        assert.deepEqual([below.page, below.perPage, below.pages, above.page, above.perPage, above.pages], [2, 50, 1, 3, 50, 1]);
+        assert.deepEqual([below.page, below.perPage, below.pages, above.page, above.perPage, above.pages], [2, PAGINATION_PAGE_SIZE, 1, 3, PAGINATION_PAGE_SIZE, 1]);
         assert.match(belowSql.sql, /FROM inventory\.stock_norm_values v/);
         assert.match(belowSql.sql, /AND v\.norm_pcs > 0/);
         assert.match(belowSql.sql, /WHERE actual_pcs < norm_pcs/);
@@ -516,7 +517,7 @@ test('variance pages hold 50 rows, the above report is strictly greater than an 
         const summary = new Map(XLSX.utils.sheet_to_json(workbook.Sheets.Summary, { header: 1, raw: true }));
         assert.equal(summary.get('Excess PCS'), 2);
         assert.equal(summary.has('Shortage PCS'), false);
-        assert.equal(summary.has('Physical Gap PCS (norm âˆ’ stock)'), false);
+        assert.equal(summary.has('Physical Gap PCS (norm − stock)'), false);
         const byShowroom = XLSX.utils.sheet_to_json(workbook.Sheets['By Showroom'], { header: 1, raw: true });
         assert.ok(byShowroom[0].includes('Excess PCS'));
         assert.equal(byShowroom[0].includes('Shortage PCS'), false);
@@ -526,14 +527,14 @@ test('variance pages hold 50 rows, the above report is strictly greater than an 
         const belowWorkbook = XLSX.read(belowBook.buffer, { type: 'buffer' });
         assert.deepEqual(belowWorkbook.SheetNames, ['Report info', 'Summary', 'Below Norm', 'By Showroom']);
         const belowHeaders = XLSX.utils.sheet_to_json(belowWorkbook.Sheets['Below Norm'], { header: 1, raw: true })[0];
-        assert.ok(belowHeaders.includes('Physical Gap PCS (norm âˆ’ stock)'));
+        assert.ok(belowHeaders.includes('Physical Gap PCS (norm − stock)'));
         assert.equal(belowHeaders.includes('Shortage PCS'), false);
         assert.equal(belowHeaders.includes('Excess PCS'), false);
         const belowSummary = new Map(XLSX.utils.sheet_to_json(belowWorkbook.Sheets.Summary, { header: 1, raw: true }));
         assert.equal(belowSummary.has('Shortage PCS Meaning'), false, 'the meaning moved to the report info sheet');
         const belowInfo = new Map(XLSX.utils.sheet_to_json(belowWorkbook.Sheets['Report info'], { header: 1, raw: true }));
         assert.equal(belowInfo.get('Report'), 'Below Norm Stock');
-        assert.match(belowInfo.get('Physical gap meaning'), /^Norm âˆ’ stock\. Not an orderable quantity/);
+        assert.match(belowInfo.get('Physical gap meaning'), /^Norm − stock\. Not an orderable quantity/);
     });
 });
 
@@ -593,7 +594,7 @@ test('the norm service runs no schema DDL; the consolidation migration is regist
     assert.doesNotMatch(sql, /CREATE TABLE (?!IF NOT EXISTS)/);
 });
 
-/* â”€â”€â”€ W9-04: norm governance under owner decision OQ-12 â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+/* ─── W9-04: norm governance under owner decision OQ-12 ───────────────
    Rights: a branch manager's Product PCS norm increase is only a proposal
    until inventory or admin approves it; decreases apply at once; every change
    is audited. Strict rules: exact-weight slabs are rejected, stock names are
@@ -691,10 +692,10 @@ test('OQ-12 rights: a branch manager increase is saved as a pending proposal whi
             (error) => error.status === 422 && error.code === 'NORM_REASON_REQUIRED', 'a proposal needs a reason too');
         assert.equal(ran(calls, WRITE_SQL), false);
         const cells = [
-            { slab_id: 7, branch_id: 2, norm_pcs: 8 },   // 5 â†’ 8: increase, proposed
-            { slab_id: 8, branch_id: 2, norm_pcs: 4 },   // 9 â†’ 4: decrease, applied
-            { slab_id: 9, branch_id: 2, norm_pcs: 0 },   // not set â†’ 0: applied
-            { slab_id: 10, branch_id: 2, norm_pcs: 3 },  // not set â†’ 3: increase, proposed
+            { slab_id: 7, branch_id: 2, norm_pcs: 8 },   // 5 → 8: increase, proposed
+            { slab_id: 8, branch_id: 2, norm_pcs: 4 },   // 9 → 4: decrease, applied
+            { slab_id: 9, branch_id: 2, norm_pcs: 0 },   // not set → 0: applied
+            { slab_id: 10, branch_id: 2, norm_pcs: 3 },  // not set → 3: increase, proposed
         ];
         const outcome = await upsertValues(cells, MANAGER, WHY);
         assert.deepEqual(outcome, { saved: 2, changed: 2, unchanged: 0, proposed: 2, proposals: [
@@ -852,23 +853,23 @@ test('OQ-12 controller: a branch manager save answers with its pending proposals
     });
 });
 
-test('OQ-12 proposal list: fixed 50 per page, scoped to the viewer showrooms, and what each viewer may do', async () => {
+test('OQ-12 proposal list: fixed PAGINATION_PAGE_SIZE per page, scoped to the viewer showrooms, and what each viewer may do', async () => {
     const row = { id: 61, actor_type: 'employee', actor_id: 9, reason: WHY.reason, created_at: '2026-09-18T05:00:00+00:00',
         before_state: { slab_id: 7, branch_id: 2, norm_pcs: 5 }, after_state: { slab_id: 7, branch_id: 2, norm_pcs: 8, actor_name: 'Manager QA', actor_role: 'branch_manager' },
         slab_id: 7, branch_id: 2, product_id: 6, product_name: 'RING', main_category: 'gold-plain', min_weight: '0.000', max_weight: '10.000',
         current_pcs: 5, resolution_event: null, branch_code: 'QA', branch_name: 'Showroom A' };
-    await withReadStore((sql) => (/WITH resolved AS/.test(sql) ? rowsOf([{ total: 16, pending: 3, rows: [row] }]) : undefined), async (calls) => {
+    await withReadStore((sql) => (/WITH resolved AS/.test(sql) ? rowsOf([{ total: PAGINATION_PAGE_SIZE + 1, pending: 3, rows: [row] }]) : undefined), async (calls) => {
         const listed = reply();
         await listNormProposalsRoute({ user: MANAGER, query: { page: '2', perPage: '100', status: 'all', main_category: 'gold-plain' } }, listed.res);
         assert.equal(listed.state.status, 200);
-        assert.deepEqual(listed.state.body.pagination, { page: 2, perPage: 50, total: 16, pages: 1 });
+        assert.deepEqual(listed.state.body.pagination, { page: 2, perPage: PAGINATION_PAGE_SIZE, total: PAGINATION_PAGE_SIZE + 1, pages: 2 });
         assert.deepEqual(listed.state.body.counts, { pending: 3 });
         const [item] = listed.state.body.data;
         assert.deepEqual([item.status, item.before_pcs, item.proposed_pcs, item.current_pcs, item.branch_code, item.can_approve, item.can_withdraw],
             ['pending', 5, 8, 5, 'QA', false, true]);
         const [call] = calls.filter(({ sql }) => /WITH resolved AS/.test(sql));
         assert.deepEqual(call.params.slice(2), [false, [2], null, null, 'gold-plain', true,
-            Object.values(NORM_PROPOSAL_RESOLUTION_EVENTS), 50, 50], 'scope, filters and a fixed page of 50');
+            Object.values(NORM_PROPOSAL_RESOLUTION_EVENTS), PAGINATION_PAGE_SIZE, PAGINATION_PAGE_SIZE], 'scope, filters and one fixed page');
         assert.match(call.sql, /HISTORICAL label join/);
         const approver = await listNormProposals(INVENTORY, { status: 'pending' });
         assert.deepEqual([approver.rows[0].can_approve, approver.rows[0].can_reject, approver.rows[0].can_withdraw], [true, true, false]);
@@ -897,7 +898,7 @@ test('OQ-12 grid: pending increases ride on the read-only grid read and are prun
         await getNormGridRoute({ user: MANAGER, params: { id: '1' }, query: { date: pastDay } }, response.res);
         assert.equal(response.state.status, 200);
         const grid = response.state.body;
-        assert.deepEqual(Object.keys(grid.pendingProposals[7]), ['2'], 'another showroomâ€™s proposal is pruned');
+        assert.deepEqual(Object.keys(grid.pendingProposals[7]), ['2'], 'another showroom’s proposal is pruned');
         assert.deepEqual([grid.pendingProposals[7][2].proposed_pcs, grid.pendingProposals[7][2].can_withdraw, grid.pendingProposals[7][2].can_approve], [8, true, false]);
         assert.deepEqual(grid.meta.normChangePolicy, { increasesNeedApproval: true, canApproveIncreases: false, proposalsAvailable: true });
         assert.deepEqual(grid.branches.map((branch) => branch.id), [2]);
@@ -943,7 +944,7 @@ test('W8-03: an interim-complete showroom is known coverage with its own state',
     assert.equal(normBranchState({ ...base, proof: { state: 'unverified', complete: false } }), 'unverified');
 });
 
-/* â”€â”€â”€ Whole slab layout with commitment remap (W4-03 integration) â”€â”€â”€â”€â”€ */
+/* ─── Whole slab layout with commitment remap (W4-03 integration) ───── */
 const layoutScope = (id, slabId, min, max, upper, outstanding) => ({ id, branch_id: 4, norm_product_id: 6, norm_slab_id: slabId, state: 'active',
     measurement_basis: 'net_weight_g', min_weight: min, max_weight: max, upper_inclusive: upper, stock_category_value: 'gold-plain',
     stock_product_column: 'Product', stock_product_value: 'RING', stock_measurement_column: 'NW', outstanding_pcs: outstanding });
@@ -1075,7 +1076,7 @@ test('W4-03 layout: removing a slab needs the saved value count and a slab used 
     });
 });
 
-/* â”€â”€â”€ Owned PostgreSQL scenario â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ─── Owned PostgreSQL scenario ───────────────────────────────────── */
 const governanceDb = await requireDisposableUrl('NORM_GOVERNANCE_TEST_URL', /^sunaar_norm_governance_test_w9_04[a-z0-9_]*$/, { appPool: pool });
 after(async () => {
     if (!governanceDb.enabled) return;
@@ -1180,7 +1181,7 @@ test('owned PostgreSQL: OQ-12 proposals, approval under the capacity gate, read-
         const scoped = await listNormProposals(MANAGER, { status: 'pending' });
         assert.deepEqual([scoped.total, scoped.counts.pending, scoped.rows[0].branch_code, scoped.rows[0].product_name, scoped.rows[0].current_pcs],
             [1, 1, 'QA', 'RING', 5]);
-        assert.equal((await listNormProposals(FAR_INVENTORY, { status: 'pending' })).total, 0, 'another showroomâ€™s inventory user does not see it');
+        assert.equal((await listNormProposals(FAR_INVENTORY, { status: 'pending' })).total, 0, 'another showroom’s inventory user does not see it');
         await assert.rejects(approveNormProposal(proposalId, FAR_INVENTORY, WHY), (error) => error.code === 'NORM_BRANCH_FORBIDDEN');
         const gate = await db.connect();
         try {
@@ -1207,7 +1208,7 @@ test('owned PostgreSQL: OQ-12 proposals, approval under the capacity gate, read-
         assert.deepEqual([approved.rows[0].status, approved.rows[0].resolution.actor_name, approved.rows[0].current_pcs], ['approved', 'Inventory QA', 8]);
     });
 
-    await t.test('rejected, withdrawn and superseded proposals leave the norm alone; the full list pages at 50', async () => {
+    await t.test('rejected, withdrawn and superseded proposals leave the norm alone; the full list pages at PAGINATION_PAGE_SIZE', async () => {
         const first = (await upsertValues([{ slab_id: 7, branch_id: 2, norm_pcs: 12 }], MANAGER, WHY)).proposals[0];
         assert.equal((await rejectNormProposal(first.id, ADMIN, { reason: 'Stock is already high' })).status, 'rejected');
         for (let step = 1; step <= 15; step++) await upsertValues([{ slab_id: 8, branch_id: 2, norm_pcs: 3 + step }], MANAGER, { reason: `Step ${step}` });
@@ -1215,9 +1216,16 @@ test('owned PostgreSQL: OQ-12 proposals, approval under the capacity gate, read-
         assert.deepEqual([pending.total, pending.rows[0].proposed_pcs], [1, 18], 'each new value superseded the previous proposal');
         assert.equal((await rejectNormProposal(pending.rows[0].id, MANAGER, { reason: 'Entered by mistake' })).status, 'withdrawn');
         assert.deepEqual([await saved(7, 2), await saved(8, 2)], [8, 3]);
-        const all = await listNormProposals(ADMIN, { status: 'all', limit: 50, offset: 0 });
-        const second = await listNormProposals(ADMIN, { status: 'all', limit: 50, offset: 50 });
-        assert.deepEqual([all.total, all.rows.length, second.rows.length], [17, 17, 0]);
+        /* 17 proposals, read on every fixed page the shared page size implies. */
+        const pageCount = Math.ceil(17 / PAGINATION_PAGE_SIZE);
+        const proposalPages = [];
+        for (let page = 1; page <= pageCount; page += 1) {
+            proposalPages.push(await listNormProposals(ADMIN, { status: 'all', limit: PAGINATION_PAGE_SIZE, offset: (page - 1) * PAGINATION_PAGE_SIZE }));
+        }
+        const all = proposalPages[0];
+        assert.deepEqual([all.total, all.rows.length, proposalPages.at(-1).rows.length],
+            [17, Math.min(17, PAGINATION_PAGE_SIZE), 17 - (pageCount - 1) * PAGINATION_PAGE_SIZE]);
+        assert.equal(new Set(proposalPages.flatMap((result) => result.rows.map((proposal) => proposal.id))).size, 17, 'no proposal repeats across pages');
         assert.equal((await listNormProposals(ADMIN, { status: 'superseded' })).total, 14);
     });
 

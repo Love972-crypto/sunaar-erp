@@ -7,6 +7,8 @@ import {
     reasonRefusal, reviewRsoRows, reviewScoring, reviewStaffIncentive, reviewStoreTargets, rsoDraftKey, rsoFieldForServerError, rsoRowFingerprint,
     scoringFieldForServerError, scoringFingerprint, seedKittyCutoffs, seedRsoRow, seedScoring, seedStaffIncentive, seedStoreTargets,
     staffFieldForServerError, staffFingerprint, storeFieldForServerError, storeFingerprint, validateBackfillRange, validateKittyCutoffs,
+    rsoActualsFrom, rsoHeadRupees, rsoTotals, sameMonthLastYear, storeActualsFrom, storeEntryChanged, storeHeadRupees, storeTierRupees,
+    storeTotals, tradingState, exactNumberText, slabsByThreshold, payoutTiersInOrder, slabLaddersForSave, payoutTiersForSave,
 } from '../src/pages/targets/targetEditorModel.js';
 import { reviewRsoIncentive, seedRsoIncentive, specialTagReportCsv, validateRsoIncentive } from '../src/pages/targets/rsoIncentiveModel.js';
 
@@ -551,4 +553,101 @@ test('the special-tag download carries a report block and keeps tag IDs as text 
     const header = lines.indexOf('Main Category,Tag ID,Rate,Type');
     assert.ok(header > 0 && lines[header - 1] === '');
     assert.deepEqual(lines.slice(header + 1), ['pjws,"=""00099""",7,%', ',ABC-1,5000,₹']);
+});
+
+/* ── Set Targets card redesign (24-Sep-2026): display-only helpers ── */
+
+test('card totals sum only the figures shown; none set is null (Target not set), never ₹0', () => {
+    const state = seedStoreTargets(BRANCHES, { rows: [
+        { branch_id: 1, head_slug: 'sale', method: 'absolute', param: '100000.0000' },
+        { branch_id: 1, head_slug: 'diamond', method: 'ratio_of_total_sale', param: '9.0000' },
+        { branch_id: 1, head_slug: 'diamond', method: 'ratio_of_total_sale', param: '12.0000' },
+        { branch_id: 2, head_slug: 'diamond', method: 'ratio_of_total_sale', param: '10.0000' },
+        { branch_id: 2, head_slug: 'kitty', method: 'absolute', param: '0.0000' },
+    ] });
+    const totals = storeTotals(BRANCHES, state);
+    assert.deepEqual(totals.sale, { sum: 100000, count: 1, of: 2 });
+    /* Tier 1 is the headline; QA2's % tier has no sale target to resolve against. */
+    assert.deepEqual(totals.diamond, { sum: 9000, count: 1, of: 2 });
+    assert.deepEqual(totals.antique, { sum: null, count: 0, of: 2 }, 'no antique target anywhere is missing, not ₹0');
+    assert.deepEqual(totals.kitty, { sum: 0, count: 1, of: 2 }, 'a real ₹0 target stays 0');
+    assert.equal(storeHeadRupees(state[2], 'diamond'), null);
+    assert.equal(storeTierRupees(state[1], { method: 'ratio_of_total_sale', param: '12.5' }), 12500);
+    assert.equal(storeTierRupees(state[1], { method: 'absolute', param: '' }), null);
+});
+
+test('a card is marked edited only when its own showroom changed', () => {
+    const baseline = seedStoreTargets(BRANCHES, { rows: [{ branch_id: 1, head_slug: 'sale', method: 'absolute', param: '9.0000' }] });
+    const draft = { ...baseline, 2: { ...baseline[2], sale: '5' } };
+    assert.equal(storeEntryChanged(draft, baseline, 1), false, '"9.0000" and 9 are the same value');
+    assert.equal(storeEntryChanged(draft, baseline, 2), true);
+});
+
+test('RSO card figures: salary × multiple, Collection as ₹, totals over the rows on screen', () => {
+    const rows = [
+        seedRsoRow({ emp_code: '1', rso_key: 'E:1', salary: '20000.00', heads: { sale: { multiple: '10.0000' }, collection: { param: '5000' } } }),
+        seedRsoRow({ emp_code: '2', rso_key: 'E:2', salary: '', heads: { sale: { multiple: '8' } } }),
+    ];
+    assert.equal(rsoHeadRupees(rows[0], 'sale'), 200000);
+    assert.equal(rsoHeadRupees(rows[1], 'sale'), null, 'no salary: the ₹ target is unknown, not ₹0');
+    const totals = rsoTotals(rows);
+    assert.deepEqual(totals.salary, { sum: 20000, count: 1, of: 2 });
+    assert.deepEqual(totals.sale, { sum: 200000, count: 1, of: 2 });
+    assert.deepEqual(totals.collection, { sum: 5000, count: 1, of: 2 });
+    assert.deepEqual(totals.kitty, { sum: null, count: 0, of: 2 });
+});
+
+test('reference actuals come from the dashboard reply and a missing actual stays null', () => {
+    const dashboard = {
+        stores: [
+            { branch_id: 1, coverage_state: 'data_present', active_since: '2019-04-01', heads: { sale: { actual: 5000 }, diamond: { actual: null }, kitty: { actual: 0 } } },
+            { branch_id: 2, coverage_state: 'not_open', active_since: '2026-08-15', heads: { sale: { actual: null } } },
+        ],
+        rsos: [{ rso_key: 'E:1', heads: { sale: { actual: 700 } } }],
+    };
+    const stores = storeActualsFrom(dashboard);
+    assert.deepEqual(stores.get(1), { sale: 5000, diamond: null, antique: null, kitty: 0, state: 'data_present', activeSince: '2019-04-01' });
+    assert.equal(stores.get(2).state, 'not_open');
+    assert.deepEqual(rsoActualsFrom(dashboard).get('E:1'), { sale: 700, diamond: null, antique: null, kitty: null, collection: null });
+    assert.equal(storeActualsFrom(null).size, 0);
+    assert.equal(sameMonthLastYear('2026-09'), '2025-09');
+    /* N18 opened 15-Aug-2026: trading in August and after, not in July. */
+    assert.equal(tradingState('2026-08-15', '2026-08'), 'trading');
+    assert.equal(tradingState('2026-08-15', '2026-07'), 'not_open');
+    assert.equal(tradingState(null, '2026-09'), 'registered');
+    assert.equal(tradingState(undefined, '2026-09'), 'unknown');
+});
+
+test('read mode shows a saved rate exactly: no rounding, only trailing zeros trimmed, never 0 for a non-zero rate', () => {
+    /* Owner screenshot, 24-Sep-2026: 0.015 read as 0.01%, 0.0001 as 0%. */
+    const saved = { '0.015': '0.015', '0.025': '0.025', '0.0001': '0.0001', '0.0005': '0.0005', '12.5': '12.5', '28.5': '28.5',
+        '12.50000000': '12.5', '0.00010000': '0.0001', 140000000: '14,00,00,000', '2000.5': '2,000.5', 0: '0', '-1': '−1', 1e-7: '0.0000001' };
+    for (const [input, expected] of Object.entries(saved)) assert.equal(exactNumberText(input), expected, `${input}`);
+    assert.equal(exactNumberText(0.0005), '0.0005');
+    assert.equal(exactNumberText(''), null, 'blank is missing, not 0');
+    assert.equal(exactNumberText('abc'), null);
+});
+
+test('read-mode slabs follow the payout engine: ascending threshold (highest met pays), blanks last, entry index kept', () => {
+    const slabs = [{ threshold_pct: '27' }, { threshold_pct: '28.5' }, { threshold_pct: '33' }, { threshold_pct: '0' }, { threshold_pct: '' }];
+    assert.deepEqual(slabsByThreshold(slabs).map(({ row, index }) => [row.threshold_pct, index]), [['0', 3], ['27', 0], ['28.5', 1], ['33', 2], ['', 4]]);
+    /* Scoring payout tiers: ascending "up to %", the blank top band (∞) last. */
+    assert.deepEqual(payoutTiersInOrder([{ up_to_pct: null }, { up_to_pct: 90 }, { up_to_pct: '124.99' }]).map(({ index }) => index), [1, 2, 0]);
+});
+
+test('owner decision 24-Sep-2026: on save every ladder is put in threshold order, ties in entry order, blanks last', () => {
+    const slabs = {
+        sale: [{ threshold_pct: '80', rate: '2000' }, { threshold_pct: '0', rate: '1000' }, { threshold_pct: '125', rate: '6000' }, { threshold_pct: '100', rate: '4000' }],
+        diamond: [{ threshold_pct: 10, rate: 'a' }, { threshold_pct: '', rate: 1 }, { threshold_pct: 10, rate: 'b' }, { threshold_pct: 5, rate: 'c' }],
+        kitty: [],
+    };
+    const sorted = slabLaddersForSave(slabs);
+    assert.deepEqual(sorted.sale.map((row) => row.threshold_pct), ['0', '80', '100', '125']);
+    assert.deepEqual(sorted.diamond.map((row) => row.rate), ['c', 'a', 'b', 1], 'equal thresholds keep their entry order; a blank threshold goes last');
+    assert.deepEqual(sorted.kitty, []);
+    assert.deepEqual(slabs.sale.map((row) => row.threshold_pct), ['80', '0', '125', '100'], 'the draft passed in is not mutated');
+    /* The payload then numbers the rungs as the screen does. */
+    const config = buildStaffIncentiveConfig({ slabs: { ...sorted, antique: [] } }, { staff_class: 'store_manager', config_version: 'v1' });
+    assert.deepEqual(config.slabs.sale.map((row) => row.rate), ['1000', '2000', '4000', '6000']);
+    assert.deepEqual(payoutTiersForSave([{ up_to_pct: null, payout_pct: 120 }, { up_to_pct: 124.99 }, { up_to_pct: '90' }]).map((row) => row.up_to_pct), ['90', 124.99, null]);
 });

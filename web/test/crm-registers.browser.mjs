@@ -21,7 +21,8 @@
  * AppFilterBar drawer and 44px edit target on phones; assign scope
  * radiogroup; manager Save disabled + one-time confirm; admin unassign saves
  * without a confirm; no raw <select>/<button> in GoogleReviews.jsx; no page
- * overflow at 360-1920.
+ * overflow at 360-1920; both registers pass the phone layout probe
+ * (helpers/mobile-probe.mjs) at 360 / 390 / 430 on a touch screen.
  *
  * W9-02 follow-up 9 (U168): the References showroom filter lists the
  * overview's showroom_options, including an active showroom with no reference
@@ -43,6 +44,7 @@ import { fileURLToPath } from 'node:url';
 import { answerLiveEvents, liveEventsStats } from './helpers/liveEvents.mjs';
 import { clearStaleFailure } from './helpers/evidenceDir.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
+import { sweepPhoneLayout } from './helpers/mobile-probe.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(path.join(process.env.SUNAAR_QA_NODE_MODULES, 'playwright'));
@@ -164,7 +166,7 @@ const pageOf = (rows, url) => {
 
 /* ── Fixture state ───────────────────────────────────────────────────── */
 
-const report = { fixtureOnly: true, checks: [], pageErrors: [], blockedExternal: [], writes: [], unexpectedWrites: [], downloads: 0 };
+const report = { fixtureOnly: true, checks: [], pageErrors: [], blockedExternal: [], writes: [], unexpectedWrites: [], downloads: 0, appFindings: [] };
 const requests = [];
 const session = { user: null };
 const state = {};
@@ -267,7 +269,8 @@ let page;
 const openSession = async (user) => {
     if (context) await context.close();
     session.user = user;
-    context = await browser.newContext({ acceptDownloads: true });
+    /* Touch screen: phone touch targets are sized for a coarse pointer (anvatrix layer). */
+    context = await browser.newContext({ acceptDownloads: true, hasTouch: true });
     await context.addInitScript((u) => {
         localStorage.setItem('sunaar.token', 'isolated-crm-registers-fixture');
         localStorage.setItem('sunaar.user', JSON.stringify(u));
@@ -280,7 +283,10 @@ const openSession = async (user) => {
     page.on('download', () => { report.downloads += 1; });
 };
 
-const kpiSlot = (label) => page.locator(`section.crx-kpi-slot[aria-label="${label}"]`);
+/* The anvatrix KPI strip: a labelled .ax-field-grid of Stat tiles. */
+const kpiSlot = (label) => page.locator(`.ax-field-grid[aria-label="${label}"]`);
+/* The export sits at the end of the page's date toolbar (anvatrix Tools). */
+const TOOLBAR_END = '.ax-appbar-trailing';
 const noOverflow = async (label) => {
     const widths = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, inner: window.innerWidth }));
     assert.ok(widths.scroll <= widths.inner, `${label}: page overflows horizontally (${widths.scroll} > ${widths.inner})`);
@@ -296,7 +302,17 @@ const assertKpiHasNoFigures = async (label, slotLabel) => {
     const text = await kpiSlot(slotLabel).innerText();
     assert.ok(!/\d/.test(text), `${label}: KPI region shows a figure while the overview is unavailable: ${text}`);
 };
-const kpiValue = (slotLabel, cardLabel) => kpiSlot(slotLabel).locator('.kpi', { hasText: cardLabel }).locator('.kpi__value');
+const kpiValue = (slotLabel, cardLabel) => kpiSlot(slotLabel).locator('.ax-stat')
+    .filter({ has: page.locator('.ax-stat-eyebrow', { hasText: new RegExp(`^${cardLabel}$`) }) }).locator('.ax-stat-value');
+/* A register card by its title; its body (facts, actions) opens from the head. */
+const cardFor = (register, title) => page.locator(register).locator('.ax-list-card')
+    .filter({ has: page.locator('.ax-list-title', { hasText: new RegExp(`^${title}$`) }) }).first();
+const openCard = async (card) => {
+    const head = card.locator('button.ax-list-head');
+    if (await head.getAttribute('aria-expanded') !== 'true') await card.locator('.ax-list-caret').click();
+    await card.locator('.ax-list-body').waitFor();
+    await page.waitForTimeout(250); /* the body opens with a 180ms grid transition */
+};
 const buttonWithText = (scope, pattern) => scope.locator('button', { hasText: pattern });
 const listGets = (endpoint) => requests.filter((r) => r.method === 'GET' && r.endpoint === endpoint);
 /* Owner answer U093: when the one overview request fails, the page shows ONE
@@ -316,10 +332,10 @@ const assertSingleOverviewError = async (label, { banner, slotLabel, cards, sect
     for (const card of cards) {
         assert.equal((await kpiValue(slotLabel, card).innerText()).trim(), 'Unavailable', `${label}: ${card} reads Unavailable`);
     }
-    const values = await kpiSlot(slotLabel).locator('.kpi__value').allInnerTexts();
+    const values = await kpiSlot(slotLabel).locator('.ax-stat-value').allInnerTexts();
     assert.ok(values.every((text) => !/\d/.test(text)), `${label}: a KPI shows a figure while the overview is unavailable: ${values}`);
     for (const title of sections) {
-        const section = page.locator(`section.sov-card[aria-label="${title}"]`);
+        const section = page.locator(`section.ax-section[aria-label="${title}"]`);
         await section.waitFor();
         /* innerText is the rendered text, and a collapsed card's sub is uppercased by CSS. */
         assert.match(await section.innerText(), /Unavailable/i, `${label}: the ${title} section reads Unavailable`);
@@ -352,7 +368,7 @@ try {
     // "Unavailable"; no figures, no toast; one click refetches once and recovers (U093).
     resetState(); state.refOverview = 'error';
     await page.goto(`${base}/customer-references`);
-    const refRegister = page.locator('section.cref-register');
+    const refRegister = page.locator('section#cref-list');
     await refRegister.getByText('Synthetic Customer 1', { exact: true }).waitFor();
     await assertSingleOverviewError('references overview 500', {
         banner: '.cref-overview-error', slotLabel: 'Reference totals', cards: ['Total References', 'Showrooms', 'Active RSOs', 'Unique Mobiles'],
@@ -367,10 +383,13 @@ try {
     // Overview pending → four skeleton KPI cards and a leaderboard skeleton, no figures.
     resetState(); state.holdOverview = deferred();
     await page.goto(`${base}/customer-references`);
-    await kpiSlot('Reference totals').locator('.kpi.is-loading').nth(3).waitFor();
-    assert.equal(await kpiSlot('Reference totals').locator('.kpi.is-loading').count(), 4);
+    /* One skeleton block holds the four tiles' place (anvatrix SkeletonRows);
+       // Retired: pre-batch-18 design (four separate .kpi.is-loading cards). */
+    await kpiSlot('Reference totals').locator('.ax-skel-group').waitFor();
+    assert.equal(await kpiSlot('Reference totals').getAttribute('aria-busy'), 'true');
+    assert.equal(await kpiSlot('Reference totals').locator('.ax-stat').count(), 0);
     await assertKpiHasNoFigures('references overview pending', 'Reference totals');
-    await page.locator('section.cref-leaderboard.is-loading').waitFor();
+    await page.locator('section#cref-rsos .ax-skel-group').waitFor();
     state.holdOverview.resolve(); state.holdOverview = null;
     await kpiValue('Reference totals', 'Total References').filter({ hasText: /^20$/ }).waitFor();
     report.checks.push({ referencesKpiSkeletonWhilePending: 'pass', leaderboardSkeletonInsideTable: 'pass' });
@@ -386,11 +405,11 @@ try {
     await page.goto(`${base}/customer-references`);
     await refRegister.getByRole('alert').waitFor();
     assert.equal(await refRegister.getByRole('alert').count(), 1);
-    assert.equal(await refRegister.getByRole('button', { name: 'Try again' }).count(), 1);
+    assert.equal(await refRegister.getByRole('alert').getByRole('button', { name: 'Retry', exact: true }).count(), 1);
     await kpiValue('Reference totals', 'Total References').filter({ hasText: /^20$/ }).waitFor();
     await assertNoLoadToast('references list 500');
     state.refList = 'ok';
-    await refRegister.getByRole('button', { name: 'Try again' }).click();
+    await refRegister.getByRole('alert').getByRole('button', { name: 'Retry', exact: true }).click();
     await refRegister.getByText('Synthetic Customer 1', { exact: true }).waitFor();
     report.checks.push({ referencesList500SingleInlineError: 'pass' });
 
@@ -398,22 +417,22 @@ try {
     resetState();
     await page.goto(`${base}/customer-references`);
     await refRegister.getByText('Synthetic Customer 1', { exact: true }).waitFor();
-    const refExport = buttonWithText(page.locator('.sov-toolbar__end'), /Export CSV|Exporting/);
-    await page.waitForFunction(() => [...document.querySelectorAll('.sov-toolbar__end button')].some((b) => b.textContent.includes('Export CSV') && !b.disabled));
+    const refExport = buttonWithText(page.locator(TOOLBAR_END), /Export CSV|Exporting/);
+    await page.waitForFunction((end) => [...document.querySelectorAll(`${end} button`)].some((b) => b.textContent.includes('Export CSV') && !b.disabled), TOOLBAR_END);
     const refBefore = listGets('/customer-references').length;
     const downloadsBefore = report.downloads;
     let gate = deferred(); state.holdList = gate;
     await refExport.evaluate((button) => { button.click(); button.click(); });
-    await page.waitForFunction(() => [...document.querySelectorAll('.sov-toolbar__end button[aria-busy="true"]')].some((b) => b.textContent.includes('Exporting')));
+    await page.waitForFunction((end) => [...document.querySelectorAll(`${end} button[aria-busy="true"]`)].some((b) => b.textContent.includes('Exporting')), TOOLBAR_END);
     assert.equal(await refExport.getAttribute('aria-busy'), 'true');
     await refExport.dblclick({ force: true, timeout: 2000 }).catch(() => {});
     state.holdList = null; gate.resolve();
-    await page.getByText('20 rows downloaded.').waitFor();
+    await page.getByText(`${refRows.length} rows downloaded.`).waitFor();
     await page.waitForTimeout(600);
     const refExportPages = listGets('/customer-references').slice(refBefore).map((r) => new URLSearchParams(r.search).get('page'));
     assert.deepEqual(refExportPages, ['1', '2'], `export must run one page sequence, got ${JSON.stringify(refExportPages)}`);
     assert.ok(report.downloads - downloadsBefore <= 1, 'double-click must not download twice');
-    assert.equal(await page.getByText('20 rows downloaded.').count(), 1);
+    assert.equal(await page.getByText(`${refRows.length} rows downloaded.`).count(), 1);
     report.checks.push({ referencesDoubleClickExportOneSequence: 'pass', exportDownloads: report.downloads - downloadsBefore });
 
     // Add Reference: option-load failure + retry, invalid focus, duplicate-check hint, dirty Escape guard.
@@ -426,10 +445,13 @@ try {
     await refDrawer.getByText('Could not load showrooms', { exact: true }).waitFor();
     state.formOptions = 'ok';
     await refDrawer.getByRole('button', { name: 'Try again' }).click();
-    await refDrawer.locator('#cref-add-showroom:not([disabled])').waitFor();
+    const refShowroom = refDrawer.getByRole('combobox', { name: 'Showroom', exact: true });
+    await refDrawer.locator('[role="combobox"][aria-label="Showroom"]:not([disabled])').waitFor();
     assert.equal(await refDrawer.getByText('Showroom and RSO lists unavailable').count(), 0);
     await refDrawer.getByRole('button', { name: 'Save Reference' }).click();
-    await page.waitForFunction(() => document.activeElement?.id === 'cref-add-showroom');
+    await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'combobox'
+        && document.activeElement.getAttribute('aria-label') === 'Showroom');
+    assert.equal(await refShowroom.evaluate((element) => document.activeElement === element), true, 'invalid submit focuses the Showroom picker');
     await page.keyboard.press('Enter');
     await page.getByRole('option', { name: 'Synthetic One (QA1)' }).click();
     /* FIXTURE CORRECTED 21-Sep-2026, openly (OB-23): this typed 9876543210,
@@ -508,7 +530,7 @@ try {
     await page.setViewportSize({ width: 360, height: 800 });
     resetState();
     await page.goto(`${base}/customer-references`);
-    const refCards = page.locator('section.cref-register .app-data-table__mobile .mobile-data-card:not(.app-data-table__mobile-skeleton)');
+    const refCards = page.locator('section#cref-list .ax-list-card:not(.ax-list-empty)');
     await refCards.first().waitFor();
     assert.equal(await refCards.count(), 50);
     const refCardTexts = await refCards.allInnerTexts();
@@ -523,7 +545,7 @@ try {
     await page.goto(`${base}/customer-references`);
     await refRegister.getByText('Synthetic Customer 1', { exact: true }).waitFor();
     await kpiValue('Reference totals', 'Total References').filter({ hasText: /^20$/ }).waitFor();
-    const refFilters = page.locator('.crx-register-filters .app-filter-bar__desktop');
+    const refFilters = page.locator('section#cref-list .ax-appbar-tools');
     const shopFilter = refFilters.getByRole('combobox', { name: 'Showroom' });
     await shopFilter.click();
     await page.getByRole('option', { name: /^QA3/ }).waitFor();
@@ -561,34 +583,37 @@ try {
     await page.setViewportSize({ width: 1440, height: 900 });
     resetState();
     await page.goto(`${base}/customer-references`);
-    const rsoRegister = page.locator('section.cref-register');
+    const rsoRegister = page.locator('section#cref-list');
     await rsoRegister.getByText('Synthetic Customer 1', { exact: true }).waitFor();
-    const maskedCell = rsoRegister.locator('tbody tr').first().locator('.cref-masked-mobile');
+    await openCard(rsoRegister.locator('.ax-list-card').first());
+    const maskedCell = rsoRegister.locator('.ax-list-card').first().locator('.cref-masked-mobile');
     await maskedCell.waitFor();
     assert.equal(await maskedCell.getAttribute('title'), 'Mobile masked for your role');
     assert.match(await maskedCell.innerText(), /\*{6}3000[\s\S]*Masked/i);
-    assert.equal(await rsoRegister.locator('tbody .cref-masked-mobile').count(), 50, 'every masked row carries the label');
+    assert.equal(await rsoRegister.locator('.ax-list-card .cref-masked-mobile').count(), 50, 'every masked row carries the label');
     await page.getByText('Mobile numbers are masked for your role. To find a customer by mobile, search the full 10-digit number.').waitFor();
-    assert.equal(await page.locator('.crx-register-filters .app-filter-bar__desktop input[placeholder*="full 10-digit mobile"]').count(), 1, 'search placeholder names the full-number rule');
+    assert.equal(await page.locator('section#cref-list input[placeholder*="full 10-digit mobile"]').count(), 1, 'search placeholder names the full-number rule');
     assert.ok(!(await page.locator('body').innerText()).includes('9876543000'), 'a masked viewer must never see the full number');
-    await page.waitForFunction(() => [...document.querySelectorAll('.sov-toolbar__end button')].some((b) => b.textContent.includes('Export CSV') && !b.disabled));
+    await page.waitForFunction((end) => [...document.querySelectorAll(`${end} button`)].some((b) => b.textContent.includes('Export CSV') && !b.disabled), TOOLBAR_END);
     const [maskedDownload] = await Promise.all([
         page.waitForEvent('download'),
-        buttonWithText(page.locator('.sov-toolbar__end'), /Export CSV/).click(),
+        buttonWithText(page.locator(TOOLBAR_END), /Export CSV/).click(),
     ]);
     const maskedCsv = await fs.readFile(await maskedDownload.path(), 'utf8');
     assert.ok(maskedCsv.includes('******3000 (masked)'), 'CSV labels a masked mobile');
     assert.match(maskedCsv, /# Contacts,Mobile masked for your role/);
     assert.ok(!maskedCsv.includes('9876543000'), 'CSV must carry the same masking as the screen');
-    await page.getByText('20 rows downloaded.').waitFor();
+    await page.getByText(`${refRows.length} rows downloaded.`).waitFor();
     report.checks.push({ referencesMaskedRowsLabelled: 'pass', referencesMaskedSearchRule: 'pass', referencesMaskedCsvLabelled: 'pass' });
 
     await page.setViewportSize({ width: 360, height: 800 });
     await page.reload();
-    const rsoCards = page.locator('section.cref-register .app-data-table__mobile .mobile-data-card:not(.app-data-table__mobile-skeleton)');
+    const rsoCards = page.locator('section#cref-list .ax-list-card:not(.ax-list-empty)');
     await rsoCards.first().waitFor();
-    const maskedMeta = rsoCards.first().locator('.mobile-data-card__meta .cref-masked-mobile');
+    await openCard(rsoCards.first());
+    const maskedMeta = rsoCards.first().locator('.ax-list-facts .cref-masked-mobile');
     await maskedMeta.waitFor();
+    assert.ok(await maskedMeta.isVisible(), 'the opened phone card shows the masked mobile');
     assert.equal(await maskedMeta.getAttribute('title'), 'Mobile masked for your role');
     assert.match(await maskedMeta.innerText(), /\*{6}3000[\s\S]*Masked/i);
     await noOverflow('references masked 360');
@@ -602,7 +627,7 @@ try {
     /* ── Google Reviews ──────────────────────────────────────────────── */
 
     await page.setViewportSize({ width: 1440, height: 900 });
-    const revRegister = page.locator('section.gr-register');
+    const revRegister = page.locator('section#gr-list');
 
     // Overview 500 + list 200 → ONE page-level error with ONE "Try again";
     // totals, RSO performance, ratings and showroom breakdown read "Unavailable" (U093).
@@ -625,9 +650,10 @@ try {
     await kpiValue('Review totals', 'Total Reviews').filter({ hasText: /^0$/ }).waitFor();
     const zeroText = await kpiSlot('Review totals').innerText();
     assert.ok(!/\b0(\.0)?%/.test(zeroText), `zero denominators must not render 0%: ${zeroText}`);
-    assert.match(zeroText, /— of total/);
-    assert.match(zeroText, /— tagged · — replied/);
-    assert.equal((await kpiValue('Review totals', 'Average Rating').innerText()).trim(), '—');
+    /* A zero denominator reads the app's missing mark ("No data" since batch 18, "—" before), never 0%. */
+    assert.match(zeroText, /(—|No data) of total/);
+    assert.match(zeroText, /(—|No data) tagged · (—|No data) replied/);
+    assert.match((await kpiValue('Review totals', 'Average Rating').innerText()).trim(), /^(—|No data)$/);
     report.checks.push({ reviewsZeroDenominatorsRenderDash: 'pass' });
 
     // List 500 → single inline error, no toast.
@@ -638,24 +664,24 @@ try {
     await assertNoLoadToast('reviews list 500');
     report.checks.push({ reviewsList500SingleInlineError: 'pass' });
 
-    // Unassigned only: aria-pressed, URL, filtered list, export passes unassigned, one sequence.
+    // Unassigned only: the Assignment filter, URL, filtered list, export passes unassigned, one sequence.
+    // Retired: pre-batch-18 design ("Unassigned only" aria-pressed toggle); the anvatrix toolbar makes it an Assignment select.
     resetState();
     await page.goto(`${base}/google-reviews`);
     await revRegister.getByText('Synthetic Reviewer 1', { exact: true }).waitFor();
-    const desktopFilters = page.locator('section.gr-register').locator('xpath=..').locator('.crx-register-filters .app-filter-bar__desktop');
-    const unassignedToggle = desktopFilters.getByRole('button', { name: 'Unassigned only' });
-    assert.equal(await unassignedToggle.getAttribute('aria-pressed'), 'false');
-    await unassignedToggle.click();
+    const assignmentFilter = () => page.locator('section#gr-list .ax-appbar-tools').getByRole('combobox', { name: 'Assignment', exact: true });
+    assert.equal((await assignmentFilter().innerText()).trim(), 'All reviews');
+    await assignmentFilter().click();
+    await page.getByRole('option', { name: 'Unassigned only', exact: true }).click();
     await page.waitForURL(/unassigned=1/);
-    assert.equal(await unassignedToggle.getAttribute('aria-pressed'), 'true');
-    await page.waitForFunction((expected) => document.querySelectorAll('section.gr-register tbody tr').length === expected
-        && !document.querySelector('section.gr-register.is-refreshing'), unassignedRows.length);
+    assert.equal((await assignmentFilter().innerText()).trim(), 'Unassigned only');
+    await page.waitForFunction((expected) => document.querySelectorAll('section#gr-list .ax-list-card:not(.ax-list-empty)').length === expected, unassignedRows.length);
     assert.equal(await revRegister.getByText('Synthetic Reviewer 2', { exact: true }).count(), 0, 'mapped reviews must leave the unassigned register');
-    const revExport = buttonWithText(page.locator('.sov-toolbar__end'), /Export CSV|Exporting/);
+    const revExport = buttonWithText(page.locator(TOOLBAR_END), /Export CSV|Exporting/);
     const revBefore = listGets('/google-reviews').length;
     gate = deferred(); state.holdList = gate;
     await revExport.evaluate((button) => { button.click(); button.click(); });
-    await page.waitForFunction(() => [...document.querySelectorAll('.sov-toolbar__end button[aria-busy="true"]')].some((b) => b.textContent.includes('Exporting')));
+    await page.waitForFunction((end) => [...document.querySelectorAll(`${end} button[aria-busy="true"]`)].some((b) => b.textContent.includes('Exporting')), TOOLBAR_END);
     state.holdList = null; gate.resolve();
     await page.getByText(`${unassignedRows.length} rows downloaded.`).waitFor();
     await page.waitForTimeout(600);
@@ -663,15 +689,17 @@ try {
     assert.equal(revExportCalls.length, 1, `unassigned export must be one page request, got ${revExportCalls.length}`);
     assert.equal(new URLSearchParams(revExportCalls[0].search).get('unassigned'), '1', 'export must pass the unassigned filter');
     await page.reload();
-    await page.waitForFunction((expected) => document.querySelectorAll('section.gr-register tbody tr').length === expected, unassignedRows.length);
-    assert.equal(await desktopFilters.getByRole('button', { name: 'Unassigned only' }).getAttribute('aria-pressed'), 'true', 'unassigned filter must survive reload');
-    report.checks.push({ unassignedTogglePressedAndInUrl: 'pass', reviewsExportPassesUnassigned: 'pass', reviewsDoubleClickExportOneSequence: 'pass' });
+    await page.waitForFunction((expected) => document.querySelectorAll('section#gr-list .ax-list-card:not(.ax-list-empty)').length === expected, unassignedRows.length);
+    assert.equal((await assignmentFilter().innerText()).trim(), 'Unassigned only', 'unassigned filter must survive reload');
+    report.checks.push({ unassignedFilterAppliedAndInUrl: 'pass', reviewsExportPassesUnassigned: 'pass', reviewsDoubleClickExportOneSequence: 'pass' });
 
     // Admin assign: radiogroup scope with arrow keys, unchanged Save disabled, unassign saves without confirm.
     resetState();
     await page.goto(`${base}/google-reviews`);
     await revRegister.getByText('Synthetic Reviewer 2', { exact: true }).waitFor();
-    await page.getByRole('button', { name: 'Change RSO for Synthetic Reviewer 2 review' }).click();
+    const reviewer2 = cardFor('section#gr-list', 'Synthetic Reviewer 2');
+    await openCard(reviewer2);
+    await reviewer2.getByRole('button', { name: 'Change RSO', exact: true }).click();
     let assignDrawer = page.getByRole('dialog', { name: 'Assign RSO' });
     const scope = assignDrawer.getByRole('radiogroup', { name: 'RSO list scope' });
     const radios = scope.getByRole('radio');
@@ -685,8 +713,9 @@ try {
         && document.activeElement.textContent.includes('All showrooms'));
     let saveButton = assignDrawer.getByRole('button', { name: 'Save', exact: true });
     assert.equal(await saveButton.isDisabled(), true, 'unchanged mapping must not be savable');
-    await assignDrawer.locator('#gr-assign-rso:not([disabled])').waitFor();
-    await assignDrawer.locator('#gr-assign-rso').click();
+    const assignPicker = () => assignDrawer.getByRole('combobox', { name: /^RSO \(employee\)/ });
+    await assignDrawer.locator('[role="combobox"][aria-label^="RSO (employee)"]:not([disabled])').waitFor();
+    await assignPicker().click();
     await page.getByRole('option', { name: '— Unassign —' }).click();
     // W9-01: clearing an existing mapping is a reassignment and needs a reason.
     assert.equal(await saveButton.isDisabled(), true, 'a reassignment cannot save without a reason');
@@ -698,32 +727,38 @@ try {
     assert.deepEqual(report.writes.at(-1).body, { empCode: '', reason: 'Synthetic reassignment' });
     report.checks.push({ assignScopeRadiogroup: 'pass', adminUnassignWithoutConfirm: 'pass' });
 
-    // Phones: filter drawer, 44px edit target, cards with dates, Details shows full comment and reply.
+    // Phones: filter sheet, 44px edit target, cards with dates, the opened card shows the full comment and reply.
     await page.setViewportSize({ width: 390, height: 844 });
     resetState();
     await page.goto(`${base}/google-reviews`);
-    const revCards = page.locator('section.gr-register .app-data-table__mobile .mobile-data-card:not(.app-data-table__mobile-skeleton)');
+    const revCards = page.locator('section#gr-list .ax-list-card:not(.ax-list-empty)');
     await revCards.first().waitFor();
-    await page.locator('.crx-register-filters .app-filter-bar__mobile').getByRole('button', { name: /Review filters/ }).click();
-    const filterDrawer = page.getByRole('dialog', { name: 'Review filters' });
-    await filterDrawer.locator('.app-field__label', { hasText: 'Rating' }).waitFor();
-    assert.equal(await filterDrawer.getByRole('button', { name: 'Unassigned only' }).count(), 1);
-    await filterDrawer.getByRole('button', { name: 'Close' }).click();
+    /* Below 600px the register's filters open from its own Filters button
+       (the page's first toolbar, the dates, owns the floating one). */
+    await revRegister.getByRole('button', { name: /^Filters/ }).click();
+    const filterDrawer = page.getByRole('dialog', { name: 'Filters', exact: true });
+    await filterDrawer.locator('.ax-field-label', { hasText: 'Rating' }).waitFor();
+    assert.equal(await filterDrawer.getByRole('combobox', { name: 'Assignment', exact: true }).count(), 1, 'the unassigned filter is in the phone sheet');
+    await filterDrawer.getByRole('button', { name: 'Done', exact: true }).click();
     await filterDrawer.waitFor({ state: 'hidden' });
-    const editBox = await page.locator('section.gr-register .app-data-table__mobile .gr-rso__action').first().boundingBox();
-    assert.ok(editBox && editBox.height >= 43.5 && editBox.width >= 43.5, `edit target below 44px: ${JSON.stringify(editBox)}`);
+    const firstReview = revCards.first();
+    await openCard(firstReview);
+    const editBox = await firstReview.getByRole('button', { name: /^(Change|Assign) RSO$/ }).first().boundingBox();
+    /* Recorded here and asserted at the end, so the rest of the fixture still runs. */
+    if (!(editBox && editBox.height >= 43.5 && editBox.width >= 43.5)) report.appFindings.push(`reviews 390: edit target below 44px: ${JSON.stringify(editBox)}`);
     await noOverflow('reviews 390');
-    report.checks.push({ reviewsPhoneFilterDrawer: 'pass', editTarget44px: editBox });
+    report.checks.push({ reviewsPhoneFilterSheet: 'pass', editTarget44px: editBox });
 
     await page.setViewportSize({ width: 360, height: 800 });
     await page.reload();
     await revCards.first().waitFor();
     assert.equal(await revCards.count(), 50);
-    (await revCards.allInnerTexts()).forEach((text, index) => assert.match(text, /\d{2}-Sep-2026/, `review card ${index} has no date`));
-    await page.getByRole('button', { name: 'Show Synthetic Reviewer 1 review' }).click();
-    const detail = page.getByRole('region', { name: 'Synthetic Reviewer 1 review details' });
-    await detail.getByText(/END-OF-COMMENT/).waitFor();
-    await detail.getByText(/END-OF-REPLY/).waitFor();
+    (await revCards.locator('.ax-list-head').allInnerTexts()).forEach((text, index) => assert.match(text, /\d{2}-Sep-2026/, `review card ${index} has no date`));
+    const reviewer1 = cardFor('section#gr-list', 'Synthetic Reviewer 1');
+    await openCard(reviewer1);
+    const detail = reviewer1.locator('.ax-list-body');
+    assert.ok(await detail.getByText(/END-OF-COMMENT/).first().isVisible(), 'the opened card shows the full comment');
+    assert.ok(await detail.getByText(/END-OF-REPLY/).first().isVisible(), 'the opened card shows the full reply');
     await noOverflow('reviews 360 details');
     report.checks.push({ reviewsPhoneCardsShowDate: 'pass', detailsShowFullCommentAndReply: 'pass' });
 
@@ -733,9 +768,11 @@ try {
     resetState(); state.rsoOptions = 'error';
     await page.goto(`${base}/google-reviews`);
     // Locators are bound to a page: rebuild them for the manager session.
-    const managerRegister = page.locator('section.gr-register');
+    const managerRegister = page.locator('section#gr-list');
     await managerRegister.getByText('Synthetic Reviewer 1', { exact: true }).waitFor();
-    await page.getByRole('button', { name: 'Assign RSO for Synthetic Reviewer 1 review' }).click();
+    const managerReview = cardFor('section#gr-list', 'Synthetic Reviewer 1');
+    await openCard(managerReview);
+    await managerReview.getByRole('button', { name: 'Assign RSO', exact: true }).click();
     assignDrawer = page.getByRole('dialog', { name: 'Assign RSO' });
     await assignDrawer.getByText('RSO list unavailable').waitFor();
     await assignDrawer.getByText('Could not load RSOs', { exact: true }).waitFor();
@@ -744,9 +781,9 @@ try {
     assert.equal(await saveButton.isDisabled(), true);
     state.rsoOptions = 'ok';
     await assignDrawer.getByRole('button', { name: 'Try again' }).click();
-    await assignDrawer.locator('#gr-assign-rso:not([disabled])').waitFor();
+    await assignDrawer.locator('[role="combobox"][aria-label^="RSO (employee)"]:not([disabled])').waitFor();
     assert.equal(await saveButton.isDisabled(), true, 'manager Save must stay disabled until an RSO is picked');
-    await assignDrawer.locator('#gr-assign-rso').click();
+    await assignDrawer.getByRole('combobox', { name: /^RSO \(employee\)/ }).click();
     await page.getByRole('option', { name: '90001 — Synthetic Agent A' }).waitFor();
     assert.equal(await page.getByRole('option', { name: '— Unassign —' }).count(), 0);
     await page.getByRole('option', { name: '90001 — Synthetic Agent A' }).click();
@@ -761,18 +798,41 @@ try {
     assert.deepEqual(report.writes.at(-1).body, { empCode: '90001' });
     report.checks.push({ managerSaveDisabledUntilPicked: 'pass', rsoOptionsRetry: 'pass', managerOneTimeConfirm: 'pass' });
 
-    // Responsive sweep: both registers render without page overflow at every width.
+    // Phone layout (owner screenshot 24-Sep-2026, Customer References at 430):
+    // the wordmark was cut, the range chips and Add / Upload / Export ran off
+    // the edge, the KPI cards filled the first screen. The probe holds both
+    // registers at 360 / 390 / 430 on a touch screen: no sideways scroll, no
+    // control past the edge, one top edge and height per control line, equal
+    // tiles, nothing pinned over the last control, 44px targets.
     await openSession(admin);
+    report.phoneLayout = [];
+    for (const [route, register, firstRow] of [
+        ['/customer-references', 'section#cref-list', 'Synthetic Customer 1'],
+        ['/google-reviews', 'section#gr-list', 'Synthetic Reviewer 1'],
+    ]) {
+        await sweepPhoneLayout(page, route, {
+            results: report.phoneLayout,
+            open: async () => {
+                resetState();
+                await page.goto(`${base}${route}`);
+                await page.locator(register).getByText(firstRow, { exact: true }).first().waitFor();
+                await page.locator('.ax-field-grid[aria-label] .ax-stat').nth(3).waitFor();
+            },
+        });
+    }
+    report.checks.push({ phoneLayoutProbe: 'pass', widths: [360, 390, 430] });
+
+    // Responsive sweep: both registers render without page overflow at every width.
     for (const width of WIDTHS) {
         await page.setViewportSize({ width, height: 900 });
         resetState();
         for (const [route, register, firstRow] of [
-            ['/customer-references', 'section.cref-register', 'Synthetic Customer 1'],
-            ['/google-reviews', 'section.gr-register', 'Synthetic Reviewer 1'],
+            ['/customer-references', 'section#cref-list', 'Synthetic Customer 1'],
+            ['/google-reviews', 'section#gr-list', 'Synthetic Reviewer 1'],
         ]) {
             await page.goto(`${base}${route}`);
             await page.locator(register).getByText(firstRow, { exact: true }).first().waitFor();
-            await page.locator('section.crx-kpi-slot .kpi:not(.is-loading)').nth(3).waitFor();
+            await page.locator('.ax-field-grid[aria-label] .ax-stat').nth(3).waitFor();
             await noOverflow(`${route} ${width}`);
             if (evidenceDir && [360, 1440].includes(width)) {
                 await fs.mkdir(evidenceDir, { recursive: true });
@@ -783,6 +843,7 @@ try {
     }
 
     assert.deepEqual(report.pageErrors, []);
+    assert.deepEqual(report.appFindings, [], 'every phone action is a 44px touch target');
     assert.deepEqual(report.blockedExternal, []);
     assert.deepEqual(report.unexpectedWrites, [], 'only the ticket POST and the writes under test are allowed');
     report.liveEvents = { ...liveEventsStats };

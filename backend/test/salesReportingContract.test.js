@@ -382,6 +382,47 @@ test('pulse computes same observed branches and null empty/zero bases without fa
     assert.equal(empty.comparable.mom.growth.value, null);
 }));
 
+/* Like for like: a showroom opened inside the comparison window (N18 opened
+   15-Aug-2026) is left out of that pair and named, and a ₹0 or net-negative
+   base gives no percentage. */
+const openedMidAugust = [
+    { id: 7, code: 'A', name: 'Observed', active_since: '2024-01-01' },
+    { id: 14, code: 'N', name: 'Opened mid-August', active_since: '2026-08-05' },
+];
+test('a showroom opened inside the comparison window is not comparable and is named', async () => fixture(async () => {
+    const both = await pulseInsights({ user: admin, ...window });
+    assert.equal(both.thisMtd.totals.value, 500, 'the selected period still counts every showroom');
+    assert.equal(both.comparable.mom.branchCount, 1);
+    assert.equal(both.comparable.mom.thisMtd.value, 200);
+    assert.equal(both.comparable.mom.lmMtd.value, 100);
+    assert.equal(both.comparable.mom.growth.value, 100);
+    assert.deepEqual(both.comparable.mom.openedLater, [{ code: 'N', activeSince: '2026-08-05' }]);
+    assert.deepEqual(both.comparable.yoy.openedLater, [{ code: 'N', activeSince: '2026-08-05' }]);
+    const alone = await pulseInsights({ user: admin, ...window, branchCodes: ['N'] });
+    assert.equal(alone.comparable.mom.basis, 'no-common-observations');
+    assert.equal(alone.comparable.mom.branchCount, 0);
+    assert.equal(alone.comparable.mom.lmMtd.value, null, 'no base is shown for a showroom that was not trading throughout');
+    assert.equal(alone.comparable.mom.growth.value, null);
+}, { branches: openedMidAugust, data: [
+    fact(7, '2026-08-10', '2026/7/INV001', 100), fact(7, '2026-09-10', '2026/7/INV002', 200),
+    fact(14, '2026-08-10', '2026/14/INV001', 50), fact(14, '2026-09-10', '2026/14/INV002', 300),
+] }));
+
+test('a zero or net-negative comparison base gives no percentage', async () => {
+    for (const base of [[100, -100], [50, -100]]) {
+        await fixture(async () => {
+            const value = await pulseInsights({ user: admin, ...window, branchCodes: ['A'] });
+            assert.equal(value.comparable.mom.branchCount, 1);
+            assert.equal(value.comparable.mom.lmMtd.value, base[0] + base[1]);
+            assert.equal(value.comparable.mom.growth.value, null, `base ${base[0] + base[1]} has no % change`);
+            assert.equal(value.growth.mom.value, null);
+        }, { branches: openedMidAugust, data: [
+            fact(7, '2026-08-10', '2026/7/INV001', base[0]), fact(7, '2026-08-11', '2026/7/INV001', base[1]),
+            fact(7, '2026-09-10', '2026/7/INV002', 200),
+        ] });
+    }
+});
+
 test('observed records with unavailable amounts remain null instead of synthetic zero', async () => fixture(async () => {
     for (const load of [overviewInsights, daySnapshot]) {
         const value = await load({ user: admin, from: '2026-09-10', to: '2026-09-10', date: '2026-09-10', branchCode: 'A' });

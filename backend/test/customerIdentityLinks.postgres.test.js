@@ -27,6 +27,7 @@
  */
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
+import { PAGINATION_PAGE_SIZE } from '../src/utils/pagination.js';
 import fs from 'node:fs/promises';
 import { pool } from '../src/config/db.js';
 import { linkedIdentity } from '../src/services/crmCustomer.service.js';
@@ -251,7 +252,7 @@ test('customer identity across showrooms', { skip: disposable.skip }, async (t) 
         assert.equal(review.rows.every((row) => row.link_method === 'mobile'), true);
         assert.equal(review.summary.open.name_differs, 2);
         assert.equal(review.type, IDENTITY_LINK_ENTITY);
-        assert.equal(review.perPage, 50, 'the fixed-50 footer');
+        assert.equal(review.perPage, PAGINATION_PAGE_SIZE, 'the fixed-page footer');
         /* Nothing was split: the pair is still one profile. */
         assert.deepEqual(keysOf(await identityOf(OWNER, '7/0960')), ['7/0960', '8/0961']);
         /* "Meera" beside "Meera Sharma" is one name containing the other. */

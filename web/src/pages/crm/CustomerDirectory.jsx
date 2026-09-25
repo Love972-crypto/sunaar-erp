@@ -332,7 +332,6 @@ function DataCoverage({ branchIds }) {
 }
 
 /* Layout from runtime tokens only (Customer360.css has no tab-strip class). */
-const TAB_STRIP = { display: 'flex', flexWrap: 'wrap', gap: 'var(--control-gap)' };
 const PANEL = { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 'var(--section-gap)', minWidth: 0 };
 
 const STATUS_CHIP_COLOR = { 'is-warn': 'var(--warning)', 'is-bad': 'var(--danger)' };
@@ -356,13 +355,12 @@ function TabStrip({ label, tabs, value, onChange }) {
     refs.current[next]?.focus();
   };
   return (
-    <div role="tablist" aria-label={label} style={TAB_STRIP} onKeyDown={onKeyDown}>
+    <div role="tablist" aria-label={label} className="crx-tabstrip" onKeyDown={onKeyDown}>
             {tabs.map((tab, index) => {
         const selected = tab.value === value;
-        return <span
-          ref={(node) => {refs.current[index] = node;}}><Button label={
+        return <span key={tab.value}><Button ref={(node) => {refs.current[index] = node;}} label={
 
-          tab.label} key={tab.value} role="tab" id={tab.id} aria-selected={selected} tabIndex={selected ? 0 : -1} variant={selected ? 'primary' : 'secondary'} onClick={() => onChange(tab.value)} /></span>;
+          tab.label} role="tab" id={tab.id} aria-controls={tab.panelId} aria-selected={selected} tabIndex={selected ? 0 : -1} variant={selected ? 'primary' : 'secondary'} onClick={() => onChange(tab.value)} /></span>;
 
       })}
         </div>);
@@ -583,7 +581,7 @@ function LinkDrawer({ record, mode, policyLabel, onClose, onSaved }) {
 
 /* The review queue: records the source cannot tie to one customer record,
    and every record already corrected. Fixed 15 per page, active showrooms. */
-function LinkReview({ showrooms, profileState, initialQuery }) {
+function LinkReview({ showrooms, profileState, initialQuery, active = true }) {
   const queryClient = useQueryClient();
   const searchRef = useRef(null);
   const [filters, setFilters] = useState(() => ({ ...DEFAULT_REVIEW, q: initialQuery || '' }));
@@ -701,7 +699,11 @@ function LinkReview({ showrooms, profileState, initialQuery }) {
 
   return (
     <>
-            <Tools
+            {/* Only the open tab's Tools is mounted: on a phone the first
+                mounted Tools owns the floating Filters button, so a hidden
+                tab's bar left a second Filters control that opened the other
+                tab's filters. Its values live in this component. */}
+            {active && <Tools
         search={search}
         onSearch={(value) => {setSearch(value);update({ q: value.trim() });}}
         searchPlaceholder={identity ? 'Customer ID, showroom/ID or mobile' : bill ? 'Exact invoice number or bill reference' : 'Exact Kitty account number'}
@@ -742,7 +744,7 @@ function LinkReview({ showrooms, profileState, initialQuery }) {
         }]
         }
         actions={<Button label="Refresh" variant="secondary" onClick={() => reviewQ.refetch()} />}
-      />
+      />}
       
             <div>
                 {summaryText && !notConfigured && <p className="customer360-note" role="status"><strong>{summaryText}</strong></p>}
@@ -1167,7 +1169,8 @@ export default function CustomerDirectory() {
             <div id="customer-directory-panel-customers" role={linkReviewAvailable ? 'tabpanel' : undefined}
       aria-labelledby={linkReviewAvailable ? 'customer-directory-tab-customers' : undefined}
       hidden={activeView !== 'customers'} style={activeView === 'customers' ? PANEL : undefined}>
-                <Tools
+                {/* Mounted only while this tab is open (see LinkReview). */}
+                {activeView === 'customers' && <Tools
           search={search}
           onSearch={(value) => {
             setSearch(value);
@@ -1175,6 +1178,8 @@ export default function CustomerDirectory() {
           }}
           searchPlaceholder={contactMasked ? 'Name, ID, full mobile, exact email, bill or Kitty account' : 'Name, ID, phone, email, exact bill or Kitty account'}
           searchLabel="Find customer"
+          /* `all` names each select's unfiltered value, so the phone "Filters N"
+             button counts only filters actually applied. */
           filters={[
           {
             type: 'multi',
@@ -1204,6 +1209,7 @@ export default function CustomerDirectory() {
             key: 'cohort',
             label: 'Purchase cohort',
             value: criteria.cohort,
+            all: 'all',
             options: options(cohortLabels),
             onChange: (value) => update({ cohort: value || 'all' })
           },
@@ -1212,6 +1218,7 @@ export default function CustomerDirectory() {
             key: 'inactivity',
             label: 'Purchase inactivity',
             value: criteria.inactivity,
+            all: 'all',
             options: options(INACTIVITY_LABELS),
             onChange: (value) => update({ inactivity: value || 'all' })
           },
@@ -1220,6 +1227,7 @@ export default function CustomerDirectory() {
             key: 'kitty',
             label: 'Kitty status',
             value: criteria.kittyStatus,
+            all: 'all',
             options: options(KITTY_LABELS),
             onChange: (value) => update({ kittyStatus: value || 'all' })
           },
@@ -1228,6 +1236,7 @@ export default function CustomerDirectory() {
             key: 'callback',
             label: 'Callback',
             value: criteria.callback,
+            all: 'all',
             options: options(CALLBACK_LABELS),
             onChange: (value) => update({ callback: value || 'all' })
           },
@@ -1236,6 +1245,7 @@ export default function CustomerDirectory() {
             key: 'outcome',
             label: 'Last call outcome',
             value: criteria.outcome,
+            all: 'all',
             options: options(OUTCOME_LABELS),
             onChange: (value) => update({ outcome: value || 'all' })
           },
@@ -1244,6 +1254,7 @@ export default function CustomerDirectory() {
             key: 'occasion',
             label: 'Upcoming occasion',
             value: criteria.occasion,
+            all: 'all',
             options: options(OCCASION_LABELS),
             onChange: (value) => update({ occasion: value || 'all' })
           },
@@ -1264,7 +1275,7 @@ export default function CustomerDirectory() {
             <Button label="Download CSV" variant="secondary" onClick={exportSegment} disabled={!exportTotal || listQ.isFetching} />
             <Button label="Refresh" variant="secondary" onClick={() => listQ.refetch()} />
           </>
-          } />
+          } />}
         
                 {optionsQ.error && <p role="alert" className="customer360-note">Filter options could not load. <Button label="Retry filters" variant="ghost" onClick={() => optionsQ.refetch()} /></p>}
                 {listQ.backgroundError && <p role="status" className="customer360-note">Refresh failed. Previously loaded results remain visible.</p>}
@@ -1367,7 +1378,7 @@ export default function CustomerDirectory() {
             {linkReviewAvailable && reviewOpened &&
       <div id="customer-directory-panel-links" role="tabpanel" aria-labelledby="customer-directory-tab-links"
       hidden={activeView !== 'links'} style={activeView === 'links' ? PANEL : undefined}>
-                    <LinkReview key={review.key} showrooms={showrooms} profileState={profileState} initialQuery={review.query} />
+                    <LinkReview key={review.key} showrooms={showrooms} profileState={profileState} initialQuery={review.query} active={activeView === 'links'} />
                 </div>
       }
         </Surface>);

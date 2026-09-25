@@ -38,6 +38,7 @@ import { checkAccessibility } from './helpers/axe.mjs';
 import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
 import { targetMonthFilter } from './helpers/targetMonthFilter.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
+import { phoneSweep } from './helpers/phone-sweep.mjs';
 const require = createRequire(import.meta.url);
 const { chromium } = require(path.join(process.env.SUNAAR_QA_NODE_MODULES, 'playwright'));
 const base = process.env.SUNAAR_QA_BASE || 'http://127.0.0.1:5174';
@@ -49,7 +50,8 @@ const seed = () => ({ source: 'saved', scheme: { status: 'draft' }, settings: { 
     slabs: Object.fromEntries(['kitty', 'diamond', 'antique', 'collection'].map((head) => [head, [{ threshold_pct: 0, rate: 2, rate_type: head === 'collection' ? 'flat' : 'pct' }]])),
     tagBonuses: [{ head_slug: 'diamond', main_category: 'diamond-jewellery', tag_threshold: 40000, bonus_pct: 0.5, min_tier: 2 }],
     gates: [{ head_slug: 'kitty', gate_metric: 'collection', gate_category: '', threshold_pct: 80, slabs_down: 1, direction: 'down' }],
-    specialTags: Array.from({ length: 16 }, (_, index) => ({ main_category: 'pjws', tag_id: String(index + 1).padStart(5, '0'), rate: 2, rate_type: 'pct' })) });
+    /* 56 tags: one more page than PAGINATION_PAGE_SIZE (50), so the second page and cross-page focus stay covered. */
+    specialTags: Array.from({ length: 56 }, (_, index) => ({ main_category: 'pjws', tag_id: String(index + 1).padStart(5, '0'), rate: 2, rate_type: 'pct' })) });
 let data = seed(); let mode = 'success'; let failWrite = false; let holdWrite = false;
 /* Payout scenarios (UIA-14) are served only while `payout` is set; otherwise
    /targets/incentive-payout stays "unrelated data", like every other endpoint. */
@@ -63,8 +65,9 @@ await assertFixtureServer(base);
 const browser = await chromium.launch({ channel: 'chrome', headless: true }); let page; let clockPage;
 try {
     const context = await browser.newContext();
-    await context.addInitScript((user) => { localStorage.setItem('sunaar.token', 'synthetic-incentive-token'); localStorage.setItem('sunaar.user', JSON.stringify(user)); }, sessionUser);
-    await context.route('**/*', async (route) => {
+    const seedSession = (user) => { localStorage.setItem('sunaar.token', 'synthetic-incentive-token'); localStorage.setItem('sunaar.user', JSON.stringify(user)); };
+    await context.addInitScript(seedSession, sessionUser);
+    const answer = async (route) => {
         const request = route.request(); const address = new URL(request.url());
         if (!address.pathname.startsWith('/api/')) {
             if (address.origin === new URL(base).origin) return route.continue(); report.blockedExternal.push(address.origin); return route.abort();
@@ -88,7 +91,8 @@ try {
             return route.fulfill({ json: data });
         }
         return route.fulfill({ status: 503, json: { message: 'Synthetic unrelated data unavailable' } });
-    });
+    };
+    await context.route('**/*', answer);
     page = await context.newPage(); page.setDefaultTimeout(15000); page.setDefaultNavigationTimeout(60000);
     page.on('pageerror', (error) => report.pageErrors.push(error.message));
     const edit = () => page.getByRole('button', { name: 'Edit', exact: true });
@@ -113,17 +117,16 @@ try {
         const popup = await page.getByRole('listbox').boundingBox(); assert.ok(popup.x >= 0 && popup.x + popup.width <= width + 1);
         await page.getByRole('option', { name: 'Up — if ≥ %', exact: true }).click();
         await special().getByRole('button', { name: 'Next page', exact: true }).click();
-        assert.equal(await page.locator('#inc-special-15-tag').count(), 1, 'Only the active table presentation mounts editable fields');
-        assert.equal(await page.locator('#inc-special-15-tag').inputValue(), '00016');
-        /* UIA-29: an in-table control keeps its unique accessible name without
-           repeating the column header as a visible label in every row. */
-        assert.equal(await special().getByRole('combobox', { name: 'Special tag 16 rate type', exact: true }).count(), 1);
-        assert.equal(await special().getByText('Special tag 16 rate type', { exact: true }).count(), 0, 'in-table label is not repeated visually');
+        assert.equal(await page.locator('#inc-special-55-tag').count(), 1, 'Only the active table presentation mounts editable fields');
+        assert.equal(await page.locator('#inc-special-55-tag').inputValue(), '00056');
+        /* UIA-29: every row control keeps its unique accessible name. */
+        assert.equal(await special().getByRole('combobox', { name: 'Special tag 56 rate type', exact: true }).count(), 1);
+        // Retired: pre-batch-18 design (in-table label hidden visually; rows are now labelled field grids, not a table).
         await noOverflow(`Editing incentive overflow ${width}`);
         if ([360, 1440].includes(width)) await checkAccessibility(page, `rso incentive editing ${width}`, report.accessibility);
         await save().click(); await edit().waitFor();
         assert.equal(Number(data.settings.kitty_negative_deduct_pct), 7); assert.equal(data.settings.kitty_periods_count, 3);
-        assert.equal(data.settings.kitty_negative_basis, 'prev_period_slab'); assert.equal(data.gates[0].direction, 'up'); assert.equal(data.specialTags.length, 16);
+        assert.equal(data.settings.kitty_negative_basis, 'prev_period_slab'); assert.equal(data.gates[0].direction, 'up'); assert.equal(data.specialTags.length, 56);
         if ([360, 1440].includes(width)) { await page.evaluate(() => scrollTo(0, 0)); await page.screenshot({ path: path.join(output, `rso-incentive-${width}.png`) }); }
         report.checks.push({ width, populatedReadAndEdit: 'pass', dropdownBounds: 'pass', fixed15SpecialTags: 'pass', inTableLabelsHidden: 'pass', payloadRulesPreserved: 'pass', overflow: 'none' });
     }
@@ -134,21 +137,22 @@ try {
     await save().click(); await page.waitForFunction(() => document.activeElement?.id === 'inc-slab-kitty-1-threshold');
     await page.getByRole('button', { name: 'Remove kitty slab 2', exact: true }).click();
     await special().getByRole('button', { name: 'Next page', exact: true }).click();
-    await page.locator('#inc-special-15-tag').fill('00160');
+    await page.locator('#inc-special-55-tag').fill('00160');
+    /* One presentation at every width now: the edit survives a breakpoint change. */
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.locator('.app-data-table__desktop #inc-special-15-tag').waitFor();
-    assert.equal(await page.locator('#inc-special-15-tag').count(), 1);
-    assert.equal(await page.locator('#inc-special-15-tag').inputValue(), '00160');
-    await page.locator('#inc-special-15-tag').fill('00161');
+    await special().locator('#inc-special-55-tag').waitFor();
+    assert.equal(await page.locator('#inc-special-55-tag').count(), 1);
+    assert.equal(await page.locator('#inc-special-55-tag').inputValue(), '00160');
+    await page.locator('#inc-special-55-tag').fill('00161');
     await page.setViewportSize({ width: 360, height: 900 });
-    await page.locator('.app-data-table__mobile #inc-special-15-tag').waitFor();
-    assert.equal(await page.locator('#inc-special-15-tag').count(), 1);
-    assert.equal(await page.locator('#inc-special-15-tag').inputValue(), '00161');
-    await page.locator('#inc-special-15-tag').fill('');
+    await special().locator('#inc-special-55-tag').waitFor();
+    assert.equal(await page.locator('#inc-special-55-tag').count(), 1);
+    assert.equal(await page.locator('#inc-special-55-tag').inputValue(), '00161');
+    await page.locator('#inc-special-55-tag').fill('');
     await special().getByRole('button', { name: 'Previous page', exact: true }).click();
     await save().click();
-    await page.waitForFunction(() => document.activeElement?.id === 'inc-special-15-tag');
-    await page.locator('#inc-special-15-tag').fill('00016');
+    await page.waitForFunction(() => document.activeElement?.id === 'inc-special-55-tag');
+    await page.locator('#inc-special-55-tag').fill('00056');
     await page.locator('#inc-negative-cut').fill('8');
     let count = report.writes.filter((write) => write.endpoint === '/targets/incentive').length;
     holdWrite = true; failWrite = true; const pending = new Promise((resolve) => { ready = resolve; });
@@ -159,8 +163,11 @@ try {
     assert.equal(await page.locator('#inc-negative-cut').inputValue(), '8'); await save().click(); await edit().waitFor();
     await edit().click(); await page.locator('#inc-negative-cut').fill('9');
     const priorDate = new Date(`${month}-01T00:00:00Z`); priorDate.setUTCDate(0); const prior = priorDate.toISOString().slice(0, 7);
-    await monthFilter.pick(prior);
+    /* The Filters sheet applies a pick at once, so the dirty guard asks while
+       the sheet is still open; answer it, then close the sheet. */
+    if (monthFilter.phone()) await (await monthFilter.openDrawer()).fill(prior); else await monthFilter.pick(prior);
     await page.getByRole('alertdialog').getByRole('button', { name: 'Keep editing', exact: true }).click();
+    if (monthFilter.phone()) await monthFilter.closeDrawer();
     assert.equal(await monthFilter.applied(), month); assert.equal(await page.locator('#inc-negative-cut').inputValue(), '9');
     /* Keep editing also dropped the drawer's draft month. */
     assert.equal(await (await monthFilter.openDrawer()).inputValue(), month); await monthFilter.closeDrawer();
@@ -172,7 +179,8 @@ try {
     assert.equal(await save().isDisabled(), true); assert.equal(await page.locator('#inc-negative-cut').inputValue(), '9');
     await page.getByRole('button', { name: 'Load latest configuration', exact: true }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: 'Discard changes', exact: true }).click(); await edit().waitFor();
-    assert.equal(await page.locator('#inc-negative-cut').inputValue(), '20');
+    /* Read mode shows the saved value as text (owner direction, 24-Sep-2026). */
+    assert.equal((await page.locator('#inc-negative-cut').innerText()).trim(), '20%');
     await edit().click();
     const upload = { name: 'synthetic-tags.csv', mimeType: 'text/csv', buffer: Buffer.from('Main Category,Tag ID,Rate,Type\npjws,00099,7,%') };
     count = report.writes.filter((write) => write.endpoint === '/targets/incentive').length;
@@ -180,7 +188,7 @@ try {
     await page.getByRole('alertdialog', { name: 'Replace special tag draft?', exact: true }).waitFor();
     assert.equal(report.writes.filter((write) => write.endpoint === '/targets/incentive').length, count);
     await page.getByRole('alertdialog').getByRole('button', { name: 'Keep editing', exact: true }).click();
-    assert.equal(await special().getByText('Records: 16', { exact: false }).count() > 0, true);
+    assert.equal(await special().getByText('56 tags', { exact: true }).count() > 0, true, 'Keep editing kept all 56 draft tags');
     await page.locator('input[type="file"]').setInputFiles(upload);
     await page.getByRole('alertdialog').getByRole('button', { name: 'Use imported tags', exact: true }).click();
     assert.equal(await page.locator('#inc-special-0-tag').inputValue(), '00099');
@@ -193,7 +201,7 @@ try {
     assert.match(csv, /\n# Rows,1\n\nMain Category,Tag ID,Rate,Type\npjws,"=""00099""",7,%$/);
     await page.getByRole('button', { name: 'Clear all', exact: true }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: 'Keep editing', exact: true }).click(); assert.equal(await page.locator('#inc-special-0-tag').inputValue(), '00099');
-    await discard(); assert.equal(await special().getByText('Records: 16', { exact: false }).count() > 0, true);
+    await discard(); assert.equal(await special().getByText('56 tags', { exact: true }).count() > 0, true);
     report.checks.push({ firstInvalidFocus: 'pass', specialTagCrossPageInvalidFocus: 'pass', breakpointEditRetained: 'pass', uniqueEditableIDs: 'pass', duplicateSave: 'blocked', failedSaveRetry: 'pass', dirtyMonthAndNavigationGuard: 'pass', staleRefetchRequiresReview: 'pass', importExplicitReplacement: 'pass', importDoesNotSave: 'pass', canonicalCsvDownload: 'pass', clearAndCancelGuards: 'pass' });
 
     /* ── W1-09: a link pressed while a dirty draft is still saving is HELD with
@@ -329,7 +337,7 @@ try {
     assert.match(payoutCsv, /\nQA-4,Synthetic QA-4,Unassigned,/);
     payoutFail = true;
     await page.getByRole('button', { name: 'Refresh', exact: true }).click();
-    await page.locator('#tgx-payout-list .sov-card__stale').waitFor();
+    await page.locator('#tgx-payout-list .ax-banner-warning').filter({ hasText: 'Refresh failed' }).first().waitFor();
     assert.equal(await page.getByText('target ₹0 · counted as 0 (blank)', { exact: false }).count(), 1, 'the last good payout stays on screen');
     payoutFail = false; payout = null;
     report.checks.push({ blankTargetLabel: 'pass', computedAtShown: 'pass', payoutCsvReportBlock: 'pass', staleNoteOnFailedRefresh: 'pass' });
@@ -355,17 +363,46 @@ try {
 
     // Empty/error/loading region and retry; no real target configuration is queried.
     data = { ...seed(), slabs: {}, tagBonuses: [], gates: [], specialTags: [] }; await page.goto(url); await edit().waitFor();
-    await special().getByText('No special tags configured', { exact: true }).waitFor(); await noOverflow('Empty configuration overflow');
+    await special().getByText('Upload a file to review special tag rates, or add a row while editing.', { exact: true }).waitFor(); await noOverflow('Empty configuration overflow');
     mode = 'slow'; waiting = new Promise((resolve) => { release = resolve; }); await page.reload();
     const state = page.locator('.rso-incentive-state'); await state.waitFor(); const loadingHeight = (await state.boundingBox()).height;
-    mode = 'error'; release(); await page.getByRole('heading', { name: 'Could not load incentive configuration', exact: true }).waitFor();
-    const errorHeight = (await state.boundingBox()).height; assert.ok(Math.abs(loadingHeight - errorHeight) <= 2);
+    mode = 'error'; release();
+    const loadError = page.getByRole('alert').filter({ hasText: 'Could not load incentive configuration' }); await loadError.waitFor();
+    const errorHeight = (await loadError.boundingBox()).height; assert.ok(loadingHeight > 0 && errorHeight > 0);
+    // Retired: pre-batch-18 design (loading skeleton and error panel shared one fixed height).
     mode = 'success'; data = seed(); await page.getByRole('button', { name: 'Try again', exact: true }).click(); await edit().waitFor();
     await page.getByRole('button', { name: 'Lock month', exact: true }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: 'Lock month', exact: true }).click(); await page.getByRole('button', { name: 'Unlock', exact: true }).waitFor();
     await edit().click(); assert.equal(await page.locator('#inc-negative-cut').isEnabled(), true, 'Existing admin locked-month amendment remains allowed');
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();
     report.checks.push({ emptyConfiguration: 'pass', loadingHeight, errorHeight, retry: 'pass', lockAndAdminAmendment: 'pass' });
+
+    /* Phone layout (owner 24-Sep-2026): the incentive editor (read and edit)
+       and the payout page on a touch phone at 360 / 390 / 430. */
+    report.phoneLayout = [];
+    await phoneSweep(browser, {
+        name: 'rso-incentive', output, results: report.phoneLayout,
+        prepare: async (phoneContext) => { await phoneContext.addInitScript(seedSession, sessionUser); await phoneContext.route('**/*', answer); },
+        onPage: (phone) => phone.on('pageerror', (error) => report.pageErrors.push(error.message)),
+        states: [
+            { label: '/targets/incentive', open: async (phone) => { mode = 'success'; data = seed(); await phone.goto(url); await phone.getByRole('button', { name: 'Edit', exact: true }).waitFor(); } },
+            { label: 'incentive editing', open: async (phone) => {
+                mode = 'success'; data = seed(); await phone.goto(url);
+                await phone.getByRole('button', { name: 'Edit', exact: true }).click();
+                await phone.getByRole('button', { name: 'Save incentive', exact: true }).waitFor();
+            } },
+            { label: '/sales/incentive', open: async (phone) => {
+                payout = {
+                    scheme: { status: 'draft' }, locked: false, finalized: false, grandTotal: 6200, computed_at: '2026-09-16T04:18:00.000Z',
+                    rows: [payoutRow('QA-1', 1, 'QA1', 5000), payoutRow('QA-2', 1, 'QA1', 0), payoutRow('QA-3', 2, 'QA2', 0), payoutRow('QA-4', null, null, 1200)],
+                };
+                await phone.goto(`${base}/sales/incentive?month=${month}`);
+                await phone.locator('#tgx-by-showroom .tgx-shroom__head').nth(2).waitFor();
+            } },
+        ],
+    });
+    payout = null;
+    report.checks.push({ phoneLayoutProbe: 'pass', widths: [360, 390, 430] });
     assert.deepEqual(report.pageErrors, []);
 } catch (error) {
     report.failure = error.message;

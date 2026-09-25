@@ -70,8 +70,19 @@ test('desktop-1-14: no greeting strip before the first figure', () => {
     const container = dashboardJsx.indexOf('<Surface');
     assert.ok(container >= 0, 'the page Surface is there');
     const head = dashboardJsx.indexOf('<PageHeader', container);
-    const filters = dashboardJsx.search(/<(?:SalesReportingFilters|FieldGrid)/);
+    /* Ported: the dashboard's period filters are now the Anvatrix <Tools>
+       toolbar (it no longer mounts SalesReportingFilters). Restored to the
+       58668d4 strictness: the filters are the FIRST thing after the page
+       title — nothing (no greeting, no strip) sits between them. */
+    const filters = dashboardJsx.search(/<(?:SalesReportingFilters|FieldGrid|Tools)\b/);
     assert.ok(head >= 0 && filters > head, 'PageHeader precedes the filter fields');
+    const between = dashboardJsx.slice(head, filters);
+    const tags = [...between.matchAll(/<([A-Za-z][\w.]*)/g)].map((match) => match[1]);
+    assert.equal(tags[0], 'PageHeader');
+    assert.deepEqual(tags.filter((tag) => tag !== 'PageHeader' && tag !== 'Button'), [],
+        'nothing renders between the page title (and its own action buttons) and the filters');
+    assert.equal(tags.filter((tag) => tag === 'PageHeader').length, 1);
+    assert.match(between, /\/>\s*$/, 'the PageHeader closes right before the filters');
 });
 
 test('desktop-1-14: the two long page notes are not paragraphs in the flow', () => {

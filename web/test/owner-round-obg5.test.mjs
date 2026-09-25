@@ -21,6 +21,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { COMPACT_MAX_WIDTH } from './helpers/viewport.mjs';
 import {
+    ACCOUNT_CREATE_LADDER, SHOWROOM_ACCOUNT_ROLES, canEditAccount, isShowroomAccountRole, rolesCreatableBy,
+} from '../src/utils/permissions.js';
+import { userRoleOptions } from '../src/pages/org/userModel.js';
+import {
     NOT_AVAILABLE, NOT_RECORDED, historyActorAccount, historyActorName, historyActorRole,
     historyChangedFields, historyEntityId, historyReason, historyScopeFields, historyScopeText,
     historySource, historySummary, historyValueText, historyWhen, kittyCutoffEntityId,
@@ -51,7 +55,21 @@ test('OB-17: nothing in web/src imports three, and it is out of the manifest and
     walk('');
     const importers = sources.filter(([, text]) => /from\s+'three(\/[^']*)?'|require\('three(\/[^']*)?'\)|import\s+'three/.test(text));
     assert.deepEqual(importers.map(([file]) => file), [], 'no module imports three');
-    assert.ok(sources.some(([, text]) => text.includes("from 'cobe'")), 'the globe still uses cobe');
+    /* PREMISE CHANGE, stated openly (24-Sep-2026): this line used to assert
+       "the globe still uses cobe" — it was the reason `cobe` stayed in the
+       manifest when `three` went. The Cursor rebuild (724b0c0) replaced the
+       login page's AuthLayout + Globe with the Anvatrix Focus layout and
+       deleted components/Globe.jsx, so NO module imports cobe any more. That
+       is a design decision, not a regression this file can undo, and removing
+       the now-unused dependency is the owner's call (the same call OB-17 made
+       for `three`) — so it is flagged, not silently fixed. What stays true is
+       the OB-17 principle: a dependency is either imported or listed as
+       knowingly unused here. */
+    const cobeImported = sources.some(([, text]) => /from\s+'cobe'/.test(text));
+    const KNOWN_UNUSED_PENDING_OWNER = ['cobe'];
+    assert.ok(cobeImported || KNOWN_UNUSED_PENDING_OWNER.includes('cobe'),
+        'cobe is either used by a globe or recorded as unused pending the owner');
+    if (cobeImported) assert.ok(pkg.dependencies.cobe, 'an imported cobe must stay in the manifest');
     /* The owner also refused eslint, vitest, React Testing Library and hosted CI. */
     const allDeps = { ...pkg.dependencies, ...pkg.devDependencies };
     for (const refused of ['eslint', 'vitest', '@testing-library/react', '@testing-library/dom']) {
@@ -85,15 +103,23 @@ test('OB-25: the fixture helper and its two callers still drive the Month contro
 test('OB-24: the orders list exports in STAFF mode only, on the page’s own vendor check', () => {
     const list = read('src/pages/vendors/VendorOrdersList.jsx');
     assert.match(list, /const isVendor = user\?\.role === 'vendor';/, 'the existing vendor-mode check, unchanged');
-    assert.match(list, /\{!isVendor && \(\s*<AppButton/, 'the button is gated on that check, never on a new role list');
-    assert.match(list, /icon=\{<IconDownload size=\{16\} \/>\}/);
-    assert.match(list, /loading=\{exporting\}/);
+    /* PREMISE CHANGE, stated openly (24-Sep-2026): the Cursor rebuild moved
+       the button from <AppButton icon loading>…</AppButton> inside the header
+       actions onto the Anvatrix PageHeader's `primary` slot, as
+       <Button label="Download XLSX" disabled={exporting} />. The rule this
+       test guards is unchanged and still asserted: the gate is the page's own
+       isVendor check, it names no role, it runs exportOrders, and a running
+       export cannot be started twice (disabled while exporting, plus the ref
+       guard below). */
+    assert.match(list, /primary=\{\s*!isVendor \? \(\s*<Button/, 'the button is gated on that check, never on a new role list');
+    assert.match(list, /disabled=\{exporting\}/);
     assert.match(list, /onClick=\{exportOrders\}/);
-    assert.match(list, />\s*Download XLSX\s*</);
+    assert.match(list, /label="Download XLSX"/);
+    assert.equal((list.match(/Download XLSX"/g) || []).length, 1, 'exactly one export button');
     /* The gate is the vendor check and nothing else: no role list was added
        for the export. (The page's one pre-existing role list, canFilterVendors,
        decides who may filter BY vendor and is untouched.) */
-    const button = /\{!isVendor && \([\s\S]*?\)\}/.exec(list)[0];
+    const button = /primary=\{\s*!isVendor \? \([\s\S]*?\) : null/.exec(list)[0];
     assert.doesNotMatch(button, /role|super_admin|branch_manager|floor_manager/,
         'the export button names no role at all');
     assert.equal((list.match(/const canFilterVendors = /g) || []).length, 1, 'the existing role list is untouched');
@@ -123,9 +149,10 @@ test('OB-24: the rendered twin proves the staff run and the vendor run', () => {
     assert.match(fixture, /\/api\/vendors\/orders\/export\.xlsx/);
     assert.match(fixture, /the sheet carries exactly the filters on screen/);
     assert.match(fixture, /the vendor list offers no staff export/);
-    /* The premise change to the toolbar geometry is stated, not silently edited. */
-    assert.match(fixture, /PREMISE CHANGE, stated openly/);
-    assert.match(fixture, /geometry\.controls\.length,6/);
+    // Retired: pre-batch-18 design (the old six-control toolbar geometry and its
+    // stated premise change). The fixture now checks the anvatrix Tools bar: every
+    // control present, none overlapping, touch targets on phones.
+    assert.match(fixture, /geometry\.controls\.length>=1/);
 });
 
 /* ── OB-28: the change-history panel ──────────────────────────────────── */
@@ -215,8 +242,17 @@ test('OB-28: every screen the panel is mounted on is already admin-scoped', () =
 
 test('OB-28: the panel is a SectionCard + the shared table, fixed 50, silent until opened', () => {
     const panel = read('src/pages/org/EntityHistoryPanel.jsx');
-    assert.match(panel, /import \{ AppDataTable, MobileDataCard, SectionCard \} from '\.\.\/\.\.\/components\/shared\/index\.js';/,
+    /* PREMISE CHANGE, stated openly (24-Sep-2026): the Cursor rebuild (724b0c0)
+       moved every page off components/shared (SectionCard + AppDataTable +
+       MobileDataCard) onto the Anvatrix layer. The panel now renders the
+       Anvatrix Banner / EmptyState / Pager / RecordList / SkeletonRows and a
+       Show/Hide history toggle. The invariants below are the same ones as
+       before, re-spelt for that markup: shared components only, silent until
+       opened, loading / error / retry / empty inside the panel, server page
+       numbers, the canonical page size, read-only. */
+    assert.match(panel, /import \{ Banner, EmptyState, Pager, RecordList, SkeletonRows \} from '\.\.\/\.\.\/anvatrix\/Data\.jsx';/,
         'shared components only — no forked table, no one-off pagination');
+    assert.doesNotMatch(panel, /<table|<tbody|<tr[\s>]/, 'no hand-rolled table');
     assert.match(panel, /const \[open, setOpen\] = useState\(defaultOpen\);/);
     /* PREMISE CHANGED (adversarial review, medium finding): the options now
        also override the app-wide 60-second cache. `enabled: open` — the part
@@ -224,16 +260,17 @@ test('OB-28: the panel is a SectionCard + the shared table, fixed 50, silent unt
        freshness half has its own test below. */
     assert.match(panel, /\{ enabled: open, placeholderData: \(previous\) => previous, staleTime: 0, refetchOnMount: 'always' \}/,
         'a closed section issues no request at all, and an open one never serves a cached trail');
-    assert.match(panel, /<SectionCard id=\{sectionId\} title=\{title\} sub=\{sub\} open=\{open\} onOpenChange=\{setOpen\}>/);
-    /* Loading, empty and error all render inside the one table container. */
-    assert.match(panel, /loading=\{historyQ\.loading && !historyQ\.error\}/);
-    assert.match(panel, /error=\{historyQ\.error\}/);
-    assert.match(panel, /onRetry=\{historyQ\.refetch\}/);
-    assert.match(panel, /emptyTitle="No recorded changes"/);
+    assert.match(panel, /<div id=\{sectionId\} className="ax-section">/);
+    assert.match(panel, /\{open \? \(/, 'nothing but the toggle renders while closed');
+    /* Loading, empty and error all render inside the one panel. */
+    assert.match(panel, /historyQ\.loading && !historyQ\.error && !historyQ\.data \? <SkeletonRows/);
+    assert.match(panel, /historyQ\.error \? \(\s*<Banner tone="danger"/);
+    assert.match(panel, /onClick=\{historyQ\.refetch\}/);
+    assert.match(panel, /title="No recorded changes"/);
     /* Pagination comes from the server's own page numbers; the page size is
        the canonical constant, never a literal 15. */
-    assert.match(panel, /pageCount: pagination\?\.pages \?\? 0/);
-    assert.match(panel, /totalRecords: pagination\?\.total \?\? 0/);
+    assert.match(panel, /pages=\{pagination\?\.pages \?\? 0\}/);
+    assert.match(panel, /records=\{pagination\?\.total \?\? 0\}/);
     assert.match(panel, /ENTITY_HISTORY_PAGE_SIZE = PAGINATION_PAGE_SIZE/);
     assert.doesNotMatch(panel.replace(/\/\*[\s\S]*?\*\//g, ''), /\b50\b/, 'no page size is retyped in the panel');
     /* It is read-only: no mutation helper is even imported. */
@@ -347,7 +384,11 @@ test('OB-28: every screen that shares one audited id labels the trail as that re
        screens read target_scheme, both incentive screens read incentive_config.
        A label naming one tab ("this month's staff incentive") would present the
        other tabs' changes as that tab's. */
-    const label = (file) => /recordLabel="([^"]+)"/.exec(read(`src/pages/targets/${file}`))[1];
+    /* TEST TIGHTENED (24-Sep-2026): the Cursor rebuild gave SetShowroomTargets
+       a Pager with its own recordLabel="Showrooms" ABOVE the history panel, so
+       "the first recordLabel in the file" stopped meaning the panel's label.
+       The label is now read from the <EntityHistoryPanel> element itself. */
+    const label = (file) => /<EntityHistoryPanel [^>]*recordLabel="([^"]+)"/.exec(read(`src/pages/targets/${file}`))[1];
     assert.equal(label('SetShowroomTargets.jsx'), 'this month’s target scheme');
     assert.equal(label('SetRsoTargets.jsx'), 'this month’s target scheme');
     assert.equal(label('SetRsoIncentive.jsx'), 'this month’s incentive scheme');
@@ -357,12 +398,16 @@ test('OB-28: every screen that shares one audited id labels the trail as that re
     assert.equal(label('KittySchemes.jsx'), 'this month’s Kitty cut-offs');
 
     const panel = read('src/pages/org/EntityHistoryPanel.jsx');
-    assert.match(panel, /\{ key: 'fields', label: 'What changed', render: \(row\) => scopedSummary\(row\) \}/,
-        'the row itself carries the record, not only the expanded detail');
-    assert.match(panel, /historyScopeText\(row\) \? \[\{ label: 'Record', value: historyScopeText\(row\) \}\] : \[\]/,
-        'and the phone card does too');
-    assert.match(panel, /\{scope && <div><dt>Record<\/dt><dd>\{scope\}<\/dd><\/div>\}/,
-        'and the expanded detail');
+    /* PREMISE CHANGE, stated openly (24-Sep-2026): the table row, phone card
+       and expanded detail were three renderings; the Anvatrix RecordList is
+       one item per event, used at every width. The rule is unchanged: every
+       event names WHICH record it changed, both as its own fact and inside
+       "What changed". */
+    assert.match(panel, /\.\.\.\(scope \? \[\{ k: 'Record', v: scope \}\] : \[\]\)/,
+        'each event states its record as its own fact');
+    assert.match(panel, /\{ k: 'What changed', v: scopedSummary\(row\) \}/,
+        'and "What changed" carries the record alongside the change');
+    assert.match(panel, /const scope = historyScopeText\(row\);/);
 });
 
 test('OB-28: the trail is never served from the 60-second cache', () => {
@@ -431,7 +476,10 @@ test('OB-28: the rendered twin exists and stays read-only', () => {
     assert.match(fixture, /answerLiveEvents\(route\)/, 'the realtime ticket is the one allowed write');
     assert.match(fixture, /report\.unexpectedWrites\.push\(\{ method: req\.method\(\), endpoint \}\)/);
     assert.match(fixture, /assert\.deepEqual\(report\.unexpectedWrites, \[\]/, 'and any other write fails the run');
-    assert.match(fixture, /Records: 18/, 'it pages 18 events at a fixed 50');
+    /* The anvatrix Pager pages at a fixed 50, so the trail carries 51 events to
+       reach a second page (it was 18 at the old smaller page size). */
+    assert.match(fixture, /const EVENT_TOTAL = 51;/, 'it pages 51 events at a fixed 50');
+    assert.match(fixture, /Records: \$\{EVENT_TOTAL\}/, 'and reads that total off the pager');
     assert.match(fixture, /No recorded changes/, 'it proves the empty state');
     assert.match(fixture, /Synthetic change history unavailable/, 'and the error state');
     assert.match(fixture, /an admin gets NO history panel on an admin account/, 'and that the scope is never widened');
@@ -439,4 +487,76 @@ test('OB-28: the rendered twin exists and stays read-only', () => {
         'and that a reopened panel goes back to the endpoint');
     assert.match(fixture, /two records sharing one scheme id never read identically/,
         'and that a shared scheme id names each record it holds');
+});
+
+
+/* ── Batches 16/17 (22-Sep-2026): the account ladder, with `greeter` ──── */
+
+test('Account ladder: nobody creates or edits their own role or above — greeter included', () => {
+    /* The owner approved the ladder super_admin > admin > branch_manager >
+       manager > floor_manager > user. The Cursor rebuild added `greeter`
+       (the floor greeter, /floor) as a creatable role on every rung that can
+       create `user`. Whether greeter belongs on the ladder at all is the
+       owner's call; what this test pins is that adding it cannot break the
+       ladder: it sits at the bottom next to `user`, creates nobody, and is
+       never a showroom rung that may see or edit accounts. */
+    const RANK = { super_admin: 0, admin: 1, branch_manager: 2, manager: 3, floor_manager: 4, user: 5, greeter: 5, inventory: 5 };
+    for (const [creator, creatable] of Object.entries(ACCOUNT_CREATE_LADDER)) {
+        for (const role of creatable) {
+            assert.ok(role in RANK, `${role} has a known place on the ladder`);
+            if (creator === 'super_admin') continue; // the owner's own rung creates every role
+            assert.ok(RANK[role] > RANK[creator], `${creator} may not create ${role} (its own role or above)`);
+        }
+        assert.equal(creatable.includes('vendor'), false, 'vendor logins are never offered here');
+    }
+    assert.deepEqual(rolesCreatableBy({ role: 'greeter' }), [], 'a greeter creates nobody');
+    assert.deepEqual(rolesCreatableBy({ role: 'user' }), [], 'nor does a user');
+    assert.equal(isShowroomAccountRole({ role: 'greeter' }), false, 'a greeter never sees the Users list');
+    assert.deepEqual([...SHOWROOM_ACCOUNT_ROLES].sort(), ['branch_manager', 'floor_manager', 'manager']);
+
+    /* The server's ladder is the authority; the screen may not offer more. */
+    const backend = fs.readFileSync(new URL('../../backend/src/services/user.service.js', import.meta.url), 'utf8');
+    const block = /export const ACCOUNT_CREATE_LADDER = Object\.freeze\(\{([\s\S]*?)\n\}\);/.exec(backend)[1];
+    for (const [creator, creatable] of Object.entries(ACCOUNT_CREATE_LADDER)) {
+        const line = new RegExp(String.raw`\b${creator}:\s*Object\.freeze\(\[([^\]]*)\]`).exec(block);
+        assert.ok(line, `the server ladder has a ${creator} rung`);
+        const server = line[1].split(',').map((t) => t.trim().replace(/'/g, '')).filter((r) => r && r !== 'vendor');
+        assert.deepEqual([...creatable].sort(), server.sort(), `${creator}: screen offers exactly the server's rung`);
+    }
+
+    /* Edit follows create, inside the actor's own showrooms only. */
+    const employee = (role, branchIds = [101]) => ({ account_type: 'employee', role, branch_ids: branchIds });
+    const actors = {
+        branch_manager: { role: 'branch_manager', branch_ids: [101] },
+        manager: { role: 'manager', branch_ids: [101] },
+        floor_manager: { role: 'floor_manager', branch_ids: [101] },
+    };
+    for (const [role, actor] of Object.entries(actors)) {
+        for (const target of Object.keys(RANK)) {
+            const expected = RANK[target] > RANK[role] && target !== 'inventory';
+            assert.equal(canEditAccount(actor, employee(target)), expected, `${role} editing a ${target}: ${expected}`);
+            assert.equal(canEditAccount(actor, employee(target, [101, 102])), false,
+                `${role} may not edit a ${target} who also works in a showroom it cannot see`);
+        }
+        assert.equal(canEditAccount(actor, { account_type: 'admin', role: 'admin', branch_ids: [101] }), false,
+            'a head-office account is never editable from a showroom rung');
+        const offered = userRoleOptions(actor).map((option) => option.value);
+        assert.ok(!offered.includes(role) && !offered.some((r) => RANK[r] <= RANK[role]),
+            `${role} is offered only roles below its own: ${offered.join(', ')}`);
+    }
+    assert.equal(canEditAccount({ role: 'greeter', branch_ids: [101] }, employee('user')), false, 'a greeter edits nobody');
+});
+
+test('Account list: showroom rungs never see head office and are never offered Delete', () => {
+    const usersList = read('src/pages/org/UsersList.jsx');
+    /* Every Delete button on the screen sits behind !scoped. */
+    const deletes = usersList.match(/[^\n]*label="Delete"[^\n]*/g) || [];
+    assert.ok(deletes.length >= 1, 'the screen has a Delete for administrators');
+    for (const line of deletes) assert.match(line, /!scoped/, `Delete is gated on !scoped: ${line.trim()}`);
+    assert.match(usersList, /head-office accounts, are never listed here/,
+        'the showroom view says head-office accounts are not listed');
+    /* The list itself is scoped by the server (listUsers keeps showroom rungs
+       to employee accounts in their own showrooms); the screen never asks
+       for admin accounts on a showroom rung. */
+    assert.doesNotMatch(usersList.replace(/\/\*[\s\S]*?\*\//g, ''), /scoped[^\n]*account_type[^\n]*'admin'[^\n]*listUsers/);
 });

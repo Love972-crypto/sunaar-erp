@@ -31,6 +31,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
+import { phoneSweep } from './helpers/phone-sweep.mjs';
 import { answerLiveEvents } from './helpers/liveEvents.mjs';
 import { COMPACT_BREAKPOINT } from './helpers/viewport.mjs';
 
@@ -53,7 +54,7 @@ const BRANCHES = [
     { id: 102, code: 'QA2', name: 'Synthetic Two', location: 'Second Street', city: 'Synthetic City', state: 'Synthetic State', address: '2 Second Street', gmap_link: 'https://maps.example.invalid/qa2', is_active: true, created_at: '2024-06-01T00:00:00Z' },
 ];
 
-/* 18 events over two pages: newest first, exactly as the service returns
+/* 51 events over two pages at the fixed 50: newest first, exactly as the service returns
    them. Row 2 (index 1) recorded NO actor and NO role — that is the row the
    panel has to read as "Not available". */
 const EVENT_TOTAL = 51;
@@ -116,11 +117,12 @@ const browser = await chromium.launch({ channel: 'chrome', headless: true });
 let page;
 try {
     const context = await browser.newContext();
-    await context.addInitScript(() => {
+    const seedSession = () => {
         localStorage.setItem('sunaar.token', 'synthetic-org-history');
         localStorage.setItem('sunaar.user', JSON.stringify({ id: 999999, role: 'super_admin', account_type: 'admin', full_name: 'Synthetic Administrator' }));
-    });
-    await context.route('**/*', async (route) => {
+    };
+    await context.addInitScript(seedSession);
+    const answer = async (route) => {
         const req = route.request();
         const url = new URL(req.url());
         const endpoint = url.pathname;
@@ -181,23 +183,36 @@ try {
             return route.fulfill({ json: { scheme: { id: 555, status: 'draft' }, rows: [] } });
         }
         return route.fulfill({ status: 503, json: { message: `Synthetic unrelated endpoint unavailable: ${endpoint}` } });
-    });
+    };
+    await context.route('**/*', answer);
 
     page = await context.newPage();
     page.setDefaultTimeout(15000);
     page.setDefaultNavigationTimeout(60000);
     page.on('pageerror', (error) => report.pageErrors.push(error.message));
 
-    const panel = () => page.locator('.sov-card').filter({ has: page.getByRole('button', { name: 'Change history', exact: true }) });
-    const toggle = () => page.getByRole('button', { name: 'Change history', exact: true });
-    const rows = () => panel().locator('tbody tr');
+    /* Batch-18 (anvatrix) panel: a "Show history" / "Hide history" disclosure button, the trail as RecordList cards
+       (head: when · action · who; body facts: Who, Record, What changed, Reason, Account, Source, then one fact per
+       changed field "before → after"), and the shared Pager. */
+    report.appFindings = [];
+    const toggle = () => page.getByRole('button', { name: /^(Show|Hide) history$/ });
+    const panel = () => page.locator('[id^="org-history-"]').filter({ has: toggle() });
+    const cards = () => panel().locator('.ax-list-card');
+    const fact = (card, key) => card.locator('.ax-list-facts > div').filter({ has: page.locator('.ax-list-fact-k', { hasText: new RegExp(`^${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) }) }).locator('.ax-list-fact-v');
+    const text = async (locator) => (await locator.textContent()).trim();
     const screenshot = (name) => page.screenshot({ path: path.join(output, name), animations: 'disabled', timeout: 45000 });
     const noOverflow = async (label) => assert.equal(
         await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true, `no horizontal scroll: ${label}`);
+    /* Row actions live in the card body: open the card, then its own Edit. */
+    const editFromCard = async (hasText) => {
+        const card = page.locator('#main-content .ax-list-card').filter({ hasText });
+        if (await card.locator('.ax-list-head').getAttribute('aria-expanded') !== 'true') await card.locator('.ax-list-head').click();
+        await card.getByRole('button', { name: 'Edit', exact: true }).click();
+    };
     const openBranchDrawer = async (code) => {
         await page.goto(`${base}/org/branches`);
         await page.getByText('Records: 2', { exact: false }).first().waitFor();
-        await page.getByRole('button', { name: `Edit ${code}`, exact: true }).click();
+        await editFromCard(code);
         await page.getByRole('dialog', { name: 'Edit showroom', exact: true }).waitFor();
     };
 
@@ -208,43 +223,44 @@ try {
     await toggle().waitFor();
     assert.equal(await toggle().getAttribute('aria-expanded'), 'false', 'the panel arrives closed');
     assert.deepEqual(report.historyRequests, [], 'a closed panel asks the audit endpoint for nothing');
-    assert.equal(await rows().count(), 0, 'and renders no table');
+    assert.equal(await cards().count(), 0, 'and renders no trail');
 
     /* (2) Opening it loads the record it sits on, 50 rows of 51. */
     await toggle().click();
-    await panel().getByText('Records: 18', { exact: false }).waitFor();
+    await panel().getByText(`Records: ${EVENT_TOTAL}`, { exact: false }).waitFor();
     assert.equal(await toggle().getAttribute('aria-expanded'), 'true');
     assert.deepEqual(report.historyRequests, [{ entity_type: 'branch', entity_id: '101', page: '1' }],
         'it asks for THIS showroom, page 1');
-    assert.equal(await rows().count(), 50, 'fixed 50 rows a page');
+    assert.equal(await cards().count(), 50, 'fixed 50 rows a page');
     await panel().getByText('Total pages: 2', { exact: false }).waitFor();
     await noOverflow('branch drawer, history open, 1440');
     await screenshot('org-history-branch-1440.png');
 
     /* (3) A recorded actor reads exactly as stored; an unrecorded one reads
            "Not available" — never blank, never a zero. */
-    const secondRow = rows().nth(1);
-    assert.equal(await secondRow.getByText('Not available', { exact: true }).count(), 2,
+    assert.equal(await text(cards().nth(1).locator('.ax-list-figure')), 'Not available', 'the nameless event names nobody');
+    assert.equal(await text(fact(cards().nth(1), 'Who')), 'Not available · Not available',
         'the nameless event reads "Not available" for both the person and the role');
-    assert.equal(await rows().nth(0).getByText('branch_manager', { exact: true }).count(), 1,
+    assert.equal(await text(fact(cards().nth(0), 'Who')), 'Synthetic Operator 1 · branch_manager',
         'the stored role string is printed verbatim, never renamed or title-cased');
-    assert.equal(await rows().nth(0).getByText('deactivate', { exact: true }).count(), 1,
-        'the stored action word is printed as stored');
-    /* The reason column states the fact when none was typed. */
-    assert.ok(await rows().nth(1).getByText('Not recorded', { exact: true }).count() >= 1,
+    assert.equal(await text(cards().nth(0).locator('.ax-list-meta')), 'deactivate', 'the stored action word is printed as stored');
+    /* The reason states the fact when none was typed. */
+    assert.equal(await text(fact(cards().nth(1), 'Reason')), 'Not recorded',
         'an event with no reason says so rather than showing an empty cell');
 
     /* (4) The expanded row shows the stored field key and its before → after. */
-    const expandFirst = () => rows().nth(0).locator('.app-data-table__expand-button');
-    assert.match(await expandFirst().getAttribute('aria-label'), /^Show change of /,
-        'the row toggle is named by the change it opens');
-    await expandFirst().click();
-    await panel().locator('.org-history-details').waitFor();
-    await panel().locator('.org-history-details dt', { hasText: 'is_active' }).first().waitFor();
-    assert.equal(await panel().locator('.org-history-details .org-history-after').first().innerText(), 'false',
-        'the after value is printed as the audit table holds it');
-    await expandFirst().click();
-    await panel().locator('.org-history-details').waitFor({ state: 'detached' });
+    const firstHead = () => cards().nth(0).locator('.ax-list-head');
+    assert.equal(await firstHead().getAttribute('aria-expanded'), 'false', 'the row is a closed disclosure');
+    assert.ok(await firstHead().getAttribute('aria-controls'), 'the row names the region it opens');
+    await firstHead().click();
+    assert.equal(await firstHead().getAttribute('aria-expanded'), 'true');
+    await fact(cards().nth(0), 'is_active').waitFor();
+    assert.equal(await fact(cards().nth(0), 'is_active').innerText(), 'true → false',
+        'the before and after values are printed as the audit table holds them');
+    await firstHead().click();
+    /* The body collapses by animating a clipped grid row, so the closed state is read from the disclosure itself. */
+    await page.waitForFunction(() => document.querySelector('[id^="org-history-"] .ax-list-card')?.getAttribute('data-open') === 'false');
+    assert.equal(await firstHead().getAttribute('aria-expanded'), 'false');
 
     /* (4b) Closing and reopening RE-READS the trail. Every query in this app
            is cached for 60 seconds (api/queryClient.js) and nothing invalidates
@@ -255,11 +271,11 @@ try {
            open goes back to the endpoint. */
     const beforeReopen = report.historyRequests.length;
     await toggle().click();
-    await panel().locator('table').waitFor({ state: 'detached' });
+    await cards().first().waitFor({ state: 'detached' });
     const reread = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/org/history');
     await toggle().click();
     await reread;
-    await panel().getByText('Records: 18', { exact: false }).waitFor();
+    await panel().getByText(`Records: ${EVENT_TOTAL}`, { exact: false }).waitFor();
     assert.equal(report.historyRequests.length, beforeReopen + 1,
         'reopening the panel re-reads the trail instead of serving the 60-second cache');
     assert.deepEqual(report.historyRequests.at(-1), { entity_type: 'branch', entity_id: '101', page: '1' });
@@ -267,42 +283,38 @@ try {
 
     /* (5) Fixed-50 paging asks the endpoint for page 2 and shows the rest. */
     await panel().getByRole('button', { name: 'Next page', exact: true }).click();
-    await page.waitForFunction(() => document.querySelectorAll('.sov-card tbody tr').length > 0);
-    await page.waitForFunction(() => [...document.querySelectorAll('.sov-card')]
-        .some((card) => card.textContent.includes('Page 2')));
+    await page.waitForFunction((total) => document.querySelectorAll('[id^="org-history-"] .ax-list-card').length === total - 50, EVENT_TOTAL);
     assert.deepEqual(report.historyRequests.at(-1), { entity_type: 'branch', entity_id: '101', page: '2' });
-    assert.equal(await rows().count(), 3, 'the last page holds the remaining 3 of 18');
+    assert.equal(await cards().count(), EVENT_TOTAL - 50, 'the last page holds the remaining row');
     report.checks.push({ closedUntilAsked: 'pass', fixed50: 'pass', storedRoleVerbatim: 'pass', unknownActorNotAvailable: 'pass', beforeAfterDetail: 'pass' });
 
     /* (6) Empty state: a record nothing has changed yet. */
     historyMode = 'empty';
     await openBranchDrawer('QA2');
     await toggle().click();
-    await panel().getByText('No recorded changes', { exact: true }).waitFor();
+    await panel().getByRole('heading', { name: 'No recorded changes', exact: true }).waitFor();
+    assert.equal(await panel().getByRole('heading', { name: 'No recorded changes', exact: true }).count(), 1, 'the empty trail says so once');
     assert.equal(report.historyRequests.at(-1).entity_id, '102', 'the second showroom asks for its own trail');
     await screenshot('org-history-empty-1440.png');
 
-    /* (7) Error state, then recovery through the table's own retry. */
+    /* (7) Error state, then recovery through the panel's own retry. */
     historyMode = 'error';
     await openBranchDrawer('QA1');
     await toggle().click();
-    await panel().getByText('Synthetic change history unavailable', { exact: true }).waitFor();
-    /* The shared table's own error state, inside the same container the rows
-       use, so the section never jumps between states (AGENTS rule 12). */
-    await panel().locator('.app-table-state[role="alert"]').waitFor();
-    assert.equal(await rows().count(), 0, 'a failed load shows no rows at all');
+    await panel().getByRole('alert').filter({ hasText: 'Synthetic change history unavailable' }).waitFor();
+    assert.equal(await cards().count(), 0, 'a failed load shows no rows at all');
     await screenshot('org-history-error-1440.png');
     historyMode = 'success';
     await panel().getByRole('button', { name: 'Try again', exact: true }).click();
-    await panel().getByText('Records: 18', { exact: false }).waitFor();
+    await panel().getByText(`Records: ${EVENT_TOTAL}`, { exact: false }).waitFor();
     report.checks.push({ emptyState: 'pass', errorState: 'pass', retryRecovers: 'pass' });
 
     /* (8) Phone width: the same panel, as cards, with no horizontal scroll. */
     await page.setViewportSize({ width: 390, height: 900 });
     await openBranchDrawer('QA1');
     await toggle().click();
-    await panel().locator('.app-data-table__mobile-record').first().waitFor();
-    assert.equal(await panel().locator('.app-data-table__mobile-record').count(), 50, 'fixed 50 on a phone too');
+    await cards().first().waitFor();
+    assert.equal(await cards().count(), 50, 'fixed 50 on a phone too');
     await noOverflow('branch drawer, history open, 390');
     await screenshot('org-history-branch-390.png');
     assert.ok(390 < COMPACT_BREAKPOINT, 'this width is the compact layout by the shared breakpoint');
@@ -320,17 +332,17 @@ try {
         localStorage.setItem('sunaar.user', JSON.stringify({ id: 999999, role: 'admin', account_type: 'admin', full_name: 'Synthetic Administrator' }));
     });
     await page.goto(`${base}/org/users`);
-    await page.getByRole('button', { name: 'Edit Synthetic Peer Admin', exact: true }).click();
+    await editFromCard('Synthetic Peer Admin');
     await page.getByRole('dialog', { name: 'Edit user', exact: true }).waitFor();
     assert.equal(await toggle().count(), 0, 'an admin gets NO history panel on an admin account');
     const beforeEmployee = report.historyRequests.length;
     await page.getByRole('dialog', { name: 'Edit user', exact: true }).getByRole('button', { name: 'Cancel', exact: true }).click();
     await page.getByRole('dialog', { name: 'Edit user', exact: true }).waitFor({ state: 'hidden' });
-    await page.getByRole('button', { name: 'Edit Synthetic Employee', exact: true }).click();
+    await editFromCard('Synthetic Employee');
     await page.getByRole('dialog', { name: 'Edit user', exact: true }).waitFor();
     await toggle().waitFor();
     await toggle().click();
-    await panel().getByText('Records: 18', { exact: false }).waitFor();
+    await panel().getByText(`Records: ${EVENT_TOTAL}`, { exact: false }).waitFor();
     assert.equal(report.historyRequests.at(-1).entity_type, 'employee', 'an employee account reads its own entity type');
     assert.equal(report.historyRequests.length, beforeEmployee + 1, 'the refused admin account asked for nothing at all');
     report.checks.push({ adminEntityIsSuperAdminOnly: 'pass', employeeEntityAllowed: 'pass' });
@@ -343,33 +355,67 @@ try {
     await page.goto(`${base}/targets/set/showroom?month=2026-09`);
     await toggle().waitFor();
     await toggle().click();
-    await panel().getByText('Records: 18', { exact: false }).waitFor();
+    await panel().getByText(`Records: ${EVENT_TOTAL}`, { exact: false }).waitFor();
     assert.deepEqual(report.historyRequests.at(-1), { entity_type: 'target_scheme', entity_id: '555', page: '1' },
         'the Target screen reads its own month’s scheme');
-    /* The trail is labelled as the SCHEME, not as the one editor that is open,
-       and every row names the record inside it that was changed. */
-    assert.equal((await panel().locator('table caption').textContent()).trim(), 'Change history of this month’s target scheme');
-    const record = (index) => panel().locator('tbody tr').nth(index).locator('.org-history-scope');
-    assert.equal(await record(0).innerText(), 'period_month 2026-09 · part store_targets · branch_ids 101, 102');
-    assert.equal(await record(1).innerText(), 'period_month 2026-09 · part rso_targets · rso_keys QA1|7');
-    assert.notEqual(await record(0).innerText(), await record(1).innerText(),
+    /* The trail is named as the SCHEME ("Change history of this month’s target scheme"), not as the one editor
+       that is open: the old table caption (screen-reader text) is now the list region's accessible name. */
+    assert.equal(await panel().getByRole('region', { name: 'Change history of this month’s target scheme', exact: true }).count(), 1,
+        'the Target screen trail is named as the whole month’s target scheme');
+    /* Every row names the record inside the scheme that was changed. */
+    const record = (index) => fact(cards().nth(index), 'Record');
+    assert.equal(await text(record(0)), 'period_month 2026-09 · part store_targets · branch_ids 101, 102');
+    assert.equal(await text(record(1)), 'period_month 2026-09 · part rso_targets · rso_keys QA1|7');
+    assert.notEqual(await text(record(0)), await text(record(1)),
         'two records sharing one scheme id never read identically');
     /* The stored row list reads as its count, not as a wall of JSON. */
-    await panel().locator('tbody tr').nth(0).locator('.app-data-table__expand-button').click();
-    await panel().locator('.org-history-details').waitFor();
-    assert.equal(await panel().locator('.org-history-details dd .org-history-after').first().innerText(),
-        '1 row: {"head_slug":"sale","tier":1,"resolved_value":200}');
-    assert.ok((await panel().locator('.org-history-details').innerText())
-        .includes('period_month 2026-09 · part store_targets'),
+    await cards().nth(0).locator('.ax-list-head').click();
+    await fact(cards().nth(0), 'store_targets').waitFor();
+    assert.ok((await fact(cards().nth(0), 'store_targets').innerText()).endsWith('→ 1 row: {"head_slug":"sale","tier":1,"resolved_value":200}'),
+        'the after value reads as its row count and the row');
+    assert.ok((await fact(cards().nth(0), 'What changed').innerText()).includes('period_month 2026-09 · part store_targets'),
         'the expanded detail names the record too');
     await noOverflow('target screen, history open, 1440');
     await screenshot('org-history-target-1440.png');
     report.checks.push({ targetScreenPanel: 'pass' });
 
+    /* Phone layout (owner 24-Sep-2026): the history panel open in a showroom's
+       edit drawer and on a Target screen, on a touch phone at 360 / 390 / 430. */
+    report.phoneLayout = [];
+    const phoneHistory = (phone) => {
+        const phoneToggle = phone.getByRole('button', { name: /^(Show|Hide) history$/ });
+        return { phoneToggle, phonePanel: phone.locator('[id^="org-history-"]').filter({ has: phoneToggle }) };
+    };
+    await phoneSweep(browser, {
+        name: 'org-history', output, results: report.phoneLayout,
+        prepare: async (phoneContext) => { await phoneContext.addInitScript(seedSession); await phoneContext.route('**/*', answer); },
+        onPage: (phone) => phone.on('pageerror', (error) => report.pageErrors.push(error.message)),
+        states: [
+            { label: 'showroom drawer history', checks: ['overflow', 'edges', 'rows', 'touch'], open: async (phone) => {
+                await phone.goto(`${base}/org/branches`);
+                await phone.getByText('Records: 2', { exact: false }).first().waitFor();
+                const card = phone.locator('#main-content .ax-list-card').filter({ hasText: 'QA1' });
+                await card.locator('.ax-list-head').click();
+                await card.getByRole('button', { name: 'Edit', exact: true }).click();
+                const { phoneToggle, phonePanel } = phoneHistory(phone);
+                await phoneToggle.click();
+                await phonePanel.getByText(`Records: ${EVENT_TOTAL}`, { exact: false }).waitFor();
+            } },
+            { label: 'target screen history', open: async (phone) => {
+                await phone.goto(`${base}/targets/set/showroom?month=2026-09`);
+                const { phoneToggle, phonePanel } = phoneHistory(phone);
+                await phoneToggle.click();
+                await phonePanel.getByText(`Records: ${EVENT_TOTAL}`, { exact: false }).waitFor();
+            } },
+        ],
+    });
+    report.checks.push({ phoneLayoutProbe: 'pass', widths: [360, 390, 430] });
+
     /* (11) Read-only throughout: the realtime ticket and nothing else. */
     assert.deepEqual(report.unexpectedWrites, [], 'the history panel writes nothing');
     assert.deepEqual(report.pageErrors, []);
     assert.deepEqual(report.blockedExternal, []);
+    assert.deepEqual(report.appFindings, [], 'App findings (see report.appFindings)');
     report.result = 'pass';
 } catch (error) {
     report.result = 'fail';
@@ -379,5 +425,5 @@ try {
 } finally {
     await browser.close();
     await fs.writeFile(path.join(output, 'org-history-browser.json'), JSON.stringify(report, null, 2));
-    console.log(JSON.stringify({ result: report.result, checks: report.checks.length, historyRequests: report.historyRequests.length, unexpectedWrites: report.unexpectedWrites.length }));
+    console.log(JSON.stringify({ result: report.result, checks: report.checks.length, historyRequests: report.historyRequests.length, unexpectedWrites: report.unexpectedWrites.length, appFindings: report.appFindings }));
 }

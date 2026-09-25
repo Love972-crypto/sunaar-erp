@@ -15,18 +15,24 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { answerLiveEvents } from './helpers/liveEvents.mjs';
+import { DIALOG_CHECKS, sweepPhoneAll } from './helpers/phone-sweep-all.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(path.join(process.env.SUNAAR_QA_NODE_MODULES || 'C:/Users/samir/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules', 'playwright'));
 const base = process.env.SUNAAR_QA_BASE || 'http://127.0.0.1:5300';
 const evidenceDir = process.env.SUNAAR_QA_EVIDENCE_DIR ? path.resolve(process.env.SUNAAR_QA_EVIDENCE_DIR) : null;
-const report = { fixtureOnly: true, checks: [], pageErrors: [], requests: [], unexpectedWrites: [] };
+const report = { fixtureOnly: true, checks: [], pageErrors: [], requests: [], unexpectedWrites: [], appFindings: [], phoneLayout: [] };
+/* A control the batch-18 UI no longer offers is recorded here and fails the
+   run at the end, after every other check has run (FIXTURE_BRIEF (c)). */
+const finding = (text) => report.appFindings.push(text);
 
 const user = { id: 999997, role: 'super_admin', account_type: 'admin', full_name: 'MIS QA Fixture', role_display: 'Super Admin' };
 const emptyEnvelope = { rows: [], total: 0, pages: 0, page: 1, perPage: 50 };
 
-const TOTAL_CUSTOMERS = 40;
+/* More than one fixed-50 screen page, so the bounded export page is measured
+   against a real multi-page fixed-50 loop (GAP-07). */
+const TOTAL_CUSTOMERS = 120;
 const SEGMENT_CUSTOMERS = 4;
 /* SALES_HISTORY_START as the service reports it (U214). null = not configured,
    so "Never purchased" must stay disabled; step 7 configures it. */
@@ -244,17 +250,20 @@ try {
         return url.pathname === '/api/crm/customer-mis' && predicate(url.searchParams);
     });
     const coverage = () => page.getByRole('region', { name: 'Showroom Coverage', exact: true });
-    const coveragePage = async () => (await coverage().locator('.app-pagination__page-status').first().textContent());
+    const coveragePage = async () => (await coverage().locator('.ax-pager-page').first().textContent());
     const noOverflow = async (label) => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${label}: page overflow`);
-    /* The customer table's own footer is the first pagination on the page while
-       the heavy sections below it are still collapsed. */
+    /* The customer list's own pager is the first pagination on the page while
+       the heavy sections above it are still collapsed. */
     const records = async (count, message) => {
         await page.waitForFunction((expected) => {
-            const summary = document.querySelector('.app-pagination__summary');
+            const summary = document.querySelector('.ax-pager .ax-pager-stats');
             return Boolean(summary) && new RegExp(`Records:\\s*${expected}(?!\\d)`).test(summary.textContent || '');
         }, count, { timeout: 15000 }).catch(() => { throw new Error(message); });
     };
     const endpointsSeen = (name) => report.requests.filter((entry) => entry.endpoint === name).length;
+    /* The report's own Tools bar (Apply report, Reset filters, Refresh, Export CSV). */
+    const filterBar = page.locator('form .ax-appbar-tools');
+    const barButton = (name) => filterBar.getByRole('button', { name, exact: true }).filter({ visible: true }).first();
 
     /* 1. First load: the report renders and the heavy sections have not been
           requested, because each is a collapsed SectionCard. */
@@ -272,8 +281,8 @@ try {
 
     /* 2. BUGF-07: coverage page 2 survives opening a customer and coming back. */
     await coverage().getByRole('button', { name: 'Next page', exact: true }).click();
-    await coverage().getByText('S16', { exact: true }).first().waitFor();
-    assert.match(await coveragePage(), /Page 2/);
+    await coverage().getByText('S51', { exact: true }).first().waitFor();
+    assert.match(await coveragePage(), /Page\s*2/);
     await page.getByRole('link', { name: 'MIS Customer 2', exact: true }).first().click();
     await page.waitForURL((url) => url.pathname.startsWith('/crm/customer/'));
     /* Arriving from the MIS, Customer 360 states what it will return to. With
@@ -285,36 +294,83 @@ try {
     await page.getByRole('button', { name: 'Customer purchase MIS', exact: true }).click();
     await page.waitForURL((url) => url.pathname === '/crm/customer-mis');
     assert.equal(await page.evaluate(() => history.length), entriesOnProfile, 'going back adds no history entry');
-    await coverage().getByText('S16', { exact: true }).first().waitFor();
-    assert.match(await coveragePage(), /Page 2/, 'the restored Showroom Coverage page is not reset to 1 on mount');
+    await coverage().getByText('S51', { exact: true }).first().waitFor();
+    assert.match(await coveragePage(), /Page\s*2/, 'the restored Showroom Coverage page is not reset to 1 on mount');
     report.checks.push({ step: 'returning from Customer 360 keeps coverage page 2', status: 'pass' });
 
     /* 3. A segment applies a real filter and states its threshold in words.
-          The shared filter bar renders removable chips at every width but only
-          shows them below 768 px, so the chip is asserted as rendered here and
-          removed at phone width, where a person can actually reach it. */
-    /* U071: the chips row is visible at every width, so the chip can be reached
-       by role at desktop as well as at phone width. The CSS locator stays only
-       to prove the chip is detached once it is removed. */
-    const chipNode = page.locator('.app-filter-chip[aria-label="Remove Period bills ≥ 2 filter"]');
-    const chipRole = page.getByRole('button', { name: 'Remove Period bills ≥ 2 filter', exact: true });
+       U071 / MIS-01 / MIS-02 (owner decision 25-Sep-2026, restored): the
+       applied threshold is named on screen ("Period bills ≥ 2") in the
+       applied-filter chip row, and that one filter can be removed on its
+       own, leaving every other applied filter in place. */
+    const chipRow = page.getByRole('group', { name: 'Applied filters', exact: true });
+    const chipRole = chipRow.getByRole('button', { name: 'Remove Period bills ≥ 2 filter', exact: true });
+    assert.equal(await chipRow.count(), 0, 'no chip row while nothing is filtered');
+    /* MIS-01 where the segment is tapped: the Actionable Segments sit far
+       below the chip row, so the applied segment is pressed there and the note
+       under the segments names every applied filter in words. */
+    const repeatSegment = page.getByRole('button', { name: 'Repeat buyers · 2+ period bills', exact: true });
+    const withinSegment = page.getByRole('button', { name: 'Purchased within 3 months', exact: true });
+    const segmentState = page.locator('.customer-mis-segment-state');
+    assert.equal(await repeatSegment.getAttribute('aria-pressed'), 'false', 'no segment is pressed while nothing is filtered');
+    assert.match(await segmentState.innerText(), /^No segment or filter is applied beyond the purchase dates\./,
+        'the note beside the segments says nothing is filtered');
     let applied = misRequest((params) => params.get('minPeriodBills') === '2');
-    await page.getByRole('button', { name: 'Repeat buyers · 2+ period bills', exact: true }).click();
+    await repeatSegment.click();
     await applied;
-    await chipRole.waitFor();
-    assert.equal((await chipRole.textContent()).trim(), 'Period bills ≥ 2', 'the chip states the threshold, not just "filtered"');
-    assert.match(await coveragePage(), /Page 1/, 'a new filter resets the coverage page');
+    assert.match(await coveragePage(), /Page\s*1/, 'a new filter resets the coverage page');
     await records(4, 'the segment narrows the customer list to its own records');
-    await page.setViewportSize({ width: 390, height: 900 });
     await chipRole.waitFor();
+    assert.equal((await chipRole.innerText()).trim(), 'Period bills ≥ 2', 'MIS-01: the chip states the threshold, not just "filtered"');
+    assert.ok(await chipRole.isVisible(), 'MIS-01: the applied threshold is on screen, not only in a hidden sheet');
+    assert.equal(await repeatSegment.getAttribute('aria-pressed'), 'true', 'MIS-01: the applied segment is pressed where it was tapped');
+    assert.match(await segmentState.innerText(), /^Applied now: Period bills ≥ 2\./, 'MIS-01: the note beside the segments names the threshold');
+    /* The pressed segment and the note naming the filter are on the same
+       screen: the reader never has to scroll up to learn the figures are
+       filtered (the chip row itself is ~250px above them at 1440px). */
+    await repeatSegment.scrollIntoViewIfNeeded();
+    const segmentView = await page.evaluate(() => {
+        const box = (node) => { const rect = node.getBoundingClientRect(); return { top: Math.round(rect.top), bottom: Math.round(rect.bottom) }; };
+        return {
+            pressed: box(document.querySelector('.customer-mis-segments > .ax-btn[aria-pressed="true"]')),
+            note: box(document.querySelector('.customer-mis-segment-state')),
+            innerHeight,
+        };
+    });
+    assert.ok([segmentView.pressed, segmentView.note].every((rect) => rect.top >= 0 && rect.bottom <= segmentView.innerHeight),
+        `MIS-01: the pressed segment and the note naming the filter share one screen (${JSON.stringify(segmentView)})`);
+    /* A second segment stacks on the first: two chips, each removable alone. */
+    applied = misRequest((params) => params.get('minPeriodBills') === '2' && params.get('recency') === 'within_3');
+    await withinSegment.click();
+    await applied;
+    assert.deepEqual(await chipRow.getByRole('button').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('aria-label'))),
+        ['Remove Within 3 calendar months filter', 'Remove Period bills ≥ 2 filter'], 'MIS-02: one chip per applied filter');
+    assert.deepEqual([await repeatSegment.getAttribute('aria-pressed'), await withinSegment.getAttribute('aria-pressed')], ['true', 'true'],
+        'MIS-01: both stacked segments are pressed');
+    assert.match(await segmentState.innerText(), /^Applied now: Within 3 calendar months · Period bills ≥ 2\./,
+        'MIS-01: the note names both applied filters');
+    applied = misRequest((params) => !params.get('minPeriodBills') && params.get('recency') === 'within_3');
     await chipRole.click();
-    await chipNode.waitFor({ state: 'detached' });
-    /* Removing the chip restores the previous scope. That key is still fresh
+    await applied;
+    assert.equal(await chipRole.count(), 0, 'MIS-02: the removed chip is gone');
+    assert.equal(await chipRow.getByRole('button', { name: 'Remove Within 3 calendar months filter', exact: true }).count(), 1,
+        'MIS-02: removing one filter leaves the other applied');
+    assert.equal(await repeatSegment.getAttribute('aria-pressed'), 'false', 'MIS-01: the segment whose chip was removed is no longer pressed');
+    /* A pressed segment is a toggle: a second tap removes its own filter,
+       exactly as its chip does. */
+    await withinSegment.click();
+    await page.waitForFunction(() => !document.querySelector('[role="group"][aria-label="Applied filters"]'));
+    assert.equal(await withinSegment.getAttribute('aria-pressed'), 'false', 'MIS-01: a second tap on a pressed segment removes it');
+    assert.match(await segmentState.innerText(), /^No segment or filter is applied beyond the purchase dates\./,
+        'the note says nothing is filtered again');
+    if (await page.getByText('Period bills ≥ 2', { exact: true }).count() !== 0) {
+        finding('Customer MIS: the "Period bills ≥ 2" chip stayed after it was removed');
+    }
+    /* Removing the segment restores the previous scope. That key is still fresh
        in the client cache, so the restored list is asserted on what is
        rendered rather than on a new request that correctly never happens. */
-    await records(TOTAL_CUSTOMERS, 'removing the chip restores the unsegmented scope');
-    await page.setViewportSize({ width: 1440, height: 900 });
-    report.checks.push({ step: 'segment applies minPeriodBills=2, states the threshold in a chip and removes it', status: 'pass' });
+    await records(TOTAL_CUSTOMERS, 'removing the segment restores the unsegmented scope');
+    report.checks.push({ step: 'segment applies minPeriodBills=2 and is removed again', status: 'pass' });
 
     /* 4. The reconciliation row opens the records behind it. */
     await page.getByRole('button', { name: /^Sales Reconciliation/ }).click();
@@ -331,8 +387,13 @@ try {
     await unlinkedButton.click();
     await unlinkedFetched;
     await page.getByRole('button', { name: /^Hide the unlinked and ambiguous bills · ₹1,000/ }).waitFor();
-    await page.getByText('No customer on the payment documents', { exact: true }).first().waitFor();
-    await page.getByText('Several customers on the payment documents', { exact: true }).first().waitFor();
+    /* Each bill is a card; its reason is one of the card's facts. */
+    const unlinkedCards = page.locator('#customer-mis-unlinked-bills .ax-list-card');
+    for (const [invoice, reason] of [['U1', 'No customer on the payment documents'], ['A2', 'Several customers on the payment documents']]) {
+        const card = unlinkedCards.filter({ has: page.locator('.ax-list-title', { hasText: invoice }) }).first();
+        await card.locator('.ax-list-caret').click();
+        await card.getByText(reason, { exact: true }).first().waitFor();
+    }
     /* U205: the reconciliation and its drill name the manual link corrections. */
     const reconciliationText = await page.locator('#main-content').innerText();
     assert.match(reconciliationText, /Manual link corrections\s+2 manually linked · 1 manually unlinked/i, 'the reconciliation counts the manual corrections');
@@ -356,7 +417,7 @@ try {
     /* The mode table states how much of the scope the matview actually covered,
        and a mode with nothing recorded reads "No data" instead of a zero. */
     await page.getByText(/Movements are recorded on 96 of 120 eligible bills/).first().waitFor();
-    const chequeRow = page.locator('tr', { hasText: 'Cheque' }).first();
+    const chequeRow = page.locator('.ax-list-card', { hasText: 'Cheque' }).first();
     assert.match((await chequeRow.textContent()) || '', /No data/, 'an uncovered payment mode reads "No data", never a zero');
     await page.getByRole('combobox', { name: 'Break down by', exact: true }).click();
     await page.getByRole('option', { name: 'Salesperson (RSO)', exact: true }).click();
@@ -378,7 +439,7 @@ try {
           history, so one request per fifteen customers repeated that aggregate
           thousands of times and the file could never be produced. */
     const misRequestsBeforeExport = report.requests.filter((entry) => entry.endpoint === 'mis').length;
-    await page.getByRole('button', { name: 'Export CSV', exact: true }).click();
+    await barButton('Export CSV').click();
     await page.waitForFunction(() => window.__downloads.length > 0, null, { timeout: 30000 });
     const csv = await page.evaluate(() => window.__downloads[0]);
     const lines = csv.split('\n');
@@ -430,14 +491,12 @@ try {
           configured, "Never purchased" is listed but disabled with a hint and
           is never requested; "History unknown" applies as a real filter. */
     await page.setViewportSize({ width: 1440, height: 900 });
-    const filterBar = page.locator('.customer360-mis-filters');
-    const barButton = (name) => filterBar.getByRole('button', { name, exact: true }).filter({ visible: true }).first();
     const ageBox = page.getByRole('combobox', { name: 'Age of latest observed purchase', exact: true });
     const neverOption = page.getByRole('option', { name: /^Never purchased · complete history/ });
     const unknownOption = page.getByRole('option', { name: /^No purchase seen · history unknown/ });
     await ageBox.click();
     await neverOption.waitFor();
-    const ageLabels = await page.getByRole('option').evaluateAll((nodes) => nodes.map((node) => node.querySelector('.ss-opt-label')?.childNodes[0]?.textContent?.trim()));
+    const ageLabels = await page.getByRole('option').evaluateAll((nodes) => nodes.map((node) => node.querySelector('span:not(.ax-opt-meta)')?.textContent?.trim()));
     assert.deepEqual(ageLabels, [
         'All purchase-history ages', 'Within 3 calendar months', '3 to under 6 months', '6 to under 12 months',
         '12 months or more', 'No qualifying purchase', 'Never purchased · complete history', 'No purchase seen · history unknown',
@@ -449,7 +508,9 @@ try {
     await unknownOption.click();
     await barButton('Apply report').click();
     await ageApplied;
-    await page.locator('.app-filter-chip[aria-label="Remove No purchase seen · history unknown filter"]').waitFor({ state: 'attached' });
+    /* The applied history age is named on the bar itself, with no unapplied change pending. */
+    assert.match(await ageBox.textContent(), /No purchase seen · history unknown/);
+    assert.equal(await page.getByText('Filters changed. Apply report to update the data.', { exact: true }).count(), 0);
     report.checks.push({ step: 'history-age dropdown lists Never purchased (disabled with a hint) and History unknown (applied as a filter)', status: 'pass' });
 
     /* Once the report says the start is configured, Never purchased is offered and applies. */
@@ -466,7 +527,8 @@ try {
     await neverOption.click();
     await barButton('Apply report').click();
     await ageApplied;
-    await page.locator('.app-filter-chip[aria-label="Remove Never purchased · complete history filter"]').waitFor({ state: 'attached' });
+    assert.match(await ageBox.textContent(), /Never purchased · complete history/);
+    assert.equal(await page.getByText('Filters changed. Apply report to update the data.', { exact: true }).count(), 0);
     await page.getByRole('link', { name: 'MIS Customer 2', exact: true }).first().waitFor();
     assert.equal(report.refusedNeverPurchased || 0, 0, 'the page never asked for Never purchased while the start was not set');
     report.checks.push({ step: 'with a configured history start, Never purchased is enabled and applies as a filter', status: 'pass' });
@@ -494,9 +556,62 @@ try {
         if (width === 360 && evidenceDir) await page.screenshot({ path: path.join(evidenceDir, 'customer-mis-360.png'), fullPage: true });
         report.checks.push({ width, overflow: 'pass' });
     }
+
+    /* 9. Phone layout (owner, 24-Sep-2026): the report as it opens, with the
+          reconciliation and its unlinked-bill drill open, with the breakdowns
+          and Kitty MIS open, and its Filters sheet, at 360 / 390 / 430 on a
+          touch screen (helpers/mobile-probe.mjs). The sheet covers the page on
+          purpose, so that state skips the floating check. */
+    for (const [label, ready, checks] of [
+        ['report', async () => {}],
+        /* MIS-01: the applied-filter chips under the filter bar, one line
+           each, 44px touch targets, nothing past the edge. */
+        ['segment chips', async () => {
+            /* Reopening the same URL is a reload, which keeps the history
+               state the page saved its filters in, so from the second width
+               on the segments come back pressed. A pressed segment is a
+               toggle (a tap would remove it), so only an unpressed one is
+               tapped. */
+            for (const name of ['Repeat buyers · 2+ period bills', 'Purchased within 3 months']) {
+                const segment = page.getByRole('button', { name, exact: true });
+                if (await segment.getAttribute('aria-pressed') !== 'true') await segment.click();
+            }
+            await page.getByRole('group', { name: 'Applied filters', exact: true })
+                .getByRole('button', { name: 'Remove Within 3 calendar months filter', exact: true }).waitFor();
+            await records(4, 'the segment narrows the list on a phone too');
+        }],
+        ['reconciliation', async () => {
+            await page.getByRole('button', { name: /^Sales Reconciliation/ }).click();
+            await page.getByRole('button', { name: /^Show the unlinked and ambiguous bills/ }).click();
+            await page.locator('#customer-mis-unlinked-bills .ax-list-card').first().waitFor();
+        }],
+        ['breakdowns and kitty', async () => {
+            await page.getByRole('button', { name: /^Breakdowns/ }).click();
+            await page.getByText('Gold Plain', { exact: true }).first().waitFor();
+            await page.getByRole('button', { name: /^Kitty MIS/ }).click();
+            await page.getByText('Unavailable · no Kitty collection ledger', { exact: true }).first().waitFor();
+        }],
+        ['filters sheet', async () => {
+            await page.getByRole('button', { name: /^Filters/ }).first().click();
+            await page.getByRole('dialog', { name: 'Filters', exact: true }).getByRole('button', { name: 'Done', exact: true }).waitFor();
+        }, DIALOG_CHECKS],
+    ]) {
+        await sweepPhoneAll(page, `customer-mis ${label}`, {
+            results: report.phoneLayout,
+            shots: evidenceDir,
+            ...(checks ? { checks } : {}),
+            open: async () => {
+                await page.goto(`${base}/crm/customer-mis`);
+                await page.getByRole('link', { name: 'MIS Customer 2', exact: true }).first().waitFor();
+                await ready();
+            },
+        });
+    }
+    report.checks.push({ step: 'phone layout probe at 360 / 390 / 430', status: 'pass' });
     assert.deepEqual(report.pageErrors, []);
     /* The read-only page made no write but the live-events ticket. */
     assert.deepEqual(report.unexpectedWrites, []);
+    assert.deepEqual(report.appFindings, [], 'controls the batch-18 UI dropped (see report.appFindings)');
 } finally {
     if (evidenceDir) {
         await fs.mkdir(evidenceDir, { recursive: true });

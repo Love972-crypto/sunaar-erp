@@ -520,6 +520,18 @@ export const AdvanceOrdersList = () => {
         setSortBy('queue_default');
     }, []);
 
+    /* The queue row is a tablist: one tab stop (roving tabindex); Arrow keys
+       wrap, Home / End jump, and moving the focus selects the queue. */
+    const onQueueKeyDown = (index) => (event) => {
+        const last = QUEUE_VIEWS.length - 1;
+        const target = { ArrowRight: index === last ? 0 : index + 1, ArrowLeft: index === 0 ? last : index - 1, Home: 0, End: last }[event.key];
+        if (target === undefined) return;
+        event.preventDefault();
+        const next = QUEUE_VIEWS[target].value;
+        activateQueue(next);
+        document.getElementById(`aox-queue-tab-${next}`)?.focus();
+    };
+
     const openOrder = useCallback((row) => setDrawerOrder(row), []);
 
     /* Filters narrow the result. Sort only orders it, so it is not counted
@@ -634,23 +646,29 @@ export const AdvanceOrdersList = () => {
                 )}
             />
 
-            <div className="ax-inline-actions" role="tablist" aria-label="Advance order queues" style={{ flexWrap: 'wrap' }}>
-                {QUEUE_VIEWS.map((item) => {
+            <div className="ax-inline-actions aox-tabstrip" role="tablist" aria-label="Advance order queues" style={{ flexWrap: 'wrap' }}>
+                {QUEUE_VIEWS.map((item, index) => {
                     const selected = queue === item.value;
                     const count = queueCount(summary, item.countKey);
                     return (
                         <Button
                             key={item.value}
+                            id={`aox-queue-tab-${item.value}`}
+                            role="tab"
+                            aria-selected={selected}
+                            aria-controls="aox-results"
+                            tabIndex={selected ? 0 : -1}
                             label={`${item.label} (${countLabel(count, countsLoading, countsFailed)})`}
                             variant={selected ? 'primary' : 'ghost'}
                             size="sm"
+                            onKeyDown={onQueueKeyDown(index)}
                             onClick={() => activateQueue(item.value)}
                         />
                     );
                 })}
             </div>
 
-            <div className="ax-inline-actions" role="group" aria-label="Attention filters" style={{ flexWrap: 'wrap' }}>
+            <div className="ax-inline-actions aox-tabstrip" role="group" aria-label="Attention filters" style={{ flexWrap: 'wrap' }}>
                 <span className="ax-muted">Needs attention</span>
                 {ATTENTION_VIEWS.map((item) => {
                     const count = attentionCount(summary, item.countKey);
@@ -660,6 +678,7 @@ export const AdvanceOrdersList = () => {
                             label={`${item.label} (${countLabel(count, countsLoading, countsFailed)})`}
                             variant={attention === item.value ? 'primary' : 'ghost'}
                             size="sm"
+                            aria-pressed={attention === item.value}
                             onClick={() => setAttention((current) => (current === item.value ? '' : item.value))}
                         />
                     );
@@ -696,6 +715,7 @@ export const AdvanceOrdersList = () => {
                         key: 'sourceStatus',
                         label: 'Source status',
                         value: sourceStatus,
+                        all: 'all',
                         onChange: setSourceStatus,
                         options: SOURCE_OPTIONS,
                     },
@@ -704,6 +724,8 @@ export const AdvanceOrdersList = () => {
                         key: 'sortBy',
                         label: 'Sort by',
                         value: sortBy,
+                        /* Sort only orders the list: no sort value ever counts as a filter. */
+                        all: sortBy,
                         onChange: setSortBy,
                         options: sortOptions,
                     },
@@ -711,7 +733,7 @@ export const AdvanceOrdersList = () => {
                 actions={filtersActive ? <Button label="Clear filters" variant="ghost" onClick={resetFilters} /> : null}
             />
 
-            <div id="aox-results" role="tabpanel">
+            <div id="aox-results" role="tabpanel" aria-labelledby={`aox-queue-tab-${queue}`}>
                 <h2 className="ax-section-title">{queueLabel} advance orders</h2>
                 <p className="ax-muted">
                     {data

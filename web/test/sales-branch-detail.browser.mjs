@@ -5,6 +5,7 @@ import { evidenceDir } from './helpers/evidenceDir.mjs';
 import assert from 'node:assert/strict';
 
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
+import { sweepPhoneLayout } from './helpers/mobile-probe.mjs';
 const require=createRequire(import.meta.url);
 const {chromium}=require(path.join(process.env.SUNAAR_QA_NODE_MODULES,'playwright'));
 const base=process.env.SUNAAR_QA_BASE || 'http://127.0.0.1:5174';
@@ -61,7 +62,7 @@ try{
  const context=await browser.newContext({reducedMotion:'reduce'});
  const user={id:999999,role:'super_admin',account_type:'admin',full_name:'Synthetic QA'};
  await context.addInitScript(user=>{localStorage.setItem('sunaar.token','synthetic-fixture');localStorage.setItem('sunaar.user',JSON.stringify(user));},user);
- await context.route('**/*',async route=>{
+ const handleRoute=async route=>{
   const url=new URL(route.request().url());
   if(!url.pathname.startsWith('/api'))return url.origin===new URL(base).origin?route.continue():route.abort();
   let data=empty;if(url.pathname==='/api/auth/me')data={user};
@@ -92,15 +93,21 @@ try{
     trendRange:{from:'2025-09-01',to:'2026-09-13'},trendTotals:{value:50.25,bills:2,sourceLines:6,byCategory:cats(50.25)},subCategories:products};
   }
   return route.fulfill({status:200,json:data});
- });
+ };
+ await context.route('**/*',handleRoute);
  const page=await context.newPage();page.on('pageerror',error=>evidence.errors.push(error.message));
  const url=code=>`${base}/sales/branch/${code}?from=2025-04-01&to=2026-09-13&branches=${code}&originBranches=AA,BB`;
  const coverage=page.getByRole('region',{name:'Showroom coverage',exact:true});
  const monthly=page.getByRole('region',{name:'Monthly cadence',exact:true});
  const rso=page.getByRole('region',{name:'RSO contribution',exact:true});
  const product=page.getByRole('region',{name:'Product contribution',exact:true});
+ /* The coverage state is the card head's meta line (the collapsed facts repeat it). */
+ const coverageState=text=>coverage.locator('.ax-list-meta').getByText(text,{exact:true});
+ /* A RecordList card: open it by its head disclosure so its actions are reachable. */
+ const openCard=async card=>{const head=card.locator('button.ax-list-head');if(await head.getAttribute('aria-expanded')!=='true')await head.click();
+  await card.locator('.ax-list-body').waitFor();assert.equal(await head.getAttribute('aria-expanded'),'true');return card.locator('.ax-list-body');};
  for(const width of (process.env.SUNAAR_QA_WIDTHS ? process.env.SUNAAR_QA_WIDTHS.split(',').map(Number) : [360,390,430,768,1024,1280,1440,1920])){
-  await page.setViewportSize({width,height:900});await page.goto(url('AA'));await coverage.getByText('Sales records observed',{exact:true}).filter({visible:true}).waitFor();
+  await page.setViewportSize({width,height:900});await page.goto(url('AA'));await coverageState('Sales records observed').waitFor();
   await page.evaluate(()=>document.fonts.ready);assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`Overflow ${width}`);
   if(captureOnly){
    await page.screenshot({path:path.join(output,`sales-branch-detail-${width}.png`),animations:'disabled',timeout:15000});
@@ -110,13 +117,16 @@ try{
   await rso.getByRole('button',{name:'First page',exact:true}).click();
   await product.getByRole('button',{name:'Next page',exact:true}).click();await product.getByText('Synthetic rings 51',{exact:true}).filter({visible:true}).waitFor();
   assert.match(await page.getByTestId('branch-trend-total').innerText(),/2 distinct bills/);
-  assert.equal(await page.getByTestId('branch-trend-total').locator('[title]').getAttribute('title'),'₹50.25');
+  /* The context total is printed exactly (₹50.25), never rounded away. */
+  assert.match(await page.getByTestId('branch-trend-total').innerText(),/₹50\.25(?!\d)/);
   await monthly.getByRole('button',{name:'Show monthly breakdown',exact:true}).click();
-  await monthly.getByRole('button',{name:'Show Sep 2026 categories',exact:true}).focus();await page.keyboard.press('Enter');
-  await monthly.getByRole('region',{name:'Sep 2026 categories details',exact:true}).waitFor();
-  assert.match(await monthly.getByRole('region',{name:'Sep 2026 categories details',exact:true}).innerText(),/Not available/);
+  /* Each month is a disclosure card; the keyboard opens it and its body carries the category split. */
+  const sep=monthly.locator('#branch-month-rows .ax-list-card').filter({has:page.locator('.ax-list-title',{hasText:/^Sep 2026$/})});
+  await sep.locator('button.ax-list-head').focus();await page.keyboard.press('Enter');
+  assert.equal(await sep.locator('button.ax-list-head').getAttribute('aria-expanded'),'true');
+  assert.match(await sep.locator('.ax-list-body').innerText(),/Not available/);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`Expanded overflow ${width}`);
-  await rso.getByRole('button',{name:'Open RSO profile',exact:true}).first().click();
+  await (await openCard(rso.locator('.ax-list-card').first())).getByRole('button',{name:'Open RSO profile',exact:true}).click();
   await page.waitForURL('**/sales/rso/**');await page.locator('.rso-detail-title .rso-detail-title__code').waitFor();
   assert.equal(await page.locator('.rso-detail-title .rso-detail-title__code').innerText(),'42');
   const titleBounds=await page.locator('.rso-detail-title').boundingBox();assert.ok(titleBounds.x>=0 && titleBounds.x+titleBounds.width<=width);
@@ -126,13 +136,13 @@ try{
   evidence.widths.push(width);
  }
  if(!captureOnly){
- await page.goto(url('AA'));await coverage.getByText('Sales records observed',{exact:true}).filter({visible:true}).waitFor();
+ await page.goto(url('AA'));await coverageState('Sales records observed').waitFor();
  const initial=evidence.requests.length;
  const picker=page.getByRole('combobox',{name:'Showroom',exact:true});await picker.click();
  await page.getByRole('option',{name:/Second synthetic showroom/}).click();
  assert.equal(evidence.requests.length,initial,'Draft single selection must not refetch');assert.equal(new URL(page.url()).pathname,'/sales/branch/AA');
  await page.getByRole('button',{name:'Apply filters',exact:true}).click();await page.waitForURL('**/sales/branch/BB?**');
- await coverage.getByText('BB · Second synthetic showroom',{exact:true}).filter({visible:true}).waitFor();
+ await coverage.locator('.ax-list-title').getByText('BB · Second synthetic showroom',{exact:true}).waitFor();
  assert.equal(evidence.requests.at(-1).code,'BB');assert.equal(new URL(page.url()).searchParams.get('originBranches'),'AA,BB');
  await page.getByRole('button',{name:'Reset filters',exact:true}).click();
  const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata'}).format(new Date());
@@ -140,11 +150,11 @@ try{
  assert.equal(new URL(page.url()).pathname,'/sales/branch/BB');assert.equal(new URL(page.url()).searchParams.get('branches'),'BB');
  const downloading=page.waitForEvent('download');await monthly.getByRole('button',{name:'Export trend CSV',exact:true}).click();
  const download=await downloading,csv=await fs.readFile(await download.path(),'utf8');assert.match(csv,/-200.25/);assert.match(csv,/^\uFEFF?# Report,/);assert.match(csv,/Showroom/);assert.match(csv,/BB/);
- await page.goto(url('CC'));await coverage.getByText('No observed sales',{exact:true}).filter({visible:true}).waitFor();
+ await page.goto(url('CC'));await coverageState('No observed sales').waitFor();
  assert.equal(await page.locator('.ax-stat').filter({has:page.getByText('Sales value',{exact:true})}).locator('.ax-stat-value').innerText(),'No data');
- await page.goto(url('HH'));await coverage.getByText('Sales records observed',{exact:true}).filter({visible:true}).waitFor();
+ await page.goto(url('HH'));await coverageState('Sales records observed').waitFor();
  assert.equal(await page.locator('.ax-stat').filter({has:page.getByText('Sales value',{exact:true})}).locator('.ax-stat-value').innerText(),'₹0');
- await page.goto(url('DD'));await coverage.getByText('Registered · trading date not set',{exact:true}).filter({visible:true}).waitFor();assert.equal(await monthly.locator('circle[tabindex]').count(),0);
+ await page.goto(url('DD'));await coverageState('Registered · trading date not set').waitFor();assert.equal(await monthly.locator('circle[tabindex]').count(),0);
  await page.goto(url('OUTSIDE'));await page.getByText('This showroom is unavailable or outside your access. Choose an authorized showroom in the report filters.',{exact:true}).waitFor();assert.equal(await monthly.count(),0);
  mode='error';await page.goto(url('ERROR'));await coverage.getByRole('alert').waitFor({timeout:60000});mode='success';await coverage.getByRole('button',{name:'Try again',exact:true}).click();await monthly.waitFor();
  /* BILLS section + the Main Dashboard drill-through (owner batch 10). The
@@ -198,12 +208,13 @@ try{
  await page.waitForFunction(()=>document.querySelectorAll('#branch-bills .ax-list-card').length>0);
  const bucketed=evidence.requests.findLast(row=>row.type==='bills');
  assert.equal(bucketed.query.bucket,'diamond-jewellery');
- assert.match(await page.getByTestId('branch-bills-total').innerText(),/7 bills/);
+ /* 55 bills, every third one diamond-led: 18 match, and bill 8's unknown amount keeps the matched total unknown. */
+ assert.match(await page.getByTestId('branch-bills-total').innerText(),/No data · 18 bills/);
  await page.getByRole('combobox',{name:'Bills containing category',exact:true}).click();
  await page.getByRole('option',{name:'Every category',exact:true}).click();
  /* The search is the SERVER's: it is debounced into the request, never a
     browser-side filter of the visible page. */
- await billsSection.getByRole('textbox',{name:'Search bills',exact:true}).fill('INV-11');
+ await billsSection.getByRole('searchbox',{name:'Search bills',exact:true}).fill('INV-11');
  await page.waitForFunction(()=>document.querySelectorAll('#branch-bills .ax-list-card').length===10);
  const searched=evidence.requests.findLast(row=>row.type==='bills');
  assert.equal(searched.q,undefined);
@@ -226,7 +237,7 @@ try{
  /* A failed bills read is the section's own error, with its own retry; the
     rest of the showroom report is unaffected. */
  mode='error';
- await billsSection.getByRole('textbox',{name:'Search bills',exact:true}).fill('INV-1');
+ await billsSection.getByRole('searchbox',{name:'Search bills',exact:true}).fill('INV-1');
  await billsSection.getByRole('alert').first().waitFor({timeout:60000});
  assert.ok(await page.getByRole('region',{name:'Category contribution',exact:true}).isVisible(),
   'one failed bills read never hides the rest of the report');
@@ -235,6 +246,39 @@ try{
  await page.waitForFunction(()=>document.querySelectorAll('#branch-bills .ax-list-card').length===50);
  evidence.bills={rows:55,pageSize:50,serverFilters:['q','bucket','sortBy','page'],exportEqualsView:true};
  evidence.states=['missing','observed zero','registered','unauthorized','error','retry','bills'];
+ /* Phone layout (owner, 24-Sep-2026: "Mobile me UI ache se align nahi hai"): the showroom
+    report at 360 / 390 / 430 on a touch screen, as opened and with the monthly breakdown
+    and the first RSO card open (web/test/helpers/mobile-probe.mjs). */
+ {
+  const touch=await browser.newContext({reducedMotion:'reduce',hasTouch:true});
+  await touch.addInitScript(user=>{localStorage.setItem('sunaar.token','synthetic-fixture');localStorage.setItem('sunaar.user',JSON.stringify(user));},user);
+  await touch.route('**/*',handleRoute);
+  const phone=await touch.newPage();phone.on('pageerror',error=>evidence.errors.push(`phone: ${error.message}`));
+  const phoneRegion=name=>phone.getByRole('region',{name,exact:true});
+  const openReport=async()=>{await phone.goto(url('AA'));await phoneRegion('Showroom coverage').locator('.ax-list-meta').getByText('Sales records observed',{exact:true}).waitFor();
+   await phone.getByRole('region',{name:'Bills',exact:true}).getByText('INV-100',{exact:true}).waitFor();};
+  evidence.phoneLayout=[];
+  await sweepPhoneLayout(phone,'/sales/branch/AA',{results:evidence.phoneLayout,open:openReport});
+  await sweepPhoneLayout(phone,'/sales/branch/AA expanded',{results:evidence.phoneLayout,open:async()=>{
+   await openReport();
+   await phoneRegion('Monthly cadence').getByRole('button',{name:'Show monthly breakdown',exact:true}).click();
+   await phoneRegion('Monthly cadence').locator('#branch-month-rows .ax-list-card').first().waitFor();
+   const first=phoneRegion('RSO contribution').locator('.ax-list-card').first();
+   await first.locator('button.ax-list-head').click();await first.getByRole('button',{name:'Open RSO profile',exact:true}).waitFor();
+  }});
+  /* A phone applies the report filters from the bar: Apply filters was hidden under 768px (a rule
+     left from the old filter drawer), so a showroom picked in the Filters sheet could never be applied. */
+  await phone.setViewportSize({width:360,height:780});await openReport();
+  await phone.locator('.ax-fab').click();
+  const sheet=phone.getByRole('dialog',{name:'Filters',exact:true});await sheet.waitFor();
+  await sheet.getByRole('combobox',{name:'Showroom',exact:true}).click();
+  await phone.getByRole('option',{name:/Second synthetic showroom/}).click();
+  await sheet.getByRole('button',{name:'Done',exact:true}).click();await sheet.waitFor({state:'detached'});
+  await phone.getByRole('button',{name:'Apply filters',exact:true}).click();await phone.waitForURL('**/sales/branch/BB?**');
+  await phoneRegion('Showroom coverage').locator('.ax-list-title').getByText('BB · Second synthetic showroom',{exact:true}).waitFor();
+  evidence.phoneApply='pass';
+  await touch.close();
+ }
  }
  assert.deepEqual(evidence.errors,[]);evidence.passed=true;
  await context.close();

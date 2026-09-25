@@ -1,5 +1,6 @@
 import { Banner } from '../../anvatrix/Data.jsx';
 import { Button } from '../../anvatrix/Button.jsx';
+import { BRANCH_NO_OPENING_DATE_ACTION } from '../../utils/branchTrading.js';
 
 /* Ordering readiness and the Capacity Review hand-off (W5-03, U177).
    Moved unchanged out of stock/NormOrderDrawer.jsx so the cart, What Is Sold
@@ -54,7 +55,8 @@ export const readinessForBranch = (readiness, branchId) => {
     return { kind: 'not_trading', code: waiting.code, commitmentsComplete: true, blocking: [{
         code: 'BRANCH_NOT_TRADING',
         message: opens ? `This showroom opens on ${opens}.` : 'This showroom is registered but has no opening date.',
-        action: 'Ordering opens on the showroom’s first trading day.'
+        /* No opening date is a dead end until head office sets one; say so. */
+        action: opens ? 'Ordering opens on the showroom’s first trading day.' : BRANCH_NO_OPENING_DATE_ACTION
       }] };
   }
   return { kind: 'unreported', code: null, blocking: [], commitmentsComplete: true };

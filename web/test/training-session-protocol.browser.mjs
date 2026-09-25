@@ -16,7 +16,7 @@ try {
  for(const scenario of scenarios){
   const context=await browser.newContext();
   await context.route('**/*',route=>{const url=new URL(route.request().url());return url.origin===base&&!url.pathname.startsWith('/api/')?route.continue():route.abort();});
-  const page=await context.newPage();page.setDefaultTimeout(5000);page.on('pageerror',e=>report.pageErrors.push(e.message));
+  const page=await context.newPage();page.setDefaultTimeout(5000);/* The first scenario pays Vite's cold compile of the fixture page. */page.setDefaultNavigationTimeout(60000);page.on('pageerror',e=>report.pageErrors.push(e.message));
   const calls=()=>page.evaluate(()=>window.trainingProtocolFixture.calls());
   const act=async(name,...args)=>{await page.evaluate(({name,args})=>window.trainingProtocolFixture[name](...args),{name,args});await turn(page);};
   const waitCall=async(kind,after=-1)=>{await page.waitForFunction(({kind,after})=>window.trainingProtocolFixture?.calls().some(c=>c.kind===kind&&c.index>after),{kind,after});return(await calls()).find(c=>c.kind===kind&&c.index>after);};

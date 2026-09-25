@@ -1,7 +1,7 @@
 import { homeForRole } from '../utils/permissions.js';
 
 /** Phone bottom tabs: Home, Sales, Stock, CRM (or Floor), More. */
-export function buildPhoneNav(user) {
+export function buildPhoneNav(user, nav) {
     const role = user?.role;
     if (role === 'vendor') {
         return [
@@ -39,7 +39,7 @@ export function buildPhoneNav(user) {
         }
     }
 
-    if (buildMoreLinks(user).length) tabs.push({ id: 'more', label: 'More', icon: 'more' });
+    if (buildMoreSheet(user, nav, tabs).length) tabs.push({ id: 'more', label: 'More', icon: 'more' });
     return tabs;
 }
 
@@ -87,4 +87,26 @@ export function buildMoreLinks(user) {
         );
     }
     return links;
+}
+
+/** The phone More sheet: every page the role's sidebar offers that is not
+    already a bottom tab, in the sidebar's own groups, then any extra link
+    buildMoreLinks gives that role. Built from the sidebar so the two can
+    never drift apart again (24-Sep-2026: an RSO found Incentive in the
+    sidebar but not in More). */
+export function buildMoreSheet(user, nav, tabs) {
+    const seen = new Set((tabs || []).map((tab) => tab.to).filter(Boolean));
+    const groups = [];
+    for (const group of nav || []) {
+        const items = [];
+        for (const item of group.items || []) {
+            if (!item.to || seen.has(item.to)) continue;
+            seen.add(item.to);
+            items.push({ label: item.label, to: item.to, badge: item.badge });
+        }
+        if (items.length) groups.push({ label: group.label, items });
+    }
+    const extra = buildMoreLinks(user).filter((link) => !seen.has(link.to));
+    if (extra.length) groups.push({ label: 'Other', items: extra });
+    return groups;
 }

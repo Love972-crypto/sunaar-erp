@@ -40,19 +40,22 @@
  * - An RSO sees their own showroom's figures labelled "Showroom total (all
  *   RSOs)" (OQ-13, fifth batch); never another showroom.
  * - Registered and not-yet-open showrooms stay listed but cannot expand.
+ * - The exact rupees behind a compact figure are its title on a wide screen
+ *   and a visible line under it on a phone (no hover there); a partial Kitty
+ *   sum names how many showrooms it covers.
  * Styles: the shared table, card, grid and category classes, the reporting
  * chips (sales-reporting-filters.css) and the dashboard bars and Kitty cards
  * (dashboard.css, .dbx-* only). Both sheets are imported here, so the rules
  * load on /dashboard and /sales alike.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { salesApi } from '../../api/sales.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
 import {
   MetricSplit, ResponsiveGrid, useCompactView } from
 '../shared/index.js';
-import { Banner, EmptyState, Pager, RecordList, SkeletonRows } from '../../anvatrix/Data.jsx';
+import { Banner, EmptyState, Pager, RecordList, SkeletonRows, keepDates } from '../../anvatrix/Data.jsx';
 import { Button } from '../../anvatrix/Button.jsx';
 import { Tools } from '../../anvatrix/Chrome.jsx';
 import { useClientPager } from '../shared/useClientPager.js';
@@ -78,6 +81,7 @@ export const TARGET_HEADS = [
 
 const NO_STORES = [];
 const NOT_TRADING = new Set(['registered', 'not_open']);
+const TRADING = new Set(['data_present', 'missing']);
 const COVERAGE_LABELS = {
   data_present: 'Observed records',
   missing: 'No actual records available',
@@ -158,8 +162,22 @@ const windowText = (month, actualWindow) => {
   return `${head} · actual window not reported`;
 };
 
-const Money = ({ value, missing = 'No data' }) => isKnown(value) ?
-<span title={fullRs(value)}>{compactRs(value)}</span> :
+/* A phone has no hover, so there the exact rupees behind a compact figure
+   (its title on a wider screen) are a visible line under it (owner rule,
+   25-Sep-2026). Nothing is added when the exact text is the figure itself. */
+const PhoneExact = createContext(false);
+const PHONE_LINE = { display: 'block', whiteSpace: 'normal' };
+const PhoneLine = ({ text, unless = null }) => {
+  const phone = useContext(PhoneExact);
+  if (!phone || !text || text === unless) return null;
+  return <span className="ax-list-meta" style={PHONE_LINE} data-exact-line="">{text}</span>;
+};
+/* The honesty lines (target window, achievement rule, coverage) wrap rather
+   than end in an ellipsis: a partial total must keep its coverage readable. */
+const WRAP = { whiteSpace: 'normal' };
+
+const Money = ({ value, missing = 'No data', exactLine = true }) => isKnown(value) ?
+<span title={fullRs(value)}>{compactRs(value)}{exactLine && <PhoneLine text={fullRs(value)} unless={compactRs(value)} />}</span> :
 <span>{missing}</span>;
 
 const NotTrading = () =>
@@ -800,10 +818,11 @@ const CompactDetail = ({ row, month, actualWindow, branchCodes, navigate, period
   const range = actualRange(month, actualWindow);
   const mtd = periods?.mtd?.from && periods?.mtd?.to ? periods.mtd : null;
   const unclassified = row.buckets.unclassified;
+  const exactOf = (value) => isKnown(value) ? <PhoneLine text={fullRs(value)} unless={compactRs(value)} /> : null;
   const fields = [
   { key: 'gold_plain', label: 'Gold Plain', value: <Money value={row.buckets.gold_plain} /> },
-  { key: 'diamond', label: 'Diamond', value: <span title={headTitle(heads.diamond)}>{headInline(row.buckets.diamond, heads.diamond)}</span> },
-  { key: 'antique', label: 'Antique / PJWS', value: <span title={headTitle(heads.antique)}>{headInline(row.buckets.antique, heads.antique)}</span> },
+  { key: 'diamond', label: 'Diamond', value: <span title={headTitle(heads.diamond)}>{headInline(row.buckets.diamond, heads.diamond)}{exactOf(row.buckets.diamond)}</span> },
+  { key: 'antique', label: 'Antique / PJWS', value: <span title={headTitle(heads.antique)}>{headInline(row.buckets.antique, heads.antique)}{exactOf(row.buckets.antique)}</span> },
   { key: 'others', label: 'Others', value: <Money value={row.buckets.others} /> },
   ...(isKnown(unclassified) && Number(unclassified) !== 0 ?
   [{ key: 'unclassified', label: 'Unclassified', value: <Money value={unclassified} /> }] : []),
@@ -813,6 +832,7 @@ const CompactDetail = ({ row, month, actualWindow, branchCodes, navigate, period
     value:
     <span title={`${headTitle(heads.kitty) || 'No Kitty target'} · monthly source, not included in Total Sales`}>
                     {headInline(row.kittyGross, heads.kitty)}
+                    {exactOf(row.kittyGross)}
                 </span>
 
   },
@@ -887,10 +907,24 @@ const DefaultExpandedStore = ({ row, month, actualWindow, branchCodes, navigate 
 
 };
 
+/** The exact rupees of a figure, only where they say more than the compact one. */
+const exactPart = (label, value) => isKnown(value) && fullRs(value) !== compactRs(value) ? `${label} ${fullRs(value)}` : null;
+
 const SelectionSummary = ({ rows, stores }) => {
+  const phone = useContext(PhoneExact);
   const sale = summarizeTargetHead(stores, null, 'sale');
   const kittyTotal = paiseToNumber(sumPaise(rows.map((row) => toPaise(row.kittyGross))));
   const observed = stores.filter((store) => isKnown(store.heads?.sale?.actual)).length;
+  /* Kitty sums only the showrooms with Kitty figures, so a partial sum says so. */
+  const kittyObserved = rows.filter((row) => isKnown(row.kittyGross)).length;
+  const kittyCoverage = kittyTotal != null && kittyObserved < stores.length ? `${fullN(kittyObserved)} of ${plural(stores.length, 'showroom')} with Kitty records` : null;
+  /* A phone cannot reach the titles: the exact rupees and the achievement's own basis in words. */
+  const exactLine = phone ? [
+  exactPart('Total sales', sale.actual),
+  exactPart('Sale target', sale.target),
+  sale.achievement == null ? null : `Achievement ${fullRs(sale.targetActual)} ÷ ${fullRs(sale.target)}`,
+  exactPart('Kitty gross new', kittyTotal)].
+  filter(Boolean).join(' · ') : '';
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1)', minWidth: 0 }} className="showroom-target-table__summary" role="group" aria-label="Selection total">
             <MetricSplit ariaLabel="Selection total figures" items={[
@@ -902,12 +936,14 @@ const SelectionSummary = ({ rows, stores }) => {
         title: sale.achievement == null ? 'No showroom has both a positive target and actual records' :
         `${fullRs(sale.targetActual)} ÷ ${fullRs(sale.target)}` },
       { key: 'kitty', label: 'Kitty gross new · not in Total Sales', value: kittyTotal == null ? 'No data' : compactRs(kittyTotal),
-        title: kittyTotal == null ? 'No Kitty records' : fullRs(kittyTotal) }]
+        title: kittyTotal == null ? 'No Kitty records' : [fullRs(kittyTotal), kittyCoverage].filter(Boolean).join(' · ') }]
       } />
             <AchieveBar pct={sale.achievement} />
-            <span className="ax-list-meta">
+            <span className="ax-list-meta" style={WRAP}>
                 {describeTargetCoverage(sale.coverage)} · {observed} of {stores.length} showroom{stores.length === 1 ? '' : 's'} with sale records
+                {kittyCoverage ? ` · ${kittyCoverage}` : null}
             </span>
+            {exactLine ? <span className="ax-list-meta" style={WRAP} data-exact-line="">{`Exact · ${exactLine}`}</span> : null}
         </div>);
 
 };
@@ -938,12 +974,17 @@ const observedTotalRow = (rows, stores, variant) => {
   <span style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1)', minWidth: 0 }} title={`${fullRs(sale.targetActual)} ÷ ${fullRs(sale.target)} base-tier target`}>
                 <span>{percentText(sale.achievement)}</span>
                 <AchieveBar pct={sale.achievement} />
+                <PhoneLine text={`${fullRs(sale.targetActual)} ÷ ${fullRs(sale.target)} base-tier target`} />
             </span>;
 
+  /* Kitty sums only the open showrooms with Kitty figures: a partial sum says how many. */
+  const kittyOpen = open.filter((row) => isKnown(row.kittyGross)).length;
+  const kittyCoverage = kittyTotal != null && kittyOpen < open.length ? `${fullN(kittyOpen)} of ${fullN(open.length)} open with Kitty records` : null;
   const kitty =
   <span title={kittyTotal == null ? 'No Kitty records · Kitty is not included in Total Sales' :
-  `${fullRs(kittyTotal)} · Kitty is a monthly source, not included in Total Sales`}>
-            {moneyText(kittyTotal)} · not in total
+  `${fullRs(kittyTotal)} · Kitty is a monthly source, not included in Total Sales${kittyCoverage ? ` · ${kittyCoverage}` : ''}`}>
+            {moneyText(kittyTotal)} · not in total{kittyCoverage ? ` · ${kittyCoverage}` : null}
+            {isKnown(kittyTotal) && <PhoneLine text={fullRs(kittyTotal)} unless={moneyText(kittyTotal)} />}
         </span>;
 
   const coverage =
@@ -1102,7 +1143,8 @@ export const ShowroomTargetTable = ({
     { k: 'Coverage', v: <CoverageChip store={row.store} /> }] :
 
     [
-    { k: 'Total Sales', v: row.notTrading ? <NotTrading /> : <Money value={row.store.heads?.sale?.actual} /> },
+    /* The card's first fact already carries the exact total sales. */
+    { k: 'Total Sales', v: row.notTrading ? <NotTrading /> : <Money value={row.store.heads?.sale?.actual} exactLine={false} /> },
     { k: 'Diamond', v: row.notTrading ? <NotTrading /> : <Money value={row.store.heads?.diamond?.actual} /> },
     { k: 'Antique / PJWS', v: row.notTrading ? <NotTrading /> : <Money value={row.store.heads?.antique?.actual} /> },
     { k: 'Kitty · gross new (month)', v: row.notTrading ? <NotTrading /> : <Money value={row.kittyGross} /> },
@@ -1114,12 +1156,19 @@ export const ShowroomTargetTable = ({
     return {
       id: row.id,
       title: `${row.code} · ${row.name}`,
-      meta: performance ? exceptionNote(row.store, month) || coverageLabel(row.store) : coverageLabel(row.store),
+      /* A trading showroom keeps its start date under its name, as the old
+         table's identity cell did; a not-open one says "Opens …" as its figure. */
+      meta: performance ? exceptionNote(row.store, month) || coverageLabel(row.store) :
+      [coverageLabel(row.store), TRADING.has(row.store.coverage_state) && row.store.active_since ?
+      `Trading since ${prettyDate(String(row.store.active_since).slice(0, 10))}` : null].filter(Boolean).join(' · '),
+      /* Plain text: RecordList titles it with the exact figure below. */
       figure: row.notTrading ?
       openingText(row.store) :
-      performance ?
-      isKnown(sale?.actual) ? <Money value={sale.actual} /> : 'No data' :
-      isKnown(sale?.actual) ? <Money value={sale.actual} /> : 'No data',
+      isKnown(sale?.actual) ? compactRs(sale.actual) : 'No data',
+      /* The exact total sales behind the compact figure: its hover title
+         and, on a phone (no hover), the first fact of the opened card. */
+      exact: !row.notTrading && isKnown(sale?.actual) ? fullRs(sale.actual) : null,
+      exactLabel: 'Exact total sales',
       facts,
       detail: row.notTrading ? undefined :
       <ExpandedStore row={row} month={month} actualWindow={actualWindow} variant={variant} compact={compact}
@@ -1131,13 +1180,14 @@ export const ShowroomTargetTable = ({
   const summaryFacts = summaryRow?.mobileCard?.fields?.map((f) => ({ k: f.label, v: f.value })) || [];
 
   return (
+    <PhoneExact.Provider value={compact}>
     <ResponsiveGrid mobile={1} tablet={1} desktop={1}
     className={`showroom-target-table${performance ? ' showroom-target-table--performance' : ''}`}>
             {!performance &&
       <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1)', minWidth: 0 }} className="showroom-target-table__context">
-                    <span className="ax-list-meta">{windowText(month, actualWindow)}</span>
-                    {scope && <span className="ax-list-meta">{scope}</span>}
-                    <span className="ax-list-meta">
+                    <span className="ax-list-meta" style={WRAP}>{keepDates(windowText(month, actualWindow))}</span>
+                    {scope && <span className="ax-list-meta" style={WRAP}>{scope}</span>}
+                    <span className="ax-list-meta" style={WRAP}>
                         Achievement is total actual ÷ total base-tier target across showrooms with a positive target and actual records, never an average of percentages. Kitty is a monthly source and is not included in Total Sales.
                     </span>
                 </div>
@@ -1195,7 +1245,8 @@ export const ShowroomTargetTable = ({
             {performance && !tableError && !initialLoading && list.length > 0 &&
       <PerformanceFootnote rows={rows} month={month} actualWindow={actualWindow} scope={scopeLabel} />
       }
-        </ResponsiveGrid>);
+        </ResponsiveGrid>
+    </PhoneExact.Provider>);
 
 };
 

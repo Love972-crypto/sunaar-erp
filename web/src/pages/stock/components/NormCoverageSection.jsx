@@ -22,7 +22,20 @@ export const NORM_COVERAGE_CATEGORIES = Object.freeze({
 export const NORM_COVERAGE_CATEGORY_OPTIONS = Object.entries(NORM_COVERAGE_CATEGORIES)
     .map(([value, meta]) => ({ value, label: meta.label, ...(meta.hint ? { hint: meta.hint } : {}) }));
 
-const fmtN = (n) => Number(n || 0).toLocaleString('en-IN');
+/* A missing or unreadable count is NOT zero (OWNER_DECISIONS: missing data is never shown as
+   zero - kept by batch 18). fmtN returns null for it, so every caller must say "No data"
+   rather than print 0. A real 0 still prints 0. It used to be Number(n || 0), which turned
+   a missing figure into a confident zero on the KPI tiles. */
+const fmtN = (n) => {
+    if (n === null || n === undefined || n === '') return null;
+    const v = Number(n);
+    return Number.isFinite(v) ? v.toLocaleString('en-IN') : null;
+};
+/* One KPI count: the figure, or "No data" when the report or that one field is missing. */
+const countStat = (totals, field) => {
+    const value = totals ? fmtN(totals[field]) : null;
+    return value == null ? { missing: MISSING.noData } : { value };
+};
 const maxToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
 
 export const BLOCK_REASON = {
@@ -102,7 +115,8 @@ export const coverageStatus = (row) => {
 export const knownTotal = (entry, rows) => {
     if (!entry) return null;
     if (rows > 0 && entry.unknown_rows === rows) return null;
-    return `${fmtN(entry.sum)} pcs`;
+    const sum = fmtN(entry.sum);
+    return sum == null ? null : `${sum} pcs`;
 };
 export const downloadBlob = (blob, filename) => {
     const href = URL.createObjectURL(blob);
@@ -276,7 +290,7 @@ export const NormCoverageSection = ({ main, meta, user, onOrder, categoryFilter 
                         : `${fmtN(row.active_commitment_pcs)}${row.completed_unverified_pcs > 0 ? ` (${fmtN(row.completed_unverified_pcs)} unverified)` : ''}` },
                 { k: 'Physical gap', v: pcsOrUnknown(row.physical_gap_pcs, row.norm_pcs == null ? 'norm not set' : stockUnknownReason(row)) },
                 { k: 'Over norm', v: pcsOrUnknown(row.over_norm_pcs, overNormUnknownReason(row)) },
-                { k: 'Vendor items', v: fmtN(row.matching_vendor_items) },
+                { k: 'Vendor items', v: fmtN(row.matching_vendor_items) ?? MISSING.noData },
                 { k: 'Status', v: row.blocking_message || status.text },
             ],
             actions: (
@@ -370,9 +384,9 @@ export const NormCoverageSection = ({ main, meta, user, onOrder, categoryFilter 
 
             {query.loading && !report ? <SkeletonRows count={4} /> : (
                 <div className="ax-field-grid">
-                    <Stat label="Slabs open for ordering" value={totals ? fmtN(totals.open_for_ordering) : undefined} missing={totals ? undefined : MISSING.noData} caption="Orderable above zero, all data known" />
-                    <Stat label="Over norm" value={totals ? fmtN(totals.over_norm_rows) : undefined} missing={totals ? undefined : MISSING.noData} caption="Stock + incoming exceeds norm" />
-                    <Stat label="Blocked" value={totals ? fmtN(totals.blocked_rows) : undefined} missing={totals ? undefined : MISSING.noData} caption={blockedSub || 'Nothing blocked'} />
+                    <Stat label="Slabs open for ordering" {...countStat(totals, 'open_for_ordering')} caption="Orderable above zero, all data known" />
+                    <Stat label="Over norm" {...countStat(totals, 'over_norm_rows')} caption="Stock + incoming exceeds norm" />
+                    <Stat label="Blocked" {...countStat(totals, 'blocked_rows')} caption={blockedSub || 'Nothing blocked'} />
                     <Stat
                         label="Completed, not yet verified"
                         value={completedValue || undefined}

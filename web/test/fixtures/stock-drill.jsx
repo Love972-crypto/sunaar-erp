@@ -9,6 +9,8 @@ import StockDrilldownModal from '../../src/components/stock/StockDrilldownModal.
 import '../../src/styles/globals.css';
 import '../../src/styles/responsive-system.css';
 import '../../src/components/shared/shared.css';
+// The real app entry (src/main.jsx) loads the anvatrix layer last; the drawer and RecordList live there.
+import '../../src/anvatrix/anvatrix.css';
 
 const Fixture = () => {
     const [open, setOpen] = useState(false), [present, setPresent] = useState(true);

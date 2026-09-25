@@ -53,6 +53,8 @@ import assert from 'node:assert/strict';
 import { evidenceDir } from './helpers/evidenceDir.mjs';
 import { answerLiveEvents } from './helpers/liveEvents.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
+import { assertPhoneLayout, PHONE_HEIGHTS, PHONE_WIDTHS } from './helpers/mobile-probe.mjs';
+import { phoneShot } from './helpers/phone-sweep.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.SUNAAR_QA_NODE_MODULES ? path.join(process.env.SUNAAR_QA_NODE_MODULES, 'playwright') : 'playwright');
@@ -124,9 +126,23 @@ const EDITABLE = {
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 const report = { fixtureOnly: true, checks: [], pageErrors: [], blockedExternal: [], directoryReads: [], creations: [], edits: [], historyReads: [] };
 
+/* Batch 18 (anvatrix): the drawer's SelectField is a combobox named by its
+   label (it carries no fixed id), and each account is a RecordList card whose
+   row actions sit in its collapsible body and no longer carry the row name. */
+const roleControl = (page) => page.getByRole('dialog', { name: /^(Add|Edit) user$/ }).getByRole('combobox', { name: 'Role', exact: true });
+const showroomControl = (page) => page.getByRole('dialog', { name: /^(Add|Edit) user$/ }).getByRole('combobox', { name: /^Showroom access/ });
+const card = (page, name) => page.locator('#org-users-list .ax-list-card').filter({ has: page.locator('.ax-list-title').getByText(name, { exact: true }) });
+const rowButton = (page, name, label) => card(page, name).locator('.ax-list-actions').getByRole('button', { name: label, exact: true });
+const openCard = async (page, name) => {
+    const head = card(page, name).locator('button.ax-list-head');
+    if (await head.getAttribute('aria-expanded') !== 'true') await head.click();
+};
+/* Role labels map to the stored role strings, which are never renamed. */
+const ROLE_VALUE = { Manager: 'manager', 'Floor Manager': 'floor_manager', User: 'user', Greeter: 'greeter' };
+
 /** Open a SearchableSelect and read the labels it offers, then close it. */
-const optionLabels = async (page, controlId) => {
-    const combobox = page.locator(`#${controlId}`);
+const optionLabels = async (page, control) => {
+    const combobox = control(page);
     await combobox.click();
     const listbox = page.getByRole('listbox').filter({ visible: true }).first();
     await listbox.waitFor({ timeout: 15000 });
@@ -134,16 +150,17 @@ const optionLabels = async (page, controlId) => {
     await page.keyboard.press('Escape');
     return labels;
 };
-const chooseOption = async (page, controlId, label) => {
-    const combobox = page.locator(`#${controlId}`);
+const chooseOption = async (page, control, label) => {
+    const combobox = control(page);
     await combobox.click();
     const listbox = page.getByRole('listbox').filter({ visible: true }).first();
     await listbox.waitFor({ timeout: 15000 });
     await listbox.getByRole('option', { name: label, exact: true }).first().click();
 };
 
-const openSession = async (sessionUser, roster) => {
-    const context = await browser.newContext();
+const openSession = async (sessionUser, roster, { touch = false } = {}) => {
+    /* touch: a phone's coarse pointer (the phone layout sweep). */
+    const context = await browser.newContext(touch ? { hasTouch: true, reducedMotion: 'reduce' } : {});
     await context.addInitScript(({ user, origin }) => {
         if (window.location.origin !== origin) return;
         localStorage.setItem('sunaar.token', 'isolated-users-create-ladder-fixture');
@@ -246,10 +263,10 @@ try {
         for (const name of WITHHELD_CONTROLS) {
             assert.equal(await page.getByRole('button', { name, exact: true }).count(), 0, `${role} sees no ${name} control`);
         }
-        assert.equal(await page.getByRole('button', { name: /^Delete /, }).count(), 0, `${role} sees no Delete control`);
+        assert.equal(await page.getByRole('button', { name: /^Delete/ }).count(), 0, `${role} sees no Delete control`);
         // Edit is offered on exactly the accounts this rung could have created.
         for (const row of SCOPED_ROWS) {
-            const offered = await page.getByRole('button', { name: `Edit ${row.full_name}`, exact: true }).count();
+            const offered = await rowButton(page, row.full_name, 'Edit').count();
             assert.equal(offered > 0, EDITABLE[role].includes(row.id), `${role} Edit on ${row.full_name}`);
         }
         assert.equal(await page.getByText('View only', { exact: true }).count(),
@@ -268,23 +285,23 @@ try {
         const drawer = page.getByRole('dialog', { name: 'Add user', exact: true });
         await drawer.waitFor();
 
-        const roleLabels = await optionLabels(page, 'org-users-role');
+        const roleLabels = await optionLabels(page, roleControl);
         assert.deepEqual(roleLabels, offered, `${role} is offered exactly its own rung`);
         for (const forbidden of NEVER_OFFERED) {
             if (offered.includes(forbidden)) continue;
             assert.equal(roleLabels.includes(forbidden), false, `${role} must not be offered ${forbidden}`);
         }
 
-        const showroomLabels = await optionLabels(page, 'org-users-branch_ids');
+        const showroomLabels = await optionLabels(page, showroomControl);
         assert.deepEqual(showroomLabels, roster.map((entry) => `${entry.code} · ${entry.name}`), `${role} is offered only its own showrooms`);
 
         // Create the lowest role this rung may create, in its first showroom.
         const createdRole = offered.at(-1);
-        await chooseOption(page, 'org-users-role', createdRole);
+        await chooseOption(page, roleControl, createdRole);
         await page.locator('#org-users-full_name').fill(`Synthetic ${createdRole} by ${role}`);
         await page.locator('#org-users-email').fill(`ladder-${role}@example.invalid`);
         await page.locator('#org-users-emp_code').fill(`QAL${user.id}`);
-        await chooseOption(page, 'org-users-branch_ids', `${roster[0].code} · ${roster[0].name}`);
+        await chooseOption(page, showroomControl, `${roster[0].code} · ${roster[0].name}`);
         await page.locator('#org-users-password').fill('SyntheticPass123');
         await page.locator('#org-users-password2').fill('SyntheticPass123');
         await page.screenshot({ path: path.join(output, `users-create-ladder-${role}.png`), fullPage: true });
@@ -293,7 +310,9 @@ try {
 
         const posted = report.creations.at(-1);
         assert.equal(posted.by, role);
-        assert.equal(posted.role, createdRole === 'User' ? 'user' : createdRole === 'Floor Manager' ? 'floor_manager' : 'manager');
+        /* The owner's ladder now ends in Greeter (utils/permissions.js
+           ACCOUNT_CREATE_LADDER); the label maps to its stored role string. */
+        assert.equal(posted.role, ROLE_VALUE[createdRole]);
         assert.deepEqual(posted.branch_ids, [roster[0].id], `${role} posts only its own showroom`);
 
         /* Changing one of the accounts it could have created. The Role choices
@@ -302,10 +321,11 @@ try {
            the server refuses it; and the change-history panel is not shown,
            because GET /org/history is still admin-only. */
         const historyBefore = report.historyReads.length;
-        await page.getByRole('button', { name: `Edit ${directoryRow.full_name}`, exact: true }).first().click();
+        await openCard(page, directoryRow.full_name);
+        await rowButton(page, directoryRow.full_name, 'Edit').click();
         const editDrawer = page.getByRole('dialog', { name: 'Edit user', exact: true });
         await editDrawer.waitFor();
-        const editRoleLabels = await optionLabels(page, 'org-users-role');
+        const editRoleLabels = await optionLabels(page, roleControl);
         assert.deepEqual(editRoleLabels, offered, `${role} is offered exactly its own rung on an edit`);
         for (const field of ['org-users-password', 'org-users-password2']) {
             assert.equal(await page.locator(`#${field}`).count(), 0, `${role} is not offered ${field} on an edit`);
@@ -351,26 +371,63 @@ try {
         for (const name of ['Export filtered', 'Bulk upload', 'Add user']) {
             await page.getByRole('button', { name, exact: true }).first().waitFor();
         }
-        await page.getByRole('button', { name: `Edit ${directoryRow.full_name}`, exact: true }).first().waitFor();
-        await page.getByRole('button', { name: `Delete ${directoryRow.full_name}`, exact: true }).first().waitFor();
+        await openCard(page, directoryRow.full_name);
+        await rowButton(page, directoryRow.full_name, 'Edit').waitFor();
+        await rowButton(page, directoryRow.full_name, 'Delete').waitFor();
         /* Unchanged for an administrator: the head-office accounts a showroom
            rung may not see are listed here, with Edit and Delete on each. */
         for (const row of HEAD_OFFICE_ROWS) {
             await page.getByText(row.full_name, { exact: true }).first().waitFor();
-            await page.getByRole('button', { name: `Edit ${row.full_name}`, exact: true }).first().waitFor();
-            await page.getByRole('button', { name: `Delete ${row.full_name}`, exact: true }).first().waitFor();
+            await openCard(page, row.full_name);
+            await rowButton(page, row.full_name, 'Edit').waitFor();
+            await rowButton(page, row.full_name, 'Delete').waitFor();
         }
         await page.getByRole('button', { name: 'Add user', exact: true }).first().click();
         const drawer = page.getByRole('dialog', { name: 'Add user', exact: true });
         await drawer.waitFor();
-        const roleLabels = await optionLabels(page, 'org-users-role');
-        assert.deepEqual(roleLabels, ['Super Admin', 'Admin', 'Inventory', 'Branch Manager', 'Manager', 'Floor Manager', 'User'],
+        const roleLabels = await optionLabels(page, roleControl);
+        /* The owner's ladder (utils/permissions.js) now includes Greeter. */
+        assert.deepEqual(roleLabels, ['Super Admin', 'Admin', 'Inventory', 'Branch Manager', 'Manager', 'Floor Manager', 'User', 'Greeter'],
             'super_admin keeps every role it had');
         await page.screenshot({ path: path.join(output, 'users-create-ladder-super_admin.png'), fullPage: true });
         report.checks.push({ role: 'super_admin', directory: 'present', rowActions: 'Edit and Delete present',
             headOfficeRowsVisible: HEAD_OFFICE_ROWS.map((row) => row.role), rolesOffered: roleLabels });
         await context.close();
     }
+
+    /* Phone layout (owner 24-Sep-2026): a manager's Users screen (Add a user
+       and the scoped directory) and its Add drawer, on a touch phone at
+       360 / 390 / 430. Nothing is saved. */
+    report.phoneLayout = [];
+    const phoneFailures = [];
+    {
+        const { context, page } = await openSession(ACTORS.manager.user, ACTORS.manager.roster, { touch: true });
+        try {
+            const states = [
+                { label: 'manager users', checks: undefined, open: async () => {
+                    await page.goto(`${base}/org/users`);
+                    await page.locator('#org-users-list').waitFor();
+                    await page.locator('#org-users-create').getByRole('button', { name: 'Add user', exact: true }).waitFor();
+                } },
+                { label: 'manager add drawer', checks: ['overflow', 'edges', 'rows', 'touch'], open: async () => {
+                    await page.goto(`${base}/org/users`);
+                    await page.locator('#org-users-create').getByRole('button', { name: 'Add user', exact: true }).click();
+                    await page.getByRole('dialog', { name: 'Add user', exact: true }).waitFor();
+                } },
+            ];
+            for (const state of states) {
+                for (const width of PHONE_WIDTHS) {
+                    await page.setViewportSize({ width, height: PHONE_HEIGHTS[width] });
+                    await state.open();
+                    await phoneShot(page, path.join(output, `users-create-ladder-phone-${state.label.replace(/\s+/g, '-')}-${width}.png`));
+                    try {
+                        await assertPhoneLayout(page, `${state.label} ${width}`, { results: report.phoneLayout, ...(state.checks ? { checks: state.checks } : {}) });
+                    } catch (error) { phoneFailures.push(error.message); }
+                }
+            }
+        } finally { await context.close(); }
+    }
+    assert.deepEqual(phoneFailures, [], `Phone layout:\n${phoneFailures.join('\n')}`);
 
     assert.deepEqual(report.pageErrors, []);
     assert.deepEqual(report.blockedExternal, []);

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { pool } from '../src/config/db.js';
+import { PAGINATION_PAGE_SIZE } from '../src/utils/pagination.js';
 import { getNonConversion } from '../src/controllers/crm.controller.js';
 
 const responseHarness = () => {
@@ -19,7 +20,7 @@ const responseHarness = () => {
     return { res, state };
 };
 
-test('CRM Non-Conversion register fixes omitted, 10, 50, and 200 requests at 50 with stable metadata and offsets', async () => {
+test('CRM Non-Conversion register fixes omitted, 10, 50, and 200 requests at the fixed PAGINATION_PAGE_SIZE with stable metadata and offsets', async () => {
     const originalQuery = pool.query;
     const calls = [];
     const rows = [{ unique_customer_id: '25/2215', customer_name: 'Test Customer' }];
@@ -39,9 +40,9 @@ test('CRM Non-Conversion register fixes omitted, 10, 50, and 200 requests at 50 
 
         for (const expected of [
             { page: 1, perPage: undefined, offset: 0 },
-            { page: 2, perPage: 10, offset: 50 },
-            { page: 3, perPage: 50, offset: 100 },
-            { page: 4, perPage: 200, offset: 150 },
+            { page: 2, perPage: 10, offset: 1 * PAGINATION_PAGE_SIZE },
+            { page: 3, perPage: 50, offset: 2 * PAGINATION_PAGE_SIZE },
+            { page: 4, perPage: 200, offset: 3 * PAGINATION_PAGE_SIZE },
         ]) {
             calls.length = 0;
             const query = { ...range, page: String(expected.page) };
@@ -64,7 +65,7 @@ test('CRM Non-Conversion register fixes omitted, 10, 50, and 200 requests at 50 
                 range,
                 total: 123,
                 page: expected.page,
-                perPage: 50,
+                perPage: PAGINATION_PAGE_SIZE,
                 rows,
             });
 
@@ -73,7 +74,7 @@ test('CRM Non-Conversion register fixes omitted, 10, 50, and 200 requests at 50 
             assert.ok(countCall);
             assert.ok(dataCall);
             assert.deepEqual(countCall.params, [range.from, range.to]);
-            assert.deepEqual(dataCall.params, [range.from, range.to, 50, expected.offset]);
+            assert.deepEqual(dataCall.params, [range.from, range.to, PAGINATION_PAGE_SIZE, expected.offset]);
         }
     } finally {
         pool.query = originalQuery;

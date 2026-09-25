@@ -23,6 +23,7 @@ const paths = {
     check: <path d="M5 12.5l4.2 4.2L19 7" {...stroke} />,
     inbox: <path d="M3 13l3-8h12l3 8v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 13h5l1 2h6l1-2h5" {...stroke} />,
     info: <path d="M12 11v6M12 8h.01M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z" {...stroke} />,
+    warning: <path d="M12 4L2.5 20h19zM12 10v4.5M12 17.5h.01" {...stroke} />,
     filter: <path d="M4 5h16l-6 7v6l-4 2v-8z" {...stroke} />,
     edit: <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" {...stroke} />,
     trash: <path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M10 11v6M14 11v6" {...stroke} />,

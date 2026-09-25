@@ -30,6 +30,7 @@ import assert from 'node:assert/strict';
 import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
 import { answerLiveEvents } from './helpers/liveEvents.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
+import { phoneSweep } from './helpers/phone-sweep.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = process.env.SUNAAR_QA_NODE_MODULES
@@ -124,15 +125,17 @@ const browser = await chromium.launch({ channel: 'chrome', headless: true });
 let page;
 try {
     const context = await browser.newContext();
-    await context.addInitScript((user) => {
+    const seedSession = (user) => {
         localStorage.setItem('sunaar.token', 'synthetic-rso-status-token');
         localStorage.setItem('sunaar.user', JSON.stringify(user));
-    }, sessionUser);
-    await context.route('**/*', async (route) => {
+    };
+    const answer = async (route) => {
         try { await handleRoute(route); } catch (error) {
             report.routeErrors.push(`${route.request().method()} ${route.request().url()}: ${error.message}`);
         }
-    });
+    };
+    await context.addInitScript(seedSession, sessionUser);
+    await context.route('**/*', answer);
 
     page = await context.newPage();
     page.setDefaultTimeout(15000);
@@ -145,6 +148,15 @@ try {
     const dialogButton = (label) => dialog().getByRole('button', { name: label, exact: true });
     const reasonField = () => dialog().getByLabel(/^Reason \(required\)/);
     const alertCard = () => page.locator('.tva-alert--info');
+    /* Queue rows are RecordList cards (title = name, meta = "emp · showrooms");
+       the row actions sit in the card body, so open the card first. */
+    const rowCard = (emp) => alertCard().locator('.ax-list-card').filter({ hasText: `${emp} ·` });
+    const rowAction = async (name, emp, label) => {
+        const card = rowCard(emp);
+        assert.equal((await card.locator('.ax-list-title').innerText()).trim(), name, `${emp} card names ${name}`);
+        if ((await card.getAttribute('data-open')) !== 'true') await card.locator('button.ax-list-head').click();
+        return card.getByRole('button', { name: label, exact: true });
+    };
     const noOverflow = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
     const recordOverflow = async (label) => { if (!(await noOverflow())) report.overflow.push(label); };
     const openDialog = async (pattern) => {
@@ -200,7 +212,7 @@ try {
         await alertCard().getByRole('button', { name: 'Show', exact: true }).click();
 
         /* ── Mark inactive: Cancel sends nothing ── */
-        await button('Mark Synthetic Untargeted (QA-900) inactive').click();
+        await (await rowAction('Synthetic Untargeted', 'QA-900', 'Mark inactive')).click();
         await openDialog(/Mark Synthetic Untargeted \(QA-900\) inactive\?/);
         await dialogButton('Cancel').click();
         await dialog().waitFor({ state: 'detached' });
@@ -208,7 +220,7 @@ try {
 
         /* ── Mark inactive: a refused reason stays on the field; then it is recorded ── */
         const hideReason = 'Synthetic RSO left the showroom';
-        await button('Mark Synthetic Untargeted (QA-900) inactive').click();
+        await (await rowAction('Synthetic Untargeted', 'QA-900', 'Mark inactive')).click();
         await openDialog(/Mark Synthetic Untargeted \(QA-900\) inactive\?/);
         await typeReason('Mark inactive', hideReason, 'mark inactive');
         await refusedStaysOpen('Mark inactive', hideReason, width, 'mark inactive');
@@ -217,20 +229,20 @@ try {
         assert.deepEqual(lastWrite(STATUS).body, { rso_key: 'E:QA-900', is_active: false, rso_name: 'Synthetic Untargeted', reason: hideReason },
             'mark inactive: the request did not carry the reason');
         await alertCard().getByRole('heading', { name: '2 RSOs dismissed (no target)' }).waitFor();
-        await button('Mark Synthetic Untargeted (QA-900) inactive').waitFor({ state: 'detached' });
+        await rowCard('QA-900').getByRole('button', { name: 'Mark inactive', exact: true }).waitFor({ state: 'detached' });
         await recordOverflow(`after mark inactive ${width}`);
 
         /* ── Restore: Cancel sends nothing; a refused reason stays; then it is recorded ── */
         await button('Show 2 inactive').click();
         const before = count(STATUS);
-        await button('Restore Synthetic Dismissed (QA-901)').click();
+        await (await rowAction('Synthetic Dismissed', 'QA-901', 'Restore')).click();
         await openDialog(/Restore Synthetic Dismissed \(QA-901\) to the alert\?/);
         await dialogButton('Cancel').click();
         await dialog().waitFor({ state: 'detached' });
         assert.equal(count(STATUS), before, 'restore: Cancel still sent a request');
 
         const restoreReason = 'Synthetic RSO back from leave';
-        await button('Restore Synthetic Dismissed (QA-901)').click();
+        await (await rowAction('Synthetic Dismissed', 'QA-901', 'Restore')).click();
         await openDialog(/Restore Synthetic Dismissed \(QA-901\) to the alert\?/);
         await typeReason('Restore', restoreReason, 'restore');
         await refusedStaysOpen('Restore', restoreReason, width, 'restore');
@@ -239,7 +251,7 @@ try {
         assert.deepEqual(lastWrite(STATUS).body, { rso_key: 'E:QA-901', is_active: true, rso_name: 'Synthetic Dismissed', reason: restoreReason },
             'restore: the request did not carry the reason');
         await alertCard().getByRole('heading', { name: '1 RSO with sales/kitty this month but no target set' }).waitFor();
-        await button('Mark Synthetic Dismissed (QA-901) inactive').waitFor();
+        await rowCard('QA-901').getByRole('button', { name: 'Mark inactive', exact: true }).waitFor({ state: 'attached' });
         await page.screenshot({ path: path.join(output, `rso-status-restored-${width}.png`) });
         await recordOverflow(`after restore ${width}`);
 
@@ -247,6 +259,35 @@ try {
         report.checks.push({ width, markInactiveCancel: 'pass', markInactiveReasonRequired: 'pass', markInactiveRefusalOnField: 'pass', markInactiveBodyReason: 'pass',
             restoreCancel: 'pass', restoreReasonRequired: 'pass', restoreRefusalOnField: 'pass', restoreBodyReason: 'pass' });
     }
+
+    /* Phone layout (owner 24-Sep-2026): the RSO alert queue opened, and its
+       Mark inactive reason dialog, on a touch phone at 360 / 390 / 430. */
+    report.phoneLayout = [];
+    const phoneQueue = async (phone) => {
+        beginFlow();
+        await phone.goto(`${base}/targets/set/rso?month=${month}`);
+        const card = phone.locator('.tva-alert--info');
+        await card.getByRole('heading', { name: '1 RSO with sales/kitty this month but no target set' }).waitFor({ timeout: 90000 });
+        await card.getByRole('button', { name: 'Show', exact: true }).click();
+        const row = card.locator('.ax-list-card').filter({ hasText: 'QA-900 ·' });
+        await row.locator('button.ax-list-head').click();
+        await row.getByRole('button', { name: 'Mark inactive', exact: true }).waitFor();
+        return row;
+    };
+    await phoneSweep(browser, {
+        name: 'rso-status-reason', output, results: report.phoneLayout,
+        prepare: async (phoneContext) => { await phoneContext.addInitScript(seedSession, sessionUser); await phoneContext.route('**/*', answer); },
+        onPage: (phone) => phone.on('pageerror', (error) => report.pageErrors.push(error.message)),
+        states: [
+            { label: 'alert queue', open: phoneQueue },
+            { label: 'reason dialog', checks: ['overflow', 'edges', 'rows', 'touch'], open: async (phone) => {
+                const row = await phoneQueue(phone);
+                await row.getByRole('button', { name: 'Mark inactive', exact: true }).click();
+                await phone.getByRole('alertdialog').getByLabel(/^Reason \(required\)/).waitFor();
+            } },
+        ],
+    });
+    report.checks.push({ phoneLayoutProbe: 'pass', widths: [360, 390, 430] });
 
     assert.deepEqual(report.nativeDialogs, [], 'a native dialog fired');
     assert.deepEqual(report.pageErrors, []);

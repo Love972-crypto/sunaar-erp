@@ -419,3 +419,21 @@
 .wab-page .app-data-table__table td {
     vertical-align: middle;
 }
+
+/* ---------- Phone layout (owner 24-Sep-2026: "Mobile me UI ache se align
+   nahi hai ... bariki se Mobile ke layouts ko sahi karo") ----------
+   Layout and spacing only. */
+@media (max-width: 599px) {
+    /* The four connection facts stood as four full-width boxes: two equal
+       columns, a long value wrapping inside its box rather than cut to "…". */
+    .wab-summary__facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .wab-summary__facts dd {
+        white-space: normal;
+        overflow: visible;
+        text-overflow: clip;
+        overflow-wrap: anywhere;
+    }
+    /* One action per line, each the full width of its card, so the buttons
+       share both edges instead of sitting at their own widths. */
+    .wab-page :is(.wab-actions, .wab-copy-row, .wab-lookup__form, .wab-groups-toolbar) > .ax-btn { flex: 1 1 100%; }
+}

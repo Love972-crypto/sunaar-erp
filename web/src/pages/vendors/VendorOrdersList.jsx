@@ -1125,6 +1125,24 @@ export const VendorOrdersList = () => {
         }] : [])]
         } />
 
+            {/* Every applied filter is on screen and removable on its own — a
+          drilled age or showroom filter must never leave the list looking
+          unfiltered. */}
+            {activeFilters.length > 0 &&
+      <div className="ax-inline-actions" role="group" aria-label="Active filters" style={{ flexWrap: 'wrap' }}>
+                    {activeFilters.map((chip) =>
+        <Button
+          key={chip.key}
+          label={chip.label}
+          variant="ghost"
+          size="sm"
+          icon="close"
+          aria-label={`Remove ${chip.label} filter`}
+          onClick={() => {setPage(1);chip.onRemove();}} />
+        )}
+                </div>
+      }
+
             {ageF && (listQ.error || listQ.backgroundError) &&
       <div className="ax-list-meta" role="alert" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 'var(--space-1-5) var(--space-4)', color: 'var(--danger)' }}>
                     <span>{listQ.error || listQ.backgroundError}</span>

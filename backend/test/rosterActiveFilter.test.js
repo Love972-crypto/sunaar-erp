@@ -1,4 +1,4 @@
-﻿/* W2-10 â€” roster reads in the 24 audited services.
+/* W2-10 — roster reads in the 24 audited services.
  *
  * Production core.v_active_branches exposes is_active but applies no WHERE
  * (db/migrations/2026_08_19_branch_roster.sql). A read that treats it as the
@@ -45,7 +45,7 @@ after(async () => {
     await disposable.close();
 });
 
-/* â”€â”€â”€ Fixture roster â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ─── Fixture roster ────────────────────────────────────────────────────── */
 
 const ROSTER = Object.freeze([
     { id: 1, code: 'CHK', name: 'Trading showroom', city: 'Fixture city', is_active: true, active_since: '2022-03-31' },
@@ -57,10 +57,16 @@ const branch = (code) => ROSTER.find((row) => row.code === code);
 const CLOSED = branch('OLD');
 const REGISTERED = branch('NEW');
 const ACTIVE_CODES = ['CHK', 'N18', 'NEW'];
+/* A warehouse (sells = FALSE, like KHO: migration 2026_09_28_branch_sells.sql) is on the active
+   roster but never sells. Added 2026-09-24 for the fixtures that cover roster membership where
+   selling reads (payments, sales audit) must drop it and stock reads must keep it. The shared
+   ROSTER stays warehouse-free so the healer fixtures keep their original premise. */
+const WAREHOUSE = Object.freeze({ id: 15, code: 'WHS', name: 'Central warehouse', city: 'Fixture city', is_active: true, active_since: '2020-01-01', sells: false });
+const ROSTER_WITH_WAREHOUSE = Object.freeze([...ROSTER, WAREHOUSE]);
 const admin = { role: 'admin', sub: 7, full_name: 'Fixture reviewer' };
 const codesOf = (rows) => rows.map((row) => row.code);
 
-/* â”€â”€â”€ SQL clause helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ─── SQL clause helpers ────────────────────────────────────────────────── */
 
 // SQL keywords are upper case in these services; prose comments say "from".
 const ROSTER_READS = /\b(?:FROM|JOIN)\s+core\.(?:v_active_branches|branches)\b/g;
@@ -77,10 +83,12 @@ const statementWindow = (text, index) => {
 };
 
 /** Roster rows a read returns, narrowed only by what its own clause states. */
-const rosterRowsFor = (sql, params = [], index = firstRosterRead(sql)) => {
+const rosterRowsFor = (sql, params = [], index = firstRosterRead(sql), roster = ROSTER) => {
     const clause = statementWindow(sql, index);
-    let rows = [...ROSTER];
+    let rows = [...roster];
     if (/\bis_active\s*=\s*TRUE\b/i.test(clause)) rows = rows.filter((row) => row.is_active === true);
+    // Only the stated predicate drops a warehouse; a row without the flag is a showroom (column default TRUE).
+    if (/\bsells\s*=\s*TRUE\b/i.test(clause)) rows = rows.filter((row) => row.sells !== false);
     if (/\bactive_since IS NOT NULL\b/i.test(clause)) rows = rows.filter((row) => row.active_since !== null);
     const openedBy = /\bactive_since\s*<=\s*\$(\d+)::date/i.exec(clause);
     if (openedBy) rows = rows.filter((row) => row.active_since !== null && row.active_since <= params[Number(openedBy[1]) - 1]);
@@ -110,13 +118,14 @@ const withFakePool = async (answer, work) => {
     }
 };
 
-/* â”€â”€â”€ 1. Source audit â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ─── 1. Source audit ───────────────────────────────────────────────────── */
 
 const AUDITED = {
     'account.service.js': { roster: 0, historical: 1 },
     'advanceOrdersDetail.service.js': { roster: 0, historical: 1 },
     'advanceOrdersStorage.service.js': { roster: 0, historical: 1 },
-    'branchRoster.service.js': { roster: 2, historical: 1 },
+    // 2 -> 3 on 2026-09-24: SELLING_ROSTER_SQL (is_active = TRUE AND sells = TRUE) is a new filtered read.
+    'branchRoster.service.js': { roster: 3, historical: 1 },
     'collectionsHealing.service.js': { roster: 3, historical: 0 },
     'collectionsStorage.service.js': { roster: 0, historical: 1 },
     'crmDataFill.service.js': { roster: 0, historical: 5 },
@@ -149,7 +158,7 @@ test('every roster read in the 24 audited services is ROSTER (filtered) or HISTO
             const label = `${file}: ${clause.replace(/\s+/g, ' ').slice(0, 140)}`;
             if (ROSTER_PREDICATE.test(clause)) { found.roster += 1; continue; }
             const preceding = source.slice(0, match.index).split('\n').slice(-10).join('\n');
-            assert.match(preceding, /HISTORICAL/, `unclassified roster read â€” filter is_active or mark it HISTORICAL: ${label}`);
+            assert.match(preceding, /HISTORICAL/, `unclassified roster read — filter is_active or mark it HISTORICAL: ${label}`);
             assert.doesNotMatch(clause, /is_active/i, `a HISTORICAL join must not filter: ${label}`);
             found.historical += 1;
         }
@@ -159,7 +168,7 @@ test('every roster read in the 24 audited services is ROSTER (filtered) or HISTO
     }
 });
 
-/* â”€â”€â”€ 2a. Healer families (offline) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ─── 2a. Healer families (offline) ─────────────────────────────────────── */
 
 const HEALERS = [
     { name: 'sales', service: salesHealing, queue: 'sales.branch_heal_queue' },
@@ -256,7 +265,7 @@ test('each healer family queues, works and counts only active, opened showrooms 
     }
 });
 
-/* â”€â”€â”€ 2b. Completeness checks (offline) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ─── 2b. Completeness checks (offline) ─────────────────────────────────── */
 
 test('ledger completeness never names, logs or queues a closed showroom as missing', async () => {
     await withFakePool((sql, params) => {
@@ -329,7 +338,7 @@ test('scheme-calling sync covers, flags and tasks only the active roster; a clos
     });
 });
 
-/* â”€â”€â”€ 2c. Report and authorization scopes (offline) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ─── 2c. Report and authorization scopes (offline) ─────────────────────── */
 
 test('roster helpers and report scopes never offer a closed showroom; historical relinking still resolves it', async () => {
     const answer = (sql, params) => {
@@ -391,10 +400,14 @@ test('payments catalog and scoped reads, stock source and sales audit resolve sc
                 assert.match(statementWindow(sql, firstRosterRead(sql)), /\bb\.is_active=TRUE\b/);
                 return result(payments.filter((row) => params[0].includes(row.branch_id) && ROSTER.find((r) => r.id === row.branch_id).is_active));
             }
-            if (/SELECT id, code, name, active_since\s+FROM core\.v_active_branches/.test(sql)) return result(rosterRowsFor(sql, params));
+            // 2026-09-24: reportingSelection also selects sells; payments reads selling showrooms only.
+            if (/SELECT id, code, name, active_since, sells\s+FROM core\.v_active_branches/.test(sql)) {
+                return result(rosterRowsFor(sql, params, undefined, ROSTER_WITH_WAREHOUSE));
+            }
             return undefined;
         }, async (calls) => {
             const catalog = await listShowrooms({ user: admin });
+            assert.ok(!codesOf(catalog).includes(WAREHOUSE.code), 'a warehouse takes no payments and is not a payments showroom');
             assert.deepEqual(codesOf(catalog), ACTIVE_CODES);
             assert.equal(catalog.find((row) => row.code === 'CHK').payment_rows, 3);
 
@@ -421,11 +434,15 @@ test('payments catalog and scoped reads, stock source and sales audit resolve sc
             if (/SELECT 1 FROM sales\.system_flags/.test(sql)) return result([{ ok: 1 }]);
             if (/AS total_groups/.test(sql)) return result([{ total_groups: 0 }]);
             if (/SELECT COUNT\(\*\)::int AS total FROM items/.test(sql)) return result([{ total: 0 }]);
-            if (/SELECT id, code, name, active_since\s+FROM core\.v_active_branches/.test(sql)) return result(rosterRowsFor(sql, params));
+            if (/SELECT id, code, name, active_since, sells\s+FROM core\.v_active_branches/.test(sql)) {
+                return result(rosterRowsFor(sql, params, undefined, ROSTER_WITH_WAREHOUSE));
+            }
             return undefined;
         }, async (calls) => {
             const audit = await rsoAuditSummary({ user: admin, from: '2026-09-01', to: '2026-09-30' });
-            assert.deepEqual(codesOf(audit.showrooms), ACTIVE_CODES);
+            assert.deepEqual(codesOf(audit.showrooms), ACTIVE_CODES, 'the sales audit lists selling showrooms: no closed one, no warehouse');
+            assert.equal((await rsoAuditSummary({ user: admin, from: '2026-09-01', to: '2026-09-30', branchCodes: [WAREHOUSE.code] })).selection.valid, false,
+                'a warehouse cannot be selected on the sales audit');
             assert.equal((await rsoAuditSummary({ user: admin, from: '2026-09-01', to: '2026-09-30', branchCodes: ['OLD'] })).selection.valid, false);
             const items = calls.find((call) => /AS total_groups/.test(call.sql)).sql;
             const historical = statementWindow(items, items.search(/JOIN core\.branches b ON b\.id=l\.branch_id/));
@@ -442,15 +459,19 @@ test('payments catalog and scoped reads, stock source and sales audit resolve sc
 test('stock insights label joins are HISTORICAL while the active roster decides every row in scope', async () => {
     const columns = ['NW', 'Carat', 'AGE', 'AGE_HO', 'Stock_Value', 'Product', 'KT', 'VENDERNAME', 'Mkg_Code', 'MFG_Type'];
     await withFakePool((sql, params) => {
-        if (/SELECT id, code, name, active_since\s+FROM core\.v_active_branches/.test(sql)) return result(rosterRowsFor(sql, params));
+        // 2026-09-24: reportingSelection also selects sells; stock keeps a warehouse on its roster.
+        if (/SELECT id, code, name, active_since, sells\s+FROM core\.v_active_branches/.test(sql)) {
+            return result(rosterRowsFor(sql, params, undefined, ROSTER_WITH_WAREHOUSE));
+        }
         if (/information_schema\.columns/.test(sql)) return result(columns.map((column_name) => ({ column_name })));
         if (/to_regclass/.test(sql)) return result([{ available: false }]);
         return undefined;
     }, async (calls) => {
-        // Scoped to every fixture showroom, including the closed one.
-        const args = { user: { role: 'manager', branch_ids: ROSTER.map((row) => row.id) }, date: '2026-01-15', cat: 'gold-plain' };
+        // Scoped to every fixture showroom, including the closed one and (2026-09-24) a warehouse:
+        // stock keeps a warehouse, which holds stock though it never sells.
+        const args = { user: { role: 'manager', branch_ids: ROSTER_WITH_WAREHOUSE.map((row) => row.id) }, date: '2026-01-15', cat: 'gold-plain' };
         const branchList = await overviewBranchList(args);
-        assert.deepEqual(codesOf(branchList.rows).sort(), ACTIVE_CODES);
+        assert.deepEqual(codesOf(branchList.rows).sort(), [...ACTIVE_CODES, WAREHOUSE.code].sort());
         for (const reader of [categoryInsights, overviewInsights, showroomList, deadStockList]) await reader(args);
 
         const labelled = calls.filter((call) => /LEFT JOIN core\.v_active_branches b ON b\.id = ss\._branch_id/.test(call.sql));
@@ -459,12 +480,12 @@ test('stock insights label joins are HISTORICAL while the active roster decides 
             assert.match(sql, /LEFT JOIN core\.v_active_branches b ON b\.id = ss\._branch_id(?!\s+AND)/, 'the label join states no extra predicate');
             assert.doesNotMatch(sql, /\bb\.is_active\b/, 'the label alias is never filtered');
             assert.match(sql, /\brb\.is_active=TRUE\b/, 'scope still carries the active roster predicate');
-            assert.deepEqual(params.find(Array.isArray), ROSTER.filter((row) => row.is_active).map((row) => row.id));
+            assert.deepEqual(params.find(Array.isArray), ROSTER_WITH_WAREHOUSE.filter((row) => row.is_active).map((row) => row.id));
         }
     });
 });
 
-/* â”€â”€â”€ 2d. Historical resolution (offline) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ─── 2d. Historical resolution (offline) ───────────────────────────────── */
 
 test('payments storage resolves a closed showroom\'s late rows to its own id (HISTORICAL cache)', async () => {
     const quiet = { log: console.log, warn: console.warn };
@@ -509,7 +530,7 @@ test('payments storage resolves a closed showroom\'s late rows to its own id (HI
     }
 });
 
-/* â”€â”€â”€ 3. PostgreSQL proof (fresh loopback database only) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ─── 3. PostgreSQL proof (fresh loopback database only) ────────────────── */
 
 const codeQueue = (table, dateColumn) => `CREATE TABLE ${table}(${dateColumn} date NOT NULL, branch_code text NOT NULL,
     first_detected_at timestamptz NOT NULL DEFAULT NOW(), last_attempt_at timestamptz, next_attempt_at timestamptz NOT NULL DEFAULT NOW(),
@@ -522,8 +543,8 @@ const facts = (table, dates) => `INSERT INTO ${table} SELECT v.d, ids.id FROM un
 const PG_FIXTURE = `
     CREATE SCHEMA core; CREATE SCHEMA sales; CREATE SCHEMA payments; CREATE SCHEMA kitty;
     CREATE SCHEMA collections; CREATE SCHEMA analytics; CREATE SCHEMA inventory; CREATE SCHEMA crm;
-    CREATE TABLE core.branches(id integer PRIMARY KEY, code text NOT NULL UNIQUE, name text, city text, is_active boolean NOT NULL, active_since date);
-    CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.city,b.is_active,b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE, is_active exposed
+    CREATE TABLE core.branches(id integer PRIMARY KEY, code text NOT NULL UNIQUE, name text, city text, is_active boolean NOT NULL, active_since date, sells boolean NOT NULL DEFAULT TRUE);
+    CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.city,b.is_active,b.active_since,b.sells FROM core.branches b; -- production shape: no WHERE, is_active and sells exposed
     CREATE TABLE sales.transactions(sale_date date NOT NULL, _branch_id integer NOT NULL);
     CREATE TABLE sales.branch_day_sync(sale_date date NOT NULL, branch_code text NOT NULL, value_total numeric(18,2), PRIMARY KEY(sale_date, branch_code));
     ${codeQueue('sales.branch_heal_queue', 'sale_date')}

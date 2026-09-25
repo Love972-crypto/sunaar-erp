@@ -4,8 +4,43 @@ import {
     withEntityChangeTx, writeEntityChangeTx,
 } from './entityChange.service.js';
 
+/* opened_on is read as text: pg parses a DATE into a local-midnight Date,
+   which serialises as the previous day in UTC under IST. */
 const SELECT_COLS = `id, code, name, location, city, address, state, gmap_link, is_active,
-                     sells, created_at, updated_at`;
+                     sells, opened_on::text AS opened_on, created_at, updated_at`;
+
+/* core.branches.opened_on is the admin-set opening date. The roster view
+   core.v_active_branches prefers it over the earliest sale, stock, collection
+   or daily performance on record. A showroom with no history and no opening
+   date reads "registered, not trading" (BRANCH_NOT_TRADING); setting this is
+   how an administrator unblocks it (GZA, Sep-2026).
+
+   Returns { provided: false } when the request does not carry the field
+   (leave the column alone), { provided: true, value: null } for an explicit
+   null or empty value (clear it, so the view derives the start from the data
+   again), and { provided: true, value: 'YYYY-MM-DD' } for a real calendar
+   date. Anything else throws 422: a malformed date is never stored and never
+   silently dropped. A future date is allowed. A showroom can be registered
+   before it opens (N18 was), and it then reads as not open yet. */
+export const OPENED_ON_MESSAGE = 'Opening date must be a real calendar date written YYYY-MM-DD (for example 2026-09-01), or left empty.';
+const openedOnInvalid = () => Object.assign(new Error(OPENED_ON_MESSAGE), { status: 422, code: 'BRANCH_OPENED_ON_INVALID' });
+export const parseOpenedOn = (data) => {
+    if (!data || typeof data !== 'object' || !Object.prototype.hasOwnProperty.call(data, 'opened_on')
+        || data.opened_on === undefined) return { provided: false };
+    const raw = data.opened_on;
+    if (raw === null) return { provided: true, value: null };
+    if (typeof raw !== 'string') throw openedOnInvalid();
+    const text = raw.trim();
+    if (text === '') return { provided: true, value: null };
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+    if (!match) throw openedOnInvalid();
+    const [year, month, day] = match.slice(1).map(Number);
+    const date = new Date(Date.UTC(year, month - 1, day));
+    if (year < 1900 || date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) {
+        throw openedOnInvalid();
+    }
+    return { provided: true, value: text };
+};
 
 const toArr = (v) => Array.isArray(v) ? v : (v ? String(v).split(',') : []);
 
@@ -98,13 +133,15 @@ export const createBranch = async (data, actor, audit = {}) => {
     requireEntityActor(actor);
     // The Excel sheet has no separate Name column — fall back to Location.
     const name = String(data.name || data.location || '').trim();
+    const openedOn = parseOpenedOn(data);      // a malformed date is a 422 before any statement
     return withEntityChangeTx(async (client) => {
         const sells = data.sells === false ? false : true;
         const { rows } = await client.query(
-            `INSERT INTO branches (code, name, location, city, address, state, gmap_link, sells)
-             VALUES (UPPER($1), $2, $3, $4, $5, $6, $7, $8)
+            `INSERT INTO branches (code, name, location, city, address, state, gmap_link, sells, opened_on)
+             VALUES (UPPER($1), $2, $3, $4, $5, $6, $7, $8, $9::date)
              RETURNING ${SELECT_COLS}`,
-            [data.code, name, data.location, data.city, data.address, data.state, data.gmap_link, sells],
+            [data.code, name, data.location, data.city, data.address, data.state, data.gmap_link, sells,
+             openedOn.provided ? openedOn.value : null],
         );
         await writeEntityChangeTx(client, { entityType: 'branch', entityId: rows[0].id, action: 'create', actor,
             after: rows[0], reason: audit.reason, sourceRef: auditRef(audit) });
@@ -117,6 +154,7 @@ export const updateBranch = async (id, data, actor, audit = {}) => {
     const branchId = toEntityId(id);
     if (branchId === null) return null;
     const name = String(data.name || data.location || '').trim();
+    const openedOn = parseOpenedOn(data);      // a malformed date is a 422 before any statement
     return withEntityChangeTx(async (client) => {
         // Lock first: the before-state is exactly the row this change replaces.
         const current = await client.query(`SELECT ${SELECT_COLS} FROM core.branches WHERE id = $1 FOR UPDATE`, [branchId]);
@@ -126,11 +164,14 @@ export const updateBranch = async (id, data, actor, audit = {}) => {
                 address = $5, state = $6, gmap_link = $7,
                 is_active = COALESCE($8, is_active),
                 sells = COALESCE($9, sells),
+                -- COALESCE cannot clear a column. $11 says whether the request
+                -- carried opened_on at all; $12 is the date, or NULL to clear.
+                opened_on = CASE WHEN $11::boolean THEN $12::date ELSE opened_on END,
                 updated_at = NOW()
               WHERE id = $10
            RETURNING ${SELECT_COLS}`,
             [data.code, name, data.location, data.city, data.address, data.state, data.gmap_link,
-             data.is_active, data.sells, branchId],
+             data.is_active, data.sells, branchId, openedOn.provided, openedOn.provided ? openedOn.value : null],
         );
         if (!rows.length) return null;
         const before = current.rows[0] ?? null;

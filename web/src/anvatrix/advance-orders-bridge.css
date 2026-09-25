@@ -23,3 +23,57 @@
     gap: var(--space-3);
     min-width: 0;
 }
+
+/* ---------- Phones (owner request 24-Sep-2026) ----------
+   The queue tabs (Pending Send ... All, New Orders / Ready to Dispatch /
+   History) and the Needs attention filters wrapped into ragged lines of
+   uneven buttons. Below 600px each strip is a grid of equal cells, two a
+   line - the first button spans the line when the count is odd, and a label
+   or note ("Needs attention", "Counts unavailable") takes a line of its own. */
+@media (max-width: 599px) {
+    .aox-tabstrip {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        align-items: stretch;
+    }
+    .aox-tabstrip > :not(.ax-btn),
+    .aox-tabstrip > .ax-btn:first-of-type:nth-last-of-type(odd) {
+        grid-column: 1 / -1;
+    }
+    /* Every label keeps one line, its count with it: three buttons in three
+       cells, or a label that wrapped in its half, left "Vendor Rejected (3)"
+       on two lines beside a one-line "Delayed (6)". Three buttons are the
+       odd case above (the first spans the line), and the side padding is
+       what a one-line "Ready to Dispatch (0)" needs in half a 360px line. */
+    .aox-tabstrip > .ax-btn {
+        width: 100%;
+        min-width: 0;
+        height: auto;
+        min-height: var(--control-md);
+        padding-block: var(--space-1);
+        padding-inline: var(--space-1);
+        white-space: nowrap;
+    }
+}
+@media (max-width: 599px) and (pointer: coarse) {
+    .aox-tabstrip > .ax-btn { min-height: var(--touch-target); }
+}
+
+/* The once-a-day vendor reminder toast: below 1024px layer.css lays it out as
+   icon + text over a full-width Review orders button, but names the retired
+   .app-button, so the button sat in the icon's column and pushed the text to
+   the right. */
+@media (max-width: 63.9375rem) {
+    .aox-reminder > .ax-btn {
+        grid-column: 1 / -1;
+        width: 100%;
+    }
+}
+
+/* The order drawers (/advance-orders, the vendor's review drawer) inset
+   their body 12px while the drawer's title and footer keep the drawer's
+   20px gutter, so the status line and the Vendor Brief card started 8px
+   left of the title. On a phone the body keeps the same gutter. */
+@media (max-width: 904px) {
+    .aox-order-drawer .ax-drawer-body { padding-inline: var(--space-5); }
+}

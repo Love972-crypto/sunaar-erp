@@ -1,13 +1,13 @@
 /* DESIGN-R4-G3, rendered twin of web/test/design-r4-g3.test.mjs.
  *
  * The source test proves the declarations; this one proves the CASCADE — that
- * the new touch heights actually win at runtime against the legacy generations
- * still in globals.css (which sizes .sb-subgroup-head from 8px padding around
- * 11px caps, and .sov-pager__btn from its own compact padding), and that the
- * provenance sub really renders in the ice token rather than the muted grey.
+ * the touch heights actually win at runtime against the legacy generations
+ * still in globals.css (which sizes .sov-pager__btn from its own compact
+ * padding), and that the provenance sub really renders in its own token
+ * (--brand-ink since the batch-18 anvatrix design) rather than the muted grey.
  *
  * Measured at three widths — 1440 (mouse), 800 (tablet, where the audit found
- * a 24px pager button and a nav head under 36px) and 390 (phone) — plus a
+ * a 24px pager button) and 390 (phone) — plus a
  * touch-enabled context at 1440 for the `(pointer: coarse)` branch, skipped
  * with a note when Chromium does not report a coarse pointer.
  *
@@ -33,18 +33,32 @@ const SRC = path.join(WEB, '..', 'src');
 const output = evidenceDir();
 clearStaleFailure(output, 'design-r4-g3-failure.png');
 
-/* main.jsx's order, then the sheet SectionCard imports. theme.css is
-   @import-ed by globals.css, which does not resolve inside an inline <style>,
-   so it is injected first by hand. */
+/* main.jsx's order. The pre-batch-18 theme.css and section-card.css are gone:
+   tokens now live in anvatrix/design/tokens.css and the SectionCard / Pager
+   rules in anvatrix/section-card-bridge.css, all reached through the
+   @import chain of anvatrix/anvatrix.css, which is inlined here by hand
+   because @import does not resolve inside an inline <style>. */
 const SHEETS = [
-    'styles/theme.css', 'styles/globals.css', 'styles/responsive-system.css', 'components/shared/shared.css',
-    'anvatrix/legacy-controls.css', 'components/shared/section-card.css',
+    'styles/globals.css', 'styles/responsive-system.css', 'components/shared/shared.css', 'anvatrix/anvatrix.css',
 ];
+const inlineImports = async (file) => {
+    const css = await fs.readFile(file, 'utf8');
+    const parts = [];
+    let last = 0;
+    for (const match of css.matchAll(/@import\s+['"]([^'"]+)['"]\s*;/g)) {
+        parts.push(css.slice(last, match.index), await inlineImports(path.join(path.dirname(file), match[1])));
+        last = match.index + match[0].length;
+    }
+    parts.push(css.slice(last));
+    return parts.join('\n');
+};
 
 /* SectionCard's own header markup (the heading reset comes from
-   section-card.css since DESIGN-R1-G4-FU1, so no inline style here either),
-   the shared Pager, and the Sidebar's nested category head. */
+   section-card-bridge.css, so no inline style here either) and the shared
+   compact Pager, inside the anvatrix root the app shell renders. */
+// Retired: pre-batch-18 design (the old .sb sidebar's nested .sb-subgroup-head row; the anvatrix shell nav replaced it).
 const HARNESS = `
+<div class="ax-root" data-theme="light" id="root">
 <div class="app-page-container" id="harness">
   <section class="sov-card" id="card">
     <header class="sov-card__head">
@@ -76,37 +90,19 @@ const HARNESS = `
     <button type="button" class="sov-pager__btn" id="pager-next">Next</button>
   </div>
 </div>
-
-<div class="shell" id="shell">
-  <aside class="sb is-open" id="sb" aria-label="Primary navigation">
-    <nav class="sb-nav" id="sb-nav">
-      <div class="sb-group is-open" id="group-open">
-        <button type="button" class="sb-group-head" id="group-head"><span>Stock</span><span class="sb-chev"></span></button>
-        <div class="sb-children" id="sb-children">
-          <a class="sb-sublink" id="sublink" href="#"><span>Norms</span></a>
-          <div class="sb-group sb-group-nested is-open" id="subgroup">
-            <button type="button" class="sb-subgroup-head" id="subgroup-head"><span>Norm coverage</span><span class="sb-chev"></span></button>
-            <div class="sb-children"><a class="sb-sublink" id="nested-sublink" href="#"><span>By showroom</span></a></div>
-          </div>
-        </div>
-      </div>
-    </nav>
-  </aside>
-</div>
 <span id="probe"></span>
+</div>
 `;
 
 const report = { fixture: 'design-r4-g3', fixtureOnly: true, network: 'none', checks: [], pageErrors: [] };
 const TOUCH = 44;
-const CHILD_ROW = 36;
 
 const run = async () => {
     const styles = [];
     for (const sheet of SHEETS) {
-        const css = await fs.readFile(path.join(SRC, sheet), 'utf8');
-        styles.push(css.replace(/@import[^;]*;/g, ''));
+        styles.push(await inlineImports(path.join(SRC, sheet)));
     }
-    const html = `<!doctype html><html><head><meta charset="utf-8"><style>${styles.join('\n')}</style></head><body>${HARNESS}</body></html>`;
+    const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${styles.join('\n')}</style></head><body>${HARNESS}</body></html>`;
     /* The installed system Chrome, as every other fixture here uses. */
     const browser = await chromium.launch({ headless: true, channel: 'chrome' });
     let page;
@@ -128,26 +124,29 @@ const run = async () => {
         const style = (id, prop) => page.$eval(`#${id}`, (node, p) => getComputedStyle(node).getPropertyValue(p), prop);
         const box = (id) => page.$eval(`#${id}`, (node) => { const r = node.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; });
 
-        /* ── D-Calling-workspace-deskto-9: the provenance sub is ice ────── */
-        const ICE = await token('--color-provenance');
-        const MUTED = await token('--color-text-muted');
-        assert.notEqual(ICE, MUTED, 'the ice token is not the muted grey to begin with');
-        assert.equal(await style('sub-ice', 'color'), ICE, 'a provenance sub renders in --color-provenance');
-        assert.equal(await style('sub-muted', 'color'), MUTED, 'an ordering sub keeps the muted grey');
+        /* ── D-Calling-workspace-deskto-9: a provenance sub keeps its own tone ──
+           Current anvatrix fact: the provenance sub is --brand-ink and an
+           ordering sub stays --ink-muted (section-card-bridge.css). */
+        const ICE = await token('--brand-ink');
+        const MUTED = await token('--ink-muted');
+        assert.notEqual(ICE, MUTED, 'the provenance token is not the muted grey to begin with');
+        assert.equal(await style('sub-ice', 'color'), ICE, 'a provenance sub renders in --brand-ink');
+        assert.equal(await style('sub-muted', 'color'), MUTED, 'an ordering sub keeps --ink-muted');
         /* Only the colour changes: the sub keeps its own size, tracking and caps. */
         for (const prop of ['font-size', 'letter-spacing', 'text-transform', 'font-weight']) {
             assert.equal(await style('sub-ice', prop), await style('sub-muted', prop), `the tone leaves ${prop} alone`);
         }
         report.checks.push({ item: 'D-Calling-workspace-deskto-9', provenanceSub: await style('sub-ice', 'color'), mutedSub: await style('sub-muted', 'color') });
 
-        /* The same in the dark theme: the sub follows the dark ice token, and
-           never falls back to the grey. */
-        await page.emulateMedia({ colorScheme: 'dark' });
-        const darkIce = await token('--color-provenance');
-        assert.equal(await style('sub-ice', 'color'), darkIce, 'dark theme: the sub follows the dark ice token');
+        /* The same in the dark theme (anvatrix switches on .ax-root[data-theme]):
+           the sub follows the dark token, and never falls back to the grey. */
+        await page.$eval('#root', (node) => node.setAttribute('data-theme', 'dark'));
+        const darkIce = await token('--brand-ink');
+        assert.notEqual(darkIce, ICE, 'dark theme: --brand-ink really switched');
+        assert.equal(await style('sub-ice', 'color'), darkIce, 'dark theme: the sub follows the dark --brand-ink');
         assert.notEqual(await style('sub-ice', 'color'), await style('sub-muted', 'color'), 'dark theme: it is still not the muted grey');
         report.checks.push({ item: 'D-Calling-workspace-deskto-9', darkProvenanceSub: darkIce });
-        await page.emulateMedia({ colorScheme: 'light' });
+        await page.$eval('#root', (node) => node.setAttribute('data-theme', 'light'));
 
         /* ── D-tokens-16: touch targets at every width ──────────────────── */
         const measure = async (width, expectWide) => {
@@ -155,24 +154,20 @@ const run = async () => {
             await page.waitForTimeout(60);
             const toggle = await box('toggle');
             const prev = await box('pager-prev');
-            const head = await box('subgroup-head');
             assert.ok(toggle.h >= TOUCH - 0.5, `${width}px: the collapse toggle is ${TOUCH}px tall (${toggle.h})`);
-            assert.ok(head.h >= CHILD_ROW - 0.5, `${width}px: the nested nav head is at least the ${CHILD_ROW}px child row (${head.h})`);
             if (expectWide) {
                 assert.ok(toggle.w >= TOUCH - 0.5, `${width}px: the collapse toggle is ${TOUCH}px wide (${toggle.w})`);
                 assert.ok(prev.h >= TOUCH - 0.5, `${width}px: a pager button is ${TOUCH}px tall (${prev.h})`);
                 assert.ok(prev.w >= TOUCH - 0.5, `${width}px: a pager button is ${TOUCH}px wide (${prev.w})`);
-                assert.ok(head.h >= TOUCH - 0.5, `${width}px: the nested nav head is a touch target (${head.h})`);
             }
             const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
             assert.ok(overflow <= 1, `${width}px: no horizontal overflow (${overflow})`);
-            return { width, toggle, pagerButton: prev, subgroupHead: head, overflow };
+            return { width, toggle, pagerButton: prev, overflow };
         };
-        /* 1440: a mouse. The toggle keeps its 44px height and the nav head the
-           canvas 36px row; the compact pager stays compact. */
+        /* 1440: a mouse. The toggle keeps its 44px height; the compact pager
+           stays compact. */
         const desktop = await measure(1440, false);
         assert.ok(desktop.pagerButton.h < TOUCH, `1440px: the pager stays the compact control for a mouse (${desktop.pagerButton.h})`);
-        assert.ok(desktop.subgroupHead.h <= CHILD_ROW + 1, `1440px: the nav head is the 36px child row, not a 44px one (${desktop.subgroupHead.h})`);
         /* 800: a tablet — the width the audit measured at 24px. 390: a phone. */
         const tablet = await measure(800, true);
         const phone = await measure(390, true);

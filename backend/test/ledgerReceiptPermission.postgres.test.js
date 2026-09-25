@@ -1,4 +1,4 @@
-﻿/* U098 (W5-08): the real permission-denied path for ledger receipt
+/* U098 (W5-08): the real permission-denied path for ledger receipt
  * verification, on a disposable PostgreSQL database.
  *
  * The loopback test role (sunaar_test) is a superuser, so it bypasses every

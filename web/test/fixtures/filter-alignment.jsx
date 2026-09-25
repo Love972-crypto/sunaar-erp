@@ -12,7 +12,7 @@ import '../../src/styles/responsive-system.css';
 import '../../src/components/shared/shared.css';
 import '../../src/anvatrix/legacy-controls.css';
 import '../../src/anvatrix/anvatrix.css';
-import '../../src/styles/org-pages.css';
+/* org-pages.css was retired in batch 18; anvatrix.css (above) is the app's stylesheet. */
 
 function Fixture() {
     const [error, setError] = useState(false);

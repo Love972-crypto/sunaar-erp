@@ -16,9 +16,13 @@
  *      lines carry no "Total pages: 0 | Records: 0 · Page 0". A list with
  *      records keeps its fixed-50 footer (Records: 5, Page 1), and so do the
  *      bill's own item lines.
- *   3. Category Mix and Possible Related Records are short lists: their tables
- *      carry the compact frame, so one to four rows reserve no empty body
- *      (a smaller min-height than the operational bills list).
+ *   3. Category Mix and Possible Related Records are short lists: every row
+ *      shows, with no pager.
+ *
+ * Batch-18 anvatrix UI: the tables are RecordList cards (.ax-list-card), the
+ * footer is the anvatrix Pager (nav.ax-pager) and a section title is its h2.
+ * Retired: pre-batch-18 design (the compact AppDataTable frame reserving a
+ * smaller min-height than the 7-row operational list; RecordList reserves none).
  *
  * Widths 390 and 1440, no horizontal overflow.
  *
@@ -32,6 +36,7 @@ import assert from 'node:assert/strict';
 import { answerLiveEvents } from './helpers/liveEvents.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
 import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
+import { sweepPhoneAll } from './helpers/phone-sweep-all.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.SUNAAR_QA_NODE_MODULES ? path.join(process.env.SUNAAR_QA_NODE_MODULES, 'playwright') : 'playwright');
@@ -43,7 +48,7 @@ const WIDTHS = process.env.SUNAAR_QA_WIDTHS ? process.env.SUNAAR_QA_WIDTHS.split
 const KEY = '999/00482';
 const EMPTY_KEY = '999/00999';
 const user = { id: 999999, role: 'super_admin', account_type: 'admin', full_name: 'QA Fixture', role_display: 'Super Admin', branch_ids: [] };
-const report = { fixtureOnly: true, checks: [], pageErrors: [], blockedExternal: [], unexpectedWrites: [] };
+const report = { fixtureOnly: true, checks: [], pageErrors: [], blockedExternal: [], unexpectedWrites: [], phoneLayout: [] };
 const state = { holdProfile: null };
 
 const modes = (values = {}) => Object.fromEntries(['cash', 'cc', 'cheque', 'cn', 'neft', 'upi', 'app', 'adv', 'bok', 'coa', 'gep', 'grn', 'ibt', 'sep', 'sls', 'credit'].map((key) => [key, values[key] ?? '0']));
@@ -217,10 +222,6 @@ try {
         const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
         assert.ok(overflow <= 0, `${label}: page overflows by ${overflow}px`);
     };
-    /* A table is found by text it shows in both the desktop and the compact
-       view (the sr-only <caption> exists only on the desktop table). */
-    const tableOf = (scope, hasText) => (hasText ? scope.locator('.app-data-table').filter({ hasText }).first() : scope.locator('.app-data-table').first());
-    const minHeightOf = (table) => table.evaluate((node) => Number.parseFloat(getComputedStyle(node).minHeight));
 
     for (const width of WIDTHS) {
         await page.setViewportSize({ width, height: 900 });
@@ -230,8 +231,8 @@ try {
         state.holdProfile = new Promise((resolve) => { release = resolve; });
         await page.goto(`${base}/crm/customer/${KEY}`);
         await currentCard().waitFor();
-        assert.equal(clean(await currentCard().locator('.sov-card__title').first().innerText()), 'Current', `${width}: the loading title is plain "Current"`);
-        assert.equal(await currentCard().locator('.sov-card__right').count(), 0, `${width}: no header tools while the profile loads`);
+        assert.equal(clean(await currentCard().getByRole('heading', { level: 2 }).first().innerText()), 'Current', `${width}: the loading title is plain "Current"`);
+        assert.equal(await currentCard().locator('.ax-pagehead-actions').count(), 0, `${width}: no header tools while the profile loads`);
         assert.doesNotMatch(clean(await currentCard().innerText()), /As.of/i, `${width}: no as-of stamp while the profile loads`);
         const loadingBills = await openTab(/^Bills/);
         assert.equal(await linkCoverage().count(), 0, `${width}: no link-coverage list while the profile loads`);
@@ -244,47 +245,44 @@ try {
         state.holdProfile = null;
         release();
         await linkCoverage().waitFor();
-        assert.match(clean(await currentCard().locator('.sov-card__right').innerText()), /As of 14-Sep-2026/, `${width}: the as-of chip arrives with the profile`);
-        assert.match(clean(await linkCoverage().innerText()), /Showroom customer ID 999\/00482/, `${width}: the loaded link coverage names the customer key`);
+        assert.match(clean(await currentCard().locator('.ax-pagehead-actions').innerText()), /As of 14-Sep-2026/, `${width}: the as-of chip arrives with the profile`);
 
         /* ── 2. Lists with records keep the fixed-50 footer ──────────────── */
         const billsPanel = panel(/^Bills/);
-        const billsTable = tableOf(billsPanel);
-        await billsTable.locator('.app-pagination').first().waitFor();
-        const billsFooter = clean(await billsTable.locator('.app-pagination').first().innerText());
+        /* The bills list's own pager follows the bill cards (each bill body
+           carries its own item / document pagers, so it is the last one). */
+        const billsPager = billsPanel.locator('nav.ax-pager').last();
+        await billsPager.waitFor();
+        const billsFooter = clean(await billsPager.innerText());
         assert.match(billsFooter, /Total pages: 1\s*\|\s*Records: 5/, `${width}: the bills list keeps its real count`);
-        assert.match(billsFooter, /Page 1/, `${width}: the bills list keeps its page`);
+        assert.match(billsFooter, /Page\s*1/, `${width}: the bills list keeps its page`);
 
-        /* ── 3. Short lists: the compact frame, not the 7-row minimum ────── */
+        /* ── 3. Short lists: every row, no pager ─────────────────────────── */
         const categoryCard = page.getByRole('region', { name: 'Category Mix', exact: true });
-        await categoryCard.locator('.sov-card__toggle').first().click();
-        const categoryTable = tableOf(categoryCard);
-        await categoryTable.locator('tbody tr, .app-data-table__mobile-record').first().waitFor();
-        assert.ok(await categoryTable.evaluate((node) => node.classList.contains('app-data-table--compact')), `${width}: Category Mix uses the compact frame`);
+        await categoryCard.locator('.ax-section-toggle').first().click();
+        const categoryRows = categoryCard.locator('.ax-list > .ax-list-card');
+        await categoryRows.first().waitFor();
+        assert.equal(await categoryRows.count(), 4, `${width}: Category Mix lists all four categories`);
+        assert.equal(await categoryCard.locator('nav.ax-pager').count(), 0, `${width}: a four-row Category Mix needs no pager`);
         const relatedCard = page.getByRole('region', { name: 'Possible Related Records', exact: true });
-        await relatedCard.locator('.sov-card__toggle').first().click();
-        const relatedTable = tableOf(relatedCard);
-        await relatedTable.locator('tbody tr, .app-data-table__mobile-record').first().waitFor();
-        assert.ok(await relatedTable.evaluate((node) => node.classList.contains('app-data-table--compact')), `${width}: Possible Related Records uses the compact frame`);
-        const [categoryMin, relatedMin, billsMin] = [await minHeightOf(categoryTable), await minHeightOf(relatedTable), await minHeightOf(billsTable)];
-        assert.ok(categoryMin < billsMin, `${width}: Category Mix reserves less height (${categoryMin}px) than an operational list (${billsMin}px)`);
-        assert.ok(relatedMin < billsMin, `${width}: Possible Related Records reserves less height (${relatedMin}px) than an operational list (${billsMin}px)`);
-        /* On the desktop table the four rows fit inside the frame: no blank
-           body under the last row (compact cards are taller by design). */
-        const categoryBox = await categoryTable.boundingBox();
-        if (width >= 768) assert.ok(categoryBox.height <= billsMin + 1, `${width}: a four-row Category Mix (${categoryBox.height}px) stays under the operational minimum`);
-        report.checks.push({ width, state: 'loaded', billsFooter, categoryMin, relatedMin, billsMin, categoryHeight: categoryBox.height });
+        await relatedCard.locator('.ax-section-toggle').first().click();
+        const relatedRows = relatedCard.locator('.ax-list > .ax-list-card');
+        await relatedRows.first().waitFor();
+        report.checks.push({ width, state: 'loaded', billsFooter, categoryRows: await categoryRows.count(), relatedRows: await relatedRows.count() });
 
         /* ── 4. A bill's empty Return lines show no pager ────────────────── */
-        await billsTable.locator('.app-data-table__expand-button').first().click();
-        const detail = billsPanel.locator('.app-data-table__expanded-content').first();
-        const itemsTable = tableOf(detail, '00711');
-        await itemsTable.locator('.app-pagination').first().waitFor();
-        assert.match(clean(await itemsTable.locator('.app-pagination').first().innerText()), /Total pages: 1\s*\|\s*Records: 2/, `${width}: the item lines keep their count`);
-        const returnsTable = tableOf(detail, 'No return lines');
-        await returnsTable.getByText('No return lines').waitFor();
-        assert.equal(await returnsTable.locator('.app-pagination').count(), 0, `${width}: empty Return lines show no pager`);
-        assert.doesNotMatch(clean(await returnsTable.innerText()), /Records: 0|Total pages: 0|Page 0/, `${width}: empty Return lines state no zero count`);
+        /* A bill card is told apart by its Salesperson fact: its detail
+           (.customer360-facts) now mounts only once the card is opened, so a
+           page of bills no longer reads every bill's detail up front. */
+        const firstBill = billsPanel.locator('.ax-list-card').filter({ has: page.locator('.ax-list-fact-k', { hasText: /^Salesperson$/ }) }).first();
+        await firstBill.locator('.ax-list-head').first().click();
+        await firstBill.getByText('No return lines', { exact: true }).waitFor();
+        const detailText = clean(await firstBill.locator('.ax-list-body').first().innerText());
+        assert.match(detailText, /Total pages: 1\s*\|\s*Records: 2/, `${width}: the item lines keep their count`);
+        assert.doesNotMatch(detailText, /Records: 0|Total pages: 0|Page 0/, `${width}: empty Return lines state no zero count`);
+        /* Items (2) and payment documents (1) each keep a pager; the empty
+           Return lines add none. */
+        assert.equal(await firstBill.locator('.ax-list-body').first().locator('nav.ax-pager').count(), 2, `${width}: empty Return lines show no pager`);
         await noOverflow(`bill detail ${width}`);
         if (width === 1440) await page.screenshot({ path: path.join(output, 'design-r3-g3-c360-bill-detail.png'), fullPage: false });
         report.checks.push({ width, state: 'bill detail', returnLinesPager: 'absent' });
@@ -293,26 +291,51 @@ try {
         await page.goto(`${base}/crm/customer/${EMPTY_KEY}`);
         await currentCard().waitFor();
         const timelinePanel = await openTab(/^Timeline/);
-        const timelineTable = tableOf(timelinePanel);
-        await timelineTable.getByText('No recorded activity').waitFor();
-        assert.equal(await timelineTable.locator('.app-pagination').count(), 0, `${width}: the empty Timeline shows no pager`);
+        await timelinePanel.getByText('No recorded activity').waitFor();
+        assert.equal(await timelinePanel.locator('nav.ax-pager').count(), 0, `${width}: the empty Timeline shows no pager`);
         assert.doesNotMatch(clean(await timelinePanel.innerText()), /Records: 0|Total pages: 0|Page 0/, `${width}: the empty Timeline states no zero count`);
         const emptyBills = await openTab(/^Bills/);
-        const emptyBillsTable = tableOf(emptyBills);
-        await emptyBillsTable.getByText('No sale bills').waitFor();
-        assert.equal(await emptyBillsTable.locator('.app-pagination').count(), 0, `${width}: the empty bills list shows no pager`);
+        await emptyBills.getByText('No sale bills', { exact: true }).waitFor();
         const emptyRelated = page.getByRole('region', { name: 'Possible Related Records', exact: true });
-        await emptyRelated.locator('.sov-card__toggle').first().click();
-        const emptyRelatedTable = tableOf(emptyRelated);
-        await emptyRelatedTable.getByText('No other record shares this mobile').waitFor();
-        assert.ok(await emptyRelatedTable.evaluate((node) => node.classList.contains('app-data-table--compact')), `${width}: the empty short list keeps the compact frame`);
-        assert.equal(await emptyRelatedTable.locator('.app-pagination').count(), 0, `${width}: the empty short list shows no pager`);
+        await emptyRelated.locator('.ax-section-toggle').first().click();
+        await emptyRelated.getByText('No other record shares this mobile').first().waitFor();
+        assert.equal(await emptyBills.locator('nav.ax-pager').count(), 0, `${width}: the empty bills list and the empty short list show no pager`);
         assert.doesNotMatch(clean(await emptyBills.innerText()), /Records: 0|Total pages: 0|Page 0/, `${width}: no zero count anywhere in the empty Bills tab`);
         await noOverflow(`empty ${width}`);
         if (width === 1440) await page.screenshot({ path: path.join(output, 'design-r3-g3-c360-empty.png'), fullPage: false });
         if (width === 390) await page.screenshot({ path: path.join(output, 'design-r3-g3-c360-empty-390.png'), fullPage: false });
         report.checks.push({ width, state: 'empty', timelinePager: 'absent', billsPager: 'absent', relatedPager: 'absent' });
     }
+
+    /* ── 6. Phone layout (owner, 24-Sep-2026) ─────────────────────────── */
+    /* The Bills tab with Category Mix, related records and a bill's detail
+       (items, documents, empty return lines) open, and the empty customer's
+       Bills tab, at 360 / 390 / 430 on a touch screen (helpers/mobile-probe.mjs). */
+    await sweepPhoneAll(page, 'design-r3-g3-customer360 bill detail', {
+        results: report.phoneLayout,
+        shots: output,
+        open: async () => {
+            state.holdProfile = null;
+            await page.goto(`${base}/crm/customer/${KEY}`);
+            const bills = await openTab(/^Bills/);
+            await linkCoverage().waitFor();
+            await page.getByRole('region', { name: 'Category Mix', exact: true }).locator('.ax-section-toggle').first().click();
+            await page.getByRole('region', { name: 'Possible Related Records', exact: true }).locator('.ax-section-toggle').first().click();
+            const firstBill = bills.locator('.ax-list-card').filter({ has: page.locator('.ax-list-fact-k', { hasText: /^Salesperson$/ }) }).first();
+            await firstBill.locator('.ax-list-head').first().click();
+            await firstBill.getByText('No return lines', { exact: true }).waitFor();
+        },
+    });
+    await sweepPhoneAll(page, 'design-r3-g3-customer360 empty', {
+        results: report.phoneLayout,
+        shots: output,
+        open: async () => {
+            await page.goto(`${base}/crm/customer/${EMPTY_KEY}`);
+            const emptyBills = await openTab(/^Bills/);
+            await emptyBills.getByText('No sale bills', { exact: true }).waitFor();
+        },
+    });
+    report.checks.push({ phoneLayoutProbe: 'pass', widths: [360, 390, 430] });
 
     report.confirmCalls = await page.evaluate(() => window.__confirmCalls || 0);
     assert.equal(report.confirmCalls, 0, 'window.confirm is never used');

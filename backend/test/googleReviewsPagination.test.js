@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { pool } from '../src/config/db.js';
+import { PAGINATION_PAGE_SIZE } from '../src/utils/pagination.js';
 import { getList } from '../src/controllers/googleReviews.controller.js';
 import { overview } from '../src/services/googleReviews.service.js';
 
@@ -20,7 +21,7 @@ const responseHarness = () => {
     return { res, state };
 };
 
-test('Google Reviews list fixes omitted, 10, 50, and 200 requests at 50 with scoped filters, metadata, and offsets', async () => {
+test('Google Reviews list fixes omitted, 10, 50, and 200 requests at the fixed PAGINATION_PAGE_SIZE with scoped filters, metadata, and offsets', async () => {
     const originalQuery = pool.query;
     const calls = [];
     const from = '2026-07-01';
@@ -48,9 +49,9 @@ test('Google Reviews list fixes omitted, 10, 50, and 200 requests at 50 with sco
 
         for (const expected of [
             { page: 1, perPage: undefined, offset: 0 },
-            { page: 2, perPage: 10, offset: 50 },
-            { page: 3, perPage: 50, offset: 100 },
-            { page: 4, perPage: 200, offset: 150 },
+            { page: 2, perPage: 10, offset: 1 * PAGINATION_PAGE_SIZE },
+            { page: 3, perPage: 50, offset: 2 * PAGINATION_PAGE_SIZE },
+            { page: 4, perPage: 200, offset: 3 * PAGINATION_PAGE_SIZE },
         ]) {
             calls.length = 0;
             const query = {
@@ -73,9 +74,9 @@ test('Google Reviews list fixes omitted, 10, 50, and 200 requests at 50 with sco
             assert.deepEqual(state.body, {
                 range: { from, to },
                 page: expected.page,
-                perPage: 50,
+                perPage: PAGINATION_PAGE_SIZE,
                 total: 123,
-                pages: 3,
+                pages: Math.ceil(123 / PAGINATION_PAGE_SIZE),
                 rows: [row],
             });
 
@@ -86,7 +87,7 @@ test('Google Reviews list fixes omitted, 10, 50, and 200 requests at 50 with sco
             const filterParams = [from, to, [7, 8], 42, 5, '%Alice%'];
 
             assert.deepEqual(countCall.params, filterParams);
-            assert.deepEqual(dataCall.params, [...filterParams, 50, expected.offset]);
+            assert.deepEqual(dataCall.params, [...filterParams, PAGINATION_PAGE_SIZE, expected.offset]);
         }
     } finally {
         pool.query = originalQuery;

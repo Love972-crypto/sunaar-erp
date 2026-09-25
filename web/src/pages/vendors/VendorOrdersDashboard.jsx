@@ -356,7 +356,7 @@ export const VendorOrdersDashboard = () => {
                   <Button label="Summary CSV" variant="secondary" size="sm"
                     onClick={downloadSummaryCsv} disabled={!data} />
                   <Button label="Orders XLSX" variant="secondary" size="sm"
-                    onClick={exportOrders} disabled={exporting} />
+                    onClick={exportOrders} loading={exporting} />
                 </>
               }
               secondary={
@@ -585,6 +585,7 @@ const AgeingSection = ({ query, group, onGroup, stageKey, onStage, ordersListPat
     if (!params) return <span title={`${reading} · no showroom or vendor recorded, so no list link`}>{fullN(orders)}</span>;
     return (
       <Link
+        className="vod-ageing-link"
         to={linkFor(params)}
         title={reading}
         aria-label={`${groupName(row)}, ${stage?.label || 'stage'}, ${label}: ${fullN(orders)} orders, ${pieces}. Open the filtered orders list.`}>
@@ -605,6 +606,7 @@ const AgeingSection = ({ query, group, onGroup, stageKey, onStage, ordersListPat
     if (!params) return <span title={`${reading} · no showroom or vendor recorded, so no list link`}>{fullN(value)}</span>;
     return (
       <Link
+        className="vod-ageing-link"
         to={linkFor(params)}
         aria-label={`${groupName(row)}, ${stage.label}, overdue past ${stage.sla_days} days: ${fullN(value)} orders. Open the filtered orders list.`}>
         
@@ -688,7 +690,7 @@ const AgeingSection = ({ query, group, onGroup, stageKey, onStage, ordersListPat
             ) : (
               <>
                 <RecordList
-                  items={pager.pageRows.map((row) => ({
+                  items={rows.map((row) => ({
                     id: row.isTotal ? '__totals__' : `${group}-${row.id ?? 'none'}`,
                     title: columns[0].render(row),
                     figure: columns.find((c) => c.key === 'total')?.render(row),
@@ -709,7 +711,7 @@ const AgeingSection = ({ query, group, onGroup, stageKey, onStage, ordersListPat
       
 
             {ageing && stage &&
-      <div className="ax-list-meta" style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-1-5) var(--space-4)' }}>
+      <div className="ax-list-meta" style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-1-5) var(--space-4)', whiteSpace: 'normal' }}>
                     <span>
                         {stage.counts === 'orders_with_receipts' ?
           'Counts orders holding such a receipt; pieces are received pieces.' :

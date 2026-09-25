@@ -60,8 +60,12 @@ test('the phone Kitty card accepts `compact` and missing values stay words', () 
     assert.match(compactBranch(), /<Stat\b[\s\S]*?label="Gross new Kitty value"/, 'compact uses Anvatrix Stat');
     assert.match(compactBranch(), /missing=\{!isKnown\(summary\?\.grossNewValue\) \? 'No data' : null\}/);
     assert.match(dashboard, /id="dbx-kitty"/, 'Home still has a Kitty section');
-    assert.match(dashboard, /missing=\{!known\(kittyGross\) \? MISSING\.noData : undefined\}/);
-    assert.match(salesDashboard, /label="Gross new Kitty value"|Kitty · gross new|grossNewValue/, 'Sales Dashboard still surfaces Kitty');
+    /* PREMISE UPDATED 24-Sep-2026 (owner: FTD beside MTD in the Kitty block):
+       Home's Kitty cards come from kittyWindowModel, whose month half keeps a
+       missing gross new value as the words "No data" (kitty-window-model.test.mjs). */
+    assert.match(dashboard, /kittyMonthStats\(\{\s*summary: kittySummaryRow,/);
+    assert.match(read('src/pages/sales/kittyWindowModel.js'), /known\(value\) \? \{ value: money \? formatMoney\(value, \{ compact: true \}\) : fullN\(value\) \} : \{ missing: MISSING\.noData \}/);
+    assert.match(salesDashboard, /label="Gross new Kitty value"|Kitty · gross new|grossNewValue|kittyBlockStats\(/, 'Sales Dashboard still surfaces Kitty');
     assert.doesNotMatch(salesDashboard, /matchMedia\(/, 'SalesDashboard keeps no private media query of its own');
 });
 

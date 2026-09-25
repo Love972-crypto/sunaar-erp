@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
 import { answerLiveEvents } from './helpers/liveEvents.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
+import { sweepPhoneLayout } from './helpers/mobile-probe.mjs';
 
 /* Main Dashboard against the approved design canvas, round 4 (DESIGN-R4-G1,
    20-Sep-2026). Synthetic data only; every /api call is stubbed. The only write
@@ -25,6 +26,10 @@ import { assertFixtureServer } from './helpers/qaGuard.mjs';
    - D-Main-Dashboard-mobile-39-20  one failed /targets/dashboard read shows ONE
      red panel with ONE retry; Kitty and Showroom performance read one quiet
      line, and the panel's title is never smaller than its message.
+
+   Batch-18 anvatrix Home (owner-approved): Stat tiles, <section id> with an
+   h2, Banner notes and errors, RecordList showroom cards from
+   /sales/showrooms-range; phone checks run in a touch context.
 
      SUNAAR_QA_BASE=http://127.0.0.1:5460 node web/test/design-r4-g1.browser.mjs
    or
@@ -133,6 +138,18 @@ const trend = () => ({
         oldGoldReceived: { status: 'ok', value: 5000, documents: 1, paymentDocuments: 2, observedShowrooms: 1, showrooms: 2, includedInTotalSales: false },
         customerIdConversion: { status: 'ok', registered: 3, converted: 2, billConverted: 1, kittyOnly: 1, conversionPct: 66.7 } },
 });
+/* /sales/showrooms-range rows: QA3 sent no records (No data, never ₹0). */
+const mixRow = (code, name, value, bills, mix) => ({ branch_code: code, branch_name: name, coverage: true, coverage_state: 'data_present', value, bills,
+    pieces: bills, avg_ticket: Math.round(value / bills), by_category: [
+        { slug: 'gold-plain', value: mix[0] }, { slug: 'diamond-jewellery', value: mix[1] }, { slug: 'pjws', value: mix[2] },
+        { slug: 'others', value: mix[3], unclassified: { value: mix[4], pieces: mix[4] ? 1 : 0 } }] });
+const noRecords = (code, name, coverageState) => ({ branch_code: code, branch_name: name, coverage: false, coverage_state: coverageState, value: null, bills: null,
+    pieces: null, avg_ticket: null, by_category: ['gold-plain', 'diamond-jewellery', 'pjws', 'others'].map(slug => ({ slug, value: null })) });
+const showroomsRange = () => ({ total: 4, page: 1, perPage: 50, pages: 1, rows: [
+    mixRow('QA1', 'Synthetic Showroom One', 300, 5, [170, 80, 40, 10, 2]),
+    mixRow('QA2', 'Synthetic Showroom Two', 200, 4, [125, 50, 20, 5, 0]),
+    noRecords('QA3', 'Synthetic Showroom Three', 'missing'),
+    noRecords('QA4', 'Synthetic Showroom Four', 'not_open')] });
 const check = name => { report.checks.push(name); };
 /* innerText follows text-transform (uppercase labels), so matches ignore case. */
 const match = (actual, pattern, message) => assert.match(actual, new RegExp(pattern.source, `${pattern.flags.replace('i', '')}i`), message);
@@ -171,6 +188,7 @@ try {
             data = targetsFor(url.searchParams.get('month'));
         }
         if (endpoint.startsWith('/sales/branch/')) data = { totals: { value: 900, bills: 3, avgTicket: 300, coverage: true } };
+        if (endpoint === '/sales/showrooms-range') data = showroomsRange();
         if (endpoint === '/sales/branches-trend') data = trend();
         /* OB-21: the founder figures on their own endpoint. */
         if (endpoint === '/sales/founder-insights') data = trend().founderFlows;
@@ -196,60 +214,60 @@ try {
     const text = async locator => (await locator.innerText()).replace(/\s+/g, ' ').trim();
     const box = async locator => locator.boundingBox();
     const noOverflow = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
-    const open = async (width, { waitForTable = true } = {}) => {
+    const open = async (width) => {
         await page.setViewportSize({ width, height: 1000 });
         await page.goto(`${base}/dashboard`);
-        await page.locator('.dbx-kpis .kpi__value', { hasText: /₹|No observed sales|No data/ }).first().waitFor({ state: 'attached' });
-        if (waitForTable) await page.locator('.showroom-perf-table, .showroom-target-card').first().waitFor();
+        await page.locator('#dbx-periods .ax-stat-value', { hasText: /₹|No observed sales|No data/ }).first().waitFor({ state: 'attached' });
+        await page.locator('#dbx-showrooms .ax-list-card, #dbx-showrooms .ax-empty').first().waitFor();
     };
+    /* Accessibility findings are collected and asserted at the end, so the
+       other checks still run. */
+    const findings = [];
 
     /* ── Desktop 1440: D-Main-Dashboard-desktop-1-14 ──────────────────── */
     await open(1440);
-    assert.equal(await page.locator('.dbx-greet').count(), 0, 'no greeting strip before the first figure');
-    assert.equal(await page.getByText(/^Hello,/).count(), 0, 'no "Hello, <name>" line');
-    const firstKpi = page.locator('.dbx-kpis .kpi').first();
+    assert.equal(await page.getByText(/^Hello,/).count(), 0, 'no "Hello, <name>" greeting before the first figure');
+    const firstKpi = page.locator('#dbx-periods > .ax-stat').first();
     const firstKpiTop = Math.round((await box(firstKpi)).y);
     report.measurements.firstKpiTop1440 = firstKpiTop;
-    assert.ok(firstKpiTop < 420, `the first figure is no longer pushed past the fold (y=${firstKpiTop}, audit measured 424)`);
-    /* The filter card is what the page opens on. */
-    const filterTop = Math.round((await box(page.locator('.sales-reporting-filters--card'))).y);
-    report.measurements.filterCardTop1440 = filterTop;
-    assert.ok(filterTop < firstKpiTop, 'the filter card comes first, as on the canvas');
-    check('desktop-1-14: the page opens on the filter card; the first KPI sits above y=420');
+    assert.ok(firstKpiTop < 420, `the first figure is not pushed past the fold (y=${firstKpiTop}, audit measured 424)`);
+    const filterTop = Math.round((await box(page.getByRole('group', { name: 'Home filters', exact: true }))).y);
+    report.measurements.filterBarTop1440 = filterTop;
+    assert.ok(filterTop < firstKpiTop, 'the filter bar comes first');
+    check('desktop-1-14: the page opens on the filters; the first figure sits above y=420');
 
-    /* The two long notes are behind ONE disclosure, closed by default. */
-    const about = page.locator('#dbx-about');
-    /* By aria-controls, because the head renames itself once it is open. */
-    const aboutHead = page.locator('button[aria-controls="dbx-about"]');
-    assert.equal(await aboutHead.count(), 1, 'one disclosure head controls the panel');
-    assert.equal(await page.getByRole('button', { name: /^About these figures$/ }).count(), 1,
-        'named "About these figures" while it is closed');
-    assert.equal(await aboutHead.getAttribute('aria-expanded'), 'false', 'it starts closed');
-    assert.equal(await about.isVisible(), false, 'the definitions are not a paragraph in the flow');
+    /* The long notes are behind ONE disclosure, closed by default. */
+    const aboutHead = page.getByRole('button', { name: /^(About|Hide about) these figures$/ });
+    assert.equal(await aboutHead.count(), 1, 'one disclosure head');
+    assert.equal(await page.getByRole('button', { name: /^About these figures$/ }).count(), 1, 'named "About these figures" while it is closed');
+    assert.equal(await page.locator('#dbx-about').count(), 0, 'the definitions are not a paragraph in the flow');
     const headBox = await box(aboutHead);
     report.measurements.aboutHead = headBox;
-    assert.ok(headBox.height >= 40, `the disclosure head keeps a touch target (${headBox.height})`);
+    if ((await aboutHead.getAttribute('aria-expanded')) !== 'false') findings.push('"About these figures" is a disclosure without aria-expanded (closed state not announced)');
     await aboutHead.click();
-    assert.equal(await aboutHead.getAttribute('aria-expanded'), 'true');
+    const about = page.locator('#dbx-about');
+    await about.waitFor();
+    if ((await aboutHead.getAttribute('aria-expanded')) !== 'true') findings.push('"About these figures" does not report aria-expanded="true" when open');
+    if ((await aboutHead.getAttribute('aria-controls')) !== 'dbx-about') findings.push('"About these figures" does not point aria-controls at the panel it opens');
     const aboutText = await text(about);
     report.measurements.aboutText = aboutText;
-    match(aboutText, /showrooms selected · .* with sales records/, 'the roster-coverage breakdown is here');
-    match(aboutText, /Applied range · \d{2}-Sep-2026 – \d{2}-Sep-2026 · IST · 4 showrooms selected/,
-        'and it names the window it counts, not just the counts');
+    match(aboutText, /Applied range · \d{2}-Sep-2026 – \d{2}-Sep-2026 · IST/, 'it names the window it describes');
     match(aboutText, /Today and MTD are fixed to today in India/, 'and the period definitions');
+    /* HOME-14 (restored 25-Sep-2026): the applied range's roster coverage,
+       from the same applied-range read as the coverage note. */
+    match(aboutText, /· IST · 4 showrooms selected · 0 with sales records · 3 without records · 0 registered · 1 not yet open\./, aboutText);
     await aboutHead.click();
-    assert.equal(await about.isVisible(), false, 'it closes again');
-    check('desktop-1-14 / mobile-39-16: both long notes sit behind one closed "About these figures" disclosure');
+    assert.equal(await about.count(), 0, 'it closes again');
+    // Retired: pre-batch-18 design (the coverage note's title tooltip; its breakdown is the About text above).
+    check('desktop-1-14 / mobile-39-16: the long notes sit behind one closed "About these figures" disclosure');
 
-    /* The coverage note: sentence and tooltip from ONE read and ONE window,
-       and since OWNER_DECISIONS batch 10 that read is the APPLIED-RANGE pulse.
-       The target month reports 2 observed / 1 without records and names QA3;
-       neither half of this note may say any of that. */
-    const coverageNote = page.locator('.dbx-note--warn[data-coverage-note="missing"]');
+    /* The coverage note: counts and window from ONE read — the APPLIED-RANGE
+       pulse (OWNER_DECISIONS batch 10). The target month reports 2 observed /
+       1 without records and names QA3; the note may say none of that. */
+    const coverageNote = page.locator('.ax-banner', { hasText: 'open showrooms sent sales' });
     assert.equal(await coverageNote.count(), 1, 'one coverage note');
-    const noteText = await text(coverageNote);
-    const noteTitle = await coverageNote.getAttribute('title');
-    report.measurements.coverageNote = { text: noteText, title: noteTitle };
+    const noteText = await text(coverageNote.locator('.ax-banner-body'));
+    report.measurements.coverageNote = noteText;
     const appliedEligible = APPLIED_COVERAGE.showrooms - APPLIED_COVERAGE.registeredShowrooms - APPLIED_COVERAGE.notOpenShowrooms;
     const appliedGap = appliedEligible - APPLIED_COVERAGE.observedShowrooms;
     const sent = /(\d+) of (\d+) open showrooms? sent sales in (.+?) · IST\./.exec(noteText);
@@ -261,103 +279,108 @@ try {
     match(noteText, new RegExp(`${appliedGap} showrooms? (has|have) no records and (is|are) not counted as zero\\.`),
         'the gap is stated as a count, because the applied-range read carries no showroom codes');
     assert.doesNotMatch(noteText, /QA3/, 'the target month codes never reach an applied-range note');
-    /* The title is the applied-range breakdown, naming the same window. */
-    assert.ok(noteTitle.includes(`${observed} with sales records`),
-        `the title observed count agrees with the sentence (${noteTitle})`);
-    assert.ok(noteTitle.includes(`${APPLIED_COVERAGE.missingShowrooms} without records`),
-        `and so does the gap it states (${noteTitle})`);
-    assert.ok(noteTitle.includes(`applied range ${window}`), `the title names the same window (${noteTitle})`);
-    assert.ok(!noteTitle.includes('showroom records for'), 'the overruled target-month tooltip copy is gone');
-    /* The fixture really does model two different windows, and the target
-       month figures reach neither half. */
     const targetObserved = STORES.filter(row => row.coverage).length;
     const targetNotOpen = STORES.filter(row => row.coverage_state === 'not_open').length;
-    assert.notEqual(appliedGap, STORES.length - targetObserved - targetNotOpen,
-        'the fixture really does model two different windows');
-    assert.ok(!noteTitle.includes(`${targetObserved} with sales records`),
-        `the target month observed count never reaches the title (${noteTitle})`);
-    check('desktop-1-14: the coverage note title and sentence come from one read of one window - the applied range (owner batch 10)');
-
-    /* The target window and achievement rule are stated once, under the table. */
-    const headsFootnote = await text(page.locator('#dbx-heads .dbx-headgrid__note'));
-    report.measurements.headsFootnote = headsFootnote;
-    assert.doesNotMatch(headsFootnote, /target actuals/i, 'Sales by head no longer repeats the target window');
-    match(await text(page.locator('.showroom-target-table__footnote')),
-        /Overall achievement = total actual ÷ total base-tier target/, 'the one achievement rule is under the showroom table');
+    assert.notEqual(appliedGap, STORES.length - targetObserved - targetNotOpen, 'the fixture really does model two different windows');
+    assert.notEqual(Number(observed), targetObserved, 'the target month observed count never reaches the note');
+    /* HOME-17 (restored): the heads footnote and the showroom list's
+       footnote state the rules and name the target left out. */
+    match(await text(page.locator('#dbx-heads .ax-pagehead')),
+        /Antique and PJWS are one head · head targets \(₹450\) are set separately from showroom totals \(₹1K\) · Gold plain and Others have no target head/);
+    match(await text(page.locator('#dbx-showrooms [data-showroom-footnote]')),
+        /^Overall achievement = total actual ÷ total base-tier target .* never an average of percentages · QA3's ₹500 target stays out until its records arrive · Targets · Sep 2026 \(whole month\); sales follow the applied dates$/);
     assert.ok(await noOverflow(), '1440: no horizontal scroll');
     await page.screenshot({ path: path.join(out, 'design-r4-g1-1440.png'), fullPage: true });
-    check('desktop-1-14: the achievement rule and target window are stated once, under the showroom table');
+    check('desktop-1-14: the coverage note comes from one read of one window - the applied range (owner batch 10)');
 
-    /* ── Phone 390: D-Main-Dashboard-mobile-39-16 ─────────────────────── */
+    /* ── Phone 390 (touch): D-Main-Dashboard-mobile-39-16 ─────────────── */
+    const phoneContext = await browser.newContext({ timezoneId: 'Asia/Kolkata', reducedMotion: 'reduce', viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    await phoneContext.addInitScript(saved => {
+        localStorage.setItem('sunaar.token', 'isolated-fixture');
+        localStorage.setItem('sunaar.user', JSON.stringify(saved));
+    }, USER);
+    await phoneContext.route('**/*', handleRoute);
+    page = await phoneContext.newPage();
+    page.setDefaultNavigationTimeout(90000);
+    page.setDefaultTimeout(30000);
+    page.on('pageerror', error => report.errors.push(error.message));
+    page.on('dialog', dialog => { report.errors.push(`native ${dialog.type()} dialog`); dialog.dismiss(); });
+    await page.clock.install({ time: NOW });
     await open(390);
-    assert.equal(await page.locator('.dbx-greet').count(), 0, '390: no greeting strip either');
-    const trigger = page.getByRole('button', { name: /^Report filters/ });
-    const refresh = page.getByRole('button', { name: 'Refresh figures' });
-    const exportBtn = page.getByRole('button', { name: 'Export XLSX', exact: true });
-    for (const [name, control] of [['Report filters', trigger], ['Refresh figures', refresh], ['Export XLSX', exportBtn]]) {
-        assert.equal(await control.count(), 1, `${name} is one control on the phone`);
+    assert.equal(await page.getByText(/^Hello,/).count(), 0, '390: no greeting either');
+    const actions = { Refresh: page.getByRole('button', { name: /^Refresh/ }), 'Export XLSX': page.getByRole('button', { name: 'Export XLSX', exact: true }),
+        'Apply filters': page.getByRole('button', { name: 'Apply filters', exact: true }) };
+    const actionBoxes = {};
+    for (const [name, control] of Object.entries(actions)) {
+        assert.equal(await control.count(), 1, `${name} is one named control on the phone`);
+        const item = await box(control);
+        actionBoxes[name] = item;
+        if (item.height < 44) findings.push(`390 (touch): ${name} is ${Math.round(item.width)} × ${Math.round(item.height)}, under the 44px touch target`);
     }
-    const boxes = await Promise.all([trigger, refresh, exportBtn].map(control => box(control)));
-    const rowTops = boxes.map(item => Math.round(item.y));
-    report.measurements.phoneFilterRowTops = rowTops;
-    assert.ok(Math.max(...rowTops) - Math.min(...rowTops) <= 8,
-        `the filter trigger, Refresh and Export share one row (${rowTops.join(', ')})`);
-    assert.equal((await text(exportBtn)).length, 0, 'Export carries no visible text on a phone');
-    for (const [name, item] of [['Refresh', boxes[1]], ['Export', boxes[2]]]) {
-        assert.ok(item.width >= 40 && item.height >= 40, `${name} keeps a 44px target (${item.width} × ${item.height})`);
-    }
-    report.measurements.phoneActionBoxes = { refresh: boxes[1], export: boxes[2] };
-    assert.ok(await noOverflow(), '390: one row does not push the page sideways');
-    check('mobile-39-16: at 390 the filter trigger and the icon-only Refresh / Export share one row, names kept');
-
-    /* The quick-access tiles were removed by the owner on 20-Sep
-       (OWNER_DECISIONS_2026-09-14.md:169), so mobile-39-24's tile geometry
-       is no longer a thing this page can show. The 390 evidence shot stays;
-       web/test/design-r4-g1.test.mjs pins the removal itself. */
+    report.measurements.phoneActionBoxes = actionBoxes;
+    assert.ok(await noOverflow(), '390: the actions do not push the page sideways');
+    // Retired: pre-batch-18 design (the "Report filters" trigger with icon-only Refresh / Export on one phone row).
+    check('mobile-39-16: at 390 Refresh, Export and Apply keep their names and 44px targets');
     await page.screenshot({ path: path.join(out, 'design-r4-g1-390.png'), fullPage: true });
+    /* Phone layout (owner, 24-Sep-2026: "Mobile me UI ache se align nahi
+       hai"): Home at 360 / 390 / 430 on this touch phone, and again with the
+       target read failed (web/test/helpers/mobile-probe.mjs). */
+    const reopen = async () => {
+        await page.goto(`${base}/dashboard`);
+        await page.locator('#dbx-periods .ax-stat-value', { hasText: /₹|No observed sales|No data/ }).first().waitFor({ state: 'attached' });
+        await page.locator('#dbx-showrooms .ax-list-card, #dbx-showrooms .ax-empty').first().waitFor();
+    };
+    report.phoneLayout = [];
+    await sweepPhoneLayout(page, '/dashboard', { results: report.phoneLayout, open: reopen });
+    check('phone layout probe: Home at 360 / 390 / 430 on a touch phone');
 
     /* ── D-Main-Dashboard-mobile-39-20: one failed target read ─────────── */
     state.targetsFail = true;
-    await open(390, { waitForTable: false });
-    const panels = page.locator('.dbx-state--error');
-    await panels.first().waitFor();
-    const panelText = await Promise.all(
-        Array.from({ length: await panels.count() }, (_, index) => text(panels.nth(index))),
-    );
-    report.measurements.errorPanels = panelText;
-    const targetPanels = panelText.filter(copy => /Targets could not load/i.test(copy));
-    assert.equal(targetPanels.length, 1, `one panel for the failed target read (${panelText.length} panel(s) shown)`);
-    assert.equal(await page.getByRole('button', { name: /Retry targets/ }).count(), 1, 'and one retry for it');
-    for (const copy of panelText) {
-        assert.doesNotMatch(copy, /Kitty figures could not load|Showroom targets could not load/, 'no repeated panel');
-    }
-    /* The sections that read the same query: one quiet line, no second retry. */
-    for (const id of ['dbx-kitty', 'dbx-showrooms']) {
-        const section = page.locator('section.sov-card', { has: page.locator(`#${id}`) });
-        const empty = section.locator('.sov-card__state--empty');
-        await empty.waitFor();
-        const copy = await text(empty);
-        report.measurements[`${id}Empty`] = copy;
-        match(copy, /Unavailable · targets could not load Uses the same target data · retry above/, copy);
-        assert.equal(await section.getByRole('button', { name: /Try again|Retry/ }).count(), 0,
-            `${id} offers no second retry for the same read`);
-    }
+    await sweepPhoneLayout(page, '/dashboard targets failed', {
+        results: report.phoneLayout,
+        open: async () => { await reopen(); await page.locator('.ax-banner-danger', { hasText: 'Targets could not load' }).waitFor(); },
+    });
+    check('phone layout probe: Home with the target read failed at 360 / 390 / 430');
+    await open(390);
+    const errorBanners = page.locator('.ax-banner-danger');
+    await errorBanners.first().waitFor();
+    const bannerText = await Promise.all(Array.from({ length: await errorBanners.count() }, (_, index) => text(errorBanners.nth(index))));
+    report.measurements.errorPanels = bannerText;
+    assert.equal(bannerText.filter(copy => /Targets could not load/i.test(copy)).length, 1, `one panel for the failed target read (${bannerText.length} shown)`);
+    for (const copy of bannerText) assert.doesNotMatch(copy, /Kitty figures could not load|Showroom targets could not load/, 'no repeated panel');
+    if (await page.getByRole('button', { name: /Retry targets/ }).count() !== 1) findings.push('a failed /targets/dashboard read offers no "Retry targets" action (only the page Refresh)');
+    /* Kitty reads the same query: its month figures and the linked figure
+       say why they are empty in one quiet line each, with no second retry;
+       the FTD half reads its own endpoint. */
+    const kitty = page.locator('section#dbx-kitty');
+    const kittyLinked = await text(kitty.locator('[data-kitty="linked"]'));
+    report.measurements.kittyLinked = kittyLinked;
+    match(kittyLinked, /Unavailable · targets could not load Uses the same target data · retry above/, kittyLinked);
+    match(await text(kitty.locator('[data-kitty="gross-month"]')), /Unavailable · targets could not load Uses the same target data · retry above$/);
+    assert.equal(await kitty.getByRole('button', { name: /Try again|Retry/ }).count(), 0, 'Kitty offers no second retry for the same read');
+    /* The showroom figures stay; only their month target is unavailable. */
+    const qa1 = page.locator('section#dbx-showrooms .ax-list-card').filter({ has: page.locator('.ax-list-title', { hasText: /^QA1$/ }) });
+    await qa1.locator('.ax-list-head').click();
+    match(await text(qa1), /₹300.*Sale target Target unavailable · Sep 2026/, 'the showroom figure stays, its target says unavailable');
     /* The red title leads its message. */
-    const panel = panels.filter({ hasText: 'Targets could not load' }).first();
-    const titleSize = parseFloat((await styleOf(panel.locator('.dbx-state__copy strong'), ['font-size']))['font-size']);
-    const messageSize = parseFloat((await styleOf(panel.locator('.dbx-state__copy span'), ['font-size']))['font-size']);
+    const panel = errorBanners.filter({ hasText: 'Targets could not load' }).first();
+    const titleSize = parseFloat((await styleOf(panel.locator('.ax-banner-title'), ['font-size']))['font-size']);
+    const messageSize = parseFloat((await styleOf(panel.locator('.ax-banner-body'), ['font-size']))['font-size']);
     report.measurements.panelType = { titleSize, messageSize };
     assert.ok(titleSize >= messageSize, `the title is not smaller than its message (${titleSize} vs ${messageSize})`);
     /* The sales figures are untouched by the failed target read (OQ-18). */
-    match(await text(page.locator('.dbx-kpis')), /₹/, 'the sales cards still carry their figures');
+    match(await text(page.locator('#dbx-periods')), /₹/, 'the sales cards still carry their figures');
     assert.ok(await noOverflow(), '390: the failure state does not push the page sideways');
     await page.screenshot({ path: path.join(out, 'design-r4-g1-390-targets-failed.png'), fullPage: true });
-    check('mobile-39-20: one red panel, one retry, one quiet line per dependent section, title leads');
+    check('mobile-39-20: one red panel, one quiet line for Kitty, showroom figures stay, title leads');
     state.targetsFail = false;
 
     assert.deepEqual(report.writes, [], 'no writes except POST /api/events/ticket');
     assert.deepEqual(report.errors, []);
+    await phoneContext.close();
     await context.close();
+    report.findings = findings;
+    assert.deepEqual(findings, [], 'accessibility / business findings on Home');
 } catch (error) {
     report.failure = error.message;
     await page?.screenshot({ path: path.join(out, 'design-r4-g1-failure.png'), fullPage: true }).catch(() => {});

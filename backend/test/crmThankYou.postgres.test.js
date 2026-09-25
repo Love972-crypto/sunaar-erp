@@ -1,4 +1,4 @@
-﻿/* W9-05 (CRM-01, CRM-02): thank-you task generator, previewable backfill and
+/* W9-05 (CRM-01, CRM-02): thank-you task generator, previewable backfill and
    source-reversal review, against a disposable PostgreSQL database, plus the
    sales cron wiring (no database): the intraday path never generates.
 
@@ -8,6 +8,7 @@
    PostgreSQL test rebuilds the suite's own synthetic schemas inside it. */
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
+import { PAGINATION_PAGE_SIZE } from '../src/utils/pagination.js';
 import { readFile } from 'node:fs/promises';
 import { pool } from '../src/config/db.js';
 import {
@@ -28,7 +29,7 @@ after(async () => {
     await pool.end().catch(() => {});
 });
 
-/* â”€â”€â”€ Sales cron wiring (no database) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ─── Sales cron wiring (no database) ─────────────────────────────────── */
 
 const cronHarness = () => {
     const calls = [];
@@ -202,7 +203,7 @@ test('catch-up plan: never before the day go-live was applied, re-check window, 
     });
 });
 
-/* â”€â”€â”€ PostgreSQL â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ─── PostgreSQL ──────────────────────────────────────────────────────── */
 
 /* Synthetic source contracts. core.v_active_branches keeps the production
    shape: it exposes is_active but does NOT filter on it, so a roster read
@@ -335,15 +336,15 @@ test('disposable PostgreSQL: not configured until go-live, previewed backfill, i
 
     /* Sales, showroom 7 (window 12-18 Sep 2026, go-live 15 Sep). */
     await insertLines(db, [
-        line('2026-09-16', 7, 'S-1', 1, 50000),                                  // candidate, RSO 123 â†’ Asha
+        line('2026-09-16', 7, 'S-1', 1, 50000),                                  // candidate, RSO 123 → Asha
         line('2026-09-14', 7, 'S-2', 1, 20000),                                  // before go-live
         line('2026-09-16', 7, 'S-3', 1, 15000),                                  // ambiguous (two customers)
         line('2026-09-17', 7, 'S-4', 1, 12000),                                  // unlinked (no payment document)
         line('2026-09-18', 7, 'S-5', 1, 18000),                                  // no midnight re-sync yet
         line('2026-09-16', 7, 'S-6', 1, 22000),                                  // restricted customer
         line('2026-09-16', 7, 'S-7', 1, 10000), line('2026-09-17', 7, 'S-7', -1, -10000), // fully returned
-        line('2026-09-17', 7, 'S 8/X', 1, 9000, 'DUP-789'),                      // candidate, two RSO matches â†’ open
-        line('2026-09-16', 7, 'S-9', 1, 10000, 'ASHA-123'), line('2026-09-16', 7, 'S-9', 1, 30000, 'RAVI-456'), // RSO by value â†’ Ravi
+        line('2026-09-17', 7, 'S 8/X', 1, 9000, 'DUP-789'),                      // candidate, two RSO matches → open
+        line('2026-09-16', 7, 'S-9', 1, 10000, 'ASHA-123'), line('2026-09-16', 7, 'S-9', 1, 30000, 'RAVI-456'), // RSO by value → Ravi
         line('2026-09-16', 9, 'S-90', 1, 40000),                                 // closed showroom: not in the roster
         line('2026-09-16', 8, 'S-80', 1, 40000),                                 // before showroom 8's active_since
     ]);
@@ -397,7 +398,7 @@ test('disposable PostgreSQL: not configured until go-live, previewed backfill, i
         UPDATE crm.customers SET contact_restriction='do_not_call' WHERE id=103;
         UPDATE crm.system_flags SET note='2026-09-15', applied_at='2026-09-15T08:00:00+05:30' WHERE flag='${GO_LIVE_FLAG}'`);
 
-    /* Preview: counts by reason per showroom, candidates fixed 50. */
+    /* Preview: counts by reason per showroom, candidates fixed PAGINATION_PAGE_SIZE. */
     const preview = await previewThankYou({ user: admin, from: '2026-09-12', to: '2026-09-18', page: 99 }, clock);
     assert.equal(preview.status, 'ready');
     assert.equal(preview.go_live, '2026-09-15');
@@ -417,7 +418,7 @@ test('disposable PostgreSQL: not configured until go-live, previewed backfill, i
     });
     assert.equal(preview.total, 4);
     assert.equal(preview.page, 1, 'an out-of-range page lands on the last page');
-    assert.equal(preview.perPage, 50);
+    assert.equal(preview.perPage, PAGINATION_PAGE_SIZE);
     assert.deepEqual(preview.rows.map((row) => [row.source_type, row.source_ref, row.event_date, row.assigned_employee_id]), [
         ['sale', '2026/7/S-1', '2026-09-16', 21],
         ['sale', '2026/7/S-9', '2026-09-16', 22],

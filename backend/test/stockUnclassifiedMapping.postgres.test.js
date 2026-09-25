@@ -1,4 +1,4 @@
-﻿/* GAP-06 part (2): the "N pieces need category mapping" banner must be able to fire.
+/* GAP-06 part (2): the "N pieces need category mapping" banner must be able to fire.
  *
  * inventory.stock_snapshots keeps the SOURCE category text in `_category` and
  * the mapped slug in `_main_category`. The re-link (stockStorage.service.js

@@ -1,4 +1,4 @@
-﻿/* GAP-03 â€” the rupees actually paid: worked examples for the incentive and
+/* GAP-03 — the rupees actually paid: worked examples for the incentive and
    manager-payout maths.
 
    Before this file, computeIncentive (slab pick, direction-aware gates, the
@@ -24,7 +24,7 @@ import fs from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { pool } from '../src/config/db.js';
-import { saveStore, saveRso, saveIncentive, saveStaffIncentive } from '../src/controllers/targets.controller.js';
+import { getScoring, saveStore, saveRso, saveIncentive, saveScoring, saveStaffIncentive } from '../src/controllers/targets.controller.js';
 import { computeIncentive, computeStaffPayout, getScoringConfig } from '../src/services/targets.service.js';
 import { computePeriodWindows } from '../src/services/kitty.service.js';
 import { requireDisposableUrl } from './helpers/disposableDatabase.js';
@@ -37,7 +37,7 @@ const source = (await fs.readFile(serviceUrl, 'utf8')).replace(/^(import[^\n]+fr
 const service = await import(`data:text/javascript;base64,${Buffer.from(`${source}\nexport { kittyPeriodWindows };`).toString('base64')}`);
 const { kittyPeriodWindows } = service;
 
-/* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• 1. The Kitty period splitter, both copies â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+/* ═════════════════ 1. The Kitty period splitter, both copies ═════════════════
    targets.service.js and kitty.service.js each hold one, and their own comments
    say the two MUST stay identical: the incentive engine divides the month with
    its copy while the sync pipeline fills kitty.period_performance with the
@@ -84,7 +84,7 @@ test('every split is contiguous, covers the whole month once, and BOTH copies of
     }
 });
 
-/* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• 2. The payout maths, on real rows â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
+/* ═══════════════════ 2. The payout maths, on real rows ═══════════════════ */
 
 const disposable = await requireDisposableUrl('RSO_INCENTIVE_MATH_TEST_URL',
     /^sunaar_rso_incentive_math_test_[a-z0-9_]+$/, { appPool: pool });
@@ -230,7 +230,7 @@ test('PG: the highest slab met is paid, below the lowest threshold pays nothing,
 
     /* Diamond: 100,000 of a 100,000 target = 100%, which is the 3% rung; the
        showroom sold 110,000 of a 1,000,000 target (11%), so the below-80% gate
-       drops exactly one rung to 2% â€” not two, because the category gate has no
+       drops exactly one rung to 2% — not two, because the category gate has no
        target to measure. 100,000 x 2% = 2,000. */
     assert.equal(row.heads.diamond.achievement_pct, 100);
     assert.equal(row.heads.diamond.slab_down, 1);
@@ -239,7 +239,7 @@ test('PG: the highest slab met is paid, below the lowest threshold pays nothing,
     assert.equal(row.heads.diamond.slab_pay, 2000);
     assert.equal(row.heads.diamond.total, 2000);
     /* Antique: 10,000 of a 100,000 target = 10%, below the lowest rung (50%),
-       so nothing is earned â€” and no gate note, because no slab was reached. */
+       so nothing is earned — and no gate note, because no slab was reached. */
     assert.equal(row.heads.antique.achievement_pct, 10);
     assert.equal(row.heads.antique.slab_rate, 0);
     assert.equal(row.heads.antique.slab_down, 0);
@@ -284,7 +284,7 @@ test('PG: two down-gates take the STRONGEST single penalty rather than adding, n
     const by = new Map(payout.rows.map((r) => [r.rso_key, r]));
 
     /* Showroom one misses both gates: sale 110,000 of 1,000,000 (11%) and Kitty
-       0 of 100,000 (0%). The penalty is the strongest single rule, 2 rungs â€”
+       0 of 100,000 (0%). The penalty is the strongest single rule, 2 rungs —
        NOT 1 + 2. Top rung (5%) minus two = 3%: 100,000 x 3% = 3,000. */
     const a = by.get('E:101');
     assert.equal(a.heads.diamond.achievement_pct, 100);
@@ -304,14 +304,14 @@ test('PG: two down-gates take the STRONGEST single penalty rather than adding, n
     assert.equal(b.heads.diamond.total, 100);
 
     /* Showroom two beat its sale target, so the up-gate applies to someone
-       already on the TOP rung â€” it must stay there, at 5%: 50,000 x 5% = 2,500. */
+       already on the TOP rung — it must stay there, at 5%: 50,000 x 5% = 2,500. */
     const c = by.get('E:103');
     assert.equal(c.heads.diamond.achievement_pct, 100);
     assert.equal(c.heads.diamond.slab_up, 1);
     assert.equal(c.heads.diamond.slab_down, 0);
     assert.equal(c.heads.diamond.slab_rate, 5);
     assert.equal(c.heads.diamond.total, 2500);
-    assert.deepEqual(c.heads.diamond.gates, ['store_total_sale â‰¥ 100% â†‘1']);
+    assert.deepEqual(c.heads.diamond.gates, ['store_total_sale ≥ 100% ↑1']);
 
     assert.equal(payout.grandTotal, 3000 + 100 + 2500);
 });
@@ -458,7 +458,7 @@ test('PG: with K=3 the window targets sum to the month exactly, and a negative w
 
     /* A 10,000 monthly target over three windows: 3,333.33 + 3,333.33 + 3,333.34.
        The paise remainder lands on the LAST window and the three add up to the
-       month exactly â€” a window short by a paisa moves the slab. */
+       month exactly — a window short by a paisa moves the slab. */
     const a = by.get('E:101');
     assert.equal(a.heads.kitty.periods_count, 3);
     assert.equal('periods_stale' in a.heads.kitty, false, 'the stored windows match the computed split');
@@ -505,4 +505,92 @@ test('PG: with K=3 the window targets sum to the month exactly, and a negative w
     assert.equal(c.total, -100);
 
     assert.equal(payout.grandTotal, 10 + 50 - 100);
+});
+
+/* ═════════ 3. Owner decision 24-Sep-2026: "Sort slabs by threshold on save" ═════════
+   A ladder is now STORED in ascending threshold order (equal thresholds keep
+   their entry order), so Slab 1, 2, 3 and a tag bonus's "From slab" mean the
+   same rung on every screen. The engine already sorted before picking a rung,
+   so no payout may move: each case below computes the payout with the rows
+   sorted by the new save, then puts the rows back in the order they were
+   typed (what the old save stored) and computes it again. */
+const tiersOf = async (month, staffClass, head) => (await pool.query(
+    `SELECT s.tier, s.threshold_pct::float AS threshold FROM targets.incentive_slabs s JOIN targets.schemes m ON m.id = s.scheme_id
+      WHERE m.period_month = $1::date AND s.staff_class = $2 AND s.head_slug = $3 ORDER BY s.tier`,
+    [`${month}-01`, staffClass, head])).rows.map((r) => [r.tier, r.threshold]);
+/** Re-number one ladder's rows to the typed order, as the old save stored it. */
+const storeAsTyped = async (month, staffClass, head, typedThresholds) => {
+    const scope = [`${month}-01`, staffClass, head];
+    const where = `scheme_id = (SELECT id FROM targets.schemes WHERE period_month = $1::date) AND staff_class = $2 AND head_slug = $3`;
+    await pool.query(`UPDATE targets.incentive_slabs SET tier = tier + 100 WHERE ${where}`, scope);
+    for (const [index, threshold] of typedThresholds.entries()) {
+        await pool.query(`UPDATE targets.incentive_slabs SET tier = $4 WHERE ${where} AND threshold_pct = $5`, [...scope, index + 1, threshold]);
+    }
+};
+
+test('PG: a shuffled RSO ladder is stored in threshold order and pays exactly what it paid stored as typed, tag bonus "From slab" included', { skip }, async () => {
+    const month = '2002-01';
+    await ok(saveStore, { body: { month, rows: [{ branch_id: 1, head_slug: 'sale', method: 'absolute', param: 100000 }] } });
+    await ok(saveRso, { body: { month, rows: [{ emp_code: '111', rso_name: 'Synthetic RSO S', branch_id: 1, salary: 10000, heads: [
+        { head_slug: 'diamond', method: 'salary_multiple', multiple: 10 },
+    ] }] } });
+    const typed = [100, 0, 150, 50];
+    const rates = { 0: 1, 50: 2, 100: 3, 150: 4 };
+    await ok(saveIncentive, { body: { month, config: {
+        settings: SETTINGS, gates: [], specialTags: [],
+        slabs: { diamond: typed.map((threshold) => ({ threshold_pct: threshold, rate: rates[threshold], rate_type: 'pct' })) },
+        /* From slab 3: the 100% rung only once the ladder is read in threshold order. */
+        tagBonuses: [{ head_slug: 'diamond', main_category: null, tag_threshold: 40000, bonus_pct: 1, min_tier: 3 }],
+    } } });
+    assert.deepEqual(await tiersOf(month, 'rso', 'diamond'), [[1, 0], [2, 50], [3, 100], [4, 150]], 'the save stores the ladder in threshold order');
+    await neutralScoring(month);
+    await sale(1, '2002-01-05', 'SYNTH-111', 'diamond-jewellery', 100000, '100');
+
+    const sorted = await withEngines(() => computeIncentive({ month, user: admin }));
+    await storeAsTyped(month, 'rso', 'diamond', typed);
+    assert.deepEqual(await tiersOf(month, 'rso', 'diamond'), [[1, 100], [2, 0], [3, 150], [4, 50]], 'rows put back in the typed order');
+    const asTyped = await withEngines(() => computeIncentive({ month, user: admin }));
+
+    const rowOf = (payout) => payout.rows.find((r) => r.rso_key === 'E:111');
+    /* 100,000 of a 100,000 target = 100%, the 3% rung (slab 3): 3,000, plus
+       the tag bonus from slab 3: 1% of 100,000 = 1,000. */
+    assert.equal(rowOf(sorted).heads.diamond.slab_rate, 3);
+    assert.equal(rowOf(sorted).heads.diamond.slab_pay, 3000);
+    assert.equal(rowOf(sorted).heads.diamond.tag_bonus_pay, 1000);
+    assert.deepEqual(rowOf(asTyped).heads, rowOf(sorted).heads, 'every head pays the same either way');
+    assert.equal(rowOf(asTyped).total, rowOf(sorted).total);
+    assert.equal(asTyped.grandTotal, sorted.grandTotal);
+});
+
+test('PG: a shuffled staff ladder is stored in threshold order and pays exactly what it paid stored as typed; scoring tiers are stored top band last', { skip }, async () => {
+    const month = '2002-02';
+    await ok(saveStore, { body: { month, rows: [{ branch_id: 1, head_slug: 'sale', method: 'absolute', param: 100000 }] } });
+    const typed = [80, 0, 125, 100];
+    const rates = { 0: 1000, 80: 2000, 100: 4000, 125: 6000 };
+    await ok(saveStaffIncentive, { query: { staff_class: 'store_manager' }, body: { month, config: {
+        staff_class: 'store_manager',
+        slabs: { sale: typed.map((threshold) => ({ threshold_pct: threshold, rate: rates[threshold], rate_type: 'flat' })), diamond: [], antique: [], kitty: [] },
+    } } });
+    assert.deepEqual(await tiersOf(month, 'store_manager', 'sale'), [[1, 0], [2, 80], [3, 100], [4, 125]]);
+    await neutralScoring(month);
+    await sale(1, '2002-02-05', 'SYNTH-101', 'gold-plain', 110000);
+
+    const sorted = await withEngines(() => computeStaffPayout({ month, staffClass: 'store_manager', user: admin }));
+    await storeAsTyped(month, 'store_manager', 'sale', typed);
+    const asTyped = await withEngines(() => computeStaffPayout({ month, staffClass: 'store_manager', user: admin }));
+    const managerOf = (payout) => payout.rows.find((r) => r.emp_code === '901');
+    /* 110,000 of a 100,000 target = 110%: the 100% rung, ₹4,000 flat. */
+    assert.equal(managerOf(sorted).heads.sale.slab_pay, 4000);
+    assert.deepEqual(managerOf(asTyped).heads, managerOf(sorted).heads);
+    assert.equal(managerOf(asTyped).total, managerOf(sorted).total);
+    assert.equal(asTyped.grandTotal, sorted.grandTotal);
+
+    /* Scoring payout tiers: ascending "up to %", the blank top band last —
+       the order payoutFor already reads them in. */
+    const loaded = await ok(getScoring, { query: { month, staff_class: 'rso' } });
+    const shuffled = [{ up_to_pct: null, payout_pct: 120 }, { up_to_pct: 90, payout_pct: 90 }, { up_to_pct: 124.99, payout_pct: 110 }, { up_to_pct: 100.99, payout_pct: 100 }];
+    await ok(saveScoring, { body: { month, staff_class: 'rso', config: { ...loaded, slabs: shuffled, expected_version: loaded.config_version } } });
+    const { rows } = await pool.query(`SELECT s.tier, s.up_to_pct::float AS up_to, s.payout_pct::float AS payout FROM targets.score_payout_slabs s
+        JOIN targets.schemes m ON m.id = s.scheme_id WHERE m.period_month = $1::date AND s.staff_class = 'rso' ORDER BY s.tier`, [`${month}-01`]);
+    assert.deepEqual(rows.map((r) => [r.tier, r.up_to, r.payout]), [[1, 90, 90], [2, 100.99, 100], [3, 124.99, 110], [4, null, 120]]);
 });

@@ -1,6 +1,6 @@
 /* Isolated ShowroomTargetTable fixture. Synthetic showrooms only; no API requests.
  * ?state=loading|error|empty switches the table state; ?window=unstarted shows
- * a target month that has not started. */
+ * a target month that has not started; ?large=1 adds a lakh-scale showroom. */
 import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, useLocation } from 'react-router-dom';
@@ -11,6 +11,8 @@ import { ShowroomTargetTable } from '../../src/components/sales/ShowroomTargetTa
 import '../../src/styles/globals.css';
 import '../../src/styles/responsive-system.css';
 import '../../src/components/shared/shared.css';
+// The real app entry (src/main.jsx) loads the anvatrix layer last; RecordList collapse and Pager live there.
+import '../../src/anvatrix/anvatrix.css';
 
 const notSet = (actual = null) => ({
     method: null, param: null, is_ratio: false, target: null, actual, actual_ratio: null, achievement_pct: null,
@@ -85,8 +87,15 @@ const STORES = [
     }),
 ];
 
+/* ?large=1 adds one showroom with lakh-scale figures, whose exact rupees say
+   more than the compact ones (the phone exact-rupee lines). */
+const LARGE_STORES = [...STORES, store('QL1', 'Synthetic Lakh Scale', 'data_present', {
+    sale: absolute(612345, [700000]), diamond: notSet(123456), antique: notSet(54321), kitty: notSet(33333),
+}, { category_buckets: { gold_plain: 400000, diamond: 123456, pjws: 54321, others: 34568, unclassified: 0 } })];
+
 function Fixture() {
     const params = new URLSearchParams(window.location.search);
+    const ready = params.get('large') === '1' ? LARGE_STORES : STORES;
     const [state, setState] = useState(params.get('state') || 'ready');
     const [retries, setRetries] = useState(0);
     const location = useLocation();
@@ -105,7 +114,7 @@ function Fixture() {
             </div>
             <SectionCard id="fixture-targets" title="Showroom targets" sub="Synthetic showrooms · no API requests">
                 <ShowroomTargetTable
-                    stores={state === 'ready' ? STORES : []}
+                    stores={state === 'ready' ? ready : []}
                     month={month}
                     actualWindow={actualWindow}
                     loading={state === 'loading'}

@@ -381,6 +381,9 @@ export const VendorAdvanceOrders = () => {
                         variant="ghost"
                         disabled={!listQ.data || data.total === 0 || exporting}
                         onClick={exportOrders}
+                        title={filtered
+                            ? `Exports every order in ${currentTabLabel} that matches the search and month, not only this page`
+                            : `Exports every order in ${currentTabLabel}, not only this page`}
                     />
                 )}
                 secondary={(
@@ -393,7 +396,7 @@ export const VendorAdvanceOrders = () => {
                 )}
             />
 
-            <div className="ax-inline-actions" role="tablist" aria-label="Vendor advance order queues" style={{ flexWrap: 'wrap' }}>
+            <div className="ax-inline-actions aox-tabstrip" role="tablist" aria-label="Vendor advance order queues" style={{ flexWrap: 'wrap' }}>
                 {TABS.map((item) => {
                     const count = item.countKey != null ? counts[item.countKey] : null;
                     const label = item.countKey
@@ -402,6 +405,10 @@ export const VendorAdvanceOrders = () => {
                     return (
                         <Button
                             key={item.value}
+                            id={`vendor-advance-tab-${item.value}`}
+                            role="tab"
+                            aria-selected={tab === item.value}
+                            aria-controls="vendor-advance-panel"
                             label={label}
                             variant={tab === item.value ? 'primary' : 'ghost'}
                             size="sm"
@@ -432,7 +439,7 @@ export const VendorAdvanceOrders = () => {
                 actions={filtered ? <Button label="Clear filters" variant="ghost" onClick={clearFilters} /> : null}
             />
 
-            <div id="vendor-advance-panel" role="tabpanel">
+            <div id="vendor-advance-panel" role="tabpanel" aria-labelledby={`vendor-advance-tab-${tab}`}>
                 <h2 className="ax-section-title">{currentTabLabel}</h2>
                 <p className="ax-muted">{headingCount}</p>
                 {listQ.backgroundError ? <Banner tone="warning" title="Could not refresh orders" body="Previously loaded records remain visible." /> : null}

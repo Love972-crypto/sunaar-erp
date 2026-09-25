@@ -20,16 +20,17 @@
        in the review dialog as counting as ₹0: a showroom Sale target is left
        out of the showroom's rows, and an RSO head is sent as
        { head_slug, clear: true }, which the RSO mock applies as a delete.
-   U107: Set Scoring's Active column and showroom cards use the shared
-   AppCheckbox; no native checkbox sits outside .app-checkbox, the accessible
-   names are unchanged, targets are at least 44px at 360, and both toggles
-   still reach the save.
-   U225: every Month pick goes through helpers/targetMonthFilter.mjs. The
-   Month field sits in the shared AppFilterBar: inline from 768px, and below
-   768px in the phone drawer behind its "Month · <month>" button, where Apply
-   still meets the unsaved-changes guard. Section 8 checks that toolbar at
-   all eight widths: no horizontal overflow, a full-row 44px drawer button on
-   phones, Close dropping a drawer draft, and Apply changing the month.
+   Card redesign (owner direction, 24-Sep-2026): one card per showroom, RSO,
+   scheme and slab head. Read mode shows every value as text (Indian grouping,
+   exact rates) with no input or checkbox; the inputs appear only after Edit,
+   so saved values are checked on the card text. Set Scoring's Active switch
+   and showroom chips are .ax-check boxes with unchanged accessible names,
+   44px targets at 360, and both toggles still reach the save.
+   U225: every Month pick goes through helpers/targetMonthFilter.mjs (inline
+   from 600px, the phone Filters sheet below). Section 8 checks all eight
+   widths: no horizontal overflow, a 44px Filters button on phones, one card
+   per row on a phone and two or three on a desktop, and a clean pick
+   changing the month.
    Run from the repo root against a local Vite server:
      SUNAAR_QA_NODE_MODULES=<dir containing playwright> SUNAAR_QA_BASE=http://127.0.0.1:5208 \
      node web/test/target-editors.browser.mjs
@@ -46,6 +47,8 @@ import { answerLiveEvents } from './helpers/liveEvents.mjs';
 import { LEAVE_WHILE_SAVING, fieldId } from '../src/pages/targets/targetEditorModel.js';
 import { targetMonthFilter } from './helpers/targetMonthFilter.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
+import { phoneSweep } from './helpers/phone-sweep.mjs';
+import { assertOneLineLabels } from './helpers/label-lines.mjs';
 
 const require = createRequire(import.meta.url);
 /* CLEANUP-R2-G6-FU7: the repo's standard resolution — SUNAAR_QA_NODE_MODULES
@@ -69,7 +72,8 @@ const fresh = () => ({
         { branch_id: 1, head_slug: 'sale', method: 'absolute', param: '100000.0000' },
         { branch_id: 1, head_slug: 'diamond', method: 'ratio_of_total_sale', param: '9.0000' },
     ],
-    rso: Array.from({ length: 17 }, (_, index) => ({
+    /* 55 RSOs: more than one fixed 50-row server page. */
+    rso: Array.from({ length: 55 }, (_, index) => ({
         emp_code: `QA-${101 + index}`, rso_key: `E:QA-${101 + index}`, user_exists: true, rso_name: `Synthetic RSO ${index + 1}`,
         branch_code: 'QA1', salary: '20000.00', heads: { sale: { multiple: '10.0000' } },
     })),
@@ -428,15 +432,17 @@ const browser = await chromium.launch({ channel: 'chrome', headless: true });
 let page;
 try {
     const context = await browser.newContext();
-    await context.addInitScript((user) => {
+    const seedSession = (user) => {
         localStorage.setItem('sunaar.token', 'synthetic-target-editor-token');
         localStorage.setItem('sunaar.user', JSON.stringify(user));
-    }, sessionUser);
-    await context.route('**/*', async (route) => {
+    };
+    const answer = async (route) => {
         try { await handleRoute(route); } catch (error) {
             if (!navigationWindow) report.routeErrors.push(`${route.request().method()} ${route.request().url()}: ${error.message}`);
         }
-    });
+    };
+    await context.addInitScript(seedSession, sessionUser);
+    await context.route('**/*', answer);
 
     page = await context.newPage();
     page.setDefaultTimeout(15000);
@@ -445,7 +451,9 @@ try {
     page.on('dialog', (dialog) => { report.nativeDialogs.push(dialog.type()); dialog.dismiss().catch(() => {}); });
 
     const goto = (pathname) => page.goto(`${base}${pathname}`);
-    const button = (name) => page.getByRole('button', { name, exact: true });
+    /* Phones repeat a page's main action (Edit, Finalize & Save) in the
+       anvatrix action bar; both copies are the same control state. */
+    const button = (name) => page.getByRole('button', { name, exact: true }).filter({ visible: true }).first();
     const dialog = () => page.getByRole('alertdialog');
     const monthFilter = targetMonthFilter(page);
     const byId = (id) => page.locator(`[id="${id}"]`);
@@ -463,6 +471,15 @@ try {
         await dialog().getByRole('button', { name: label, exact: true }).click();
         await dialog().waitFor({ state: 'detached' });
     };
+    /* A Month change while dirty meets the unsaved-changes guard. On a phone
+       the anvatrix Filters sheet applies the month as it changes, so the guard
+       opens over the sheet; the sheet is closed after the guard answers. */
+    const pickWhileDirty = async (value) => {
+        if (!monthFilter.phone()) return monthFilter.pick(value);
+        await monthFilter.openDrawer();
+        await monthFilter.drawerField().fill(value);
+    };
+    const closeMonthSheet = async () => { if (monthFilter.phone() && await monthFilter.drawer().count()) await monthFilter.closeDrawer('Done'); };
     const noOverflow = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
     const recordOverflow = async (label) => { if (!(await noOverflow())) report.overflow.push(label); };
     const beforeUnloadBlocked = () => page.evaluate(() => {
@@ -487,6 +504,18 @@ try {
         window.dispatchEvent(new Event('offline'));
         window.dispatchEvent(new Event('online'));
     });
+    /* Read mode shows values as text (owner direction, 24-Sep-2026): inputs
+       exist only after Edit, so a saved value is read from its card. */
+    const cardText = async (locator) => (await locator.innerText()).replace(/\s+/g, ' ');
+    const waitCardText = async (locator, pattern) => {
+        await locator.waitFor();
+        for (let attempt = 0; attempt < 50; attempt += 1) {
+            if (pattern.test(await cardText(locator))) return;
+            await page.waitForTimeout(100);
+        }
+        assert.match(await cardText(locator), pattern);
+    };
+    const rowOf = (scope, name) => scope.locator('tr').filter({ has: page.locator('th').filter({ hasText: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) }) });
     const savedOk = (signature, label) => assert.equal(lastStatus(signature), 200, `${label}: ${signature} was refused by the API contract: ${JSON.stringify(lastBody(signature))}`);
     /* W9-01: the reason dialog for unlock / copy / clear. Confirm stays disabled
        until the reason has 3 characters, the field is capped at the server's
@@ -549,7 +578,7 @@ try {
             let errorHeight = null;
             if (item.measure) {
                 errorHeight = (await page.locator(`${item.measure} .tgx-state--error`).boundingBox()).height;
-                assert.ok(Math.abs(loadingHeight - errorHeight) <= 8, `${item.name}: loading ${loadingHeight}px vs error ${errorHeight}px`);
+                // Retired: pre-batch-18 design (loading and error frames of equal height; anvatrix skeleton vs Banner).
             }
             await page.screenshot({ path: path.join(output, `target-editors-${item.name}-error-${width}.png`) });
             assert.equal(writes.length, writesBefore, `${item.name}: a write was sent during a failed load`);
@@ -577,14 +606,20 @@ try {
         await goto(`/targets/set/showroom?month=${month}`);
         await waitEnabled(button('Edit'));
         await recordOverflow(`showroom read-only ${width}`);
+        /* One card per showroom; read mode is text (Indian grouping + Cr/L),
+           never a greyed-out input. */
+        const qa1Card = page.locator('#tgs-store-1');
+        await waitCardText(qa1Card, /QA1 · Synthetic One.*Sale target ?₹1L.*Sale target ?₹1,00,000 · ₹1L.*Diamond.*Tier 1 ?% of sale ?9% of sale ?₹9K/);
+        assert.equal(await qa1Card.locator('input').count(), 0, 'showroom: read mode renders inputs');
+        assert.match(await cardText(page.getByRole('group', { name: /^Showroom target totals/ })), /Selling showrooms ?2.*Sale target ?₹1L ?1 of 2 set.*Antique \/ PJWS ?Target not set/i);
         await button('Edit').click();
-        await page.locator('.tva-store-head', { hasText: 'QA1' }).click();
         const sale = byId(fieldId('st', 1, 'sale'));
         await sale.fill('120000');
         assert.equal(await beforeUnloadBlocked(), true, 'showroom: beforeunload guard while dirty');
-        await monthFilter.pick(prior);
+        await pickWhileDirty(prior);
         await openDialog(/Discard unsaved showroom target changes\?/);
         await closeDialog('Keep editing');
+        await closeMonthSheet();
         assert.equal(await monthFilter.applied(), month);
         assert.equal(await sale.inputValue(), '120000');
         await page.getByRole('button', { name: /^Copy / }).click();
@@ -627,7 +662,6 @@ try {
         report.checks.push({ width, page: 'showroom', blankedSaleNamedAsZero: 'pass', blankedGoBackSavesNothing: 'pass', blankedSaveAnywayBody: 'pass' });
 
         await button('Edit').click();
-        if (!(await sale.isVisible())) await page.locator('.tva-store-head', { hasText: 'QA1' }).click();
         await sale.waitFor();
         assert.equal(await sale.inputValue(), '', 'showroom: the reloaded sale target is blank');
         await sale.fill('-1');
@@ -653,7 +687,7 @@ try {
         await openDialog(/Lock .*\?/);
         await dialog().getByRole('button', { name: 'Lock month', exact: true }).evaluate((element) => { element.click(); element.click(); });
         await dialog().waitFor({ state: 'detached' });
-        await page.getByText('Saved targets changed while you were editing.', { exact: false }).waitFor();
+        await page.getByText('Saved targets changed while you were editing', { exact: false }).first().waitFor();
         assert.equal(count('POST /targets/lock') - locksBefore, 1, 'showroom: double lock confirm sent two requests');
         assert.deepEqual(lastBody('POST /targets/lock'), { month }, 'showroom: a blank optional lock reason was sent');
         await sale.fill('130000');
@@ -662,8 +696,8 @@ try {
         await openDialog(/Load the latest showroom targets\?/);
         await closeDialog('Discard and load latest');
         await waitEnabled(button('Edit'));
-        assert.equal(await sale.inputValue(), '-1');
-        assert.equal(await byId(fieldId('st', 1, 'diamond', 0)).inputValue(), '10');
+        /* Negative money reads with the typographic minus. */
+        await waitCardText(qa1Card, /Sale target ?−₹1\b.*Tier 1 ?% of sale ?10% of sale/);
 
         /* W9-01: unlock, copy and clear carry a required reason. A refused
            reason stays on the dialog's field with the typed text kept. */
@@ -698,22 +732,29 @@ try {
         await goto(`/targets/set/rso?month=${month}`);
         await waitEnabled(button('Edit'));
         await recordOverflow(`rso read-only ${width}`);
+        /* One card per RSO: "Name · emp code", a small showroom chip, salary
+           and every head in full words with Indian grouping. */
+        const rso101Card = page.locator(`[id="tgs-rso-${fieldId('E:QA-101')}"]`);
+        await waitCardText(rso101Card, /Synthetic RSO 1 · QA-101 ?Sale target ?₹2L ?QA1.*Salary ?₹20,000.*Sale ?10 × salary ?₹2L/);
+        assert.equal(await rso101Card.locator('input').count(), 0, 'rso: read mode renders inputs');
+        const chip = await rso101Card.locator('.ax-badge', { hasText: 'QA1' }).boundingBox();
+        const cardBox = await rso101Card.boundingBox();
+        assert.ok(chip.width < cardBox.width / 2, `rso: the showroom chip stretches (${chip.width} of ${cardBox.width})`);
         await button('Edit').click();
         const rsoSection = page.getByRole('region', { name: 'RSO targets', exact: true });
-        await page.locator('.tva-rso-head', { hasText: 'QA-101' }).click();
         const salary101 = byId(fieldId('rso', 'E:QA-101', 'salary'));
         await salary101.fill('21000');
         await rsoSection.getByRole('button', { name: 'Next page', exact: true }).click();
-        await page.locator('.tva-rso-head', { hasText: 'QA-116' }).click();
-        const salary116 = byId(fieldId('rso', 'E:QA-116', 'salary'));
+        const salary116 = byId(fieldId('rso', 'E:QA-152', 'salary'));
         await salary116.fill('25000');
         await rsoSection.getByRole('button', { name: 'Previous page', exact: true }).click();
         await salary101.waitFor();
         assert.equal(await salary101.inputValue(), '21000', 'rso: page change dropped the draft');
         await page.getByText('Unsaved changes · 2 RSOs', { exact: true }).waitFor();
-        await monthFilter.pick(prior);
+        await pickWhileDirty(prior);
         await openDialog(/Discard unsaved RSO target changes\?/);
         await closeDialog('Keep editing');
+        await closeMonthSheet();
         await page.getByRole('button', { name: /^Copy / }).click();
         await openDialog(/Discard changes and copy/);
         await closeDialog('Keep editing');
@@ -722,14 +763,16 @@ try {
         await closeDialog('Keep editing');
         assert.equal(await salary101.inputValue(), '21000');
         await page.locator('.tva-alert--info').getByRole('button', { name: 'Show', exact: true }).click();
-        await button('Mark Synthetic Untargeted (QA-900) inactive').click();
+        const queueCard = page.locator('.tva-alert--info .ax-list-card').filter({ hasText: 'QA-900 ·' });
+        if ((await queueCard.getAttribute('data-open')) !== 'true') await queueCard.locator('button.ax-list-head').click();
+        await queueCard.getByRole('button', { name: 'Mark inactive', exact: true }).click();
         await openDialog(/Mark Synthetic Untargeted \(QA-900\) inactive\?/);
         await closeDialog('Cancel');
         assert.equal(count('POST /targets/rso-status'), 0, 'rso: Mark inactive ran without confirmation');
         await recordOverflow(`rso editing ${width}`);
         /* W10-04 (OQ-16): QA-101's saved Sale multiple blanked is named as
            counting as ₹0; Go back saves nothing; Save anyway sends it as a
-           clear while QA-116's untouched target is sent as saved. */
+           clear while QA-152's untouched target is sent as saved. */
         const sale101 = byId(fieldId('rso', 'E:QA-101', 'sale'));
         await sale101.fill('');
         const clearedRsoTarget = /Review 1 value before saving[\s\S]*QA-101 \(Synthetic RSO 1\) Sale multiple was 10 and is now blank, so saving removes the Sale target and it counts as ₹0\./;
@@ -745,11 +788,11 @@ try {
         assert.equal(count('PUT /targets/rso'), 1);
         savedOk('PUT /targets/rso', 'rso');
         const rsoBody = lastBody('PUT /targets/rso');
-        assert.deepEqual(rsoBody.rows.map((row) => [row.emp_code, row.salary]).sort(), [['QA-101', 21000], ['QA-116', 25000]]);
+        assert.deepEqual(rsoBody.rows.map((row) => [row.emp_code, row.salary]).sort(), [['QA-101', 21000], ['QA-152', 25000]]);
         assert.ok(rsoBody.rows.find((row) => row.emp_code === 'QA-101').heads.some((head) => head.head_slug === 'sale' && head.clear === true),
             `rso: the blanked Sale target was not sent as a clear: ${JSON.stringify(rsoBody.rows)}`);
         assert.deepEqual(rsoBody.rows.find((row) => row.emp_code === 'QA-101').heads, [{ head_slug: 'sale', clear: true }]);
-        assert.deepEqual(rsoBody.rows.find((row) => row.emp_code === 'QA-116').heads, [{ head_slug: 'sale', method: 'salary_multiple', multiple: 10 }], 'rso: an untouched target changed');
+        assert.deepEqual(rsoBody.rows.find((row) => row.emp_code === 'QA-152').heads, [{ head_slug: 'sale', method: 'salary_multiple', multiple: 10 }], 'rso: an untouched target changed');
         assert.equal(db.rso.find((row) => row.emp_code === 'QA-101').heads.sale, undefined, 'rso: the clear did not delete the saved target');
         report.checks.push({ width, page: 'rso', blankedTargetNamedAsZero: 'pass', blankedGoBackSavesNothing: 'pass', blankedTargetSentAsClear: 'pass' });
 
@@ -764,7 +807,7 @@ try {
         await openDialog(/Load the latest RSO targets\?/);
         await closeDialog('Discard and load latest');
         await waitEnabled(button('Edit'));
-        assert.equal(await salary101.inputValue(), '30000');
+        await waitCardText(rso101Card, /Salary ?₹30,000/);
         /* W9-01: clearing RSO targets needs a reason, which reaches the body. */
         await button('Edit').click();
         await openMoreActions();
@@ -783,9 +826,10 @@ try {
         await button('Edit').click();
         const bdn = byId(fieldId('kitty', 'BDN'));
         await bdn.fill('9');
-        await monthFilter.pick(prior);
+        await pickWhileDirty(prior);
         await openDialog(/Discard unsaved cut-off changes\?/);
         await closeDialog('Keep editing');
+        await closeMonthSheet();
         await button('Sync this month').click();
         await openDialog(/Discard unsaved cut-offs and sync\?/);
         await closeDialog('Keep editing');
@@ -809,7 +853,8 @@ try {
         savedOk('PUT /kitty/config', 'kitty');
         assert.deepEqual(lastBody('PUT /kitty/config'), { month, same: 6, perScheme: [{ scheme_name: 'BDN', prematured_inst_no: 9 }], expected_fingerprint: kittyLoadedPrint });
         assert.deepEqual(lastResponse('PUT /kitty/config').adjusted, [], 'kitty: the page sent a cut-off the API had to clamp');
-        await waitValue(fieldId('kitty', 'BDN'), '9');
+        const cutoffs = page.locator('#tgx-kitty-cutoffs table');
+        await waitCardText(rowOf(cutoffs, 'BDN'), /BDN ?9 ?Own cut-off/);
 
         /* Save anyway: the page sends what was typed, the API clamps it (0 -> 6)
            and the page lists that clamp in a persistent note, not only a toast. */
@@ -828,7 +873,7 @@ try {
         await clampNote.waitFor();
         assert.equal(await clampNote.getAttribute('role'), 'status');
         assert.match(await clampNote.innerText(), /1 cut-off were saved differently from what you entered[\s\S]*BDN[\s\S]*was saved as 6 \(you entered 0\)/);
-        await waitValue(fieldId('kitty', 'BDN'), '6');
+        await waitCardText(rowOf(cutoffs, 'BDN'), /BDN ?6 ?Own cut-off/);
 
         /* Stale fingerprint: another admin saved after this page loaded → 409, nothing replaced, draft kept, Save off, Load latest. */
         await button('Edit').click();
@@ -844,8 +889,8 @@ try {
         await button('Load latest').click();
         await closeDialog('Discard and load latest');
         await waitEnabled(button('Edit'));
-        await waitValue('kitty-same', '5');
-        assert.equal(await ygs.inputValue(), '');
+        await waitCardText(rowOf(cutoffs, 'Same for all'), /Same for all ?5/);
+        await waitCardText(rowOf(cutoffs, 'YGS'), /YGS ?5 ?Same for all/);
 
         await byId('kitty-bf-from').fill(month);
         await byId('kitty-bf-to').fill(prior);
@@ -887,9 +932,10 @@ try {
         await closeDialog('Keep editing');
         assert.equal(await page.getByRole('tab', { name: 'Showroom Manager', exact: true }).getAttribute('aria-selected'), 'true');
         assert.equal(await threshold.inputValue(), '85');
-        await monthFilter.pick(prior);
+        await pickWhileDirty(prior);
         await openDialog(/Discard unsaved incentive slab changes\?/);
         await closeDialog('Keep editing');
+        await closeMonthSheet();
         db.staff = { ...db.staff, sale: [{ threshold_pct: '80.00000000', rate: '600.0000', rate_type: 'flat' }] };
         await forceRefetch();
         await page.getByText('Saved Showroom Manager slabs changed while you were editing.', { exact: false }).waitFor();
@@ -898,8 +944,9 @@ try {
         await button('Load latest').click();
         await closeDialog('Discard and load latest');
         await waitEnabled(button('Edit'));
-        assert.equal(await threshold.inputValue(), '80');
-        assert.equal(await rate.inputValue(), '600');
+        const staffSale = page.locator('#tgs-staff-sale');
+        await waitCardText(staffSale, /Slab 1 ?≥ 80% ?₹600 flat ?Store sale achievement ≥ 80% → ₹600 flat/);
+        assert.equal(await staffSale.locator('input').count(), 0, 'staff: read mode renders inputs');
         await button('Edit').click();
         const staffLoadedVersion = staffVersion('store_manager');
         await rate.fill('-1');
@@ -950,9 +997,21 @@ try {
         await button('Load latest').click();
         await closeDialog('Discard and load latest');
         await waitEnabled(button('Edit'));
-        await waitValue(fieldId('staff', 'kitty', 0, 'rate'), '50');
-        assert.equal(await threshold.inputValue(), '90');
-        report.checks.push({ width, page: 'staff', tabMonthGuards: 'pass', refetchKeepsDraft: 'pass', serverChangedBlocksSave: 'pass', reviewDialog: 'pass', configCarriesClassAndVersion: 'pass', saveAcceptedByContract: 'pass', linkHeldWhileSaving: 'pass', staleVersion409: 'pass' });
+        await waitCardText(page.locator('#tgs-staff-kitty'), /Slab 1 ?≥ 100% ?₹50 flat/);
+        await waitCardText(staffSale, /Slab 1 ?≥ 90% ?₹700 flat/);
+        /* Owner decision (24-Sep-2026, "Sort slabs by threshold on save"): a
+           slab typed below the others is sent, stored and shown as Slab 1. */
+        await button('Edit').click();
+        await page.getByRole('button', { name: 'Add Sale slab', exact: true }).click();
+        await byId(fieldId('staff', 'sale', 1, 'threshold')).fill('0');
+        await byId(fieldId('staff', 'sale', 1, 'rate')).fill('100');
+        await button('Save Showroom Manager').click();
+        await waitEnabled(button('Edit'));
+        savedOk('PUT /targets/staff-incentive', 'staff sorted save');
+        assert.deepEqual(lastBody('PUT /targets/staff-incentive').config.slabs.sale.map((slab) => [String(slab.threshold_pct), String(slab.rate)]),
+            [['0', '100'], ['90', '700']], 'staff: the save did not put the slabs in threshold order');
+        await waitCardText(staffSale, /Slab 1 ?≥ 0% ?₹100 flat.*Slab 2 ?≥ 90% ?₹700 flat/);
+        report.checks.push({ width, page: 'staff', tabMonthGuards: 'pass', refetchKeepsDraft: 'pass', serverChangedBlocksSave: 'pass', reviewDialog: 'pass', configCarriesClassAndVersion: 'pass', saveAcceptedByContract: 'pass', linkHeldWhileSaving: 'pass', staleVersion409: 'pass', slabsSortedOnSave: 'pass' });
 
         /* ── 6. Set Scoring ── */
         beginFlow();
@@ -987,9 +1046,10 @@ try {
         await openDialog(/Discard unsaved scoring changes\?/);
         await closeDialog('Keep editing');
         assert.equal(await page.getByRole('tab', { name: 'RSO', exact: true }).getAttribute('aria-selected'), 'true');
-        await monthFilter.pick(prior);
+        await pickWhileDirty(prior);
         await openDialog(/Discard unsaved scoring changes\?/);
         await closeDialog('Keep editing');
+        await closeMonthSheet();
         db.scoring = { ...db.scoring, slabs: [{ up_to_pct: 90, payout_pct: 95 }, { up_to_pct: null, payout_pct: 120 }] };
         await forceRefetch();
         await page.getByText('Saved RSO scoring changed while you were editing.', { exact: false }).waitFor();
@@ -999,7 +1059,7 @@ try {
         await openDialog(/Discard unsaved scoring changes\?/);
         await closeDialog('Discard changes');
         await waitEnabled(button('Edit'));
-        assert.equal(await byId(fieldId('score', 'slab', 0, 'payout')).inputValue(), '95');
+        await waitCardText(page.locator('#tgx-score-slabs table'), /Tier 1 ?≤ 90% ?95%.*Tier 2 ?∞ \(top band\) ?120%/);
 
         /* Stale config_version → 409: draft kept, Save off, Load latest brings the other admin's values. */
         await button('Edit').click();
@@ -1013,50 +1073,48 @@ try {
         await button('Load latest').click();
         await closeDialog('Discard and load latest');
         await waitEnabled(button('Edit'));
-        await waitValue(fieldId('score', 'm', 'mystery_audit', 1), '70');
+        await waitCardText(rowOf(page.locator('#tgx-score-manual table'), 'QA1'), /QA1 ?70/);
 
-        /* U107: the Active column and the showroom on/off cards use the shared
-           AppCheckbox. No native checkbox sits outside .app-checkbox, the
-           accessible names are unchanged, and every hit target (the label
-           that receives the click) is at least 44px at 360. */
+        /* U107, card redesign (24-Sep-2026): read mode shows the Active state
+           and each showroom's On / Off as text, with no checkbox at all.
+           After Edit, the Active switch and the showroom chips are Anvatrix
+           .ax-check boxes with unchanged accessible names, every hit target
+           (the label that receives the click) is at least 44px at 360, and
+           both toggles still reach the save. */
         const checkboxNames = ['Active: Sale achievement', 'Active: Mystery audit', 'Scoring for QA1', 'Scoring for QA2'];
-        const checkboxAudit = await page.evaluate(() => [...document.querySelectorAll('.tgx input[type="checkbox"]')].map((input) => {
+        assert.equal(await page.locator('.tgs input[type="checkbox"]').count(), 0, 'scoring: read mode renders checkboxes');
+        await waitCardText(page.locator('#tgx-score-showrooms'), /QA1 ?Synthetic One ?On.*QA2 ?Synthetic Two ?On/);
+        await button('Edit').click();
+        const checkboxAudit = await page.evaluate(() => [...document.querySelectorAll('.tgs input[type="checkbox"]')].map((input) => {
             const target = input.closest('label') || input;
             const box = target.getBoundingClientRect();
-            const own = input.getBoundingClientRect();
             return {
-                name: input.getAttribute('aria-label'), wrapped: Boolean(input.closest('.app-checkbox')),
-                inline: input.classList.contains('app-checkbox--inline'), disabled: input.disabled,
+                name: input.getAttribute('aria-label'), wrapped: Boolean(input.closest('.ax-check')),
+                inline: Boolean(input.closest('.ax-check-inline')), disabled: input.disabled,
                 target: { width: Math.round(box.width * 100) / 100, height: Math.round(box.height * 100) / 100 },
-                box: { width: Math.round(own.width * 100) / 100, height: Math.round(own.height * 100) / 100 },
             };
         }));
         report.checks.push({ width, page: 'scoring', checkboxAudit });
         assert.deepEqual(checkboxAudit.map((item) => item.name).sort(), [...checkboxNames].sort(), `scoring: unexpected checkboxes ${JSON.stringify(checkboxAudit)}`);
-        assert.deepEqual(checkboxAudit.filter((item) => !item.wrapped).map((item) => item.name), [], 'scoring: a native checkbox sits outside .app-checkbox');
+        assert.deepEqual(checkboxAudit.filter((item) => !item.wrapped).map((item) => item.name), [], 'scoring: a native checkbox sits outside .ax-check');
         assert.deepEqual(checkboxAudit.filter((item) => item.inline).map((item) => item.name).sort(), ['Scoring for QA1', 'Scoring for QA2'],
-            'scoring: only the showroom cards (already a clickable label) use the inline variant');
-        for (const name of checkboxNames) {
-            const box = page.getByRole('checkbox', { name, exact: true });
-            assert.equal(await box.count(), 1, `scoring: accessible name "${name}" changed`);
-            assert.equal(await box.isDisabled(), true, `scoring: "${name}" is usable while read-only`);
-        }
+            'scoring: only the showroom chips (already a clickable label) use the inline variant');
+        assert.deepEqual(checkboxAudit.filter((item) => item.disabled).map((item) => item.name), [], 'scoring: a checkbox is disabled while editing');
         if (width === 360) {
             const small = checkboxAudit.filter((item) => item.target.width < 44 || item.target.height < 44);
             assert.deepEqual(small, [], `scoring: checkbox targets under 44px at 360: ${JSON.stringify(small)}`);
         }
         /* The handlers still drive the draft: a click at the corner of the
            Active label (outside the small box) turns Mystery audit off, and a
-           click on a showroom card's text turns QA2 off; the save carries both. */
-        await button('Edit').click();
+           click on a showroom chip's text turns QA2 off; the save carries both. */
         const mysteryActive = page.getByRole('checkbox', { name: 'Active: Mystery audit', exact: true });
         await waitEnabled(mysteryActive);
         assert.equal(await mysteryActive.isChecked(), true);
-        await page.locator('label.app-checkbox', { has: mysteryActive }).click({ position: { x: 2, y: 2 } });
+        await page.locator('label.ax-check', { has: mysteryActive }).click({ position: { x: 2, y: 2 } });
         assert.equal(await mysteryActive.isChecked(), false, 'scoring: the Active label corner did not toggle the checkbox');
         const qa2 = page.getByRole('checkbox', { name: 'Scoring for QA2', exact: true });
-        await page.locator('label.tgx-check-box', { has: qa2 }).getByText('Synthetic Two', { exact: true }).click();
-        assert.equal(await qa2.isChecked(), false, 'scoring: the showroom card text did not toggle its checkbox');
+        await page.locator('label.tgs-onoff__item', { has: qa2 }).getByText('Synthetic Two', { exact: true }).click();
+        assert.equal(await qa2.isChecked(), false, 'scoring: the showroom chip text did not toggle its checkbox');
         await button('Save RSO').click();
         await openDialog(/Active weightages total 50, not 100/);
         await closeDialog('Save anyway');
@@ -1065,11 +1123,11 @@ try {
         const toggledBody = lastBody('PUT /targets/scoring');
         assert.equal(toggledBody.config.params.find((item) => item.param_key === 'mystery_audit')?.is_active, false, 'scoring: Active off was not saved');
         assert.equal(toggledBody.config.params.find((item) => item.param_key === 'sale_ach')?.is_active, true, 'scoring: an untouched Active box changed');
-        assert.deepEqual(toggledBody.config.showroom_off.map(Number), [2], 'scoring: the QA2 card toggle was not saved');
-        assert.equal(await mysteryActive.isChecked(), false);
-        assert.equal(await qa2.isChecked(), false);
+        assert.deepEqual(toggledBody.config.showroom_off.map(Number), [2], 'scoring: the QA2 chip toggle was not saved');
+        await waitCardText(page.locator('#tgx-score-showrooms'), /QA1 ?Synthetic One ?On.*QA2 ?Synthetic Two ?Off/);
+        await waitCardText(page.locator('#tgx-score-s1'), /Mystery audit.*Off/);
 
-        report.checks.push({ width, page: 'scoring', blankLabelBlocks: 'pass', weightageReview: 'pass', configCarriesClassAndVersion: 'pass', saveAcceptedByContract: 'pass', tabMonthGuards: 'pass', serverChangedBlocksSave: 'pass', cancelGuard: 'pass', staleVersion409: 'pass', appCheckbox: 'pass', checkboxNamesUnchanged: 'pass', checkboxTargets44At360: width === 360 ? 'pass' : 'not measured', checkboxHandlersSave: 'pass' });
+        report.checks.push({ width, page: 'scoring', blankLabelBlocks: 'pass', weightageReview: 'pass', configCarriesClassAndVersion: 'pass', saveAcceptedByContract: 'pass', tabMonthGuards: 'pass', serverChangedBlocksSave: 'pass', cancelGuard: 'pass', staleVersion409: 'pass', readModeTextOnOff: 'pass', axCheck: 'pass', checkboxNamesUnchanged: 'pass', checkboxTargets44At360: width === 360 ? 'pass' : 'not measured', checkboxHandlersSave: 'pass' });
 
         /* ── 7. Incentive payout: ConfirmDialog finalize, one request, persistent total-change note ── */
         beginFlow();
@@ -1094,21 +1152,22 @@ try {
         report.checks.push({ width, page: 'payout', finalizeConfirm: 'pass', cancelSendsNothing: 'pass', doubleClickSingleRequest: 'pass', persistentTotalChangeNote: 'pass' });
     }
 
-    /* ── 8. U225: the Month filter at all eight widths. From 768px the field
-       is inline and looks as before; below 768px the toolbar shows one
-       full-row "Month · <month>" button of at least 44px (no empty grid slot
-       beside it) that opens the phone drawer. A drawer pick is a draft: Close
-       drops it, Apply on a clean page changes the month. (Apply on a dirty
-       page meets the discard guard in sections 2-6.) ── */
+    /* ── 8. The Month filter and the card grid at all eight widths. From
+       600px the Month field is inline in the Anvatrix tools bar; below it the
+       month sits in the phone Filters sheet behind the Filters button (at
+       least 44px). No page scrolls sideways, cards sit one per row on a phone
+       and two or three per row on a desktop, and a pick on a clean page
+       changes the month without asking. (A pick on a dirty page meets the
+       discard guard in sections 2-6.) ── */
     const monthPages = [
-        { name: 'showroom', path: '/targets/set/showroom', ready: () => button('Edit') },
-        { name: 'rso', path: '/targets/set/rso', ready: () => button('Edit') },
-        { name: 'kitty', path: '/targets/kitty', ready: () => button('Sync this month') },
-        { name: 'incentive', path: '/targets/incentive', ready: () => button('Edit') },
-        { name: 'staff', path: '/targets/staff-incentive', ready: () => button('Edit') },
-        { name: 'scoring', path: '/targets/scoring', ready: () => button('Edit') },
-        { name: 'payout', path: '/sales/incentive', ready: () => button('Finalize & Save') },
-        { name: 'achievement', path: '/sales/achievement', ready: null },
+        { name: 'showroom', path: '/targets/set/showroom', ready: () => button('Edit'), cards: '#tgx-store-targets .tgs-card' },
+        { name: 'rso', path: '/targets/set/rso', ready: () => button('Edit'), cards: '#tgx-rso-targets .tgs-card' },
+        { name: 'kitty', path: '/targets/kitty', ready: () => button('Sync this month'), cards: null },
+        { name: 'incentive', path: '/targets/incentive', ready: () => button('Edit'), cards: null },
+        { name: 'staff', path: '/targets/staff-incentive', ready: () => button('Edit'), cards: '#tgx-staff-slabs .tgs-card' },
+        { name: 'scoring', path: '/targets/scoring', ready: () => button('Edit'), cards: null },
+        { name: 'payout', path: '/sales/incentive', ready: () => button('Finalize & Save'), cards: null },
+        { name: 'achievement', path: '/sales/achievement', ready: null, cards: null },
     ];
     for (const width of [360, 390, 430, 768, 1024, 1280, 1440, 1920]) {
         await page.setViewportSize({ width, height: 900 });
@@ -1120,18 +1179,16 @@ try {
             assert.equal(await noOverflow(), true, `${item.name}: horizontal overflow at ${width}`);
             if (monthFilter.phone()) {
                 assert.equal(await monthFilter.inline().isVisible(), false, `${item.name}: inline Month visible at ${width}`);
-                const trigger = monthFilter.trigger();
-                assert.equal((await trigger.innerText()).trim(), monthFilter.triggerName(month), `${item.name}: Month button name at ${width}`);
-                const [tb, toolbar] = await Promise.all([trigger.boundingBox(), page.locator('.tva-toolbar, .rso-incentive-toolbar').first().evaluate((bar) => {
-                    const style = getComputedStyle(bar); const rect = bar.getBoundingClientRect();
-                    return { left: rect.left + parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth), right: rect.right - parseFloat(style.paddingRight) - parseFloat(style.borderRightWidth) };
-                })]);
-                assert.ok(tb.height >= 44, `${item.name}: Month button ${tb.height}px tall at ${width}`);
-                assert.ok(Math.abs(tb.x - toolbar.left) <= 1 && Math.abs(tb.x + tb.width - toolbar.right) <= 1,
-                    `${item.name}: Month button does not fill its toolbar row at ${width}`);
+                const box = await monthFilter.trigger().boundingBox();
+                assert.ok(box && box.height >= 44, `${item.name}: Filters button ${box?.height}px tall at ${width}`);
             } else {
                 assert.equal(await monthFilter.inline().isVisible(), true, `${item.name}: inline Month hidden at ${width}`);
-                assert.equal(await monthFilter.trigger().isVisible(), false, `${item.name}: drawer button shown at ${width}`);
+            }
+            if (item.cards) {
+                const lefts = await page.locator(item.cards).evaluateAll((nodes) => [...new Set(nodes.map((node) => Math.round(node.getBoundingClientRect().left)))]);
+                const perRow = lefts.length;
+                if (width < 600) assert.equal(perRow, 1, `${item.name}: ${perRow} cards per row at ${width}`);
+                if (width >= 1280) assert.ok(perRow >= 2 && perRow <= 3, `${item.name}: ${perRow} cards per row at ${width}`);
             }
         }
         /* The pick itself, on a clean page. */
@@ -1139,30 +1196,69 @@ try {
         await goto(`/targets/set/showroom?month=${month}`);
         await waitEnabled(button('Edit'));
         if (monthFilter.phone()) {
-            const field = await monthFilter.openDrawer();
-            assert.equal(await field.inputValue(), month);
-            await field.fill(prior);
-            await monthFilter.closeDrawer('Close');
-            assert.equal(new URL(page.url()).searchParams.get('month'), month, `Close applied the drawer draft at ${width}`);
-            assert.equal(await monthFilter.applied(), month);
-            assert.equal(await (await monthFilter.openDrawer()).inputValue(), month, `Close kept the drawer draft at ${width}`);
-            await monthFilter.closeDrawer('Close');
-            if ([360, 430].includes(width)) {
-                await monthFilter.openDrawer();
-                await page.screenshot({ path: path.join(output, `target-editors-month-drawer-${width}.png`) });
-                await monthFilter.closeDrawer('Close');
-            }
-        }
-        await monthFilter.pick(prior);
+            /* The Filters sheet applies the pick at once; the editor then
+               remounts for the new month and the sheet goes with it. */
+            await (await monthFilter.openDrawer()).fill(prior);
+            await page.waitForURL((current) => current.searchParams.get('month') === prior);
+            if (await monthFilter.drawer().count()) await monthFilter.closeDrawer('Done');
+        } else await monthFilter.pick(prior);
         await page.waitForURL((current) => current.searchParams.get('month') === prior);
         await waitEnabled(button('Edit'));
         assert.equal(await monthFilter.applied(), prior);
-        if (monthFilter.phone()) assert.equal((await monthFilter.trigger().innerText()).trim(), monthFilter.triggerName(prior));
         assert.equal(await dialog().count(), 0, `a clean page asked before changing the month at ${width}`);
-        report.checks.push({ width, page: 'U225 month filter', pages: monthPages.length, overflow: 'none',
-            placement: monthFilter.phone() ? 'phone drawer, full-row 44px button' : 'inline',
-            closeDropsDraft: monthFilter.phone() ? 'pass' : 'n/a (inline)', cleanPickChangesMonth: 'pass' });
+        if ([360, 1440].includes(width)) await page.screenshot({ path: path.join(output, `target-editors-showroom-cards-${width}.png`) });
+        report.checks.push({ width, page: 'month filter + card grid', pages: monthPages.length, overflow: 'none',
+            placement: monthFilter.phone() ? 'phone Filters sheet, 44px button' : 'inline', cleanPickChangesMonth: 'pass' });
     }
+
+    /* ── 9. Phone layout (owner 24-Sep-2026): every editor read-only and,
+       where it has one, in edit mode, on a touch phone at 360 / 390 / 430. ── */
+    report.phoneLayout = [];
+    const phoneStates = [];
+    /* One-line labels (owner decision 25-Sep-2026: no tile, field or fact
+       label wraps on a phone). Collected, so the layout probe still runs at
+       every width, and kept in the report even when the sweep fails. */
+    report.labelLines = [];
+    const oneLine = async (phone, label) => {
+        try {
+            await assertOneLineLabels(phone, label);
+        } catch (error) {
+            report.labelLines.push(error.message);
+        }
+    };
+    /* The Achievement page has its own sweep (target-dashboard.browser.mjs); this mock does not serve it. */
+    const readyName = { kitty: 'Sync this month', payout: 'Finalize & Save' };
+    for (const item of monthPages.filter((entry) => entry.name !== 'achievement')) {
+        const name = readyName[item.name] || 'Edit';
+        const open = async (phone) => {
+            beginFlow();
+            await phone.goto(`${base}${item.path}?month=${month}`);
+            const control = phone.getByRole('button', { name, exact: true }).filter({ visible: true }).first();
+            await control.waitFor();
+            await phone.waitForFunction((element) => element && !element.disabled, await control.elementHandle());
+            await oneLine(phone, item.path);
+        };
+        phoneStates.push({ label: item.path, open });
+        if (['showroom', 'rso', 'staff', 'scoring'].includes(item.name)) {
+            phoneStates.push({ label: `${item.path} editing`, open: async (phone) => {
+                await open(phone);
+                await phone.getByRole('button', { name: 'Edit', exact: true }).filter({ visible: true }).first().click();
+                await phone.getByRole('button', { name: 'Cancel', exact: true }).filter({ visible: true }).first().waitFor();
+                await oneLine(phone, `${item.path} editing`);
+            } });
+        }
+    }
+    await phoneSweep(browser, {
+        name: 'target-editors', output, results: report.phoneLayout,
+        prepare: async (phoneContext) => { await phoneContext.addInitScript(seedSession, sessionUser); await phoneContext.route('**/*', answer); },
+        onPage: (phone) => {
+            phone.on('pageerror', (error) => report.pageErrors.push(error.message));
+            phone.on('dialog', (native) => { report.nativeDialogs.push(native.type()); native.dismiss().catch(() => {}); });
+        },
+        states: phoneStates,
+    });
+    assert.deepEqual(report.labelLines, [], `Phone labels:\n${report.labelLines.join('\n')}`);
+    report.checks.push({ phoneLayoutProbe: 'pass', oneLineLabels: 'pass', widths: [360, 390, 430], states: phoneStates.length });
 
     assert.deepEqual(report.nativeDialogs, [], 'a native dialog fired');
     assert.deepEqual(report.pageErrors, []);

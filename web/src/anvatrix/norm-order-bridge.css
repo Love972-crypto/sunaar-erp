@@ -44,3 +44,30 @@
 .norm-slab-editor__row legend { font-size: var(--fs-sm); color: var(--ink-muted); }
 .norm-grid-field { min-width: 0; width: var(--control-height-md); }
 @media (max-width: 47.9375rem) { .norm-slab-editor__row { grid-template-columns: minmax(0, 1fr); } }
+
+/* Phones (owner request 24-Sep-2026): the footer wrapped into a ragged
+   "Selected ... Close" line with Review cart alone under it at the right.
+   Below 600px the selection note takes its own line and Close / Review cart
+   are two equal cells side by side. */
+@media (max-width: 599px) {
+    .norm-order__footer {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        align-items: center;
+    }
+    .norm-order__selected { grid-column: 1 / -1; }
+    .norm-order__selected:empty { display: none; }
+    .norm-order__footer > .ax-btn { width: 100%; min-width: 0; }
+    /* The drawer foot is a right-aligned flex row, so the grid shrank to its
+       buttons' width and hugged the right edge (Close and Review cart 147px
+       each at 430, the note starting 84px in). It takes the foot's width. */
+    .norm-order__footer { flex: 1 1 100%; width: 100%; }
+    /* The four figure tiles: a label that wraps ("Stock (basis: all on-hand
+       tags)") dropped its figure 19.5px below the Norm figure beside it. The
+       label, figure and note of the tiles on one line share their rows. */
+    .norm-order__capacity > div {
+        grid-row: span 3;
+        grid-template-rows: subgrid;
+        row-gap: var(--space-1);
+    }
+}

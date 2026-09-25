@@ -1,39 +1,59 @@
-import { PageHeader, Section, Surface, Tools } from "../../anvatrix/Chrome.jsx";
-import { Stat, Banner, EmptyState, Pager, RecordList, SkeletonRows } from '../../anvatrix/Data.jsx';
-import { SelectField } from "../../anvatrix/Fields.jsx"; /* ───────────────────────────────────────────────────────────────────────
+/* ───────────────────────────────────────────────────────────────────────
 Vendor Turn — rotation analysis per vendor (Sir's formula).
 Page: /sales/vendor-turn · Root: Surface + PageHeader
-W6-05 (UIA-09, UIA-10, UIA-20, UIA-22):
-- shared controls only: Surface/PageHeader, Tools (AppDatePicker ×2,
-AppInput, AppSearchBar, AppButton chips), AppDropdown sort, AppButton
-icon actions. No raw input, select or button element in this file,
-so the phone drawer, 44px targets and focus rings come from the
-shared layer instead of page CSS.
-- the scorecard is an AppDataTable: real <table> semantics, a Details
-disclosure per row (never a button carrying the row role), a mobile card and
-the canonical attached fixed-15 pagination footer.
-- honest states: a failed category breakdown stores { error } and shows
-a role="alert" with Retry (never "No activity"); the list error is
-shown once, inline, with no toast; a failed background refresh shows a
-role="status" stale note and the freshness chip reads "updated …".
-- Pearl & Platinum tokens only — colours live in styles/vendor-turn.css;
-the printable calculation guide is Roboto Condensed with token colours read
-from the live theme.
-W10-05 (UIA-22, UIB-09; owner OQ-18): category dots and the stock-age bar
-are CSS classes backed by the final --color-category-* / --color-age-*
-theme tokens (no hex anywhere in this file), the KPI icons are neutral
-line icons (no gem, sparkle or ring), and on a phone Reload and Excel sit
-behind one "More actions" button (UIA-20).
+
+Decision first (owner, 24-Sep-2026): the page opens on the verdict, not
+on a wall of figures.
+- Top: five clickable buckets — All, Fast, OK, Slow, Dead (owner,
+  24-Sep-2026). The four verdicts are disjoint: Dead is the Slow verdict
+  whose existing dead-stock trigger (≥ 25% of today's stock 365+ days old)
+  fired, Slow is every other Slow vendor. Every bucket shows its vendor
+  count AND ₹ stuck at once, from the server's summary.buckets, which are
+  computed under the same filters as the list but without the verdict, so
+  selecting a bucket never moves the tiles. ₹ stuck is the plain sum of the
+  vendors whose stock value is known; when only some are, the tile says
+  "n of m vendors"; when none is, "Not reported" — never ₹0.
+  Clicking a bucket filters the list (the same `verdicts` payload the
+  Verdict filter sends); clicking it again, or All, clears it. Desktop
+  (1024 up): one row of five equal tiles; tablet: All across the top, the
+  four verdicts in the row below; phone: All across the top, then two by
+  two. The count and the ₹ figure never wrap inside a tile.
+- Under the buckets: one line with freshness (sales live, stock = latest
+  nightly snapshot) and the active filters, each removable, plus the
+  "How this is worked out" disclosure and the printable guide.
+- The vendor list (anvatrix RecordList): one row per vendor — name, turn
+  bar (relative to the best vendor on screen, labelled with the real
+  value), ₹ stuck, sell-through, rotation days, verdict pill. On desktop a
+  column head sorts by the existing server sort keys; the full sort menu
+  stays in "Sort by". Received, Sold, Stock, Months, Dead %, Window ₹ and
+  the rest sit in the expanded detail with the category breakdown and the
+  stock aging (a failed breakdown is a role="alert" with Retry, never
+  "No activity").
+- The filter bar is built here from the shared fields (not the Tools
+  bar) so every field has a short visible label and every control shares
+  one top edge and one height; hints sit in one line under the bar; on a
+  phone the fields stack one per row behind a Filters button.
+- Honest states kept: one inline list error (no toast), a role="status"
+  stale note when a background refresh fails, the incomplete stock
+  snapshot warning, the min-pieces field error, and "Not reported" for
+  anything the API did not report.
+Shared controls only (no raw control markup); colours are anvatrix tokens
+in anvatrix/vendor-turn-bridge.css; the printable guide is Roboto
+Condensed with token colours read from the live theme. Category dots and
+the stock-age ramp are CSS classes over theme tokens, always labelled.
 Data contract unchanged: salesApi.vendorTurn / vendorTurnBreakdown /
 vendorTurnExportXlsx with the same payloads (from, to, page, perPage,
-q, sortBy, minPieces, verdicts, mainCategories, basis).
+q, sortBy, minPieces, verdicts, mainCategories, basis — verdicts may now
+carry 'dead'), and no call the page did not already make.
 ─────────────────────────────────────────────────────────────────── */
 
-
-
 import { useEffect, useMemo, useState } from 'react';
-import { Button, IconButton } from '../../anvatrix/Button.jsx';
 import toast from 'react-hot-toast';
+import { PageHeader, Section, Surface } from '../../anvatrix/Chrome.jsx';
+import { Stat, Banner, EmptyState, Pager, RecordList, SkeletonRows } from '../../anvatrix/Data.jsx';
+import { DateField, MultiSelect, SearchField, SelectField, TextField } from '../../anvatrix/Fields.jsx';
+import { Button } from '../../anvatrix/Button.jsx';
+import { Icon } from '../../anvatrix/icons.jsx';
 import robotoCondensedUrl from '../../anvatrix/design/fonts/RobotoCondensed-VF.woff2?url';
 import robotoCondensedItalicUrl from '../../anvatrix/design/fonts/RobotoCondensed-Italic-VF.woff2?url';
 
@@ -44,35 +64,28 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { canExportStock } from '../../utils/permissions.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { businessToday } from '../../utils/salesReporting.js';
-import {
-  compactRs, fullRs, compactN, fullN, prettyDate } from
-'../../utils/numberFormat.js';
+import { compactRs, fullRs, prettyDate } from '../../utils/numberFormat.js';
 /* Neutral line icons only (owner OQ-18): no gem, sparkle or ring. */
-import {
-  IconReports, IconRefresh, IconDownload, IconInfo, IconClock, IconCoins,
-  IconRotate, IconShield, IconChevD } from
-'../../components/ui/Icons.jsx';
+import { IconRefresh, IconInfo, IconClock, IconShield } from '../../components/ui/Icons.jsx';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
-
-
+import {
+  known, NOT_REPORTED, VERDICT_KEYS, VERDICT_META, BUCKET_KEYS, verdictOf, rotationLabel, moneyLabel,
+  verdictScope, toggleBucket, bucketScopeKey, rememberBuckets, bucketFigures, coverageLabel, stuckCaption,
+  turnShares, networkTotals } from
+'./vendorTurnModel.js';
 
 /* ─── Date helpers — Asia/Kolkata, never the browser's local day ────── */
 const todayIST = businessToday;
 /* First day of the current IST month — default window-from. The window only
-   narrows the "Revenue in window" columns; lifetime metrics ignore it. */
+   narrows the "Revenue in window" figures; lifetime metrics ignore it. */
 const monthStartIST = () => `${businessToday().slice(0, 7)}-01`;
 
 /* ─── Number helpers ────────────────────────────────────────────────────
-   A figure is KNOWN only when the API reported a finite number. Missing is
-   never zero (AGENTS rule 28): an absent sell-through renders "Not reported",
-   while a measured 0 still renders 0 / ₹0. */
-const known = (v) => v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v));
-
-const NOT_REPORTED = 'Not reported';
-
+   known() / NOT_REPORTED live in vendorTurnModel.js: an absent figure
+   renders "Not reported", while a measured 0 still renders 0 / ₹0. */
 const fmtN = (n) => known(n) ? Number(n).toLocaleString('en-IN') : NOT_REPORTED;
 const fmtPct = (n) => known(n) ? `${Number(n).toFixed(Number(n) >= 100 ? 0 : 1)}%` : NOT_REPORTED;
-const fmtRs = (n) => known(n) ? compactRs(n) : NOT_REPORTED;
+const fmtRs = moneyLabel;
 const rsTitle = (n) => known(n) ? fullRs(n) : NOT_REPORTED;
 const fixed = (n, digits = 2) => known(n) ? Number(n).toFixed(digits) : NOT_REPORTED;
 
@@ -96,59 +109,17 @@ const fmtWt = (n, unit) => {
   })} ${unit}`;
 };
 
-/* Compact weight for KPI tiles — 1.24 L g reads better than 1,24,170.0 g. */
-const compactWt = (n, unit) => {
-  if (!known(n)) return NOT_REPORTED;
-  const v = Number(n);
-  if (unit !== 'ct' && v >= 1e5) return `${(v / 1e5).toFixed(2)} L ${unit}`;
-  if (unit !== 'ct' && v >= 1e3) return `${(v / 1e3).toFixed(1)}k ${unit}`;
-  return fmtWt(v, unit);
-};
-
 const BASIS_OPTIONS = [
 { value: 'pieces', label: 'Pieces' },
 { value: 'weight', label: 'Weight' }];
 
 
-/* Rotation: null = no usable age data (post-fix API) · 0 with sold>0 =
-   genuine same-day seller · 0 with sold=0 = legacy no-data sentinel
-   (pre-deploy API). Render "Not reported" only for true no-data. */
-const rotationLabel = (r) => {
-  const rot = r.avgRotationDays;
-  if (!known(rot)) return NOT_REPORTED;
-  if (Number(rot) === 0 && !(r.soldLifetime > 0)) return NOT_REPORTED;
-  return `${fmtN(rot)} d`;
-};
-
-/* Verdict — server row.verdict is the source of truth (SQL `labelled`
-   CTE). This fallback mirrors the same thresholds for any race where a
-   row arrives unlabelled: green = turn ≥ 3 AND measured rotation ≤ 90d;
-   red = turn < 1.5 OR rotation > 270d OR dead ≥ 25%. */
-const verdictOf = (r) => {
-  if (r.verdict) return r.verdict;
-  const rot = r.avgRotationDays;
-  const measured = known(rot) && (Number(rot) > 0 || r.soldLifetime > 0);
-  if (r.turnPctPerMonth >= 3 && measured && rot <= 90) return 'green';
-  if (measured && rot > 270 || r.turnPctPerMonth < 1.5 || r.deadStockPct >= 25) return 'red';
-  return 'amber';
-};
-
-const VERDICT_META = {
-  green: { label: 'Fast', advice: 'Maintain or expand orders' },
-  amber: { label: 'OK', advice: 'Hold — review category mix' },
-  red: { label: 'Slow', advice: 'Reduce orders or liquidate stock' }
-};
-
-const VERDICT_OPTIONS = [
-{ value: 'green', label: 'Fast' },
-{ value: 'amber', label: 'OK' },
-{ value: 'red', label: 'Slow' }];
-
+const VERDICT_OPTIONS = VERDICT_KEYS.map((value) => ({ value, label: VERDICT_META[value].label }));
 
 /* Canonical category series. No colour lives here: each option's slug
-   selects a .vtx-catdot--<slug> class backed by the final theme.css
-   --color-category-* tokens (light and dark; W10-05). Every dot is paired
-   with its text label, never colour alone. */
+   selects a .vtx-catdot--<slug> class backed by the theme chart tokens
+   (light and dark). Every dot is paired with its text label, never
+   colour alone. */
 const CATEGORY_OPTIONS = [
 { value: 'gold-plain', label: 'Gold Plain' },
 { value: 'diamond-jewellery', label: 'Diamond' },
@@ -157,8 +128,8 @@ const CATEGORY_OPTIONS = [
 
 
 /* 5-tier age buckets — same ranges as Stock Overview. No colour lives
-   here: each tier selects a .vtx-age--<tone> class backed by the final
-   theme.css --color-age-* tokens (W10-05), always shown with its label. */
+   here: each tier selects a .vtx-age--<tone> class backed by the theme
+   state tokens, always shown with its label. */
 const AGE_BUCKETS = [
 { key: 'piecesNormal', wtKey: 'wtNormal', label: 'Normal', range: '<90d' },
 { key: 'piecesMonitor', wtKey: 'wtMonitor', label: 'Monitor', range: '90-179d' },
@@ -261,25 +232,35 @@ const fmtCr = (n) => {
   return `₹${fmtN(v)}`;
 };
 
+/* The Slow example is any vendor the Slow rule caught — Slow or Dead. Only
+   a vendor that really has the verdict is used: with a bucket selected there
+   may be none, and the block says so instead of labelling another vendor
+   with a verdict it does not have. */
 const pickGuideExamples = (rows = []) => ({
-  fast: rows.find((r) => verdictOf(r) === 'green') || rows[0] || null,
-  slow: rows.find((r) => verdictOf(r) === 'red') || rows[rows.length - 1] || null
+  fast: rows.find((r) => verdictOf(r) === 'green') || null,
+  slow: rows.find((r) => ['red', 'dead'].includes(verdictOf(r))) || null
 });
+
+/* A ₹ total in the guide: the known sum, and how many vendors it covers
+   when that is not all of them. */
+const guideTotal = (value, knownCount, count) => {
+  const cover = coverageLabel(knownCount, count);
+  return cover ? `${fmtCr(value)} <small>(${cover})</small>` : fmtCr(value);
+};
 
 const buildGuideHtml = ({ summary = {}, rows = [], from, to }) => {
   const today = prettyDate(businessToday());
   const { fast, slow } = pickGuideExamples(rows);
 
   const exampleRows = [];
+  const EXAMPLES_PER_VERDICT = { green: 2, amber: 1, red: 2, dead: 1 };
   rows.slice(0, 25).forEach((r) => {
     const v = verdictOf(r);
-    if (v === 'green' && exampleRows.filter((x) => x.verdict === 'green').length < 2) exampleRows.push({ ...r, verdict: v });
-    if (v === 'red' && exampleRows.filter((x) => x.verdict === 'red').length < 2) exampleRows.push({ ...r, verdict: v });
-    if (v === 'amber' && exampleRows.filter((x) => x.verdict === 'amber').length < 1) exampleRows.push({ ...r, verdict: v });
+    if (exampleRows.filter((x) => x.verdict === v).length < (EXAMPLES_PER_VERDICT[v] || 0)) exampleRows.push({ ...r, verdict: v });
   });
 
   const verdictBadge = (v) => {
-    const tone = v === 'green' ? 'fast' : v === 'red' ? 'slow' : 'ok';
+    const tone = { green: 'fast', amber: 'ok', red: 'slow', dead: 'dead' }[v] || 'ok';
     const label = (VERDICT_META[v] || VERDICT_META.amber).label;
     return `<span class="badge badge--${tone}">${label}</span>`;
   };
@@ -292,7 +273,7 @@ const buildGuideHtml = ({ summary = {}, rows = [], from, to }) => {
 
   const fastBlock = fast ? `
         <p class="example-lead">Using <strong>${esc(fast.vendor)}</strong> from your current data
-        (relationship: ${known(fast.monthsRel) ? `${fmtN(fast.monthsRel)} months` : NOT_REPORTED}, since ${fast.firstArrival ? String(fast.firstArrival).slice(0, 7) : '—'}):</p>
+        (relationship: ${known(fast.monthsRel) ? `${fmtN(fast.monthsRel)} months` : NOT_REPORTED}, since ${fast.firstArrival ? String(fast.firstArrival).slice(0, 7) : NOT_REPORTED}):</p>
         <div class="example">
             sold (NET, via SUM(qty)) = <strong>${known(fast.soldLifetime) ? `${fmtN(fast.soldLifetime)} pieces` : NOT_REPORTED}</strong> (refunds already deducted)<br>
             received = sold (${fmtN(fast.soldLifetime)}) + in_stock (${fmtN(fast.inStock)}) = <strong>${known(fast.received) ? `${fmtN(fast.received)} pieces` : NOT_REPORTED}</strong><br>
@@ -305,7 +286,7 @@ const buildGuideHtml = ({ summary = {}, rows = [], from, to }) => {
 
   const slowBlock = slow ? `
         <p class="example-lead">Using <strong>${esc(slow.vendor)}</strong> from your current data
-        (relationship: ${known(slow.monthsRel) ? `${fmtN(slow.monthsRel)} months` : NOT_REPORTED}, since ${slow.firstArrival ? String(slow.firstArrival).slice(0, 7) : '—'}):</p>
+        (relationship: ${known(slow.monthsRel) ? `${fmtN(slow.monthsRel)} months` : NOT_REPORTED}, since ${slow.firstArrival ? String(slow.firstArrival).slice(0, 7) : NOT_REPORTED}):</p>
         <div class="example">
             sold (NET, via SUM(qty)) = <strong>${known(slow.soldLifetime) ? `${fmtN(slow.soldLifetime)} pieces` : NOT_REPORTED}</strong> (refunds already deducted)<br>
             received = ${fmtN(slow.soldLifetime)} + ${fmtN(slow.inStock)} = <strong>${known(slow.received) ? `${fmtN(slow.received)} pieces` : NOT_REPORTED}</strong><br>
@@ -313,7 +294,9 @@ const buildGuideHtml = ({ summary = {}, rows = [], from, to }) => {
             but turn / month = ${fixed(slow.sellThroughPct, 1)} ÷ ${fmtN(slow.monthsRel)} = <strong>${known(slow.turnPctPerMonth) ? `${fixed(slow.turnPctPerMonth)}%/month` : NOT_REPORTED}</strong><br>
             and rotation days = <strong>${guideRotation(slow)}</strong> (vs the 270d threshold)<br>
             and dead % = <strong>${known(slow.deadStockPct) ? `${fixed(slow.deadStockPct, 1)}%` : NOT_REPORTED}</strong> (vs the 25% threshold)<br>
-            <strong>Verdict: ${verdictBadge('red')}</strong> — Any one of the three "Slow" triggers fires.
+            <strong>Verdict: ${verdictBadge(verdictOf(slow) === 'dead' ? 'dead' : 'red')}</strong> — ${verdictOf(slow) === 'dead' ?
+  "the dead-stock trigger fired: 25% or more of today's stock is 365+ days old, so this Slow vendor is Dead." :
+  'a Slow trigger fired (turn &lt; 1.5 or rotation &gt; 270 days) with dead stock under 25%.'}
         </div>` : '<p><em>No slow vendor in current view.</em></p>';
 
   return `<!doctype html>
@@ -350,6 +333,7 @@ ${readGuideTokens()}
     .badge--fast { background: var(--color-success-soft); color: var(--color-success); }
     .badge--ok   { background: var(--color-warning-soft); color: var(--color-warning); }
     .badge--slow { background: var(--color-danger-soft);  color: var(--color-danger); }
+    .badge--dead { background: var(--color-surface-inset); color: var(--color-text-muted); }
     table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 12px; }
     th, td { border: 1px solid var(--color-border); padding: 8px 10px; text-align: left; }
     th { background: var(--color-surface-muted); font-weight: 600; }
@@ -359,11 +343,13 @@ ${readGuideTokens()}
     .kpi { background: var(--color-surface-muted); border: 1px solid var(--color-border); padding: 10px 12px; border-radius: 8px; }
     .kpi .lab { color: var(--color-text-muted); font-size: 11px; letter-spacing: 0.05em; text-transform: uppercase; }
     .kpi .val { font-size: 18px; font-weight: 600; margin-top: 2px; }
-    .rules { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; margin: 12px 0; }
+    .rules { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 12px 0; }
     .rule { padding: 14px 16px; border-radius: 10px; }
     .rule.fast  { background: var(--color-success-soft); border-left: 4px solid var(--color-success); }
     .rule.ok    { background: var(--color-warning-soft); border-left: 4px solid var(--color-warning); }
     .rule.slow  { background: var(--color-danger-soft);  border-left: 4px solid var(--color-danger); }
+    .rule.dead  { background: var(--color-surface-muted); border-left: 4px solid var(--color-text-muted); }
+    .kpi .val small { font-size: 11px; font-weight: 400; color: var(--color-text-muted); }
     .rule h3 { margin-top: 0; }
     footer { margin-top: 32px; padding-top: 16px; border-top: 1px solid var(--color-border); font-size: 11px; color: var(--color-text-muted); text-align: center; }
     @media (max-width: 760px) {
@@ -401,9 +387,9 @@ ${readGuideTokens()}
     <div class="kpi"><div class="lab">Vendors</div><div class="val">${fmtN(summary.vendorCount)}</div></div>
     <div class="kpi"><div class="lab">Received (lifetime)</div><div class="val">${fmtN(summary.totalReceived)}</div></div>
     <div class="kpi"><div class="lab">Sold (lifetime)</div><div class="val">${fmtN(summary.totalSold)}</div></div>
-    <div class="kpi"><div class="lab">Lifetime revenue</div><div class="val">${fmtCr(summary.totalRevenue)}</div></div>
+    <div class="kpi"><div class="lab">Lifetime revenue</div><div class="val">${guideTotal(summary.totalRevenue, summary.revenueVendors, summary.vendorCount)}</div></div>
     <div class="kpi"><div class="lab">Current stock</div><div class="val">${fmtN(summary.totalInStock)}</div></div>
-    <div class="kpi"><div class="lab">Stuck capital</div><div class="val">${fmtCr(summary.totalStockValue)}</div></div>
+    <div class="kpi"><div class="lab">Stuck capital</div><div class="val">${guideTotal(summary.totalStockValue, summary.stockValueVendors, summary.vendorCount)}</div></div>
     <div class="kpi"><div class="lab">Dead (365+ days)</div><div class="val">${fmtN(summary.totalDead)}</div></div>
     <div class="kpi"><div class="lab">Avg turn / month</div><div class="val">${known(summary.avgTurn) ? `${fixed(summary.avgTurn)}%` : NOT_REPORTED}</div></div>
 </div>
@@ -458,14 +444,18 @@ months_of_relationship = ROUND( (today − first_arrival) ÷ 30 ), minimum 1</di
        arrived. Both sources are checked and the OLDER one wins — a piece
        can't sell before it arrives. No upper age limit: an 8-year-old row
        counts as 8 years. A vendor with no usable age data on either side
-       shows "—" for first arrival and is treated as a 1-month relationship.</p>
+       has no first arrival, so its first arrival, months and turn read
+       "Not reported". Its verdict still counts it as a 1-month relationship,
+       as the verdict rules always have.</p>
 </div>
 
 <div class="metric">
     <h3>5. Sell-through %</h3>
     <div class="formula">sell_through_pct = (Sold ÷ Received) × 100</div>
     <p>Of every piece this vendor ever shipped, what percent has
-       actually <strong>net</strong> sold (after returns are deducted)?</p>
+       actually <strong>net</strong> sold (after returns are deducted)?
+       A vendor with nothing net received has no sell-through (nor turn or
+       stuck %): it reads "Not reported", never 0%.</p>
 </div>
 
 <div class="metric">
@@ -490,6 +480,7 @@ months_of_relationship = ROUND( (today − first_arrival) ÷ 30 ), minimum 1</di
     <div class="formula">Normal &lt;90d · Monitor 90-179d · Push 180-269d · Clearance 270-364d · Dead 365d+
 
 dead_stock_pct = (pieces_dead ÷ in_stock) × 100</div>
+    <p>With nothing in stock there is no dead share: it reads "Not reported", not 0%.</p>
 </div>
 
 <div class="metric">
@@ -497,6 +488,11 @@ dead_stock_pct = (pieces_dead ÷ in_stock) × 100</div>
     <div class="formula">stuck capital = SUM("Stock_Value") on current pieces
 lifetime revenue = SUM(finalsalepricewithtax) on ALL rows (refunds negative)
 window revenue   = same, FILTER (sale_date BETWEEN window from AND to)</div>
+    <p>A vendor with no piece in stock has ₹0 stuck. One piece without a
+       Stock_Value makes that vendor's stuck capital "Not reported" (one sale
+       line without a price does the same to its revenue) rather than a smaller
+       figure shown as complete. A total over several vendors is the plain sum
+       of the ones that are known and says how many that is ("7 of 8 vendors").</p>
 </div>
 
 <div class="metric">
@@ -515,7 +511,7 @@ wt_turn / month = wt_sell_through ÷ months_rel</div>
        "Others" all fall back to pieces. Others has an additional reason: no
        Others row has ever appeared in a stock snapshot, so its weight
        sell-through would read 100% for every vendor.</p>
-    <p><strong>The Fast / OK / Slow verdict always stays on pieces</strong>, in
+    <p><strong>The Fast / OK / Slow / Dead verdict always stays on pieces</strong>, in
        both views. The thresholds below were calibrated on piece sell-through.
        PJWS in particular reads roughly 65% lower by weight — the pieces being
        sold average ~18.7 g while the pieces sitting in stock average ~30.8 g.
@@ -537,7 +533,10 @@ wt_turn / month = wt_sell_through ÷ months_rel</div>
        denominator as fact.</p>
 </div>
 
-<h2>Verdict classification — Fast / OK / Slow</h2>
+<h2>Verdict classification — Fast / OK / Slow / Dead</h2>
+<p>Three rules decide the verdict. The Slow rule's vendors are then split in
+   two on its own dead-stock trigger — no new threshold — so every vendor
+   has exactly one of four verdicts.</p>
 <div class="rules">
     <div class="rule fast">
         <h3>${verdictBadge('green')} Fast</h3>
@@ -549,15 +548,22 @@ measured rotation ≤ 90 days</div>
     <div class="rule ok">
         <h3>${verdictBadge('amber')} OK</h3>
         <div class="formula">Everything else
-(not Fast, not Slow)</div>
+(not Fast, not Slow, not Dead)</div>
         <p class="rule__note">Moving stock at reasonable pace. Hold steady, review category mix.</p>
     </div>
     <div class="rule slow">
         <h3>${verdictBadge('red')} Slow</h3>
         <div class="formula">Turn / mo &lt; 1.5
 OR Rotation &gt; 270d
-OR Dead % ≥ 25</div>
-        <p class="rule__note">Any single one triggers. Reduce orders or liquidate stock.</p>
+(and Dead % under 25)</div>
+        <p class="rule__note">Either one triggers. Reduce orders or liquidate stock.</p>
+    </div>
+    <div class="rule dead">
+        <h3>${verdictBadge('dead')} Dead</h3>
+        <div class="formula">Not Fast
+AND Dead % ≥ 25
+(365+ days in stock)</div>
+        <p class="rule__note">The Slow rule's dead-stock trigger. Counted here instead of Slow, whatever the turn. Reduce orders or liquidate stock.</p>
     </div>
 </div>
 
@@ -638,53 +644,37 @@ const openCalculationGuide = ({ summary, rows, from, to }) => {
 
 /* ─── Small pieces ──────────────────────────────────────────────────── */
 
-const VerdictPill = ({ kind }) => {
+/* Verdict pill — the anvatrix badge (pill + dot) in the verdict's state
+   tone; the word is always there, never colour alone. When the row's
+   turn is "Not reported" the title says how the unchanged verdict rules
+   read it, so a verdict never looks drawn from a figure that is shown as
+   missing (the rule itself is an open owner question). */
+const TURN_MISSING_NOTE = ' Turn is not reported for this vendor; the verdict rules read it as they always have '
+  + '(nothing net received as 0%/month, an unknown first arrival as a 1-month relationship).';
+const VerdictPill = ({ kind, turnMissing = false }) => {
   const tone = kind in VERDICT_META ? kind : 'amber';
   const m = VERDICT_META[tone];
-  const color = tone === 'green' ? 'var(--success)' : tone === 'red' ? 'var(--danger)' : 'var(--warning)';
   return (
-    <span className="ax-list-meta" style={{ color }} title={m.advice}>
+    <span className={`ax-badge ax-badge-pill ax-badge-${m.tone} vtx-verdict`} title={`${m.rule}. ${m.advice}.${turnMissing ? TURN_MISSING_NOTE : ''}`}>
+            <span className="ax-badge-dot" aria-hidden />
             {m.label}
         </span>);
 
 };
 
-/* Filter chip — a shared Button with aria-pressed, never a raw button.
-   The coloured dot always sits beside its text label. */
-
-
-/* Sortable column header — a text Button inside the shared table's th.
-   The th itself announces the sort: AppDataTable sets aria-sort from the
-   table's sortState (sortStateFor below), so the button carries no
-   aria-pressed. The visible 'is-on' style still marks the active column. */
-const SortHeader = ({ label, sort, current, onSort }) =>
+/* Sortable column label — a shared Button. aria-pressed says which of the
+   list's sorts is in force; the "Sort by" select names it in words. */
+const SortHeader = ({ label, sort, current, onSort, hint }) =>
 <Button
   label={label}
   variant="ghost"
   size="sm"
   className={`vtx-th ${current === sort ? 'is-on' : ''}`.trim()}
+  aria-pressed={current === sort}
   onClick={() => onSort(sort)}
-  title={`Sort by ${label}`} />;
+  title={hint ? `Sort by ${label} — ${hint}` : `Sort by ${label}`} />;
 
 
-
-/* Which scorecard column each server sort orders, for aria-sort. A menu sort
-   with no column of its own (received, sold, % dead, ...) marks no column. */
-const SORT_COLUMN = Object.freeze({
-  turn: 'turn', wt_turn: 'turn',
-  sellthru: 'sellthru', wt_sellthru: 'sellthru',
-  rotation: 'rotation',
-  in_stock: 'inStock', wt_in_stock: 'inStock',
-  stockvalue: 'stuck',
-  window: 'window'
-});
-/* Every sort is best first. For the figures that is highest first; rotation
-   is fastest first, which is the fewest days (the server sorts
-   avg_rotation_days ASC), so its day column reads ascending. */
-const sortStateFor = (sortBy) => ({
-  key: SORT_COLUMN[sortBy] ?? null,
-  direction: sortBy === 'rotation' ? 'ascending' : 'descending'
-});
 
 /* Stacked 5-bucket aging bar + legend.
    Reads NET WEIGHT (g) or CARAT (ct) whenever a unit is in scope, and falls
@@ -767,11 +757,11 @@ const CatRow = ({ option, data, unit = null }) => {
                 {option.label}
                 <small className="vtx-catunit">{useWt ? unit : 'pcs'}</small>
             </span>
-            <span><VerdictPill kind={v} /></span>
-            <span className="num strong">{fixed(turnV)}</span>
-            <span className="num">{fmtPct(sellV)}</span>
-            <span className="num hide-md">{rotationLabel(data)}</span>
-            <span className="num hide-md" title={useWt ? (known(data.inStock) ? `${fmtN(data.inStock)} pcs` : NOT_REPORTED) : undefined}>
+            <span><VerdictPill kind={v} turnMissing={!known(data.turnPctPerMonth)} /></span>
+            <span className="num strong" title="Turn % / month">{fixed(turnV)}</span>
+            <span className="num" title="Sell-through">{fmtPct(sellV)}</span>
+            <span className="num hide-md" title="Rotation">{rotationLabel(data)}</span>
+            <span className="num hide-md" title={useWt ? (known(data.inStock) ? `${fmtN(data.inStock)} pcs in stock` : NOT_REPORTED) : 'In stock'}>
                 {useWt ? fmtWt(data.wtInStock, unit) : fmtN(data.inStock)}
             </span>
             <span className="num hide-sm" title={rsTitle(data.valueWindow)}>
@@ -783,7 +773,39 @@ const CatRow = ({ option, data, unit = null }) => {
 
 };
 
-/* Expanded detail panel: metric grid + aging bar + category breakdown. */
+/* Window revenue in the detail. A reported ₹0 means no sales in the picked
+   dates and says so; a negative figure (returns above sales in the window)
+   keeps its sign; only an unreported figure reads "Not reported". */
+const windowValue = (row, useWt, unit) => {
+  if (!known(row.valueWindow)) return <span title={NOT_REPORTED}>{NOT_REPORTED}</span>;
+  const rs = Number(row.valueWindow);
+  if (rs === 0) {
+    return (
+      <span>
+                {useWt ? known(row.wtSoldWindow) ? fmtWt(row.wtSoldWindow, unit) : NOT_REPORTED : compactRs(0)}
+                {' '}<small className="vtx-na">no sales in window</small>
+            </span>);
+
+  }
+  if (useWt) {
+    return (
+      <span title={`${compactRs(rs)}${known(row.soldWindow) ? ` · ${fmtN(row.soldWindow)} pcs` : ''}`}>
+                {fmtWt(row.wtSoldWindow, unit)} <small>({compactRs(rs)})</small>
+            </span>);
+
+  }
+  return (
+    <span title={fullRs(rs)}>
+            {compactRs(rs)}
+            {rs < 0 ? <small> net of returns</small> : known(row.soldWindow) ? <small> ({fmtN(row.soldWindow)} pcs)</small> : null}
+        </span>);
+
+};
+
+/* Expanded detail: the secondary figures + stock aging + category
+   breakdown. Turn, sell-through, rotation and ₹ stuck are on the row
+   itself; the detail repeats sell-through and turn only when it can show
+   them by weight while the row is in pieces. */
 const VendorDetail = ({
   row, breakdown, breakdownLoading, breakdownError, onRetryBreakdown, weightUnit = null
 }) => {
@@ -798,6 +820,8 @@ const VendorDetail = ({
   const detailUnit = weightUnit || (
   active.length === 1 ? active[0].weightUnit : null);
   const useWt = !!detailUnit && known(row.wtInStock);
+  /* The row shows pieces unless the page itself is in weight mode. */
+  const weightTwins = useWt && !weightUnit;
 
   const metrics = [
   { k: useWt ? `Received — ${detailUnit}` : 'Received (lifetime)',
@@ -808,50 +832,33 @@ const VendorDetail = ({
     v: useWt ?
     <span title={known(row.inStock) ? `${fmtN(row.inStock)} pcs` : NOT_REPORTED}>{fmtWt(row.wtInStock, detailUnit)}</span> :
     fmtN(row.inStock) },
-  { k: 'Relationship', v: known(row.monthsRel) ? <>{fmtN(row.monthsRel)} <small>mo</small></> : NOT_REPORTED },
-  { k: 'First arrival', v: row.firstArrival ? prettyDate(String(row.firstArrival).slice(0, 10)) : '—' },
-  { k: useWt ? `Sell-through (${detailUnit})` : 'Sell-through',
-    v: useWt ? fmtPct(row.wtSellThroughPct) : fmtPct(row.sellThroughPct) },
-  { k: useWt ? `Turn / month (${detailUnit})` : "Turn / month (Sir's)",
-    v: known(useWt ? row.wtTurnPctPerMonth : row.turnPctPerMonth) ?
-    <>{fixed(useWt ? row.wtTurnPctPerMonth : row.turnPctPerMonth)} <small>%</small></> :
-    NOT_REPORTED },
-  { k: 'Rotation (sold avg)', v: rotationLabel(row) },
+  { k: 'Months', v: known(row.monthsRel) ? <>{fmtN(row.monthsRel)} <small>mo</small></> : NOT_REPORTED },
+  { k: 'First arrival', v: row.firstArrival ? prettyDate(String(row.firstArrival).slice(0, 10)) : NOT_REPORTED },
   /* Sold-out vendor (in_stock 0): the stock metrics aren't broken,
      they're NOT APPLICABLE — say so instead of bare dashes. */
-  { k: 'Avg age — stock', v: row.inStock > 0 ?
-    known(row.avgAgeToday) ? `${fmtN(row.avgAgeToday)} d` : NOT_REPORTED :
+  { k: useWt ? `Dead % 365+ (${detailUnit})` : 'Dead % (365+)',
+    v: row.inStock > 0 ?
+    useWt ? fmtPct(row.wtDeadPct) : fmtPct(row.deadStockPct) :
     <small className="vtx-na">sold out</small> },
   { k: useWt ? `Stuck % (${detailUnit})` : 'Stuck %',
     v: row.inStock > 0 ?
     useWt ? fmtPct(row.wtStuckPct) : fmtPct(row.stuckPct) :
     <small className="vtx-na">sold out</small> },
-  { k: useWt ? `Dead % 365+ (${detailUnit})` : 'Dead % (365+)',
-    v: row.inStock > 0 ?
-    useWt ? fmtPct(row.wtDeadPct) : fmtPct(row.deadStockPct) :
+  { k: 'Avg age — stock', v: row.inStock > 0 ?
+    known(row.avgAgeToday) ? `${fmtN(row.avgAgeToday)} d` : NOT_REPORTED :
     <small className="vtx-na">sold out</small> },
-  { k: 'Stuck capital', v: !known(row.stockValue) ?
-    <span title={NOT_REPORTED}>{NOT_REPORTED}</span> :
-    row.stockValue > 0 ?
-    <span title={fullRs(row.stockValue)}>{compactRs(row.stockValue)}</span> :
-    <small className="vtx-na">{row.inStock > 0 ? '₹0' : 'sold out'}</small> },
-  { k: 'Lifetime revenue', v: !known(row.valueLifetime) ?
-    <span title={NOT_REPORTED}>{NOT_REPORTED}</span> :
-    row.valueLifetime > 0 ?
+  { k: useWt ? `Sold in window — ${detailUnit}` : 'Window ₹', v: windowValue(row, useWt, detailUnit) },
+  /* A reported lifetime figure renders as itself: ₹0 only for a real 0,
+     and a net-negative figure keeps its sign. It used to print a literal
+     ₹0 for every figure at or below zero. */
+  { k: 'Lifetime revenue', v: known(row.valueLifetime) ?
     <span title={fullRs(row.valueLifetime)}>{compactRs(row.valueLifetime)}</span> :
-    <span title={fullRs(0)}>₹0</span> },
-  /* ₹0 in window = vendor had no sales in the picked dates — show that
-     plainly, a dash reads as "data missing". */
-  { k: useWt ? `Sold in window — ${detailUnit}` : 'Window revenue',
-    v: !known(row.valueWindow) ?
-    <span title={NOT_REPORTED}>{NOT_REPORTED}</span> :
-    row.valueWindow > 0 ?
-    useWt ?
-    <span title={`${compactRs(row.valueWindow)}${known(row.soldWindow) ? ` · ${fmtN(row.soldWindow)} pcs` : ''}`}>
-                          {fmtWt(row.wtSoldWindow, detailUnit)} <small>({compactRs(row.valueWindow)})</small>
-                      </span> :
-    <span title={fullRs(row.valueWindow)}>{compactRs(row.valueWindow)}{known(row.soldWindow) ? <small> ({fmtN(row.soldWindow)} pcs)</small> : null}</span> :
-    <span>{useWt ? known(row.wtSoldWindow) ? fmtWt(row.wtSoldWindow, detailUnit) : NOT_REPORTED : '₹0'} <small className="vtx-na">no sales in window</small></span> }];
+    <span title={NOT_REPORTED}>{NOT_REPORTED}</span> },
+  ...(weightTwins ? [
+  { k: `Sell-through (${detailUnit})`, v: fmtPct(row.wtSellThroughPct) },
+  { k: `Turn / month (${detailUnit})`,
+    v: known(row.wtTurnPctPerMonth) ? <>{fixed(row.wtTurnPctPerMonth)} <small>%</small></> : NOT_REPORTED }] :
+  [])];
 
   const showSkeleton = !!breakdownLoading && !breakdown && !breakdownError;
   return (
@@ -868,8 +875,8 @@ const VendorDetail = ({
             <div className="vtx-caption">
                 Stock aging · <b>
                     {useWt ?
-                      known(row.wtInStock) ? `${fmtWt(row.wtInStock, detailUnit)} today` : NOT_REPORTED :
-                      known(row.inStock) ? `${fmtN(row.inStock)} pcs today` : NOT_REPORTED}
+          known(row.wtInStock) ? `${fmtWt(row.wtInStock, detailUnit)} today` : NOT_REPORTED :
+          known(row.inStock) ? `${fmtN(row.inStock)} pcs today` : NOT_REPORTED}
                 </b>
                 {useWt && known(row.inStock) ? <small> · {fmtN(row.inStock)} pcs</small> : null}
             </div>
@@ -882,11 +889,11 @@ const VendorDetail = ({
             {/* A failed breakdown request is an ERROR, never "no activity". */}
             {breakdownError ?
       <Banner
-                    tone="danger"
-                    title="Category breakdown could not load"
-                    body={breakdownError}
-                    action={<Button label="Retry" variant="secondary" size="sm" onClick={onRetryBreakdown} disabled={!!breakdownLoading} />}
-                /> :
+        tone="danger"
+        title="Category breakdown could not load"
+        body={breakdownError}
+        action={<Button label="Retry" variant="secondary" size="sm" onClick={onRetryBreakdown} disabled={!!breakdownLoading} />} /> :
+
 
       <div className="vtx-cats">
                     {showSkeleton && Array.from({ length: 4 }).map((_, i) =>
@@ -908,6 +915,175 @@ const VendorDetail = ({
         </div>);
 
 };
+
+/* The row's figures: turn bar, ₹ stuck, sell-through, rotation, verdict.
+   Each figure carries its own label — read aloud always, shown on narrow
+   screens and hidden visually on desktop, where the column head names it. */
+const VendorFigures = ({ row, share, weightOn, weightUnit }) => {
+  const turn = weightOn ? row.wtTurnPctPerMonth : row.turnPctPerMonth;
+  const sell = weightOn ? row.wtSellThroughPct : row.sellThroughPct;
+  const unit = weightOn && weightUnit ? ` (${weightUnit})` : '';
+  return (
+    <span className="vtx-figs">
+            <span className="vtx-fig vtx-fig--turn">
+                <span className="vtx-fig__k">Turn / mo{unit}</span>
+                {known(turn) ?
+        <span className="vtx-turn">
+                        <span className="vtx-turnbar" aria-hidden>
+                            <span className="vtx-turnbar__fill" style={{ width: `${Math.round((share || 0) * 1000) / 10}%` }} />
+                        </span>
+                        <span className="vtx-turn__v">{fixed(turn)}<small>%/mo</small></span>
+                    </span> :
+        <span className="vtx-fig__v is-missing">{NOT_REPORTED}</span>}
+            </span>
+            <span className="vtx-fig vtx-fig--stuck">
+                <span className="vtx-fig__k">₹ Stuck</span>
+                <span className={`vtx-fig__v${known(row.stockValue) ? '' : ' is-missing'}`} title={rsTitle(row.stockValue)}>{fmtRs(row.stockValue)}</span>
+            </span>
+            <span className="vtx-fig vtx-fig--sell">
+                <span className="vtx-fig__k">Sell-thru{unit}</span>
+                <span className={`vtx-fig__v${known(sell) ? '' : ' is-missing'}`}>{fmtPct(sell)}</span>
+            </span>
+            <span className="vtx-fig vtx-fig--rot">
+                <span className="vtx-fig__k">Rotation</span>
+                <span className={`vtx-fig__v${rotationLabel(row) === NOT_REPORTED ? ' is-missing' : ''}`}>{rotationLabel(row)}</span>
+            </span>
+            <span className="vtx-fig vtx-fig--verdict">
+                <span className="vtx-fig__k">Verdict</span>
+                <VerdictPill kind={row.verdict || verdictOf(row)} turnMissing={!known(row.turnPctPerMonth)} />
+            </span>
+        </span>);
+
+};
+
+/* One verdict bucket — the anvatrix clickable Stat (.ax-stat-pick). */
+const BUCKET_META = {
+  all: { label: 'All vendors', rule: 'Every vendor in the current filters' },
+  ...Object.fromEntries(VERDICT_KEYS.map((key) => [key, VERDICT_META[key]]))
+};
+
+/* Count and ₹ stuck at once (owner, 24-Sep-2026). The ₹ is the sum of the
+   vendors whose stock value is known; a partial sum names its coverage, an
+   unknown one says "Not reported" — never ₹0. */
+const Bucket = ({ bucketKey, figure, pressed, missing, onPick }) => {
+  const meta = BUCKET_META[bucketKey];
+  const count = figure?.count ?? null;
+  const vendors = count === 1 ? 'vendor' : 'vendors';
+  const stuck = stuckCaption(figure || {});
+  const caption = stuck ?
+  <>
+            <span
+      className={`vtx-bucket__stuck${stuck.missing ? ' is-missing' : ''}`}
+      title={stuck.missing ?
+      '₹ stuck not reported: no vendor in this bucket reported a stock value today' :
+      `${fullRs(figure.stuck)} stock value today${stuck.coverage ? ` — the vendors with a value: ${stuck.coverage}` : ''}`}>
+                {stuck.text}
+            </span>
+            {stuck.coverage ?
+    <span className="vtx-bucket__cover"> for {stuck.coverage}</span> :
+    null}
+        </> :
+  null;
+  return (
+    <Button
+      variant="ghost"
+      className={`ax-stat-pick vtx-bucket vtx-bucket--${bucketKey}${pressed ? ' is-on' : ''}`}
+      aria-pressed={pressed}
+      title={`${meta.label}: ${meta.rule}. ${pressed && bucketKey !== 'all' ? 'Select again to show every vendor.' : 'Select to show only these vendors.'}`}
+      onClick={() => onPick(bucketKey)}>
+            <Stat
+        label={
+        <span className="vtx-bucket__label">
+                        {bucketKey === 'all' ? null : <span className={`vtx-chipdot vtx-chipdot--${bucketKey}`} aria-hidden />}
+                        {meta.label}
+                    </span>
+        }
+        value={count !== null ?
+        <span>{fmtN(count)}{' '}<small className="vtx-bucket__unit">{vendors}</small></span> :
+        null}
+        missing={count !== null ? null : missing}
+        caption={caption} />
+        </Button>);
+
+};
+
+/* Column head — the same flex geometry as a RecordList row head, so each
+   label sits over its figure; the hidden caret keeps the right edge. */
+const ColumnHead = ({ sortBy, onSort, weightOn, weightUnit }) => {
+  const unit = weightOn && weightUnit ? ` (${weightUnit})` : '';
+  return (
+    <div className="ax-list-head vtx-colhead" role="group" aria-label="Sort the vendor list">
+            <span className="ax-list-main"><span className="vtx-colhead__k">Vendor</span></span>
+            <span className="ax-list-aside">
+                <span className="ax-list-figure">
+                    <span className="vtx-figs">
+                        <span className="vtx-fig vtx-fig--turn">
+                            <SortHeader label={`Turn / mo${unit}`} sort={weightOn ? 'wt_turn' : 'turn'} current={sortBy} onSort={onSort}
+              hint="best first; the bar compares each vendor with the fastest on this page" />
+                        </span>
+                        <span className="vtx-fig vtx-fig--stuck">
+                            <SortHeader label="₹ Stuck" sort="stockvalue" current={sortBy} onSort={onSort} hint="most first" />
+                        </span>
+                        <span className="vtx-fig vtx-fig--sell">
+                            <SortHeader label={`Sell-thru${unit}`} sort={weightOn ? 'wt_sellthru' : 'sellthru'} current={sortBy} onSort={onSort} hint="best first" />
+                        </span>
+                        <span className="vtx-fig vtx-fig--rot">
+                            <SortHeader label="Rotation" sort="rotation" current={sortBy} onSort={onSort} hint="fastest first" />
+                        </span>
+                        <span className="vtx-fig vtx-fig--verdict"><span className="vtx-colhead__k">Verdict</span></span>
+                    </span>
+                </span>
+            </span>
+            <span className="ax-list-caret vtx-colhead__caret" aria-hidden><Icon name="chevronRight" size={18} /></span>
+        </div>);
+
+};
+
+/* "How this is worked out" — short, in words; the printable guide has
+   the full working with live examples. */
+const HowItWorks = ({ id, onOpenGuide, guideDisabled }) =>
+<div className="vtx-how" id={id}>
+        <dl className="vtx-how__terms">
+            <div>
+                <dt>Turn / month — Sir's formula</dt>
+                <dd>Sell-through % ÷ months since the vendor's first piece arrived. Higher is faster.</dd>
+            </div>
+            <div>
+                <dt>Sell-through</dt>
+                <dd>Pieces sold (net of returns) ÷ pieces received. Received = sold + in stock today.</dd>
+            </div>
+            <div>
+                <dt>Rotation</dt>
+                <dd>Average days a sold piece waited before it sold. Lower is faster.</dd>
+            </div>
+            <div>
+                <dt>₹ Stuck and dead</dt>
+                <dd>Stock value of the vendor's pieces in the latest nightly snapshot. Dead = in stock 365 days or more. A piece without a value makes the vendor's ₹ stuck "Not reported"; a tile total adds the known ones and says how many.</dd>
+            </div>
+        </dl>
+        <ul className="vtx-how__rules">
+            <li><VerdictPill kind="green" /><span>Turn ≥ 3%/month and rotation ≤ 90 days (a sold-out vendor with no rotation data also counts).</span></li>
+            <li><VerdictPill kind="amber" /><span>Everything between Fast and Slow.</span></li>
+            <li><VerdictPill kind="red" /><span>Turn &lt; 1.5%/month or rotation &gt; 270 days, with under 25% of today's stock dead.</span></li>
+            <li><VerdictPill kind="dead" /><span>Not Fast, and 25% or more of today's stock dead (365+ days) — the Slow rule's dead-stock trigger, counted on its own.</span></li>
+        </ul>
+        <p className="vtx-how__note">
+            The verdict always counts pieces, in the weight view too. The window dates change only
+            Window ₹ in each vendor's detail; every other figure is lifetime. The turn bar compares
+            each vendor with the fastest vendor on the page you are looking at.
+        </p>
+        <div>
+            <Button
+      variant="secondary"
+      size="sm"
+      icon={<IconInfo size={15} />}
+      label="Open the full calculation guide"
+      title="Printable guide with the working, using your live numbers"
+      onClick={onOpenGuide}
+      disabled={guideDisabled} />
+        </div>
+    </div>;
+
 
 /* ─── Page ──────────────────────────────────────────────────────────── */
 
@@ -932,6 +1108,9 @@ export const VendorTurnDashboard = () => {
   const [selectedCategories, setSelectedCategories] = useState([]);
   const [basis, setBasis] = useState('pieces');
   const [page, setPage] = useState(1);
+  const [howOpen, setHowOpen] = useState(false);
+  /* Phone only: the filter fields fold behind a Filters button. */
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   const [busyExport, setBusyExport] = useState(false);
   const [openVendor, setOpenVendor] = useState(null);
@@ -940,6 +1119,9 @@ export const VendorTurnDashboard = () => {
      never stored as an empty category list. */
   const [breakdownCache, setBreakdownCache] = useState({});
   const [breakdownLoading, setBreakdownLoading] = useState({});
+  /* The last verdict buckets the server sent, for the current filters only
+     (see rememberBuckets) — what the tiles show while a bucket's list loads. */
+  const [bucketMemo, setBucketMemo] = useState({ key: null });
 
   const maxDate = todayIST();
   const minPiecesError = (() => {
@@ -1015,7 +1197,7 @@ export const VendorTurnDashboard = () => {
   const data = vtQ.data;
   const busy = vtQ.isFetching;
   /* One error surface each: `error` only when nothing is on screen (the
-     table renders it), `backgroundError` when a refresh failed while real
+     list renders it), `backgroundError` when a refresh failed while real
      data is still shown (the stale note renders it). No toast. */
   const loadError = vtQ.error; /* already cleaned in the query function */
   const staleError = vtQ.backgroundError;
@@ -1030,6 +1212,22 @@ export const VendorTurnDashboard = () => {
       setOpenVendor(null);
     }
   }, [data?.page, data?.pages, page, vtQ.data, vtQ.isFetching]);
+
+  /* Buckets come from the server (summary.buckets), computed without the
+     verdict filter, so every response for these filters carries the same
+     five. `data` always belongs to the current query key (no
+     placeholderData), so the filters here are the ones that produced it;
+     the memo only keeps the tiles up while a bucket's own list loads. */
+  const scopeKey = bucketScopeKey({ from, to, q: dQ, minPieces, mainCategories: selectedCategories, basis });
+  const scope = verdictScope(selectedVerdicts);
+  useEffect(() => {
+    if (!data?.summary?.buckets) return;
+    setBucketMemo((prev) => rememberBuckets(prev, scopeKey, data.summary.buckets));
+  }, [data, scopeKey]);
+  const buckets = bucketFigures(
+    data?.summary?.buckets ? { key: scopeKey, buckets: data.summary.buckets } : bucketMemo,
+    scopeKey
+  );
 
   /* Lazy 4-category breakdown on first expand; cached afterwards (keyed by
      vendor + window in the React Query cache, so a re-expand within the
@@ -1122,6 +1320,10 @@ export const VendorTurnDashboard = () => {
   CATEGORY_OPTIONS.find((c) => c.value === selectedCategories[0])?.label || null :
   null;
   const coverage = data?.stockCoverage || null;
+  /* VT-01: received, sold, stock, dead and clearance pieces and the average
+     turn for the vendors in view - the server's own sums for this response
+     (null while loading, so the line never shows a stale or zero figure). */
+  const totals = data ? networkTotals(s, { weightOn, weightUnit }) : null;
 
   /* Sort menu follows the basis so the list can never be ordered by a
      column that is not on screen. */
@@ -1130,7 +1332,7 @@ export const VendorTurnDashboard = () => {
   /* The user asked for weight but the server refused — say why, once. */
   const weightRefused = basis === 'weight' && data && !data.weightAvailable;
 
-  /* Freshness chips (data.refreshedAt + data.stockSnapshotDate). */
+  /* Freshness (data.refreshedAt + data.stockSnapshotDate). */
   const freshness = (() => {
     if (!data?.refreshedAt) return null;
     const sec = Math.max(0, Math.round((Date.now() - new Date(data.refreshedAt).getTime()) / 1000));
@@ -1147,6 +1349,7 @@ export const VendorTurnDashboard = () => {
   const toggleVerdict = (value) => setSelectedVerdicts((list) =>
   list.includes(value) ? list.filter((x) => x !== value) : [...list, value]
   );
+  const pickBucket = (key) => setSelectedVerdicts((list) => toggleBucket(list, key));
 
   const resetFilters = () => {
     setSelectedVerdicts([]);
@@ -1184,246 +1387,68 @@ export const VendorTurnDashboard = () => {
   dQ && { key: 'q', label: `Search: ${dQ}`, onRemove: () => setQ('') }].
   filter(Boolean);
 
-  /* ── Cell renderers (shared by the table and the mobile card) ── */
-  const turnCell = (row) => {
-    const turn = weightOn ? row.wtTurnPctPerMonth : row.turnPctPerMonth;
-    if (!known(turn)) return NOT_REPORTED;
-    return (
-      <span className="vtx-turnval">
-            {fixed(turn)}<small>%/mo</small>
-        </span>);
+  /* Turn bars: relative to the best vendor on this page, in the basis the
+     row shows. */
+  const shares = useMemo(
+    () => turnShares(rows, (row) => weightOn ? row.wtTurnPctPerMonth : row.turnPctPerMonth),
+    [rows, weightOn]
+  );
+
+  const openGuide = () => {
+    const opened = openCalculationGuide({ summary: s, rows, from, to });
+    if (!opened) toast.error('Pop-up blocked. Allow pop-ups for this site to view the guide.');
   };
 
+  /* Filter bar columns on a wide screen, one per field in order: search,
+     from, to, min pieces, verdict, category (, measure by). */
+  const filterTracks = [
+  'minmax(10rem, 2fr)', 'minmax(8.5rem, 1fr)', 'minmax(8.5rem, 1fr)', 'minmax(5.5rem, 0.7fr)',
+  'minmax(7rem, 1fr)', 'minmax(8rem, 1fr)', ...(weightEligible ? ['minmax(7.5rem, 1fr)'] : [])];
+  const phoneFilterCount = activeFilters.filter((f) => f.key !== 'q').length;
 
-  const sellthruCell = (row) => {
-    const value = weightOn ? row.wtSellThroughPct : row.sellThroughPct;
-    return (
-      <>
-                <span className="vtx-sharebar" aria-hidden>
-                    <span
-            className="vtx-sharebar__fill"
-            style={{ width: `${known(value) ? Math.max(0, Math.min(100, Number(value))) : 0}%` }} />
-          
-                </span>
-                {fmtPct(value)}
-            </>);
-
-  };
-
-  const inStockCell = (row) => {
-    const deadPct = weightOn ? row.wtDeadPct : row.deadStockPct;
-    return (
-      <>
-                <span className="strong">
-                    {weightOn ? fmtWt(row.wtInStock, weightUnit) : fmtN(row.inStock)}
-                </span>
-                {row.inStock > 0 ?
-        <span className={`vtx-sub ${known(deadPct) && Number(deadPct) >= 25 ? 'vtx-sub--hot' : ''}`}>{known(deadPct) ? `${fmtPct(deadPct)} dead` : NOT_REPORTED}</span> :
-        <span className="vtx-sub">{known(row.inStock) ? 'no stock' : NOT_REPORTED.toLowerCase()}</span>}
-            </>);
-
-  };
-
-  const windowCell = (row) =>
-  <>
-            {fmtRs(row.valueWindow)}
-            <span className="vtx-sub">
-                {known(row.valueWindow) && row.valueWindow > 0 ?
-      weightOn ? fmtWt(row.wtSoldWindow, weightUnit) :
-        known(row.soldWindow) ? `${fmtN(row.soldWindow)} pcs` : NOT_REPORTED :
-      known(row.valueWindow) ? 'no sales in window' : NOT_REPORTED.toLowerCase()}
-            </span>
-        </>;
-
-
-  const sortState = useMemo(() => sortStateFor(sortBy), [sortBy]);
-  const turnHeader = weightOn ? `Turn %/mo (${weightUnit})` : 'Turn %/mo';
-  const sellthruHeader = weightOn ? `Sell-through % (${weightUnit})` : 'Sell-through %';
-  const inStockHeader = weightOn ? `In stock (${weightUnit})` : 'In stock (pcs)';
-
-  const columns = useMemo(() => [
-  {
-    key: 'vendor',
-    header: 'Vendor',
-    render: (row) =>
-    <span className="vtx-vendor">
-                    <strong>{row.vendor}</strong>
-                    <small>
-                        {known(row.monthsRel) ? `${fmtN(row.monthsRel)} mo` : NOT_REPORTED}
-                        {row.firstArrival ? ` · since ${prettyDate(String(row.firstArrival).slice(0, 10))}` : ''}
-                        {' · '}{known(row.received) ? `${fmtN(row.received)} recd` : NOT_REPORTED}
-                    </small>
-                </span>
-
-  },
-  { key: 'verdict', header: 'Verdict', render: (row) => <VerdictPill kind={row.verdict || verdictOf(row)} /> },
-  {
-    key: 'turn',
-    align: 'right',
-    sortable: true,
-    header: <SortHeader label={turnHeader} sort={weightOn ? 'wt_turn' : 'turn'} current={sortBy} onSort={setSortBy} />,
-    render: turnCell
-  },
-  {
-    key: 'sellthru',
-    align: 'right',
-    sortable: true,
-    header: <SortHeader label={sellthruHeader} sort={weightOn ? 'wt_sellthru' : 'sellthru'} current={sortBy} onSort={setSortBy} />,
-    render: sellthruCell
-  },
-  {
-    key: 'rotation',
-    align: 'right',
-    sortable: true,
-    header: <SortHeader label="Rotation (days)" sort="rotation" current={sortBy} onSort={setSortBy} />,
-    render: (row) => rotationLabel(row)
-  },
-  {
-    key: 'inStock',
-    align: 'right',
-    sortable: true,
-    header: <SortHeader label={inStockHeader} sort={weightOn ? 'wt_in_stock' : 'in_stock'} current={sortBy} onSort={setSortBy} />,
-    render: inStockCell
-  },
-  {
-    key: 'stuck',
-    align: 'right',
-    sortable: true,
-    header: <SortHeader label="Stuck (₹)" sort="stockvalue" current={sortBy} onSort={setSortBy} />,
-    render: (row) => <span title={rsTitle(row.stockValue)}>{fmtRs(row.stockValue)}</span>
-  },
-  {
-    key: 'window',
-    align: 'right',
-    sortable: true,
-    header: <SortHeader label="Window (₹)" sort="window" current={sortBy} onSort={setSortBy} />,
-    render: windowCell
-  }
-  /* eslint-disable-next-line react-hooks/exhaustive-deps */],
-  [weightOn, weightUnit, sortBy, turnHeader, sellthruHeader, inStockHeader]);
+  /* A bucket with nothing loaded for these filters says why. */
+  const bucketMissing = !data && busy ? 'Loading' : loadError && !data ? 'No data' : 'Not loaded';
 
   return (
     <Surface className="page sales-page vtx" themeControl={false}>
             <PageHeader
-              title="Vendor Turn"
-              subtitle="Sell-through ÷ months of relationship — Sir's rotation formula per vendor."
-              primary={
-                allowExport ? (
-                  <Button
-                    label="Excel"
-                    variant="primary"
-                    size="sm"
-                    onClick={exportXlsx}
-                    disabled={!data?.total || busyExport}
-                  />
-                ) : null
-              }
-              secondary={
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  className="vtx-iconbtn"
-                  icon={<IconRefresh size={15} />}
-                  onClick={() => vtQ.refetch()}
-                  loading={busy}
-                  aria-label="Reload data"
-                  title="Reload data"
-                  label="Reload"
-                />
-              }
-            />
+        title="Vendor Turn"
+        subtitle="Sell-through ÷ months of relationship — Sir's rotation formula per vendor."
+        primary={
+        allowExport ?
+        <Button
+          label="Excel"
+          variant="primary"
+          size="sm"
+          onClick={exportXlsx}
+          disabled={!data?.total || busyExport} /> :
 
-            {/* ── Filters — window · min pieces · search · verdict and
-        category chips. Drawer + 44px targets on phones come from
-        AppFilterBar / AppButton. ── */}
-            <Tools
-        search={q}
-        onSearch={setQ}
-        searchLabel="Vendor"
-        searchPlaceholder="Search vendor…"
-        filters={[
-        {
-          type: 'date',
-          key: 'from',
-          label: 'Window from',
-          value: from,
-          max: to < maxDate ? to : maxDate,
-          onChange: (value) => value && setFrom(value),
-          help: 'Window narrows only the Revenue-in-window columns'
-        },
-        {
-          type: 'date',
-          key: 'to',
-          label: 'Window to',
-          value: to,
-          min: from,
-          max: maxDate,
-          onChange: (value) => value && setTo(value)
-        },
-        {
-          type: 'number',
-          key: 'minPieces',
-          label: 'Min pieces',
-          value: minPiecesText,
-          onChange: setMinPiecesText,
-          inputMode: 'numeric',
-          min: '0',
-          step: '10',
-          error: minPiecesError,
-          help: 'Hides vendors below this lifetime-piece count',
-          className: 'vtx-num'
-        },
-        {
-          type: 'multi',
-          key: 'verdicts',
-          label: 'Verdict',
-          values: selectedVerdicts,
-          options: VERDICT_OPTIONS,
-          placeholder: 'All verdicts',
-          onChange: (value) => setSelectedVerdicts(value || [])
-        },
-        {
-          key: 'category',
-          label: 'Category',
-          value: selectedCategories[0] || '',
-          options: [{ value: '', label: 'All' }, ...CATEGORY_OPTIONS],
-          placeholder: 'All categories',
-          onChange: (value) => setSelectedCategories(value ? [value] : [])
-        },
-        ...(weightEligible ? [{
-          key: 'basis',
-          label: 'Measure by',
-          value: basis,
-          options: BASIS_OPTIONS.map((o) => ({
-            value: o.value,
-            label: o.value === 'weight' && weightUnit ? `${o.label} (${weightUnit})` : o.label
-          })),
-          onChange: setBasis
-        }] : [])]
+        null
+        }
+        secondary={
+        <Button
+          variant="secondary"
+          size="sm"
+          icon={<IconRefresh size={15} />}
+          onClick={() => vtQ.refetch()}
+          loading={busy}
+          aria-label="Reload data"
+          title="Reload data"
+          label="Reload" />
+
         } />
-            {freshness ? (
-            <div className="vtx-filter-actions">
-                <span
-            className="vtx-freshness"
-            title="Sales are read live from PostgreSQL; stock is the latest nightly snapshot.">
-            
-                                <IconClock size={12} aria-hidden />
-                                updated {freshness.ago}{freshness.stock ? ` · stock ${freshness.stock}` : ''}
-                            </span>
-            </div>
-            ) : null}
 
 
             {/* A failed background refresh must never hide behind a growing
         "updated" age — say so, and offer the retry here. */}
             {staleError && data &&
       <Banner
-                    tone="warning"
-                    title={freshness ?
-          `Refresh failed · showing data from ${freshness.ago}` :
-          'Refresh failed · showing the last loaded data'}
-                    action={<Button label="Retry" variant="ghost" size="sm" onClick={() => vtQ.refetch()} disabled={busy} />}
-                />
+        tone="warning"
+        title={freshness ?
+        `Refresh failed · showing data from ${freshness.ago}` :
+        'Refresh failed · showing the last loaded data'}
+        action={<Button label="Retry" variant="ghost" size="sm" onClick={() => vtQ.refetch()} disabled={busy} />} />
+
       }
 
             {/* Snapshot coverage — a showroom missing from today's stock
@@ -1443,73 +1468,177 @@ export const VendorTurnDashboard = () => {
                 </div>
       }
 
-            {/* ── KPI row — existing response fields only ── */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 10rem), 1fr))', gap: 'var(--space-3)', marginBlock: 'var(--space-2) var(--space-5)' }}>
-                <Stat
+            {/* ── Decision first: the verdict buckets, then one line saying
+        how fresh the figures are and which filters are on. ── */}
+            <div className="vtx-decide">
+                <div className="vtx-buckets" role="group" aria-label="Show vendors by verdict">
+                    {BUCKET_KEYS.map((key) =>
+          <Bucket
+            key={key}
+            bucketKey={key}
+            figure={buckets[key]}
+            pressed={key === 'all' ? scope === 'all' : scope !== 'all' && selectedVerdicts.includes(key)}
+            missing={bucketMissing}
+            onPick={pickBucket} />
 
+          )}
+                </div>
 
+                {totals ?
+        <p className="ax-muted" data-vtx-totals="">
+                        {totals.heading}:{' '}
+                        {totals.items.map((item, index) =>
+          <span key={item.key} data-total={item.key}>{index ? ' · ' : ''}<strong>{item.value}</strong> {item.label}</span>
+          )}
+                    </p> :
+        null}
 
-          label={activeCategory ? `Vendors — ${activeCategory}` : 'Vendors analysed'}
+                <div className="vtx-context">
+                    {freshness ?
+          <span
+            className="vtx-freshness"
+            title="Sales are read live from PostgreSQL on every load; stock is the latest nightly snapshot.">
+                            <IconClock size={12} aria-hidden />
+                            Sales live · updated {freshness.ago}
+                        </span> :
+          null}
+                    {freshness ?
+          <span className="vtx-context__item">
+                            Stock: {freshness.stock ? <>nightly snapshot <strong>{freshness.stock}</strong></> : 'snapshot date not reported'}
+                        </span> :
+          null}
+                    <span className="vtx-context__item">
+                        Window ₹ <strong>{rangeLabel}</strong>
+                    </span>
+                    {activeFilters.length ?
+          <span className="vtx-context__filters" role="group" aria-label="Active filters">
+                            {activeFilters.map((f) =>
+            <Button
+              key={f.key}
+              variant="ghost"
+              size="sm"
+              className="vtx-chip is-on"
+              icon="close"
+              label={f.label}
+              aria-label={`Remove filter ${f.label}`}
+              onClick={f.onRemove} />
 
+            )}
+                            {activeFilters.length > 1 ?
+            <Button variant="ghost" size="sm" className="vtx-chip" label="Clear all" onClick={resetFilters} /> :
+            null}
+                        </span> :
 
-          caption={weightOn ?
-          `${known(s.totalWtReceived) ? `${compactWt(s.totalWtReceived, weightUnit)} received` : NOT_REPORTED} · ${known(s.totalWtSold) ? `${compactWt(s.totalWtSold, weightUnit)} sold lifetime` : NOT_REPORTED}` :
-          `${known(s.totalReceived) ? `${compactN(s.totalReceived)} received` : NOT_REPORTED} · ${known(s.totalSold) ? `${compactN(s.totalSold)} sold lifetime` : NOT_REPORTED}`} value={!data && busy ? null : <span title={`Vendors with at least ${fmtN(data?.minPieces ?? minPieces)} lifetime pieces${activeCategory ? ` in ${activeCategory}` : ''} in the current filters`}>{known(s.vendorCount) ? fmtN(s.vendorCount) : null}</span>} missing={!data && busy ? "Loading" : null} />
-        
-                <Stat
+          <span className="vtx-context__item">
+                            No filters · vendors with <strong>{fmtN(data?.minPieces ?? minPieces)}+</strong> pieces lifetime
+                        </span>
+          }
+                    <span className="vtx-context__spacer" />
+                    <Button
+            variant="ghost"
+            size="sm"
+            className="vtx-howbtn"
+            icon={<span className="vtx-howbtn__caret"><Icon name="chevronDown" size={16} /></span>}
+            label="How this is worked out"
+            aria-expanded={howOpen}
+            aria-controls="vtx-how"
+            onClick={() => setHowOpen((open) => !open)} />
+                </div>
 
-
-
-          label="Fast vendors"
-
-
-          caption="Turn ≥ 3 · rotation ≤ 90d" value={!data && busy ? null : <span title={"Turn ≥ 3%/month AND measured rotation ≤ 90 days"}>{known(s.countGreen) ? fmtN(s.countGreen) : null}</span>} missing={!data && busy ? "Loading" : null} />
-        
-                <Stat
-
-
-
-          label="OK vendors"
-
-
-          caption={weightOn && known(s.avgWtTurn) ?
-          `Avg turn ${fixed(s.avgWtTurn)}%/mo by ${weightUnit} (100+ pcs)` :
-          known(s.avgTurn) ? `Avg turn ${fixed(s.avgTurn)}%/mo (100+ pcs)` : NOT_REPORTED} value={!data && busy ? null : <span title={"Between the Fast and Slow thresholds"}>{known(s.countAmber) ? fmtN(s.countAmber) : null}</span>} missing={!data && busy ? "Loading" : null} />
-        
-                <Stat
-
-
-
-          label="Slow vendors"
-
-
-          caption="Turn < 1.5 · rot > 270d · dead ≥ 25%" value={!data && busy ? null : <span title={"Turn < 1.5%/month OR rotation > 270 days OR dead ≥ 25%"}>{known(s.countRed) ? fmtN(s.countRed) : null}</span>} missing={!data && busy ? "Loading" : null} />
-        
-                <Stat
-
-
-
-          label={weightOn ? `Sitting stock (${weightLabel})` : 'Stuck capital (stock today)'}
-
-
-
-
-
-
-          caption={weightOn ?
-          `${known(s.totalStockValue) ? `${fmtRs(s.totalStockValue)} capital` : NOT_REPORTED} · ${known(s.totalWtDead) ? `${compactWt(s.totalWtDead, weightUnit)} dead (365+)` : NOT_REPORTED}` :
-          `${known(s.totalInStock) ? `${compactN(s.totalInStock)} pcs` : NOT_REPORTED} · ${known(s.totalDead) ? `${fmtN(s.totalDead)} dead (365+)` : NOT_REPORTED} · ${known(s.totalClearance) ? `${fmtN(s.totalClearance)} clearance` : NOT_REPORTED}`} value={!data && busy ? null : <span title={weightOn ? `${known(s.totalWtInStock) ? `${fmtWt(s.totalWtInStock, weightUnit)} sitting` : NOT_REPORTED} · ${known(s.totalStockValue) ? `${rsTitle(s.totalStockValue)} capital` : NOT_REPORTED}` : rsTitle(s.totalStockValue)}>{weightOn ? known(s.totalWtInStock) ? compactWt(s.totalWtInStock, weightUnit) : null : known(s.totalStockValue) ? compactRs(s.totalStockValue) : null}</span>} missing={!data && busy ? "Loading" : null} />
-        
+                {howOpen ? <HowItWorks id="vtx-how" onOpenGuide={openGuide} guideDisabled={!data?.total} /> : null}
             </div>
 
-            {/* ── Vendor scorecard ── */}
+            {/* ── Filters — search · window · min pieces · verdict · category
+        (· measure by). Built here from the shared fields, not the Tools
+        bar, so every field carries a short visible label and every control
+        sits on the same top edge at the same height: a grid whose rows are
+        label / control / note (owner, 24-Sep-2026: "these go up and down").
+        The hints live in one line under the whole bar and never push a
+        control. On a phone the fields stack one per row, full width, behind
+        a Filters button (the search stays in view). ── */}
+            <div className="vtx-filterbar">
+                <div
+          id="vtx-filters"
+          className="vtx-filters"
+          role="group"
+          aria-label="Filters"
+          data-open={filtersOpen}
+          data-count={filterTracks.length}
+          style={{ '--vtx-filter-cols': filterTracks.join(' ') }}>
+                    <div className="ax-field vtx-filter--search">
+                        <span className="ax-field-label">Search</span>
+                        <SearchField label="Search vendor" value={q} onChange={setQ} placeholder="Vendor name…" />
+                    </div>
+                    <div className="vtx-filtertoggle">
+                        <Button
+              variant="secondary"
+              size="sm"
+              block
+              icon={<span className="vtx-howbtn__caret"><Icon name="chevronDown" size={16} /></span>}
+              label={phoneFilterCount ? `Filters · ${phoneFilterCount} on` : 'Filters'}
+              aria-expanded={filtersOpen}
+              aria-controls="vtx-filters"
+              onClick={() => setFiltersOpen((open) => !open)} />
+                    </div>
+                    <DateField
+            label="From"
+            ariaLabel="Window from"
+            value={from}
+            max={to < maxDate ? to : maxDate}
+            onChange={(value) => value && setFrom(value)} />
+                    <DateField
+            label="To"
+            ariaLabel="Window to"
+            value={to}
+            min={from}
+            max={maxDate}
+            onChange={(value) => value && setTo(value)} />
+                    <TextField
+            label="Min pieces"
+            type="number"
+            value={minPiecesText}
+            onChange={setMinPiecesText}
+            inputMode="numeric"
+            min="0"
+            step="10"
+            error={minPiecesError} />
+                    <MultiSelect
+            label="Verdict"
+            values={selectedVerdicts}
+            options={VERDICT_OPTIONS}
+            placeholder="All verdicts"
+            onChange={(value) => setSelectedVerdicts(value || [])} />
+                    <SelectField
+            label="Category"
+            value={selectedCategories[0] || ''}
+            options={[{ value: '', label: 'All categories' }, ...CATEGORY_OPTIONS]}
+            placeholder="All categories"
+            onChange={(value) => setSelectedCategories(value ? [value] : [])} />
+                    {weightEligible ?
+          <SelectField
+            label="Measure by"
+            value={basis}
+            options={BASIS_OPTIONS.map((o) => ({
+              value: o.value,
+              label: o.value === 'weight' && weightUnit ? `${o.label} (${weightUnit})` : o.label
+            }))}
+            onChange={setBasis} /> :
+          null}
+                </div>
+                <p className="vtx-filterbar__hint">
+                    From and To change only the Window ₹ figures; every other figure is lifetime.
+                    Min pieces hides vendors with fewer pieces received in their lifetime.
+                </p>
+            </div>
+
+            {/* ── The vendor list ── */}
             <Section
         id="vtx-scorecard"
-        title="Vendor Scorecard"
+        title="Vendors"
         sub={data ?
         `${known(data.total) ? `${fmtN(data.total)} vendors` : NOT_REPORTED} · ${activeCategory || 'all categories'}` +
         `${weightOn ? ` · by ${weightLabel} (${weightUnit})` : ' · by pieces'}` +
-        ` · window ${rangeLabel}` :
+        `${dQ ? ` · matching “${dQ}”` : ''}` :
         'Vendor rotation register'}
         right={
         <div className="vtx-tools">
@@ -1518,39 +1647,8 @@ export const VendorTurnDashboard = () => {
             value={sortBy}
             onChange={(value) => value && setSortBy(value)}
             options={sortOptions} />
-
-
-
-          
-                        <Button
-            variant="secondary"
-            size="sm"
-            className="vtx-iconbtn"
-            icon={<IconInfo size={15} />}
-            onClick={() => {
-              const opened = openCalculationGuide({ summary: s, rows, from, to });
-              if (!opened) toast.error('Pop-up blocked. Allow pop-ups for this site to view the guide.');
-            }}
-            disabled={!data?.total}
-            aria-label="Open calculation guide"
-            title="Open calculation guide" />
-          
-
-          
-          
                     </div>
         }>
-        
-                {data &&
-                <div className="vtx-meta">
-                        <span><strong>{known(data.total) ? fmtN(data.total) : NOT_REPORTED}</strong>{known(data.total) ? ' vendors' : ''}</span>
-                        {dQ && <span>matching “{dQ}”</span>}
-                        <span>min <strong>{fmtN(data?.minPieces ?? minPieces)}</strong> pieces</span>
-                        <span>showing <strong>{fmtN(rows.length)}</strong> on this page</span>
-                        {freshness?.stock && <span>stock snapshot <strong>{freshness.stock}</strong></span>}
-                        {weightOn && <span>measured in <strong>{weightLabel} ({weightUnit})</strong></span>}
-                    </div>
-        }
 
                 {/* Weight asked for, weight refused — explain, don't just
           quietly show piece numbers under a "Weight" chip. */}
@@ -1576,58 +1674,54 @@ export const VendorTurnDashboard = () => {
         }
 
                 {!data && busy ? <SkeletonRows count={5} /> : null}
-                {loadError && !data ? (
-                  <Banner tone="danger" title={loadError} action={<Button label="Try again" variant="ghost" onClick={() => vtQ.refetch()} />} />
-                ) : null}
-                {data && !rows.length ? (
-                  <EmptyState title="No vendors match these filters" body="Try loosening the search or lowering min pieces." />
-                ) : null}
-                {rows.length > 0 ? (
-                  <>
-                    <RecordList
-                      openId={openVendor}
-                      onOpenChange={(nextId) => {
-                        setOpenVendor(nextId);
-                        if (nextId) ensureBreakdown(nextId);
-                      }}
-                      items={rows.map((row) => {
-                        const entry = breakdownCache[row.vendor];
-                        return {
-                          id: row.vendor,
-                          title: row.vendor,
-                          meta: <VerdictPill kind={row.verdict || verdictOf(row)} />,
-                          figure: turnCell(row),
-                          facts: [
-                            { k: turnHeader, v: turnCell(row) },
-                            { k: inStockHeader, v: inStockCell(row) },
-                            { k: 'Stuck (₹)', v: fmtRs(row.stockValue) },
-                            { k: 'Window (₹)', v: windowCell(row) },
-                          ],
-                          detail: (
-                            <VendorDetail
-                              row={row}
-                              breakdown={entry?.categories}
-                              breakdownError={entry?.error}
-                              breakdownLoading={breakdownLoading[row.vendor]}
-                              onRetryBreakdown={() => retryBreakdown(row.vendor)}
-                              weightUnit={weightOn ? weightUnit : null}
-                            />
-                          ),
-                        };
-                      })}
-                    />
-                    <Pager
-                      page={data ? data.page : page}
-                      pages={data ? data.pages : 0}
-                      records={data ? data.total : 0}
-                      onGo={(nextPage) => {
-                        setOpenVendor(null);
-                        setPage(nextPage);
-                      }}
-                    />
-                  </>
-                ) : null}
-        
+                {loadError && !data ?
+        <Banner tone="danger" title={loadError} action={<Button label="Try again" variant="ghost" onClick={() => vtQ.refetch()} />} /> :
+        null}
+                {data && !rows.length ?
+        <EmptyState title="No vendors match these filters" body="Try another verdict, loosen the search or lower min pieces." /> :
+        null}
+                {rows.length > 0 ?
+        <>
+                        <div className="vtx-board">
+                            <ColumnHead sortBy={sortBy} onSort={setSortBy} weightOn={weightOn} weightUnit={weightUnit} />
+                            <RecordList
+              openId={openVendor}
+              onOpenChange={(nextId) => {
+                setOpenVendor(nextId);
+                if (nextId) ensureBreakdown(nextId);
+              }}
+              items={rows.map((row, index) => {
+                const entry = breakdownCache[row.vendor];
+                return {
+                  id: row.vendor,
+                  title: row.vendor,
+                  figure: <VendorFigures row={row} share={shares[index]} weightOn={weightOn} weightUnit={weightUnit} />,
+                  detail:
+                  <VendorDetail
+                    row={row}
+                    breakdown={entry?.categories}
+                    breakdownError={entry?.error}
+                    breakdownLoading={breakdownLoading[row.vendor]}
+                    onRetryBreakdown={() => retryBreakdown(row.vendor)}
+                    weightUnit={weightOn ? weightUnit : null} />
+
+
+                };
+              })} />
+
+                        </div>
+                        <Pager
+            page={data ? data.page : page}
+            pages={data ? data.pages : 0}
+            records={data ? data.total : 0}
+            recordLabel="Vendors"
+            onGo={(nextPage) => {
+              setOpenVendor(null);
+              setPage(nextPage);
+            }} />
+
+                    </> :
+        null}
             </Section>
         </Surface>);
 

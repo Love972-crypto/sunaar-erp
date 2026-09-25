@@ -48,6 +48,7 @@ import { pool } from '../src/config/db.js';
 import * as svc from '../src/services/receptionVisits.service.js';
 import * as ctrl from '../src/controllers/receptionVisits.controller.js';
 import visitsRouter from '../src/routes/receptionVisits.routes.js';
+import { PAGINATION_PAGE_SIZE } from '../src/utils/pagination.js';
 import { requireDisposableUrl } from './helpers/disposableDatabase.js';
 
 const OWNER = { role: 'super_admin', account_type: 'admin', sub: 1, full_name: 'Synthetic owner' };
@@ -398,7 +399,7 @@ test('preview writes nothing, reports row errors and keeps a leading-zero mobile
         await assert.rejects(svc.importDetail({ user: BM7, batchId: '1' }), { status: 409, errorCode: 'storage_not_configured' });
         const history = await svc.listImports({ user: BM7 });
         assert.deepEqual({ storage: history.storage, rows: history.rows, total: history.total, perPage: history.perPage },
-            { storage: 'not_configured', rows: [], total: null, perPage: 50 });
+            { storage: 'not_configured', rows: [], total: null, perPage: PAGINATION_PAGE_SIZE });
         assert.deepEqual(statements.filter((sql) => WRITE_SQL.test(sql)), [], 'no statement writes');
     });
 
@@ -624,7 +625,7 @@ test('disposable PostgreSQL: staged, idempotent publish on visit_key; re-upload 
             assert.deepEqual([reused.reused, reused.batch.id], [true, batchA.id]);
             assert.equal(await batchCount(), 1);
             const detail = await svc.importDetail({ user: BM7, batchId: batchA.id });
-            assert.deepEqual([detail.issues.total, detail.issues.perPage, detail.issues.rows[0].row], [7, 50, 6]);
+            assert.deepEqual([detail.issues.total, detail.issues.perPage, detail.issues.rows[0].row], [7, PAGINATION_PAGE_SIZE, 6]);
         });
 
         let visitsAfterA;
@@ -672,7 +673,7 @@ test('disposable PostgreSQL: staged, idempotent publish on visit_key; re-upload 
                 [again.batch.id, 'chk-register-aug.csv', 'published', 0],
                 [batchA.id, 'chk-register-aug.csv', 'published', 7],
             ]);
-            assert.deepEqual([history.total, history.page, history.perPage, history.pages], [2, 1, 50, 1]);
+            assert.deepEqual([history.total, history.page, history.perPage, history.pages], [2, 1, PAGINATION_PAGE_SIZE, Math.ceil(2 / PAGINATION_PAGE_SIZE)]);
 
             const changed = await svc.stageImport({ user: BM7, file: FILE_A2(), branchId: '7', mapping: JSON.stringify(MAPPING_A), requestKey: key('stage-a3') });
             const changedPublished = await svc.publishImport({ user: BM7, batchId: changed.batch.id, requestKey: key('publish-a3') });

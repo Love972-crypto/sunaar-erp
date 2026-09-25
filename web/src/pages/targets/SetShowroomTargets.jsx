@@ -6,14 +6,12 @@ import { targetsApi, downloadBlob } from '../../api/targets.js';
 import { queryClient } from '../../api/queryClient.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { Surface, PageHeader, Section, Tools } from '../../anvatrix/Chrome.jsx';
-import { Button } from '../../anvatrix/Button.jsx';
+import { Badge, Button } from '../../anvatrix/Button.jsx';
 import { Banner, EmptyState, Pager, SkeletonRows } from '../../anvatrix/Data.jsx';
-import { FieldGrid, SelectField, TextField } from '../../anvatrix/Fields.jsx';
-import { MISSING, formatMoney } from '../../anvatrix/format.js';
-import { DisclosureButton } from '../../components/shared/index.js';
+import { SelectField, TextField } from '../../anvatrix/Fields.jsx';
+import { MISSING } from '../../anvatrix/format.js';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
 import { ConfirmWithReasonDialog } from '../../components/ui/ConfirmWithReasonDialog.jsx';
-import { IconChevR, IconChevD } from '../../components/ui/Icons.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { prettyMonth } from '../../utils/numberFormat.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
@@ -21,8 +19,13 @@ import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import {
   LEAVE_WHILE_SAVING, STORE_CAT_HEADS, TargetLoadFailure, blankStoreBranch, blankStoreTier, buildStoreRows,
   clearedStoreBranches, currentMonthKey, fieldId, previousMonthKey, reasonRefusal, reviewDialogMessage, reviewDialogTitle, reviewStoreTargets,
-  savedRowNotes, seedStoreTargets, storeFieldForServerError, storeFingerprint, useLeaveGuard, useReasonPrompt } from
+  savedRowNotes, seedStoreTargets, storeEntryChanged, storeFieldForServerError, storeFingerprint, storeHeadRupees, storeTierRupees, storeTotals,
+  tradingState, useLeaveGuard, useReasonPrompt } from
 './targetEditorModel.js';
+import {
+  EditedBadge, MonthStatus, ReadValue, Reference, plainNumber, SummaryStrip, TargetCard, referenceItems, referenceNote, rupees, rupeesBoth, rupeesShort, totalCaption,
+  useAchievementReference } from
+'./TargetCards.jsx';
 import { EntityHistoryPanel } from '../org/EntityHistoryPanel.jsx';
 
 
@@ -31,11 +34,8 @@ const TIER_METHOD_OPTIONS = [
 { value: 'ratio_of_total_sale', label: '% of sale' },
 { value: 'absolute', label: '₹ absolute' }];
 
-
-const saleCaption = (value) => {
-  if (value === '' || value == null) return MISSING.target;
-  return formatMoney(Number(value), { compact: true });
-};
+/* A reference month in which the showroom was not open reads so, not "No data". */
+const NOT_OPEN = { text: 'Not open' };
 
 export default function SetShowroomTargets() {
   const [params, setParams] = useSearchParams();
@@ -72,7 +72,6 @@ function ShowroomTargetsEditor({ month, onMonthChange }) {
   const [confirm, setConfirm] = useState(null);
   const reasonPrompt = useReasonPrompt();
   const [page, setPage] = useState(1);
-  const [openKeys, setOpenKeys] = useState(() => new Set());
   const [q, setQ] = useState('');
   const [dq, setDq] = useState('');
   const [rowNotes, setRowNotes] = useState([]);
@@ -163,7 +162,8 @@ function ShowroomTargetsEditor({ month, onMonthChange }) {
   const pageBranches = filtered.slice((page - 1) * PAGINATION_PAGE_SIZE, page * PAGINATION_PAGE_SIZE);
   useEffect(() => {if (page > totalPages) setPage(totalPages);}, [page, totalPages]);
 
-  /* Bring a field into view: its page, its expanded card, then focus. */
+  /* Bring a field into view: its page (clearing a search that hides its
+     card), then focus. Every card is always open. */
   const focusOn = (id) => {
     if (!id) return;
     const branch = roster.find((item) => id.startsWith(`${fieldId('st', item.id)}-`));
@@ -174,7 +174,6 @@ function ShowroomTargetsEditor({ month, onMonthChange }) {
         pendingPage.current = Math.floor(roster.findIndex((item) => item.id === branch.id) / PAGINATION_PAGE_SIZE) + 1;
         setQ('');setDq('');
       }
-      setOpenKeys((current) => new Set(current).add(branch.id));
     }
     focusField.current = id;
   };
@@ -328,85 +327,174 @@ function ShowroomTargetsEditor({ month, onMonthChange }) {
     {finish();}
   };
 
-  const branchName = (b) => b.name || b.code;
-  const toggle = (id) => setOpenKeys((current) => {const next = new Set(current);if (next.has(id)) next.delete(id);else next.add(id);return next;});
-  const catCount = (bid) => STORE_CAT_HEADS.
-  reduce((count, head) => count + (draft?.[bid]?.[head.slug] || []).filter((tier) => tier.param !== '' && tier.param != null).length, 0);
-  const tierResolved = (bid, tier) => {
-    if (tier.param === '' || tier.param == null) return null;
-    if (tier.method === 'ratio_of_total_sale') return Math.round(Number(draft?.[bid]?.sale || 0) * Number(tier.param) / 100);
-    return Number(tier.param);
+
+  const startEditing = () => {setErrors({});setEditing(true);};
+  const reference = useAchievementReference(month);
+  const refNote = referenceNote(reference);
+  const totals = useMemo(() => storeTotals(roster, draft), [roster, draft]);
+  const totalStat = (key, label) => ({
+    key, label,
+    value: rupeesShort(totals[key].sum),
+    missing: totals[key].sum == null ? MISSING.target : undefined,
+    caption: totalCaption(totals[key])
+  });
+  /* A showroom that had not opened by the end of the month says so; the
+     roster itself only ever lists selling showrooms (warehouses never). */
+  const tradingBadge = (branchId) => {
+    const known = reference.stores.prev.get(Number(branchId)) || reference.stores.year.get(Number(branchId));
+    const state = tradingState(known ? known.activeSince : undefined, month);
+    if (state === 'registered') return <Badge label="Not yet trading" tone="warning" />;
+    if (state === 'not_open') return <Badge label={`Not trading in ${prettyMonth(month)}`} tone="warning" />;
+    return null;
+  };
+  const refFor = (branchId, slug) => referenceItems(reference, (side) => {
+    const row = reference.stores[side].get(Number(branchId));
+    if (!row) return null;
+    if (row.state === 'not_open' || row.state === 'registered') return NOT_OPEN;
+    return row[slug];
+  });
+  const tierValueText = (tier) => tier.method === 'ratio_of_total_sale' ? `${plainNumber(tier.param)}% of sale` : rupees(tier.param);
+
+  const headTable = (b, st, h) => {
+    const tiers = st[h.slug] || [];
+    const filled = tiers.map((tier, index) => ({ tier, index })).filter(({ tier }) => tier.param !== '' && tier.param != null);
+    const rows = editing ? tiers.map((tier, index) => ({ tier, index })) : filled;
+    if (!rows.length) return <p className="tgs-empty">{MISSING.target}</p>;
+    return (
+      <table className="tgs-tiers">
+        <caption className="ax-sr">{`${b.code} ${h.label} tiers`}</caption>
+        <thead>
+          <tr>
+            <th scope="col" className="tgs-tiers__n">Tier</th>
+            <th scope="col">Method</th>
+            <th scope="col">Value</th>
+            <th scope="col">Target ₹</th>
+            {editing ? <th scope="col" className="tgs-tiers__act"><span className="ax-sr">Remove</span></th> : null}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(({ tier, index }) => {
+            const tierId = fieldId('st', b.id, h.slug, index);
+            const ratio = tier.method === 'ratio_of_total_sale';
+            const resolved = storeTierRupees(st, tier);
+            const blank = tier.param === '' || tier.param == null;
+            return (
+              <tr key={index}>
+                <td className="tgs-tiers__n">{`Tier ${index + 1}`}</td>
+                <td data-label="Method">
+                  {editing ?
+                  <SelectField
+                    ariaLabel={`${b.code} ${h.label} tier ${index + 1} target method`}
+                    value={tier.method}
+                    disabled={ro}
+                    options={TIER_METHOD_OPTIONS}
+                    onChange={(value) => setTier(b.id, h.slug, index, { method: value })} /> :
+                  ratio ? '% of sale' : '₹ absolute'}
+                </td>
+                <td data-label="Value">
+                  {editing ?
+                  <TextField
+                    id={tierId}
+                    aria-label={`${b.code} ${h.label} tier ${index + 1} ${ratio ? 'percent of sale' : '₹ amount'}`}
+                    type="number"
+                    inputMode="decimal"
+                    step="any"
+                    value={tier.param}
+                    disabled={ro}
+                    placeholder={ratio ? '%' : '₹'}
+                    error={errors[tierId]}
+                    onChange={(value) => {clearError(tierId);setTier(b.id, h.slug, index, { param: value });}} /> :
+                  tierValueText(tier)}
+                </td>
+                <td data-label="Target ₹" className="tgs-tiers__fig">
+                  {blank ? '—' : resolved == null ? 'Needs a sale target' : rupeesShort(resolved)}
+                </td>
+                {editing ?
+                <td className="tgs-tiers__act">
+                    {!ro && tiers.length > 1 ?
+                  <Button label="Remove" aria-label={`Remove ${b.code} ${h.label} tier ${index + 1}`} variant="ghost" size="sm"
+                  onClick={() => removeTier(b.id, h.slug, index)} /> :
+                  null}
+                  </td> :
+                null}
+              </tr>);
+
+          })}
+        </tbody>
+      </table>);
+
   };
 
   return (
-    <Surface className="set-showroom-targets">
-            <PageHeader
+    <Surface className={`tgx tgs set-showroom-targets${editing ? '' : ' tgs-readonly'}`}>
+      <PageHeader
         title="Set showroom targets"
-        subtitle={`Sale, Diamond, Antique / PJWS and Kitty · selling showrooms · ${prettyMonth(month)}`}
+        subtitle={`Sale, Diamond, Antique / PJWS and Kitty for each selling showroom · ${prettyMonth(month)}. Warehouses never get a sales target.`}
         primary={isAdmin && !editing ?
-        <Button
-          label="Edit"
-          disabled={!loaded || busy}
-          onClick={() => {setErrors({});setEditing(true);}} /> :
-
+        <span ref={editRef}><Button label="Edit" disabled={!loaded || busy} onClick={startEditing} /></span> :
         null}
         secondary={
-        <Button
-          label="Achievement"
-          variant="ghost"
-          onClick={() => leaveTo(`/sales/achievement?month=${month}`)} />
-
+        <>
+            <Button label="RSO targets" variant="ghost" onClick={() => leaveTo(`/targets/set/rso?month=${month}`)} />
+            <Button label="Achievement" variant="ghost" onClick={() => leaveTo(`/sales/achievement?month=${month}`)} />
+          </>
         } />
-      
 
-            <Tools
-                ariaLabel="Showroom target filters"
-                search={q}
-                onSearch={setQ}
-                searchLabel="Search showroom"
-                searchPlaceholder="Code or name"
-                filters={[{
-                    type: 'month',
-                    key: 'month',
-                    label: 'Month',
-                    ariaLabel: `Month · ${prettyMonth(month)}`,
-                    value: month,
-                    max: currentMonthKey(),
-                    disabled: busy,
-                    onChange: (value) => { if (value && value !== month) requestLeave(() => onMonthChange(value)); },
-                }]}
-            />
+      <Tools
+        ariaLabel="Showroom target filters"
+        search={q}
+        onSearch={setQ}
+        searchLabel="Search showroom"
+        searchPlaceholder="Code or name"
+        filters={[{
+          type: 'month',
+          key: 'month',
+          label: 'Month',
+          ariaLabel: `Month · ${prettyMonth(month)}`,
+          value: month,
+          max: currentMonthKey(),
+          disabled: busy,
+          onChange: (value) => {if (value && value !== month) requestLeave(() => onMonthChange(value));}
+        }]} />
 
-            <div className="ax-inline-actions">
-                <Button label="RSO targets" variant="ghost" onClick={() => leaveTo(`/targets/set/rso?month=${month}`)} />
-                {isAdmin ? <Button label={`Copy ${prettyMonth(prev)}`} variant="ghost" disabled={!loaded || busy} onClick={onCopy} /> : null}
-                {isAdmin ? <Button label={isLocked ? 'Unlock' : 'Lock month'} variant={isLocked ? 'ghost' : 'secondary'} disabled={!loaded || busy} onClick={onLock} /> : null}
-                <Button label="Excel template" variant="ghost" onClick={downloadTemplate} />
-                {editing ? <Button label="Import Excel" variant="ghost" disabled={busy} onClick={onImportClick} /> : null}
-                {editing ? <Button label="Clear all" variant="ghost" disabled={busy} onClick={onClear} /> : null}
-                <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" hidden onChange={onImportFile} />
-            </div>
+      <div className="tgs-top">
+        <MonthStatus scheme={scheme} isLocked={isLocked}>
+          {dirty ? <span role="status"><Badge label="Unsaved changes" tone="warning" /></span> : null}
+        </MonthStatus>
+        <div className="tgs-actions" data-phone-row="">
+          {isAdmin ? <Button label={`Copy ${prettyMonth(prev)}`} variant="ghost" size="sm" disabled={!loaded || busy} onClick={onCopy} /> : null}
+          {isAdmin ? <Button label={isLocked ? 'Unlock' : 'Lock month'} variant="secondary" size="sm" disabled={!loaded || busy} onClick={onLock} /> : null}
+          <Button label="Excel template" variant="ghost" size="sm" onClick={downloadTemplate} />
+          {editing ? <Button label="Import Excel" variant="ghost" size="sm" disabled={busy} onClick={onImportClick} /> : null}
+          {editing ? <Button label="Clear all" variant="ghost" size="sm" disabled={busy} onClick={onClear} /> : null}
+          <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" hidden onChange={onImportFile} />
+        </div>
+      </div>
 
-            {scheme ?
-      <p className="ax-muted" role="status">
-                    {isLocked ? 'Locked' : 'Draft'} · {prettyMonth(month)}
-                    {dirty ? ' · Unsaved changes' : ''}
-                </p> :
+      {loaded ?
+      <SummaryStrip
+        label={`Showroom target totals · ${prettyMonth(month)}`}
+        items={[
+        { key: 'count', label: 'Selling showrooms', value: String(roster.length) },
+        totalStat('sale', 'Sale target'),
+        totalStat('diamond', 'Diamond'),
+        totalStat('antique', 'Antique / PJWS'),
+        totalStat('kitty', 'Kitty')]
+        } /> :
       null}
 
-            {failure ? <Banner tone="danger" title="Could not complete that action" body={failure} /> : null}
-            {hold ? <Banner tone="warning" title="Hold" body={hold} /> : null}
-            {rowNotes.length > 0 ?
+      {failure ? <Banner tone="danger" title="Could not complete that action" body={failure} /> : null}
+      {hold ? <Banner tone="warning" title="Hold" body={hold} /> : null}
+      {rowNotes.length > 0 ?
       <div className="tgx-rows-note">
-                <Banner
+          <Banner
           tone="warning"
           title={`${rowNotes.length} row${rowNotes.length === 1 ? '' : 's'} were not saved exactly as sent`}
           body={rowNotes.join(' · ')}
           onDismiss={() => setRowNotes([])} />
-        
-                </div> :
+        </div> :
       null}
-            {serverChanged ?
+      {serverChanged ?
       <Banner
         tone="danger"
         title="Saved targets changed while you were editing"
@@ -421,184 +509,120 @@ function ShowroomTargetsEditor({ month, onMonthChange }) {
             message: `Your unsaved changes for ${prettyMonth(month)} will be replaced by the saved targets.`,
             label: 'Discard and load latest'
           })} />
-
         } /> :
-
       null}
-            {serverState && (branchesQ.backgroundError || storeQ.backgroundError) ?
+      {serverState && (branchesQ.backgroundError || storeQ.backgroundError) ?
       <Banner tone="warning" title="Refresh failed" body={`The targets shown are the last loaded copy${editing ? ', and your draft is kept' : ''}.`} /> :
       null}
-            {isLocked ?
+      {isLocked ?
       <Banner
         tone="info"
         title="This month is locked"
         body={isAdmin ? 'You can still amend targets as an admin.' : 'Ask an admin to unlock to edit.'} /> :
-
       null}
 
-            <Section
+      <Section
         id="tgx-store-targets"
         title="Showroom targets"
-        sub={loaded ? `${filtered.length} selling showrooms · ${prettyMonth(month)}` : prettyMonth(month)}
-        right={!editing && isAdmin ? <span
-          ref={editRef}><Button label="Edit" variant="primary" size="sm" onClick={() => {setErrors({});setEditing(true);}} disabled={!loaded || busy} /></span> :
-        null}
-        footer={loaded ?
+        sub={loaded ? `${filtered.length} selling showroom${filtered.length === 1 ? '' : 's'} · ${prettyMonth(month)}` : prettyMonth(month)}
+        footer={loaded && totalPages > 1 ?
         <Pager
           page={page}
           pages={filtered.length ? totalPages : 0}
           records={filtered.length}
           recordLabel="Showrooms"
           onGo={setPage} /> :
-
         undefined}>
-        
-                {!loaded ?
+
+        {!loaded ?
         loadFailed ?
         <TargetLoadFailure title="Could not load showroom targets" message={loadMessage}>
-                            <Button label="Try again" variant="secondary"
+              <Button label="Try again" variant="secondary"
           onClick={() => {if (!branches) branchesQ.refetch();if (!store) storeQ.refetch();}} disabled={branchesQ.isFetching || storeQ.isFetching} />
-                        </TargetLoadFailure> :
-
+            </TargetLoadFailure> :
         <div className="tgx-state tgx-state--loading" role="status" aria-label="Loading showroom targets">
-                            <SkeletonRows count={8} />
-                        </div> :
+              <SkeletonRows count={8} />
+            </div> :
 
         pageBranches.length === 0 ?
         <EmptyState
           title={dq ? `No showroom matches “${q}”.` : 'No selling showrooms'}
           body={dq ? 'Clear the search to restore the selling roster.' : 'No active selling showrooms are set up yet.'} /> :
-
-
-        <div id="tgx-store-target-list" className="ax-list">
-                        {pageBranches.map((b) => {
-            const st = draft[b.id] || blankStoreBranch();
-            const open = openKeys.has(b.id);
-            const cc = catCount(b.id);
-            const saleId = fieldId('st', b.id, 'sale');
-            return (
-              <div className={`ax-list-card tva-rso-card ${open ? 'is-open' : ''}`} key={b.id} data-open={open || undefined}>
-                                    <DisclosureButton
-                  className="ax-list-head tva-store-head"
-                  onClick={() => toggle(b.id)}
-                  expanded={open}
-                  controls={open ? `tva-store-panel-${b.id}` : undefined}>
-                  
-                                        <div className="ax-list-main">
-                                            <span className="ax-list-title">{branchName(b)}</span>
-                                            <span className="ax-list-meta">{b.code}</span>
-                                        </div>
-                                        <div className="ax-list-aside">
-                                            <span className="ax-list-figure">
-                                                {st.sale !== '' && st.sale != null ?
-                      `Sale ${saleCaption(st.sale)}` :
-                      MISSING.target}
-                                                {` · ${cc} cat target${cc === 1 ? '' : 's'}`}
-                                            </span>
-                                        </div>
-                                        <span className="ax-list-caret">{open ? <IconChevD size={16} /> : <IconChevR size={16} />}</span>
-                                    </DisclosureButton>
-                                    <div
-                    id={`tva-store-panel-${b.id}`}
-                    className={`ax-expand ax-list-body tva-rso-body${open ? ' is-open' : ''}`}
-                   >
-                                                <div className="ax-expand-clip ax-list-body-clip">
-                                                    <FieldGrid>
-                                                        <TextField
-                          id={saleId}
-                          label="Sale (Total) — ₹"
-                          type="number"
-                          inputMode="decimal"
-                          step="any"
-                          value={st.sale}
-                          disabled={ro}
-                          placeholder={MISSING.target}
-                          error={errors[saleId]}
-                          help={!editing && (st.sale === '' || st.sale == null) ? MISSING.target : undefined}
-                          onChange={(value) => {clearError(saleId);setSale(b.id, value);}} />
-                        
-                                                        {STORE_CAT_HEADS.map((h) =>
-                        <div key={h.slug} className="ax-field" style={{ gridColumn: '1 / -1' }}>
-                                                                <div className="ax-field-label" style={{ display: 'flex', justifyContent: 'space-between', gap: 'var(--space-2)' }}>
-                                                                    <span>{h.label}</span>
-                                                                    {!ro ?
-                            <Button
-                              label="Add tier"
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => addTier(b.id, h.slug, h.defMethod)} /> :
-
-                            null}
-                                                                </div>
-                                                                {(st[h.slug] || []).length === 0 ?
-                          <p className="ax-muted">{MISSING.target}</p> :
-                          (st[h.slug] || []).map((t, idx) => {
-                            const res = tierResolved(b.id, t);
-                            const tierId = fieldId('st', b.id, h.slug, idx);
-                            return (
-                              <FieldGrid key={idx}>
-                                                                            <SelectField
-                                  label={`Tier ${idx + 1} method`}
-                                  ariaLabel={`${b.code} ${h.label} tier ${idx + 1} target method`}
-                                  value={t.method}
-                                  disabled={ro}
-                                  options={TIER_METHOD_OPTIONS}
-                                  onChange={(value) => setTier(b.id, h.slug, idx, { method: value })} />
-                                
-                                                                            <TextField
-                                  id={tierId}
-                                  label={t.method === 'ratio_of_total_sale' ? 'Percent of sale' : 'Absolute ₹'}
-                                  type="number"
-                                  inputMode="decimal"
-                                  step="any"
-                                  value={t.param}
-                                  disabled={ro}
-                                  placeholder={t.method === 'ratio_of_total_sale' ? '%' : '₹'}
-                                  error={errors[tierId]}
-                                  help={t.method === 'ratio_of_total_sale' && res != null ? `= ${formatMoney(res, { compact: true })}` : undefined}
-                                  onChange={(value) => {clearError(tierId);setTier(b.id, h.slug, idx, { param: value });}} />
-                                
-                                                                            {!ro && (st[h.slug] || []).length > 1 ?
-                                <div className="ax-inline-actions" style={{ alignSelf: 'end' }}>
-                                                                                    <Button
-                                    label="Remove"
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={() => removeTier(b.id, h.slug, idx)} />
-                                  
-                                                                                </div> :
-                                null}
-                                                                        </FieldGrid>);
-
-                          })}
-                                                            </div>
-                        )}
-                                                    </FieldGrid>
-                                                </div>
-                                            </div>
-                                </div>);
-
-          })}
-                        <p className="ax-muted" style={{ marginTop: 'var(--space-3)' }}>
-                            Sale is ₹ only. Diamond / Antique-PJWS / Kitty can be ₹ or % of total sale, and can have multiple
-                            entries. Incentive is set separately. Empty heads read “{MISSING.target}”.
-                        </p>
+        <>
+              {refNote ? <p className="tgs-note" role="status">{refNote}</p> : null}
+              <div id="tgx-store-target-list" className="tgs-grid tgs-grid--wide">
+                {pageBranches.map((b) => {
+              const st = draft[b.id] || blankStoreBranch();
+              const saleId = fieldId('st', b.id, 'sale');
+              const sale = storeHeadRupees(st, 'sale');
+              const edited = editing && storeEntryChanged(draft, baseline, b.id);
+              return (
+                <TargetCard
+                  key={b.id}
+                  id={`tgs-store-${b.id}`}
+                  className={edited ? 'is-edited' : ''}
+                  title={`${b.code} · ${b.name || b.code}`}
+                  headlineLabel="Sale target"
+                  headline={rupeesShort(sale)}
+                  headlineMissing={sale == null}
+                  badges={edited || tradingBadge(b.id) ? <>{tradingBadge(b.id)}<EditedBadge edited={edited} /></> : null}>
+                  <div className="tgs-block">
+                    <div className="tgs-field-ref">
+                      {editing ?
+                      <TextField
+                        id={saleId}
+                        label="Sale target (₹)"
+                        type="number"
+                        inputMode="decimal"
+                        step="any"
+                        value={st.sale}
+                        disabled={ro}
+                        placeholder={MISSING.target}
+                        error={errors[saleId]}
+                        help={sale != null ? rupeesBoth(sale) : undefined}
+                        onChange={(value) => {clearError(saleId);setSale(b.id, value);}} /> :
+                      <ReadValue label="Sale target" missing={sale == null}>{rupeesBoth(sale)}</ReadValue>}
+                      <Reference items={refFor(b.id, 'sale')} />
                     </div>
-        }
-            </Section>
+                  </div>
+                  {STORE_CAT_HEADS.map((h) =>
+                  <div className="tgs-block" key={h.slug}>
+                      <div className="tgs-block__head">
+                        <h4 className="tgs-block__title">{h.label}</h4>
+                        <Reference items={refFor(b.id, h.slug)} />
+                      </div>
+                      {headTable(b, st, h)}
+                      {!ro ?
+                    <div>
+                          <Button label="Add tier" aria-label={`Add ${b.code} ${h.label} tier`} size="sm" variant="ghost" onClick={() => addTier(b.id, h.slug, h.defMethod)} />
+                        </div> :
+                    null}
+                    </div>
+                  )}
+                </TargetCard>);
 
-            {editing ?
-      <div className="ax-inline-actions" style={{ justifyContent: 'flex-end' }}>
-                    <span className="ax-muted" role="status">
-                        {serverChanged ? 'Saved targets changed · load the latest before saving' :
+            })}
+              </div>
+              <p className="tgs-note">
+                Sale is ₹ only. Diamond, Antique / PJWS and Kitty can be ₹ or a % of the sale target, with several tiers; tier 1 is the headline.
+                The “actual” figures beside each target are the showroom’s achievement in {reference.prevLabel} and {reference.yearLabel}, for reference.
+              </p>
+            </>
+        }
+      </Section>
+
+      {editing ?
+      <div className="tgx-savebar">
+          <span className="tgx-savebar__state" role="status">
+            {serverChanged ? 'Saved targets changed · load the latest before saving' :
           dirty ? 'Unsaved showroom target changes' : 'No changes yet'}
-                    </span>
-                    <Button label="Cancel" variant="ghost" disabled={busy} onClick={() => requestLeave(discard)} />
-                    <Button label="Save showrooms" variant="primary" size="sm" onClick={onSave} disabled={busy || serverChanged || operation === 'save'} />
-                </div> :
+          </span>
+          <Button label="Cancel" variant="ghost" size="sm" disabled={busy} onClick={() => requestLeave(discard)} />
+          <Button label="Save showrooms" variant="primary" size="sm" onClick={onSave} disabled={busy || serverChanged || operation === 'save'} />
+        </div> :
       null}
 
-            <ConfirmDialog
+      <ConfirmDialog
         open={Boolean(confirm)}
         title={confirm?.title}
         message={confirm?.message}
@@ -608,9 +632,9 @@ function ShowroomTargetsEditor({ month, onMonthChange }) {
         fallbackFocusRef={editRef}
         onCancel={() => {const current = confirm;setConfirm(null);current?.onCancel?.();}}
         onConfirm={() => {const action = confirm?.action;setConfirm(null);action?.();}} />
-      
-            <ConfirmWithReasonDialog {...reasonPrompt.dialogProps} busy={busy} />
-            <EntityHistoryPanel entityType="target_scheme" entityId={scheme?.id} recordLabel="this month’s target scheme" />
-        </Surface>);
+
+      <ConfirmWithReasonDialog {...reasonPrompt.dialogProps} busy={busy} />
+      <EntityHistoryPanel entityType="target_scheme" entityId={scheme?.id} recordLabel="this month’s target scheme" />
+    </Surface>);
 
 }

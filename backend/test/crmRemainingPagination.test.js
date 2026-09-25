@@ -1,7 +1,8 @@
-﻿import test, { after } from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { pool } from '../src/config/db.js';
+import { PAGINATION_PAGE_SIZE } from '../src/utils/pagination.js';
 import { getDataFill, getReturns } from '../src/controllers/crm.controller.js';
 import { scoringActuals } from '../src/services/crmDataFill.service.js';
 import { conversionFunnel, dashboardOverview, nonConversionList, REGISTRATION_BASIS } from '../src/services/crmInsights.service.js';
@@ -36,7 +37,7 @@ const placeholderCount = (sql) => Math.max(0, ...[...sql.matchAll(/\$(\d+)/g)].m
 
 const pick = (row, fields) => Object.fromEntries(fields.map((field) => [field, row[field]]));
 
-test('CRM full-bill returns fixes omitted, 10, 50, and 200 requests at 50 without changing top-returner analytics', async () => {
+test('CRM full-bill returns fixes omitted, 10, 50, and 200 requests at the fixed PAGINATION_PAGE_SIZE without changing top-returner analytics', async () => {
     const originalQuery = pool.query;
     const calls = [];
 
@@ -74,9 +75,9 @@ test('CRM full-bill returns fixes omitted, 10, 50, and 200 requests at 50 withou
 
         for (const expected of [
             { page: 1, perPage: undefined, offset: 0 },
-            { page: 2, perPage: 10, offset: 50 },
-            { page: 3, perPage: 50, offset: 100 },
-            { page: 4, perPage: 200, offset: 150 },
+            { page: 2, perPage: 10, offset: 1 * PAGINATION_PAGE_SIZE },
+            { page: 3, perPage: 50, offset: 2 * PAGINATION_PAGE_SIZE },
+            { page: 4, perPage: 200, offset: 3 * PAGINATION_PAGE_SIZE },
         ]) {
             calls.length = 0;
             const query = { ...RANGE, page: String(expected.page) };
@@ -88,9 +89,9 @@ test('CRM full-bill returns fixes omitted, 10, 50, and 200 requests at 50 withou
             assert.equal(state.status, 200);
             assert.deepEqual(state.body.full_bill_pagination, {
                 page: expected.page,
-                perPage: 50,
+                perPage: PAGINATION_PAGE_SIZE,
                 total: 123,
-                pages: 3,
+                pages: Math.ceil(123 / PAGINATION_PAGE_SIZE),
                 largest_return: 999,
             });
             assert.equal(state.body.full_bill_returns[0]?.unique_bill_id, '25/INV-1');
@@ -99,7 +100,7 @@ test('CRM full-bill returns fixes omitted, 10, 50, and 200 requests at 50 withou
             const countCall = calls.find(({ sql }) => /MAX\(b\.sales_return_value\)/i.test(sql));
             const dataCall = calls.find(({ sql }) => /AS net_amt/i.test(sql) && /LIMIT \$\d+ OFFSET \$\d+/i.test(sql));
             assert.deepEqual(countCall.params, [RANGE.from, RANGE.to]);
-            assert.deepEqual(dataCall.params, [RANGE.from, RANGE.to, 50, expected.offset]);
+            assert.deepEqual(dataCall.params, [RANGE.from, RANGE.to, PAGINATION_PAGE_SIZE, expected.offset]);
         }
 
         /* W2-04: returners come from the linked customer key; money stays NUMERIC text. */
@@ -123,7 +124,7 @@ test('CRM full-bill returns fixes omitted, 10, 50, and 200 requests at 50 withou
     }
 });
 
-test('CRM Data Fill paginates showroom and RSO groups independently at fixed 50 and removes the old RSO cap', async () => {
+test('CRM Data Fill paginates showroom and RSO groups independently at the fixed PAGINATION_PAGE_SIZE and removes the old RSO cap', async () => {
     const originalQuery = pool.query;
     const calls = [];
 
@@ -156,10 +157,10 @@ test('CRM Data Fill paginates showroom and RSO groups independently at fixed 50 
         };
 
         for (const expected of [
-            { showroomPage: 1, rsoPage: 4, perPage: undefined, showroomOffset: 0, rsoOffset: 150 },
-            { showroomPage: 2, rsoPage: 3, perPage: 10, showroomOffset: 50, rsoOffset: 100 },
-            { showroomPage: 3, rsoPage: 2, perPage: 50, showroomOffset: 100, rsoOffset: 50 },
-            { showroomPage: 4, rsoPage: 1, perPage: 200, showroomOffset: 150, rsoOffset: 0 },
+            { showroomPage: 1, rsoPage: 4, perPage: undefined, showroomOffset: 0, rsoOffset: 3 * PAGINATION_PAGE_SIZE },
+            { showroomPage: 2, rsoPage: 3, perPage: 10, showroomOffset: 1 * PAGINATION_PAGE_SIZE, rsoOffset: 2 * PAGINATION_PAGE_SIZE },
+            { showroomPage: 3, rsoPage: 2, perPage: 50, showroomOffset: 2 * PAGINATION_PAGE_SIZE, rsoOffset: 1 * PAGINATION_PAGE_SIZE },
+            { showroomPage: 4, rsoPage: 1, perPage: 200, showroomOffset: 3 * PAGINATION_PAGE_SIZE, rsoOffset: 0 },
         ]) {
             calls.length = 0;
             const query = {
@@ -178,23 +179,23 @@ test('CRM Data Fill paginates showroom and RSO groups independently at fixed 50 
             assert.equal(state.status, 200);
             assert.deepEqual(state.body.byShowroomPagination, {
                 page: expected.showroomPage,
-                perPage: 50,
+                perPage: PAGINATION_PAGE_SIZE,
                 total: 123,
-                pages: 3,
+                pages: Math.ceil(123 / PAGINATION_PAGE_SIZE),
             });
             assert.deepEqual(state.body.byRsoPagination, {
                 page: expected.rsoPage,
-                perPage: 50,
+                perPage: PAGINATION_PAGE_SIZE,
                 total: 234,
-                pages: 5,
+                pages: Math.ceil(234 / PAGINATION_PAGE_SIZE),
             });
 
             const showroomCall = calls.find(({ sql }) => /SELECT b\.id AS branch_id/i.test(sql));
             const rsoCall = calls.find(({ sql }) => /SELECT c\.rso_emp_code, MAX\(c\.rso_name\)/i.test(sql));
             assert.match(showroomCall.sql, /LIMIT \$\d+ OFFSET \$\d+/i);
             assert.match(rsoCall.sql, /LIMIT \$\d+ OFFSET \$\d+/i);
-            assert.deepEqual(showroomCall.params, [RANGE.from, RANGE.to, 50, expected.showroomOffset]);
-            assert.deepEqual(rsoCall.params, [RANGE.from, RANGE.to, 50, expected.rsoOffset]);
+            assert.deepEqual(showroomCall.params, [RANGE.from, RANGE.to, PAGINATION_PAGE_SIZE, expected.showroomOffset]);
+            assert.deepEqual(rsoCall.params, [RANGE.from, RANGE.to, PAGINATION_PAGE_SIZE, expected.rsoOffset]);
         }
     } finally {
         pool.query = originalQuery;
@@ -252,7 +253,7 @@ test('CRM scoring data-fill returns every showroom and cross-showroom RSO aggreg
     }
 });
 
-/* â”€â”€â”€ CRM dashboard (W5-09): roster grid, missing â‰  zero, parameter binding â”€â”€â”€ */
+/* ─── CRM dashboard (W5-09): roster grid, missing ≠ zero, parameter binding ─── */
 
 const GRID_SQL = /FROM core\.v_active_branches r\b/;
 
@@ -314,7 +315,7 @@ test('CRM dashboard: a manager-scoped statement binds exactly 3 params and an em
     }
 
     const grid = stub.calls.find(({ sql }) => GRID_SQL.test(sql));
-    /* SQL contract â€” ROSTER read: the active roster in scope, stated in the query itself. */
+    /* SQL contract — ROSTER read: the active roster in scope, stated in the query itself. */
     assert.match(grid.sql, /FROM core\.v_active_branches r\s+WHERE r\.is_active = TRUE\s+AND r\.id = ANY\(\$3::int\[\]\)/);
     assert.match(grid.sql, /FROM grid g\s+LEFT JOIN cust_per_branch c\s+ON c\.branch_id IS NOT DISTINCT FROM g\.branch_id\s+LEFT JOIN bills_per_branch p ON p\.branch_id IS NOT DISTINCT FROM g\.branch_id/);
     assert.doesNotMatch(grid.sql, /FULL OUTER JOIN/);
@@ -421,7 +422,7 @@ test('non-conversion and the conversion funnel attribute bills only through the 
     }
 });
 
-/* â”€â”€â”€ PostgreSQL: the grid SQL against a real planner â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+/* ─── PostgreSQL: the grid SQL against a real planner ───────────────────────
    Runs only with CRM_DASHBOARD_TEST_URL naming a newly created EMPTY loopback
    database (sunaar_crm_dashboard_test_*). It creates minimal synthetic stand-ins
    for the three sources the dashboard reads, with core.v_active_branches shaped
@@ -495,7 +496,7 @@ test('PostgreSQL: every active roster showroom appears with null metrics where n
             return { data, calls };
         };
 
-        /* Manager of 1, 2, 3 (closed), 4 (closed, no data), 6 and 7 â€” not 5. */
+        /* Manager of 1, 2, 3 (closed), 4 (closed, no data), 6 and 7 — not 5. */
         const manager = await run({ role: 'manager', branch_ids: [1, 2, 3, 4, 6, 7] });
         for (const { sql, params } of manager.calls) {
             assert.equal(params.length, 3);

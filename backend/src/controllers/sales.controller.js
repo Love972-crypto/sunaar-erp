@@ -11,10 +11,11 @@ import * as heal     from '../services/salesHealing.service.js';
 import { runHealingNow } from '../cron/salesHealing.js';
 import { withCache, scopeKey, ANALYTICS_TTL_MS, bustPrefix, bustNamespace } from '../lib/responseCache.js';
 import { logInternalError } from '../utils/httpError.js';
-import { operationalPagination } from '../utils/pagination.js';
+import { operationalPagination, PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
 import { reportingDateRange } from '../utils/reportingDates.js';
 import { getDashboard as targetDashboard } from '../services/targets.service.js';
 import { newVsExistingSummary } from '../services/crmCustomerMis.service.js';
+import { kittyForRange } from '../services/kittyWindow.service.js';
 
 const ok   = (res, body) => res.json(body);
 const fail = (res, err, status = err.status || 500) => {
@@ -162,7 +163,8 @@ const settleWithin = (promise, ms) => new Promise((resolve) => {
 });
 
 /* Flexible caps remain for raw audit detail, which is intentionally outside
- * the fixed-15 operational contract. (The VBI handlers that also used them
+ * the fixed operational contract (PAGINATION_PAGE_SIZE); with no perPage the
+ * detail still defaults to that shared size. (The VBI handlers that also used them
  * were removed 2026-08-19.) */
 const MAX_PER_PAGE_ADMIN = 100000;
 const MAX_PER_PAGE_USER  = 1000;
@@ -376,6 +378,19 @@ export const getPulse = async (req, res) => {
     } catch (err) { fail(res, err, err.status || 500); }
 };
 
+// ─── GET /api/sales/kitty-window?from&to&branchCodes ─────────────────
+//     Kitty gross new / new accounts and JewelDB collection for a range, with
+//     the stored month or period window that answers it (kittyWindow.service).
+//     Not cached: the Kitty sync writes these tables every few minutes and a
+//     sales cache bust would not cover them.
+export const getKittyWindow = async (req, res) => {
+    try {
+        const range = parseRange(req);
+        const data = await kittyForRange({ user: req.user, from: range.from, to: range.to, branchCodes: reportingBranchCodesParam(req) });
+        ok(res, data);
+    } catch (err) { fail(res, err, err.status || 500); }
+};
+
 // ─── GET /api/sales/day?date=YYYY-MM-DD&cat=… ────────────────────────
 //     Single-day totals + main-category breakdown, plus freshness:
 //       refreshed  — a sync of this date completed within the bounded wait
@@ -579,8 +594,11 @@ export const getVendors = async (req, res) => {
 //     relationship — plus rotation-day truth check, dead-stock %, and
 //     window-narrowed revenue. Branch-scoped server-side for non-admins.
 //
-//     verdicts query param: comma-separated 'green','amber','red'.
-//     Empty / all-three / unknown values = no verdict filter.
+//     verdicts query param: comma-separated 'green','amber','red','dead'
+//     (Fast / OK / Slow / Dead — disjoint; Dead is the Slow verdict whose
+//     dead-stock trigger fired, owner decision 24-Sep-2026).
+//     Empty / all-four / unknown values = no verdict filter. The response's
+//     summary.buckets ignore the verdict filter (the page's tiles).
 const VENDOR_TURN_SORTS = new Set([
     'turn','rotation','sellthru','received','sold','in_stock',
     'stuck','stockvalue','dead','relationship','revenue','window',
@@ -598,7 +616,7 @@ const parseBasis = (raw) => {
     const v = String(raw || '').trim().toLowerCase();
     return VENDOR_TURN_BASES.has(v) ? v : 'pieces';
 };
-const VENDOR_TURN_VERDICT_SET = new Set(['green', 'amber', 'red']);
+const VENDOR_TURN_VERDICT_SET = new Set(['green', 'amber', 'red', 'dead']);
 const parseVerdicts = (raw) => {
     if (!raw) return [];
     const arr = Array.isArray(raw) ? raw : String(raw).split(',');
@@ -662,35 +680,11 @@ export const getVendorTurn = async (req, res) => {
         } catch (_) { /* non-fatal, UI just hides the chip */ }
 
         /* Snapshot coverage — which active showrooms are actually IN the
-           latest stock snapshot.
-           Added 2026-08-19 after the N18 incident: N18 had sales but no
-           stock rows at all, so `received = sold + in_stock` silently ran
-           against a denominator short 3,835 pieces and every vendor's
-           sell-through read high, with nothing on screen to say so.
-           Mirrors the coverage contract in norm.service.js:1961 — a
-           missing showroom snapshot must never look like zero stock. */
+           latest stock snapshot (the N18 incident, 2026-08-19). The query
+           lives in the service so the Excel export's Report info names the
+           same missing showrooms as this banner. */
         try {
-            const { rows } = await pool.query(`
-                SELECT b.id, b.code, (ss.hit IS NOT NULL) AS covered
-                  FROM core.branches b
-                  LEFT JOIN LATERAL (
-                       SELECT 1 AS hit
-                         FROM inventory.stock_snapshots s
-                        WHERE s.snapshot_date = (SELECT MAX(snapshot_date)
-                                                   FROM inventory.stock_snapshots)
-                          AND s._branch_id    = b.id
-                        LIMIT 1
-                  ) ss ON TRUE
-                 WHERE b.is_active = TRUE
-                 ORDER BY b.code`);
-            const missing = rows.filter((r) => !r.covered)
-                                .map((r) => ({ id: r.id, code: r.code }));
-            stockCoverage = {
-                eligibleShowrooms: rows.length,
-                coveredShowrooms:  rows.length - missing.length,
-                missingShowrooms:  missing,
-                complete:          missing.length === 0,
-            };
+            stockCoverage = await insights.vendorTurnStockCoverage();
         } catch (_) { /* non-fatal, UI just hides the banner */ }
 
         ok(res, {
@@ -753,7 +747,7 @@ export const getRsoAudit = async (req, res) => {
         const data = await insights.rsoAuditList({
             user: req.user, ...parseRange(req),
             page:    Math.max(1, Number(req.query.page) || 1),
-            perPage: Math.min(Math.max(1, Number(req.query.perPage) || 50),
+            perPage: Math.min(Math.max(1, Number(req.query.perPage) || PAGINATION_PAGE_SIZE),
                               isAdminRole(req) ? MAX_PER_PAGE_ADMIN : MAX_PER_PAGE_USER),
             q:       (req.query.q || '').trim(),
             branchCodes: reportingBranchCodesParam(req),

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { answerLiveEvents } from './helpers/liveEvents.mjs';
 import { clearStaleFailure } from './helpers/evidenceDir.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
+import { DIALOG_CHECKS, sweepPhoneTouch } from './helpers/phone-touch.mjs';
 const require = createRequire(import.meta.url);
 const { chromium } = require(path.join(process.env.SUNAAR_QA_NODE_MODULES || 'C:/Users/samir/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules', 'playwright'));
 
@@ -23,7 +24,7 @@ const { chromium } = require(path.join(process.env.SUNAAR_QA_NODE_MODULES || 'C:
 const base = process.env.SUNAAR_QA_BASE || 'http://127.0.0.1:5174';
 const evidence = process.env.SUNAAR_QA_EVIDENCE_DIR ? path.resolve(process.env.SUNAAR_QA_EVIDENCE_DIR) : null;
 clearStaleFailure(evidence, 'norm-orders-failure.png');
-const report = { fixtureOnly: true, viewports: [], blockStates: {}, checks: [], errors: [] };
+const report = { fixtureOnly: true, viewports: [], blockStates: {}, checks: [], errors: [], phoneLayout: [] };
 const user = { id: 999991, account_type: 'admin', role: 'super_admin', branch_ids: [4], full_name: 'Norm QA' };
 const product = { id: 6, name: 'Fixture Ring', main_category: 'gold-plain', norm_type: 'product', slab_count: 1, norm_total: 100, actual_total: 70 };
 const branch = { id: 4, code: 'QA', name: 'Fixture Showroom', active_since: '2020-01-01' };
@@ -134,7 +135,17 @@ try {
     const drawer = () => page.getByRole('dialog', { name: /^Order from norm · / });
     const cartDrawer = () => page.getByRole('dialog', { name: 'Your cart', exact: true });
     const addButton = () => drawer().getByRole('button', { name: 'Add to cart', exact: true });
-    const blockTitles = () => drawer().locator('section[aria-label="Ordering block"] h3').allInnerTexts();
+    /* Batch 18: a block is an Anvatrix Banner; its title is .ax-banner-title (the readiness notice is a Banner too). */
+    const bannerTitle = (scope, name) => scope.locator('.ax-banner-title').filter({ hasText: name instanceof RegExp ? name : new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) });
+    const blockTitles = async () => (await drawer().locator('.ax-banner-title').allInnerTexts()).map(text => text.trim());
+    /* The product add button reads "Add" beside the Products heading, the slab add button "Add Slab". */
+    const addProductButton = () => page.locator('.norms-sidebar').getByRole('button', { name: /^Add( product)?$/i });
+    const addSlabButton = () => page.getByRole('button', { name: /^Add slab$/i });
+    /* Vendor items are RecordList cards: Add to cart and Pieces sit in the collapsed body. */
+    const openItem = async () => {
+        const head = drawer().locator('.ax-list-card button.ax-list-head').first();
+        if (await head.getAttribute('aria-expanded') !== 'true') await head.click();
+    };
     /* The header renders before the grid, and the grid hides 'View mapped
        vendors' while it loads. Wait for the grid action, or the collapsed
        mobile branch toggle at phone widths, before counting. */
@@ -162,14 +173,14 @@ try {
     for (const width of [360, 390, 430, 768, 1024, 1280, 1440, 1920]) {
         mode = 'blocked'; readinessMode = 'disabled';
         await page.setViewportSize({ width, height: 900 }); await navigate();
-        await page.getByRole('button', { name: 'Add slab', exact: true }).waitFor();
+        await addSlabButton().waitFor();
         await noOverflow(`Norm page overflow ${width}`);
-        await page.getByRole('button', { name: 'Add product', exact: true }).click();
+        await addProductButton().click();
         await page.getByRole('button', { name: 'Add products', exact: true }).click();
         await page.getByLabel('Product names', { exact: true }).waitFor();
         assert.equal(await focusSettles(page.getByLabel('Product names', { exact: true }), true), true, `Product names focused and invalid at ${width}`);
-        await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-        await page.getByRole('button', { name: 'Add slab', exact: true }).click();
+        await page.getByRole('dialog').getByRole('button', { name: 'Cancel', exact: true }).click();
+        await addSlabButton().click();
         await page.getByRole('button', { name: 'Save 1 slab', exact: true }).click();
         assert.equal(await focusSettles(page.getByLabel('Min (g)', { exact: false }), true), true, `Min (g) focused and invalid at ${width}`);
         await page.getByLabel('Min (g)', { exact: false }).fill('5');
@@ -178,11 +189,11 @@ try {
         await page.getByRole('button', { name: 'Save 1 slab', exact: true }).click();
         await page.getByText('Avg must be between Min and Max.', { exact: true }).waitFor();
         assert.equal(await focusSettles(page.getByLabel('Avg (g)', { exact: false })), true, `Avg (g) focused after its range error at ${width}`);
-        await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+        await page.getByRole('dialog').getByRole('button', { name: 'Cancel', exact: true }).click();
         await page.getByRole('button', { name: 'Discard changes', exact: true }).click();
         await openDrawer();
-        await drawer().getByRole('heading', { name: 'Stock unavailable', exact: true }).waitFor();
-        await drawer().getByRole('heading', { name: 'Ordering disabled for QA', exact: true }).waitFor();
+        await bannerTitle(drawer(), 'Stock unavailable').waitFor();
+        await bannerTitle(drawer(), 'Ordering disabled for QA').waitFor();
         assert.equal(await addButton().isDisabled(), true);
         assert.equal(await drawer().getByRole('definition').filter({ hasText: /^Not known$/ }).count(), 4, 'unknown norm, stock, incoming and orderable never read as zero');
         await noOverflow(`Norm drawer overflow ${width}`);
@@ -206,12 +217,12 @@ try {
         mode = 'blocked'; readinessMode = 'enabled';
         await page.setViewportSize({ width, height: 900 }); await navigate();
         await openDrawer();
-        await drawer().getByRole('heading', { name: 'Stock unavailable', exact: true }).waitFor();
-        assert.equal(await drawer().getByRole('heading', { name: /^Ordering disabled/ }).count(), 0, 'enabled readiness shows no readiness block');
+        await bannerTitle(drawer(), 'Stock unavailable').waitFor();
+        assert.equal(await bannerTitle(drawer(), /^Ordering disabled/).count(), 0, 'enabled readiness shows no readiness block');
         const titles = [];
         for (const [state, title] of states) {
             await refreshAs(state);
-            await drawer().getByRole('heading', { name: title, exact: true }).waitFor();
+            await bannerTitle(drawer(), title).waitFor();
             await drawer().getByRole('button', { name: 'Refresh allowance', exact: true }).and(page.locator(':not([disabled])')).waitFor();
             assert.deepEqual(await blockTitles(), [title], `${state} renders exactly one block title at ${width}`);
             if (await addButton().count()) assert.equal(await addButton().isDisabled(), true, `${state} keeps Add disabled at ${width}`);
@@ -233,7 +244,7 @@ try {
             titles.push(title);
         }
         await refreshAs('empty');
-        const empty = drawer().locator('.app-data-table__empty strong').filter({ visible: true });
+        const empty = drawer().locator('.ax-empty-title').filter({ visible: true });
         await empty.filter({ hasText: /^No matching vendor upload$/ }).waitFor();
         const breakdown = drawer().getByRole('list').or(drawer().locator('dl[aria-label="Excluded vendor items"]')).filter({ visible: true });
         const excludedText = await drawer().locator('dl[aria-label="Excluded vendor items"]').filter({ visible: true }).innerText();
@@ -248,7 +259,7 @@ try {
     }
     // The Capacity Review link carries the scopes tab and the showroom.
     await refreshAs('mapping');
-    await drawer().getByRole('heading', { name: 'Mapping incomplete', exact: true }).waitFor();
+    await bannerTitle(drawer(), 'Mapping incomplete').waitFor();
     await drawer().getByRole('button', { name: 'Resolve in Capacity Review', exact: true }).click();
     await page.waitForURL(url => url.pathname === '/vendors/capacity-review' && url.searchParams.get('tab') === 'scopes' && url.searchParams.get('branch_id') === '4');
     report.checks.push('eight distinct block titles at 360 and 1440', 'exhausted allowance shows norm, stock and incoming', 'excluded breakdown lists only non-zero reasons',
@@ -261,11 +272,11 @@ try {
     await drawer().getByRole('definition').filter({ hasText: /^10 pcs$/ }).waitFor();
     // U084: approved canvas header. The category shows once the page passes selection.categoryLabel.
     assert.equal(await page.getByRole('dialog', { name: 'Order from norm · Fixture Ring 0.000 to 10.000 g', exact: true }).count(), 1, 'drawer title is the canvas copy');
-    const drawerSub = (await drawer().locator('.drawer-head p').textContent()).trim();
+    const drawerSub = (await drawer().locator('.ax-drawer-sub').textContent()).trim();
     assert.match(drawerSub, /^QA · Gold Plain · net weight · pieces$/, 'subtitle is showroom, category, basis and pieces');
     assert.ok(!drawerSub.includes('Fixture Ring'), 'product and slab moved out of the subtitle');
     report.header = { title: 'Order from norm · Fixture Ring 0.000 to 10.000 g', sub: drawerSub };
-    await drawer().getByRole('heading', { name: 'Ordering disabled for QA', exact: true }).waitFor();
+    await bannerTitle(drawer(), 'Ordering disabled for QA').waitFor();
     await drawer().getByText('STOCK_COVERAGE_UNVERIFIED', { exact: true }).waitFor();
     await drawer().getByText('The stock source owner must publish a complete sunaar.stock.v1 manifest for this showroom. This app cannot certify stock itself.', { exact: true }).waitFor();
     assert.equal(await addButton().isDisabled(), true, 'readiness ordering_enabled=false disables Add');
@@ -282,10 +293,14 @@ try {
     await drawer().getByRole('definition').filter({ hasText: /^10 pcs$/ }).waitFor();
     await addButton().and(page.locator(':not([disabled])')).waitFor();
     assert.ok(calls.readiness > readinessCalls, 'reopening the drawer reads readiness again');
-    assert.equal(await drawer().getByRole('heading', { name: /^Ordering disabled/ }).count(), 0);
+    assert.equal(await bannerTitle(drawer(), /^Ordering disabled/).count(), 0);
+    await openItem();
     await drawer().getByRole('textbox', { name: 'Pieces for Mapped Ring', exact: true }).fill('11');
     await addButton().click();
-    await drawer().getByRole('alert').filter({ hasText: 'Current allowance is 10 pcs;' }).waitFor();
+    /* Retired: pre-batch-18 design (the row error as role="alert"). The Anvatrix field shows the error under the
+       input and marks it aria-invalid. */
+    await drawer().locator('.ax-field-error').filter({ hasText: 'Current allowance is 10 pcs;' }).waitFor();
+    assert.equal(await drawer().getByRole('textbox', { name: 'Pieces for Mapped Ring', exact: true }).getAttribute('aria-invalid'), 'true');
     assert.equal(await drawer().getByRole('textbox', { name: 'Pieces for Mapped Ring', exact: true }).evaluate(element => element === document.activeElement), true);
     await drawer().getByRole('textbox', { name: 'Pieces for Mapped Ring', exact: true }).fill('2');
     await addButton().click();
@@ -304,7 +319,7 @@ try {
     readinessCalls = calls.readiness;
     await drawer().getByRole('button', { name: 'Review cart · 2 pcs', exact: true }).click();
     await cartDrawer().waitFor();
-    await cartDrawer().getByRole('heading', { name: 'Ordering disabled for QA', exact: true }).waitFor();
+    await bannerTitle(cartDrawer(), 'Ordering disabled for QA').waitFor();
     assert.ok(calls.readiness > readinessCalls, 'opening the cart reads readiness');
     const send = () => cartDrawer().getByRole('button', { name: /^Send order \(2 pcs\)$/ });
     assert.equal(await send().isDisabled(), true, 'Send is disabled when ordering_enabled=false');
@@ -329,13 +344,36 @@ try {
     await cartDrawer().getByRole('combobox', { name: 'Order branch', exact: false }).waitFor();
     assert.equal(await cartDrawer().getByRole('combobox', { name: 'Order branch', exact: false }).isDisabled(), true);
     await send().and(page.locator(':not([disabled])')).waitFor();
-    assert.equal(await cartDrawer().getByRole('heading', { name: /^Ordering disabled/ }).count(), 0);
+    assert.equal(await bannerTitle(cartDrawer(), /^Ordering disabled/).count(), 0);
     await send().click();
     await page.getByText('No items yet.', { exact: true }).waitFor();
     assert.equal(writes.length, 2);
     assert.deepEqual(writes[0].body, { vendor_id: 2, items: [{ product_id: 3, quantity: 2 }], branch_id: '4' });
     assert.ok(writes[0].key?.length >= 8);
     report.checks.push('mapped choice preserves branch into shared cart', 'confirmed create/send clears the selected vendor cart');
+
+    // 7. Phone layout (owner request 24-Sep-2026): the norms page with its showroom
+    //    open, the slab form and the order drawer at 360 / 390 / 430 on a touch screen.
+    const openNormsPage = async () => {
+        await navigate(); await addSlabButton().waitFor();
+        await page.locator('.norms-main-actions').getByRole('button', { name: 'Reload', exact: true }).waitFor();
+        const toggle = page.locator('.mobile-branch-toggle:visible').first();
+        await toggle.waitFor();
+        if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+        await page.locator('.norms-mobile-view .mobile-norm-card').first().waitFor();
+    };
+    await sweepPhoneTouch(page, '/stock/norms/gold-plain', { results: report.phoneLayout, open: openNormsPage });
+    await sweepPhoneTouch(page, 'slab form', { results: report.phoneLayout, checks: DIALOG_CHECKS, open: async () => {
+        await navigate(); await addSlabButton().click();
+        await page.getByLabel('Min (g)', { exact: false }).waitFor();
+    } });
+    await sweepPhoneTouch(page, 'norm order drawer', { results: report.phoneLayout, checks: DIALOG_CHECKS, open: async () => {
+        await navigate(); await openDrawer();
+        await drawer().getByRole('definition').filter({ hasText: /^10 pcs$/ }).waitFor();
+        await openItem();
+    } });
+    assert.equal(writes.length, 2, 'the phone probe writes nothing');
+    report.checks.push('phone layout probe on the norms page, the slab form and the order drawer at 360, 390 and 430');
     assert.deepEqual(report.errors, []);
 } catch (error) {
     report.errors.push(error.message);

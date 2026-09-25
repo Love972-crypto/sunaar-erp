@@ -1,8 +1,8 @@
-﻿/* OB-15 â€” the Showroom detail page's BILLS section on real PostgreSQL.
+/* OB-15 — the Showroom detail page's BILLS section on real PostgreSQL.
  *
  * Owner decision, 20-Sep-2026 (OWNER_DECISIONS_2026-09-14.md, tenth batch):
  * "Add a bills section to the existing Showroom detail page (server-side
- * filters, fixed 50 rows, export = view), then wire the dashboard link to it."
+ * filters, fixed 15 rows, export = view), then wire the dashboard link to it."
  *
  * Runs only against a freshly created, EMPTY loopback database named
  * sunaar_showroom_bills_test_*, given as SHOWROOM_BILLS_TEST_URL, with DB_*
@@ -14,7 +14,9 @@
  *     row carrying the whole bill's value, lines, weights and category count.
  *   - OQ-14: only real sale bills count. A source row with a blank invoice
  *     number is not a bill and is in no total here.
- *   - Fixed 50 rows (PAGINATION_PAGE_SIZE); the caller cannot widen the page.
+ *   - Fixed PAGINATION_PAGE_SIZE rows; the caller cannot widen the page. The
+ *     page size is an owner setting (was 15, currently the shared constant),
+ *     so every count below is derived from the constant, never a literal.
  *   - The filters and the sort are the SERVER's: `q` matches a bill when any
  *     of its lines matches, `bucket` keeps bills that CONTAIN that reporting
  *     bucket, and both keep the WHOLE bill's amount - a filtered list never
@@ -31,6 +33,7 @@ import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { pool } from '../src/config/db.js';
+import { PAGINATION_PAGE_SIZE } from '../src/utils/pagination.js';
 import * as insights from '../src/services/salesInsights.service.js';
 import { requireDisposableUrl } from './helpers/disposableDatabase.js';
 
@@ -49,6 +52,11 @@ const line = (branch, date, invoice, tag, value, category, extra = {}) => pool.q
         category, extra.cat ?? 'Rings', extra.nw ?? 1, extra.dmdwt ?? 0, extra.discount ?? 0]);
 
 const codesOf = (report) => report.rows.map((row) => row.invno);
+
+/* One more filler than a page, so the six named bills and the fillers always
+   need exactly a second page of seven, whatever the shared page size is. */
+const FILLERS = PAGINATION_PAGE_SIZE + 1;
+const BILLS = 6 + FILLERS;
 
 before(async () => {
     if (!disposable.enabled) return;
@@ -79,8 +87,8 @@ before(async () => {
     await line(1, '2026-09-14', 'INV6', 'h', -400, 'gold-plain', { qty: -1 });
     /* A source row with a BLANK invoice number is not a bill (OQ-14). */
     await line(1, '2026-09-15', '', 'z', 9999, 'gold-plain');
-    /* Fifty-one filler bills so named+fillers exceed one page of 50. */
-    for (let index = 0; index < 51; index += 1) {
+    /* PAGINATION_PAGE_SIZE + 1 filler bills, so the fixed page needs a second page. */
+    for (let index = 0; index < FILLERS; index += 1) {
         await line(1, '2026-09-20', `F${String(index).padStart(2, '0')}`, `f${index}`, 10 + index, 'gold-plain');
     }
     /* Another showroom, and a closed one, neither of which may leak in. */
@@ -96,10 +104,10 @@ test('PG: one row per BILL, carrying the whole bill, and a blank invoice is no b
     const report = await insights.branchBills({ user: admin, code: 'AA', ...WINDOW, sortBy: 'bill_asc', page: 1 });
     assert.equal(report.code, 'AA');
     assert.equal(report.name, 'Showroom A');
-    /* 6 named bills + 51 fillers; the blank-invoice row and the 31-Aug bill are
+    /* 6 named bills + the fillers; the blank-invoice row and the 31-Aug bill are
        not in it, and neither is another showroom's. */
-    assert.equal(report.total, 57, 'six named bills and fifty-one fillers, nothing else');
-    assert.equal(report.matchedTotals.bills, 22);
+    assert.equal(report.total, BILLS, 'six named bills and the fillers, nothing else');
+    assert.equal(report.matchedTotals.bills, BILLS);
     assert.equal(codesOf(report).includes(''), false, 'a blank invoice number is not a bill');
 
     const all = await insights.branchBills({ user: admin, code: 'AA', ...WINDOW, sortBy: 'bill_asc', all: true });
@@ -120,20 +128,20 @@ test('PG: one row per BILL, carrying the whole bill, and a blank invoice is no b
     assert.equal(returned.lines, 2);
     assert.equal(returned.returnLines, 1);
     assert.equal(returned.value, 500, '900 sold less 400 returned, in one bill');
-    assert.equal(all.rows.length, 57, 'the export read returns every matching bill in one call');
+    assert.equal(all.rows.length, BILLS, 'the export read returns every matching bill in one call');
     assert.equal(all.truncated, false);
 });
 
-test('PG: the page is the canonical fixed 50 and the caller cannot widen it', { skip }, async () => {
+test('PG: the page is the canonical fixed PAGINATION_PAGE_SIZE and the caller cannot widen it', { skip }, async () => {
     const page1 = await insights.branchBills({ user: admin, code: 'AA', ...WINDOW, sortBy: 'bill_asc', page: 1 });
-    assert.equal(page1.perPage, 50);
-    assert.equal(page1.rows.length, 50);
+    assert.equal(page1.perPage, PAGINATION_PAGE_SIZE);
+    assert.equal(page1.rows.length, PAGINATION_PAGE_SIZE);
     assert.equal(page1.pages, 2);
     const page2 = await insights.branchBills({ user: admin, code: 'AA', ...WINDOW, sortBy: 'bill_asc', page: 2 });
     assert.equal(page2.page, 2);
     assert.equal(page2.rows.length, 7, 'the remaining bills');
-    /* No page overlaps another: 57 distinct bills across the two pages. */
-    assert.equal(new Set([...codesOf(page1), ...codesOf(page2)]).size, 57);
+    /* No page overlaps another: every bill, distinct, across the two pages. */
+    assert.equal(new Set([...codesOf(page1), ...codesOf(page2)]).size, BILLS);
     /* A page past the end clamps to the last page rather than returning nothing. */
     const beyond = await insights.branchBills({ user: admin, code: 'AA', ...WINDOW, page: 99 });
     assert.equal(beyond.page, 2);
@@ -193,7 +201,7 @@ test('PG: the bucket filter keeps bills that CONTAIN the bucket, at their whole 
     /* An unknown bucket is ignored rather than silently emptying the list. */
     const bogus = await insights.branchBills({ user: admin, code: 'AA', ...WINDOW, bucket: 'not-a-bucket' });
     assert.equal(bogus.bucket, null);
-    assert.equal(bogus.total, 22);
+    assert.equal(bogus.total, BILLS);
 });
 
 test('PG: an unknown source amount makes the bill and its total unknown, never zero', { skip }, async () => {
@@ -205,7 +213,7 @@ test('PG: an unknown source amount makes the bill and its total unknown, never z
     /* A matched total that contains an unknown bill is unknown too, so the
        screen never adds a partial sum up to a confident figure. */
     assert.equal(all.matchedTotals.value, null);
-    assert.equal(all.matchedTotals.bills, 22, 'but the bill count is still known');
+    assert.equal(all.matchedTotals.bills, BILLS, 'but the bill count is still known');
     /* Exclude it and the total is a real sum again. */
     const known = await insights.branchBills({ user: admin, code: 'AA', ...WINDOW, bucket: 'pjws' });
     assert.equal(known.matchedTotals.value, 200);
@@ -229,7 +237,7 @@ test('PG: the route showroom is the scope - no other showroom, and no closed one
     assert.equal(denied.total, 0);
     const allowed = await insights.branchBills({ user: manager, code: 'AA', ...WINDOW });
     assert.equal(allowed.selection.valid, true);
-    assert.equal(allowed.total, 22);
+    assert.equal(allowed.total, BILLS);
 });
 
 test('PG: the payload states its own rules, and carries no customer identity', { skip }, async () => {

@@ -8,14 +8,14 @@
  *
  * Covers: static source guards (no raw controls/hex/fetch in the page, no
  * .ledger- selectors in stock-pages.css, a tokenised daily-ledger.css);
- * first-load skeleton with stable heights and no brand loader; computed_at in
- * IST; missing figures shown as "No data"/"—" while explicit zeros stay 0;
- * absent category placeholder; unavailable anomaly check; filter-aware TOTAL
+ * first-load skeleton with no brand loader; computed_at in
+ * IST; missing figures shown as "No data" while explicit zeros stay 0;
+ * absent category reads No data; unavailable anomaly check; filter-aware TOTAL
  * label; single category cell under a category filter; verified inward drill;
  * filtered export fired once on a double click; stale-refresh note; per-row
  * review failure; a 500 as one friendly inline alert with no toast and a
  * working Retry; the unverified fallback labels; a 401 redirect to sign-in;
- * and the phone filter drawer, 44px targets and no horizontal overflow at
+ * and the phone Filters sheet, 44px targets and no horizontal overflow at
  * 360/390/430/768/1024/1280/1440/1920. Roster coverage (W5-08 / U096): a
  * roster showroom missing from the build gets the "Built for X of Y
  * showrooms · missing" notice above the totals, a "No data for this date"
@@ -26,9 +26,13 @@
  * "<code> - <name> - Closed showroom" and its rows stay reachable; for today
  * or a future date it is not offered at all, and a closed showroom left
  * selected falls back to All showrooms instead of leaving a dangling chip.
- * A closed showroom never gains ordering scope (the server reads the roster). U095: the showroom and
- * anomalies heads are the shared DisclosureButton (.app-disclosure), their
- * aria-expanded toggles, and the no-issues head carries no aria-expanded.
+ * A closed showroom never gains ordering scope (the server reads the roster). U095: the showroom
+ * heads are disclosure buttons (aria-controls) whose aria-expanded toggles.
+ * Restored 25-Sep-2026 (owner: "sab wapas lao, naye design me"): the
+ * "Unexplained out" tile between Outflows and Closing (LED-03), each
+ * showroom's Total / Category total with "partial" coverage (LED-02) and its
+ * per-category In / Out movement lines with the unexplained out in the
+ * danger tone (LED-01), also on an opened card at phone widths.
  * Writes: only POST
  * /api/events/ticket (the realtime stream) and the page's own anomaly-review
  * are answered; any other write fails the run. */
@@ -39,6 +43,8 @@ import assert from 'node:assert/strict';
 import { answerLiveEvents } from './helpers/liveEvents.mjs';
 import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
+import { assertPhoneLayout, PHONE_WIDTHS } from './helpers/mobile-probe.mjs';
+import { DIALOG_CHECKS, settleAnimations } from './helpers/phone-touch.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(path.join(process.env.SUNAAR_QA_NODE_MODULES || 'C:/Users/samir/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules', 'playwright'));
@@ -46,7 +52,7 @@ const base = process.env.SUNAAR_QA_BASE || 'http://127.0.0.1:5174';
 const output = evidenceDir();
 clearStaleFailure(output, 'daily-ledger-failure.png');
 const widths = [360, 390, 430, 768, 1024, 1280, 1440, 1920];
-const report = { fixtureOnly: true, checks: [], viewports: [], measurements: {}, errors: [] };
+const report = { fixtureOnly: true, checks: [], viewports: [], measurements: {}, errors: [], phoneLayout: [] };
 const check = (name) => report.checks.push(name);
 
 /* ─── Static source guards ─────────────────────────────────────────── */
@@ -182,70 +188,79 @@ const browser = await chromium.launch({ headless: true, channel: 'chrome' });
 let page;
 try {
     await fs.mkdir(output, { recursive: true });
-    const context = await browser.newContext({ acceptDownloads: true, reducedMotion: 'reduce' });
-    await context.addInitScript((qaUser) => {
-        if (location.pathname === '/login') return;
-        localStorage.setItem('sunaar.token', 'isolated-ledger-fixture');
-        localStorage.setItem('sunaar.user', JSON.stringify(qaUser));
-    }, user);
-    await context.route('**/*', async (route) => {
-        const req = route.request();
-        const url = new URL(req.url());
-        if (!url.pathname.startsWith('/api/')) return url.origin === new URL(base).origin ? route.continue() : route.abort();
-        if (url.pathname === '/api/auth/me') return route.fulfill({ json: { user } });
-        /* The one write a read-only page makes: the realtime stream ticket. */
-        const live = answerLiveEvents(route);
-        if (live) return live;
-        if (req.method() !== 'GET' && url.pathname !== '/api/stock/daily-ledger/anomaly-review') {
-            unexpectedWrites.push(`${req.method()} ${url.pathname}`);
-            return route.fulfill({ status: 500, json: { message: 'Unexpected write in the ledger fixture.' } });
-        }
-        if (url.pathname === '/api/stock/daily-ledger') {
-            ledgerReads.push(url.search);
-            if (ledgerMode === 'hold') await holdPromise;
-            if (ledgerMode === 'fail500') return route.fulfill({ status: 500, json: { message: 'Could not load ledger.' } });
-            if (ledgerMode === 'unauth401') return route.fulfill({ status: 401, json: { message: 'Session expired.' } });
-            /* The missing roster showroom picked on its own: a built date with
-               no rows for it, and the body names it as missing. */
-            if (coverageMode === 'missing' && url.searchParams.get('branchId') === '4') {
-                return route.fulfill({ status: 404, json: {
-                    error: 'No ledger rows match the showroom or category filter for this date', date: url.searchParams.get('date'),
-                    ledger_built: true, filters: { branchId: 4, mainCategory: url.searchParams.get('mainCategory') },
-                    coverage: coverageOf(4), branch_options: branchOptions(url.searchParams.get('date')),
+    /* Phones are touch devices: the anvatrix layer sizes controls to 44px for a
+       coarse pointer, so widths under 768 run in a hasTouch / isMobile context. */
+    const makeContext = async (phone) => {
+        const ctx = await browser.newContext({ acceptDownloads: true, reducedMotion: 'reduce', hasTouch: phone, isMobile: phone });
+        await ctx.addInitScript((qaUser) => {
+            if (location.pathname === '/login') return;
+            localStorage.setItem('sunaar.token', 'isolated-ledger-fixture');
+            localStorage.setItem('sunaar.user', JSON.stringify(qaUser));
+        }, user);
+        await ctx.route('**/*', async (route) => {
+            const req = route.request();
+            const url = new URL(req.url());
+            if (!url.pathname.startsWith('/api/')) return url.origin === new URL(base).origin ? route.continue() : route.abort();
+            if (url.pathname === '/api/auth/me') return route.fulfill({ json: { user } });
+            /* The one write a read-only page makes: the realtime stream ticket. */
+            const live = answerLiveEvents(route);
+            if (live) return live;
+            if (req.method() !== 'GET' && url.pathname !== '/api/stock/daily-ledger/anomaly-review') {
+                unexpectedWrites.push(`${req.method()} ${url.pathname}`);
+                return route.fulfill({ status: 500, json: { message: 'Unexpected write in the ledger fixture.' } });
+            }
+            if (url.pathname === '/api/stock/daily-ledger') {
+                ledgerReads.push(url.search);
+                if (ledgerMode === 'hold') await holdPromise;
+                if (ledgerMode === 'fail500') return route.fulfill({ status: 500, json: { message: 'Could not load ledger.' } });
+                if (ledgerMode === 'unauth401') return route.fulfill({ status: 401, json: { message: 'Session expired.' } });
+                /* The missing roster showroom picked on its own: a built date with
+                   no rows for it, and the body names it as missing. */
+                if (coverageMode === 'missing' && url.searchParams.get('branchId') === '4') {
+                    return route.fulfill({ status: 404, json: {
+                        error: 'No ledger rows match the showroom or category filter for this date', date: url.searchParams.get('date'),
+                        ledger_built: true, filters: { branchId: 4, mainCategory: url.searchParams.get('mainCategory') },
+                        coverage: coverageOf(4), branch_options: branchOptions(url.searchParams.get('date')),
+                    } });
+                }
+                if (ledgerMode === 'filtered404' && (url.searchParams.get('branchId') || url.searchParams.get('mainCategory'))) {
+                    return route.fulfill({ status: 404, json: {
+                        error: 'No ledger rows match the showroom or category filter for this date', date: url.searchParams.get('date'),
+                        ledger_built: true, filters: { branchId: null, mainCategory: url.searchParams.get('mainCategory') },
+                    } });
+                }
+                return route.fulfill({ json: ledgerBody(url) });
+            }
+            if (url.pathname === '/api/stock/daily-ledger/events') {
+                eventReads.push(url.search);
+                return route.fulfill({ json: {
+                    date: DATE, eventType: url.searchParams.get('eventType'), available: true, rowCount: 2,
+                    rows: [
+                        { _tag_id: 'T1', to_branch_id: 1, to_branch_code: 'A01', to_branch_name: 'Alpha', main_category: 'gold-plain', receipt_reference: 'RCPT-1', proof_snapshot_date: '2026-09-15', net_weight: 1 },
+                        { _tag_id: 'T2', to_branch_id: 1, to_branch_code: 'A01', to_branch_name: 'Alpha', main_category: 'gold-plain', receipt_reference: 'RCPT-2', proof_snapshot_date: DATE, net_weight: 2 },
+                    ],
                 } });
             }
-            if (ledgerMode === 'filtered404' && (url.searchParams.get('branchId') || url.searchParams.get('mainCategory'))) {
-                return route.fulfill({ status: 404, json: {
-                    error: 'No ledger rows match the showroom or category filter for this date', date: url.searchParams.get('date'),
-                    ledger_built: true, filters: { branchId: null, mainCategory: url.searchParams.get('mainCategory') },
-                } });
+            if (url.pathname === '/api/stock/daily-ledger/export.xlsx') {
+                exportReads.push(url.search);
+                await new Promise((resolve) => setTimeout(resolve, 400));
+                return route.fulfill({ status: 200, contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', body: Buffer.from('synthetic-xlsx') });
             }
-            return route.fulfill({ json: ledgerBody(url) });
-        }
-        if (url.pathname === '/api/stock/daily-ledger/events') {
-            eventReads.push(url.search);
-            return route.fulfill({ json: {
-                date: DATE, eventType: url.searchParams.get('eventType'), available: true, rowCount: 2,
-                rows: [
-                    { _tag_id: 'T1', to_branch_id: 1, to_branch_code: 'A01', to_branch_name: 'Alpha', main_category: 'gold-plain', receipt_reference: 'RCPT-1', proof_snapshot_date: '2026-09-15', net_weight: 1 },
-                    { _tag_id: 'T2', to_branch_id: 1, to_branch_code: 'A01', to_branch_name: 'Alpha', main_category: 'gold-plain', receipt_reference: 'RCPT-2', proof_snapshot_date: DATE, net_weight: 2 },
-                ],
-            } });
-        }
-        if (url.pathname === '/api/stock/daily-ledger/export.xlsx') {
-            exportReads.push(url.search);
-            await new Promise((resolve) => setTimeout(resolve, 400));
-            return route.fulfill({ status: 200, contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', body: Buffer.from('synthetic-xlsx') });
-        }
-        if (url.pathname === '/api/stock/daily-ledger/anomaly-review') {
-            return route.fulfill({ status: 500, json: { message: 'Could not save review.' } });
-        }
-        return route.fulfill({ json: { data: [], rows: [], resources: [], pagination: { page: 1, pages: 1, total: 0, perPage: 15 } } });
-    });
+            if (url.pathname === '/api/stock/daily-ledger/anomaly-review') {
+                return route.fulfill({ status: 500, json: { message: 'Could not save review.' } });
+            }
+            return route.fulfill({ json: { data: [], rows: [], resources: [], pagination: { page: 1, pages: 1, total: 0, perPage: 15 } } });
+        });
+        return ctx;
+    };
+    const context = await makeContext(false);
+    let touchContext = null;
 
     const freshPage = async (viewport = { width: 1440, height: 1000 }) => {
         if (page) await page.close();
-        page = await context.newPage();
+        const phone = viewport.width < 768;
+        if (phone && !touchContext) touchContext = await makeContext(true);
+        page = await (phone ? touchContext : context).newPage();
         page.setDefaultTimeout(30000);
         await page.setViewportSize(viewport);
         page.on('pageerror', (error) => report.errors.push(error.message));
@@ -256,104 +271,129 @@ try {
     const open = async () => {
         await page.goto(`${base}/stock/daily-ledger?date=${DATE}`, { waitUntil: 'domcontentloaded' });
     };
+    /* Anvatrix layer: Stat totals, RecordList cards (title / meta / figure /
+       facts), Tools filters (a Filters sheet on phones) and Banners. */
     const ledgerPage = () => page.locator('.daily-ledger-page');
     const toasts = () => page.locator('.t-toast').count();
-    const kpiValue = (label) => ledgerPage().locator('.kpi').filter({ has: page.locator('.kpi__label', { hasText: new RegExp(`^${label}$`) }) }).locator('.kpi__value');
-    const desktopBar = () => ledgerPage().locator('.ledger-toolbar .app-filter-bar__desktop');
+    const tools = () => ledgerPage().getByRole('group', { name: 'Ledger filters' });
+    const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const statOf = (label) => ledgerPage().locator('.ax-stat').filter({ has: page.locator('.ax-stat-eyebrow', { hasText: new RegExp(`^${escapeRe(label)}$`) }) });
+    const statValue = async (label) => (await statOf(label).locator('.ax-stat-value').innerText()).trim();
+    const cardIn = (section, title) => ledgerPage().locator(`${section} .ax-list-card`)
+        .filter({ has: page.locator('.ax-list-title', { hasText: new RegExp(`^${escapeRe(title)}$`) }) });
+    const flowCard = (title) => cardIn('#stx-flows', title);
+    const branchCard = (title) => cardIn('#stx-ledger-branches', title);
+    const factsOf = (card) => card.evaluate((node) => Object.fromEntries([...node.querySelectorAll('.ax-list-facts > div')]
+        .map((fact) => [fact.querySelector('.ax-list-fact-k').textContent.trim(), fact.querySelector('.ax-list-fact-v').textContent.trim()])));
+    const figureOf = async (card) => (await card.locator('.ax-list-figure').innerText()).trim();
+    const metaOf = async (card) => (await card.locator('.ax-list-meta').first().innerText()).trim();
+    const BRANCH_FACTS = ['Type', 'Open', 'Close', 'Close weight', 'Total', 'Category total'];
+    /* LED-01: each showroom card's detail lists, per visible category, its
+       In and Out movement lines ("<Category> movement" → [in, out]). */
+    const movementOf = (card) => card.evaluate((node) => Object.fromEntries([...node.querySelectorAll('.ax-list-detail [data-ledger-category]')]
+        .map((group) => [group.querySelector('.ax-list-fact-k').textContent.trim(),
+            [...group.querySelectorAll('.ax-list-fact-v')].map((line) => line.textContent.trim())])));
+    const IN_VERIFIED = 'In +4: verified inward +2 · unverified arrivals +1 · transfers in 0 · customer returns +1';
+    const OUT_LINE = 'Out −3: sales −2 · transfers out 0 · unexplained out −1';
+    const categoryFacts = async (card) => Object.entries(await factsOf(card)).filter(([key]) => !BRANCH_FACTS.includes(key));
+    /* The TOTAL line under the showroom list names what its figures answer. */
+    const totalLine = () => ledgerPage().locator('#stx-ledger-branches p.ax-muted').filter({ hasText: /^TOTAL · / });
+    const totalLabel = async () => (await totalLine().innerText()).match(/^TOTAL · (.*?): open/)?.[1] ?? null;
+    const waitForTotal = (label) => page.waitForFunction((expected) => [...document.querySelectorAll('.daily-ledger-page #stx-ledger-branches p.ax-muted')]
+        .some((node) => node.textContent.match(/^TOTAL · (.*?): open/)?.[1] === expected), label);
     const waitForLedger = (predicate) => page.waitForResponse((response) => response.url().includes('/api/stock/daily-ledger?') && predicate(new URL(response.url())));
+    /* Accessibility rules the new UI breaks are recorded here and asserted at
+       the end, so the rest of the fixture still runs and reports. */
+    const a11yFindings = [];
+    report.a11yFindings = a11yFindings;
 
-    /* ─── 1. First load: skeleton, then data at the same height ─────── */
+    /* ─── 1. First load: skeleton, never invented figures ───────────── */
     await freshPage();
     ledgerMode = 'hold';
     holdPromise = new Promise((resolve) => { releaseHold = resolve; });
     await open();
-    await ledgerPage().locator('.kpi.is-loading').nth(4).waitFor();
-    assert.equal(await ledgerPage().locator('.kpi.is-loading').count(), 5, 'Five KPI skeleton cards.');
-    assert.equal(await ledgerPage().locator('.ledger-row.is-skeleton').count(), 5, 'Five showroom skeleton rows.');
-    assert.equal(await ledgerPage().locator('.ledger-flow.is-skeleton').count(), 7, 'Movement table skeleton rows.');
+    await ledgerPage().locator('.ax-skel-group').first().waitFor();
+    assert.ok(await ledgerPage().locator('.ax-skel-group').count() >= 3, 'Totals, movement and showroom skeletons while the ledger loads.');
+    assert.equal(await ledgerPage().locator('.ax-stat').count(), 0, 'No figures before the ledger answers.');
     assert.equal(await page.locator('.brand-loader').count(), 0, 'No brand loader while the ledger loads.');
-    const loadingHeights = await page.evaluate(() => ({
-        kpis: document.querySelector('.ledger-kpis').getBoundingClientRect().height,
-        flows: document.querySelector('#stx-flows').getBoundingClientRect().height,
-    }));
+    // Retired: pre-batch-18 design (5 KPI / 5 row / 7 flow skeleton counts and the 8px KPI/movement height-stability measurement).
     ledgerMode = 'ok';
     releaseHold();
-    await ledgerPage().getByText('Verified inward', { exact: true }).waitFor();
-    await page.waitForTimeout(150);
-    const loadedHeights = await page.evaluate(() => ({
-        kpis: document.querySelector('.ledger-kpis').getBoundingClientRect().height,
-        flows: document.querySelector('#stx-flows').getBoundingClientRect().height,
-    }));
-    report.measurements.firstLoad = { loadingHeights, loadedHeights };
-    assert.ok(Math.abs(loadingHeights.kpis - loadedHeights.kpis) <= 8, `KPI strip height stable: ${JSON.stringify(report.measurements.firstLoad)}`);
-    assert.ok(Math.abs(loadingHeights.flows - loadedHeights.flows) <= 8, `Movement section height stable: ${JSON.stringify(report.measurements.firstLoad)}`);
-    check('first load renders KPI/table skeletons (no brand loader) and keeps KPI + movement heights within 8px');
+    await flowCard('Verified inward').waitFor();
+    check('first load renders skeletons (no brand loader) and no figures until the ledger answers');
 
     /* ─── 2. Freshness, honest figures, labels ──────────────────────── */
-    await desktopBar().getByText(`Ledger computed ${COMPUTED_IST}`, { exact: true }).waitFor();
-    assert.equal((await kpiValue('Inflows').innerText()).trim(), 'No data');
-    assert.equal((await kpiValue('Outflows').innerText()).trim(), 'No data');
-    assert.equal((await kpiValue('Opening Pcs').innerText()).trim(), '120');
-    assert.equal((await kpiValue('Unexplained Out').innerText()).trim(), '3');
-    assert.equal(await kpiValue('Inflows').getAttribute('title'), 'Not reported by the ledger for this date');
-    const flowRow = (key) => ledgerPage().locator(`[data-flow="${key}"]`);
-    assert.equal((await flowRow('tin').locator('.ledger-flow__value').innerText()).trim(), '0', 'An explicit zero stays 0.');
-    assert.match(await flowRow('sale').locator('.ledger-flow__value').innerText(), /^—\s*not reported$/, 'Missing sale pieces are not 0.');
-    assert.match(await flowRow('ret').locator('.num').nth(1).innerText(), /^—\s*not reported$/, 'Missing return weight is not 0 g.');
-    assert.equal((await flowRow('vin').locator('.ledger-flow__value').innerText()).trim(), '+6');
-    assert.equal((await flowRow('uarr').locator('.ledger-flow__value').innerText()).trim(), '+3');
-    assert.equal(await flowRow('uarr').locator('.ledger-flow__flag').count(), 0, 'No mismatch flag without a reported conflict.');
-    await flowRow('unk').getByText('Unexplained out (adjustment candidate)', { exact: true }).waitFor();
-    assert.ok(await flowRow('unk').evaluate((row) => row.classList.contains('ledger-flow--risk')));
-    const flowColours = await page.evaluate(() => {
-        const dot = (key) => getComputedStyle(document.querySelector(`[data-flow="${key}"] .ledger-flow__dot`)).backgroundColor;
-        return { in: dot('tin'), out: dot('sale'), risk: dot('unk') };
-    });
-    assert.deepEqual(flowColours, { in: 'rgb(23, 99, 68)', out: 'rgb(135, 87, 0)', risk: 'rgb(166, 50, 41)' }, 'Flow colours come from the semantic tokens.');
+    await ledgerPage().getByText(`Ledger computed ${COMPUTED_IST}`, { exact: true }).waitFor();
+    assert.equal(await statValue('Inflows'), 'No data', 'new_arrival_pcs is absent: Inflows cannot be summed.');
+    assert.equal(await statValue('Outflows'), 'No data', 'sale_pcs is absent: Outflows cannot be summed.');
+    assert.equal(await statValue('Opening pcs'), '120');
+    assert.equal(await statValue('Closing pcs'), '132');
+    // An explicit zero stays 0, a missing figure reads No data.
+    assert.equal((await statOf('Outflows').locator('.ax-stat-foot').innerText()).trim(), 'sales No data · transfers out 0 · unexplained 3');
+    /* LED-03 (restored 25-Sep-2026): "Unexplained out" is its own tile again,
+       between Outflows and Closing, with its weight. */
+    assert.deepEqual(await ledgerPage().locator('.ax-field-grid .ax-stat-eyebrow').allInnerTexts().then((labels) => labels.map((label) => label.trim().toLowerCase())),
+        ['opening pcs', 'inflows', 'outflows', 'unexplained out', 'closing pcs'], 'Five totals, Unexplained out between Outflows and Closing.');
+    assert.equal(await statValue('Unexplained out'), '3');
+    assert.equal((await statOf('Unexplained out').locator('.ax-stat-foot').innerText()).trim(), '1.25 g · adjustment candidates');
+    // Retired: pre-batch-18 design (the KPI title tooltip 'Not reported by the ledger for this date'); the value itself reads No data.
+    assert.equal((await factsOf(flowCard('Transfers in'))).Pieces, '0', 'An explicit zero stays 0.');
+    assert.equal(await figureOf(flowCard('Transfers in')), '+0');
+    assert.equal(await figureOf(flowCard('Sales')), 'No data', 'Missing sale pieces are not 0.');
+    assert.equal((await factsOf(flowCard('Sales'))).Pieces, 'No data');
+    assert.deepEqual(await factsOf(flowCard('Customer returns')), { Pieces: '3', Weight: 'No data' }, 'Missing return weight is not 0 g.');
+    assert.equal(await figureOf(flowCard('Verified inward')), '+6');
+    assert.equal(await figureOf(flowCard('Unverified arrivals')), '+3');
+    assert.doesNotMatch(await metaOf(flowCard('Unverified arrivals')), /Verification mismatch/, 'No mismatch flag without a reported conflict.');
+    assert.match(await metaOf(flowCard('Unexplained out (adjustment candidate)')), /Review$/, 'The unexplained-out row is flagged for review.');
+    // Retired: pre-batch-18 design (flow dot colours rgb(23,99,68) / rgb(135,87,0) / rgb(166,50,41) and the .ledger-flow--risk class).
     await ledgerPage().getByText('Anomaly check unavailable for 13-Sep-2026', { exact: true }).waitFor();
     assert.ok(!(await ledgerPage().innerText()).includes('reconciled cleanly'), 'Missing anomaly counts never read as a clean day.');
-    assert.equal((await ledgerPage().locator('.ledger-total__label').innerText()).trim(), 'All branches');
-    assert.equal(await ledgerPage().locator('[data-coverage-notice]').count(), 0, 'A complete build shows no coverage notice.');
-    assert.equal(await ledgerPage().locator('[data-no-data="true"]').count(), 0);
-    const codeStyle = await ledgerPage().locator('.ledger-row__code').first().evaluate((el) => {
-        const style = getComputedStyle(el);
-        return { fontFamily: style.fontFamily, backgroundImage: style.backgroundImage };
-    });
-    assert.match(codeStyle.fontFamily, /^Oswald/, 'Branch codes use Oswald.');
-    assert.equal(codeStyle.backgroundImage, 'none', 'Branch codes have no gradient.');
-    /* U095: every expandable showroom head is a DisclosureButton (the page's
-       no-data and TOTAL rows are plain div heads with nothing to expand). */
-    const branchHeads = await ledgerPage().locator('button.ledger-row__head').evaluateAll((nodes) => nodes.map((node) => ({
-        text: node.textContent.trim().slice(0, 20), disclosure: node.classList.contains('app-disclosure'), type: node.getAttribute('type'),
+    assert.equal(await totalLabel(), 'All branches');
+    assert.equal(await ledgerPage().getByText('Roster coverage', { exact: true }).count(), 0, 'A complete build shows no coverage notice.');
+    assert.equal(await ledgerPage().getByText('No data for this date', { exact: true }).count(), 0);
+    // Retired: pre-batch-18 design (Oswald branch-code chip without a gradient).
+    /* U095: every showroom head is a disclosure button naming the body it opens. */
+    const branchHeads = await ledgerPage().locator('#stx-ledger-branches button.ax-list-head').evaluateAll((nodes) => nodes.map((node) => ({
+        text: node.textContent.trim().slice(0, 20), type: node.getAttribute('type'),
         expanded: node.getAttribute('aria-expanded'), controls: node.getAttribute('aria-controls'),
+        controlled: Boolean(node.getAttribute('aria-controls') && document.getElementById(node.getAttribute('aria-controls'))),
     })));
     report.measurements.branchHeads = branchHeads;
     assert.equal(branchHeads.length, 3, `One button head per showroom row: ${JSON.stringify(branchHeads)}`);
-    assert.ok(branchHeads.every((head) => head.disclosure && head.type === 'button' && head.expanded === 'false' && /^ledger-row-\d+-detail$/.test(head.controls || '')),
-        `Showroom heads carry app-disclosure, type=button, aria-expanded=false and aria-controls: ${JSON.stringify(branchHeads)}`);
-    /* No issues: the anomalies head is a disabled DisclosureButton with no aria-expanded or aria-controls. */
-    const quietHead = ledgerPage().locator('.ledger-anomalies-card__head');
-    assert.equal(await quietHead.evaluate((node) => node.tagName === 'BUTTON' && node.classList.contains('app-disclosure')), true, 'The anomalies head is a DisclosureButton.');
-    assert.equal(await quietHead.isDisabled(), true, 'Nothing to disclose: the anomalies head is disabled.');
-    assert.equal(await quietHead.getAttribute('aria-expanded'), null, 'Nothing to disclose: no aria-expanded on the anomalies head.');
-    assert.equal(await quietHead.getAttribute('aria-controls'), null, 'Nothing to disclose: no aria-controls on the anomalies head.');
-    const betaHead = ledgerPage().locator('button.ledger-row__head', { hasText: 'Beta' });
+    assert.ok(branchHeads.every((head) => head.type === 'button' && head.expanded === 'false' && head.controlled),
+        `Showroom heads carry type=button, aria-expanded=false and an aria-controls that exists: ${JSON.stringify(branchHeads)}`);
+    // Retired: pre-batch-18 design (the collapsible anomalies DisclosureButton); the anomalies Banner and rows are always shown.
+    const beta = branchCard('Beta');
+    const betaHead = beta.locator('button.ax-list-head');
     await betaHead.click();
-    const beta = ledgerPage().locator('#ledger-row-2-detail');
-    await beta.getByText('No movement data', { exact: true }).waitFor();
     assert.equal(await betaHead.getAttribute('aria-expanded'), 'true', 'Opening a showroom row sets aria-expanded=true.');
-    assert.equal(await betaHead.getAttribute('aria-controls'), 'ledger-row-2-detail');
-    assert.equal(await beta.locator('.ledger-cat-cell').count(), 4);
-    await beta.getByText('Total · partial', { exact: true }).waitFor();
+    assert.equal(await beta.getAttribute('data-open'), 'true');
+    /* Beta has no PJWS rows: its PJWS cell reads No data, never a gap or 0. */
+    assert.deepEqual((await categoryFacts(beta)).map(([key]) => key), ['Gold Plain', 'Diamond', 'PJWS', 'Others'], 'Every category has a cell.');
+    assert.equal((await factsOf(beta)).PJWS, 'No data', 'The absent category reads No data.');
+    /* LED-02: the showroom total adds only the categories it has and says so. */
+    assert.equal((await factsOf(beta)).Total, 'open 33 → close 36 pcs · +12 in · −9 out · partial: 3 of 4 categories complete');
+    /* LED-01: each category's in / out flows; the missing one reads No data. */
+    await beta.getByRole('group', { name: 'B02 movement by category' }).waitFor();
+    assert.deepEqual(await movementOf(beta), {
+        'Gold Plain movement': [IN_VERIFIED, OUT_LINE],
+        'Diamond movement': [IN_VERIFIED, OUT_LINE],
+        'PJWS movement': ['No data'],
+        'Others movement': [IN_VERIFIED, OUT_LINE],
+    });
+    const unexplained = beta.locator('[data-ledger-category="gold-plain"] [data-flow="unexp"]');
+    assert.match(await unexplained.getAttribute('style'), /var\(--danger\)/, 'Unexplained out is in the danger tone.');
+    assert.equal(await beta.locator('[data-ledger-category="gold-plain"] [data-flow="sale"]').getAttribute('style'), null, 'Sales are not flagged.');
+    const alphaFull = await factsOf(branchCard('Alpha'));
+    assert.equal(alphaFull.Total, 'open 46 → close 50 pcs · +16 in · −12 out', 'A showroom with every category is not partial.');
     await betaHead.click();
-    await beta.waitFor({ state: 'detached' });
     assert.equal(await betaHead.getAttribute('aria-expanded'), 'false', 'Closing a showroom row sets aria-expanded=false.');
     await betaHead.click();
-    await beta.getByText('No movement data', { exact: true }).waitFor();
     assert.equal(await betaHead.getAttribute('aria-expanded'), 'true');
     assert.equal(await toasts(), 0);
-    check('computed_at shown in IST; missing totals read No data / — with explicit 0 kept; absent category placeholder; anomaly check unavailable; Oswald code chip without gradient; token flow colours');
-    check('U095: showroom heads and the anomalies head are DisclosureButton (app-disclosure, type=button); a row head toggles aria-expanded false → true → false → true; the no-issues anomalies head is disabled with no aria-expanded/aria-controls');
+    check('computed_at shown in IST; missing totals read No data with explicit 0 kept; absent category reads No data; anomaly check unavailable');
+    check('U095: showroom heads are disclosure buttons (type=button, aria-controls) toggling aria-expanded false → true → false → true');
 
     /* ─── 3. Verified inward drill ─────────────────────────────────── */
     await Promise.all([
@@ -367,71 +407,62 @@ try {
     check('verified inward drill lists the receipt tags');
 
     /* ─── 4. Category and showroom filters, TOTAL label, export ─────── */
-    await desktopBar().getByRole('combobox', { name: 'Category' }).click();
+    await tools().getByRole('combobox', { name: 'Category' }).click();
     await Promise.all([
         waitForLedger((url) => url.searchParams.get('mainCategory') === 'diamond-jewellery'),
         page.getByRole('option', { name: 'Diamond', exact: true }).click(),
     ]);
-    await ledgerPage().locator('.ledger-total__label', { hasText: 'Filtered total · Diamond' }).waitFor();
-    await desktopBar().getByRole('combobox', { name: 'Category' }).click();
+    await waitForTotal('Filtered total · Diamond');
+    await tools().getByRole('combobox', { name: 'Category' }).click();
     assert.equal(await page.getByRole('option', { name: 'Diamond', exact: true }).getAttribute('aria-selected'), 'true', 'The chosen category is selected, not colour-only.');
     await page.keyboard.press('Escape');
-    /* Desktop shows the choice in the control AND, since U071, the removable chip
-       beside it, so the chip is asserted as a real visible control here. */
-    await ledgerPage().getByRole('button', { name: 'Remove Category: Diamond filter' }).waitFor();
-    assert.match(await desktopBar().getByRole('combobox', { name: 'Category' }).innerText(), /Diamond/);
-    await ledgerPage().locator('.ledger-row__head', { hasText: 'Alpha' }).click();
-    const alpha = ledgerPage().locator('#ledger-row-1-detail');
-    await alpha.locator('.ledger-cat-cell').first().waitFor();
-    assert.equal(await alpha.locator('.ledger-cat-cell').count(), 1, 'A category filter renders only that category cell.');
-    await alpha.getByText('Diamond', { exact: true }).waitFor();
+    // Retired: pre-batch-18 design (the U071 removable 'Remove Category: Diamond filter' chip); the control itself shows the choice.
+    assert.match(await tools().getByRole('combobox', { name: 'Category' }).innerText(), /Diamond/);
+    const alpha = branchCard('Alpha');
+    await alpha.locator('button.ax-list-head').click();
+    assert.deepEqual(await categoryFacts(alpha), [['Diamond', 'open 10 → close 11 · 0.5 ct']], 'A category filter renders only that category cell.');
+    assert.equal((await factsOf(alpha))['Category total'], 'open 10 → close 11 pcs · +4 in · −3 out', 'Under a category filter the total is that category alone.');
+    assert.deepEqual(await movementOf(alpha), { 'Diamond movement': [IN_VERIFIED, OUT_LINE] }, 'and only its movement is listed.');
 
     /* Hold the showroom answer: the Diamond-only figures stay on screen, so
        they must keep the Diamond label and read as updating, never borrow the
        A01 label from the control. A MutationObserver records every label the
        TOTAL shows across the whole transition. */
-    const totalLabel = ledgerPage().locator('.ledger-total__label');
-    const kpiStrip = ledgerPage().locator('.ledger-kpis');
     await page.evaluate(() => {
         const log = [];
         window.__ledgerLabelLog = log;
         const record = () => {
-            const label = document.querySelector('.daily-ledger-page .ledger-total__label');
-            const kpis = document.querySelector('.daily-ledger-page .ledger-kpis');
-            const text = label ? label.textContent.trim() : null;
-            const busy = kpis?.getAttribute('aria-busy') === 'true';
+            const line = [...document.querySelectorAll('.daily-ledger-page #stx-ledger-branches p.ax-muted')].find((node) => node.textContent.startsWith('TOTAL · '));
+            const text = line ? (line.textContent.match(/^TOTAL · (.*?): open/)?.[1] ?? null) : null;
+            const busy = [...document.querySelectorAll('.daily-ledger-page p[role="status"]')].some((node) => node.textContent.startsWith('Updating the ledger'));
             const last = log[log.length - 1];
             if (!last || last.label !== text || last.busy !== busy) log.push({ label: text, busy });
         };
         record();
         window.__ledgerLabelObserver = new MutationObserver(record);
-        window.__ledgerLabelObserver.observe(document.querySelector('.daily-ledger-page'), {
-            subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['aria-busy'],
-        });
+        window.__ledgerLabelObserver.observe(document.querySelector('.daily-ledger-page'), { subtree: true, childList: true, characterData: true });
     });
     ledgerMode = 'hold';
     holdPromise = new Promise((resolve) => { releaseHold = resolve; });
-    await desktopBar().getByRole('combobox', { name: 'Showroom' }).click();
+    await tools().getByRole('combobox', { name: 'Showroom' }).click();
     await Promise.all([
         page.waitForRequest((request) => request.url().includes('/api/stock/daily-ledger?') && new URL(request.url()).searchParams.get('branchId') === '1'),
         page.getByRole('option', { name: 'A01 · Alpha', exact: true }).click(),
     ]);
-    await kpiStrip.and(page.locator('[aria-busy="true"]')).waitFor();
+    const updating = ledgerPage().getByRole('status').filter({ hasText: 'Updating the ledger to A01 · Alpha · Diamond.' });
+    await updating.waitFor();
     await page.waitForTimeout(400);
-    assert.equal((await totalLabel.innerText()).trim(), 'Filtered total · Diamond', 'Held: the figures keep the label of the answer they came from.');
-    assert.ok(await kpiStrip.evaluate((el) => el.classList.contains('is-updating')), 'Held: the KPI figures read as updating.');
-    assert.ok(await ledgerPage().locator('.ledger-flows[role="table"]').evaluate((el) => el.classList.contains('is-updating')), 'Held: the movement table reads as updating.');
-    assert.equal(await alpha.locator('.ledger-cat-cell').count(), 1, 'Held: the Diamond cell stays the only category cell.');
-    /* SectionCard puts the id on its body; the sub lives in the header. */
-    const flowsSub = ledgerPage().locator('section.sov-card', { has: page.locator('#stx-flows') }).locator('.sov-card__sub');
-    assert.equal((await flowsSub.evaluate((el) => el.textContent)).trim(), 'Updating to A01 · Alpha · Diamond…',
-        'Held: the section says which selection is loading.');
+    assert.equal(await totalLabel(), 'Filtered total · Diamond', 'Held: the figures keep the label of the answer they came from.');
+    // Retired: pre-batch-18 design (.is-updating dimming on the KPI strip and movement table); the page says it is updating instead.
+    assert.equal((await ledgerPage().locator('#stx-flows .ax-section-sub').textContent()).trim(), 'Updating to A01 · Alpha · Diamond…',
+        'Held: the movement section says which selection is loading.');
+    assert.equal((await categoryFacts(alpha)).length, 1, 'Held: the Diamond cell stays the only category cell.');
     ledgerMode = 'ok';
     const landed = waitForLedger((url) => url.searchParams.get('branchId') === '1');
     releaseHold();
     await landed;
-    await totalLabel.filter({ hasText: 'Filtered total · A01 · Alpha · Diamond' }).waitFor();
-    await page.waitForFunction(() => !document.querySelector('.daily-ledger-page .ledger-kpis[aria-busy="true"]'));
+    await waitForTotal('Filtered total · A01 · Alpha · Diamond');
+    await updating.waitFor({ state: 'detached' });
     const labelLog = await page.evaluate(() => {
         window.__ledgerLabelObserver.disconnect();
         return window.__ledgerLabelLog;
@@ -441,16 +472,18 @@ try {
     assert.deepEqual(labelLog.filter((entry) => entry.busy && /A01/.test(entry.label || '')), [], `No updating figures carried the new filter's label: ${JSON.stringify(labelLog)}`);
     assert.ok(labelLog.every((entry) => entry.busy || !entry.label || entry.label === 'Filtered total · Diamond' || entry.label === 'Filtered total · A01 · Alpha · Diamond'),
         `Settled labels only ever named a loaded answer: ${JSON.stringify(labelLog)}`);
-    assert.notEqual((await totalLabel.innerText()).trim(), 'All branches');
+    assert.notEqual(await totalLabel(), 'All branches');
 
-    const exportButton = desktopBar().getByRole('button', { name: 'Export XLSX' });
+    const exportIdle = () => page.waitForFunction(() => [...document.querySelectorAll('.daily-ledger-page button')]
+        .some((button) => button.textContent.trim() === 'Export XLSX' && !button.disabled));
+    const exportButton = ledgerPage().getByRole('button', { name: 'Export XLSX' });
     await exportButton.dblclick();
     await page.waitForResponse((response) => response.url().includes('/export.xlsx'));
-    await page.waitForFunction(() => !document.querySelector('.ledger-toolbar .app-filter-bar__desktop .app-button.is-loading'));
+    await exportIdle();
     assert.equal(exportReads.length, 1, `Double-click triggers one export: ${JSON.stringify(exportReads)}`);
     await exportButton.evaluate((button) => { button.click(); button.click(); });
     await page.waitForResponse((response) => response.url().includes('/export.xlsx'));
-    await page.waitForFunction(() => !document.querySelector('.ledger-toolbar .app-filter-bar__desktop .app-button.is-loading'));
+    await exportIdle();
     assert.equal(exportReads.length, 2, `Two synchronous clicks trigger one export: ${JSON.stringify(exportReads)}`);
     const exportParams = new URLSearchParams(exportReads[0]);
     assert.equal(exportParams.get('date'), DATE);
@@ -461,66 +494,57 @@ try {
 
     /* The unfiltered ledger is still fresh in the query cache, so a reset
        repaints it without a new request. */
-    await desktopBar().getByRole('button', { name: 'Reset filters', exact: true }).click();
-    await totalLabel.filter({ hasText: /^All branches$/ }).waitFor();
-    assert.match(await desktopBar().getByRole('combobox', { name: 'Category' }).innerText(), /All categories/);
-    assert.match(await desktopBar().getByRole('combobox', { name: 'Showroom' }).innerText(), /All showrooms/);
+    await tools().getByRole('button', { name: 'Reset filters', exact: true }).click();
+    await waitForTotal('All branches');
+    assert.match(await tools().getByRole('combobox', { name: 'Category' }).innerText(), /All categories/);
+    assert.match(await tools().getByRole('combobox', { name: 'Showroom' }).innerText(), /All showrooms/);
 
     /* A filter that empties a built date is not "no ledger for this date". */
     ledgerMode = 'filtered404';
-    await desktopBar().getByRole('combobox', { name: 'Category' }).click();
+    await tools().getByRole('combobox', { name: 'Category' }).click();
     await Promise.all([
         waitForLedger((url) => url.searchParams.get('mainCategory') === 'pjws'),
         page.getByRole('option', { name: 'PJWS', exact: true }).click(),
     ]);
-    const filteredEmpty = ledgerPage().locator('.entity-empty');
+    const filteredEmpty = ledgerPage().locator('.ax-empty');
     await filteredEmpty.getByText('No ledger rows for this filter', { exact: true }).waitFor();
-    assert.equal((await filteredEmpty.locator('.entity-empty__hint').innerText()).trim(),
-        'No ledger rows for PJWS on 13-Sep-2026. The ledger for this date is built, so choose another showroom or category.');
+    assert.equal((await filteredEmpty.locator('.ax-empty-body').innerText()).trim(), 'No ledger rows for PJWS on 13-Sep-2026.');
     assert.ok(!(await ledgerPage().innerText()).includes('appears after the 00:35 IST build'), 'The unbuilt-date copy is not used for an empty filter.');
     assert.equal(await ledgerPage().locator('[role="alert"]').count(), 0);
     assert.equal(await toasts(), 0);
     ledgerMode = 'ok';
     await filteredEmpty.getByRole('button', { name: 'Reset filters', exact: true }).click();
-    await totalLabel.filter({ hasText: /^All branches$/ }).waitFor();
-    assert.match(await desktopBar().getByRole('combobox', { name: 'Category' }).innerText(), /All categories/);
+    await waitForTotal('All branches');
+    assert.match(await tools().getByRole('combobox', { name: 'Category' }).innerText(), /All categories/);
     check('a filtered 404 on a built date shows filter-aware empty copy with a Reset action, not the unbuilt-date message');
 
     /* ─── 5. Background refresh failure keeps data with a stale note ── */
     ledgerMode = 'fail500';
-    await desktopBar().getByRole('button', { name: 'Refresh ledger' }).click();
-    const stale = ledgerPage().locator('.ledger-stale[role="status"]');
-    await stale.getByText(`Refresh failed · showing data computed at ${COMPUTED_IST}`, { exact: true }).waitFor();
-    await ledgerPage().locator('.ledger-row__head', { hasText: 'Gamma' }).waitFor();
+    await ledgerPage().getByRole('button', { name: 'Refresh', exact: true }).click();
+    const stale = ledgerPage().getByRole('status').filter({ hasText: 'Refresh failed' });
+    await stale.getByText(`Showing data computed at ${COMPUTED_IST}`, { exact: true }).waitFor();
+    await branchCard('Gamma').waitFor();
     assert.equal(await toasts(), 0, 'A failed refresh does not toast.');
     ledgerMode = 'ok';
     await stale.getByRole('button', { name: 'Retry' }).click();
     await stale.waitFor({ state: 'detached' });
     check('a failed background refresh keeps the rows with a stale note and Retry clears it');
 
-    /* ─── 6. Failed Mark Reviewed shows a per-row alert ─────────────── */
+    /* ─── 6. Failed Mark reviewed shows a per-row alert ─────────────── */
     anomalyMode = 'issues';
     await freshPage();
     await open();
-    await ledgerPage().locator('.ledger-anomalies-card.has-issues').waitFor();
+    await ledgerPage().getByText('Anomalies · 13-Sep-2026', { exact: true }).waitFor();
     /* The unverified total is +3, yet a cell conflicts: the flag follows the anomaly count. */
-    assert.equal((await flowRow('uarr').locator('.ledger-flow__value').innerText()).trim(), '+3');
-    await flowRow('uarr').locator('.ledger-flow__flag', { hasText: 'Verification mismatch' }).waitFor();
-    assert.ok(await flowRow('uarr').evaluate((row) => row.classList.contains('ledger-flow--risk')));
-    const issuesHead = ledgerPage().locator('.ledger-anomalies-card__head');
-    assert.equal(await issuesHead.evaluate((node) => node.classList.contains('app-disclosure')), true, 'The anomalies head is a DisclosureButton.');
-    assert.equal(await issuesHead.getAttribute('aria-expanded'), 'false', 'Issues, closed: aria-expanded=false.');
-    assert.equal(await issuesHead.getAttribute('aria-controls'), 'ledger-anomalies-body');
-    await issuesHead.click();
-    await ledgerPage().locator('#ledger-anomalies-body').waitFor();
-    assert.equal(await issuesHead.getAttribute('aria-expanded'), 'true', 'Issues, opened: aria-expanded=true.');
-    await ledgerPage().getByRole('button', { name: 'Mark Reviewed' }).click();
-    await ledgerPage().locator('.ledger-anomalies-row [role="alert"]', { hasText: 'Could not mark reviewed. Try again.' }).waitFor();
-    assert.ok((await ledgerPage().locator('.ledger-anomalies-card__summary').innerText()).startsWith('Anomalies · 13-Sep-2026'));
+    assert.equal(await figureOf(flowCard('Unverified arrivals')), '+3');
+    assert.match(await metaOf(flowCard('Unverified arrivals')), /Verification mismatch$/);
+    const tagRow = cardIn('.ax-section', 'TAGX1');
+    await tagRow.locator('button.ax-list-head').click();
+    await tagRow.getByRole('button', { name: 'Mark reviewed', exact: true }).click();
+    await tagRow.getByRole('alert').filter({ hasText: 'Could not mark reviewed. Try again.' }).waitFor();
     assert.equal(await toasts(), 0);
     anomalyMode = 'missing';
-    check('a failed Mark Reviewed shows an inline role=alert on its row; the card is dated, not "today"');
-    check('U095: with issues, the anomalies DisclosureButton names ledger-anomalies-body and toggles aria-expanded false → true');
+    check('a failed Mark reviewed shows an inline role=alert on its row; the card is dated, not "today"');
 
     /* ─── 7. A 500 is one friendly inline alert, no toast, Retry works ─ */
     ledgerMode = 'fail500';
@@ -533,10 +557,10 @@ try {
     const pageText = await ledgerPage().innerText();
     assert.ok(!/HTTP\s*500|status code 500/i.test(pageText), 'No raw HTTP status text.');
     assert.equal(await toasts(), 0, 'No toast for a load failure.');
-    assert.equal(await ledgerPage().locator('.kpi').count(), 0, 'No invented KPI values beside the error.');
+    assert.equal(await ledgerPage().locator('.ax-stat').count(), 0, 'No invented KPI values beside the error.');
     ledgerMode = 'ok';
     await alert.getByRole('button', { name: 'Retry' }).click();
-    await ledgerPage().getByText('Verified inward', { exact: true }).waitFor();
+    await flowCard('Verified inward').waitFor();
     assert.equal(await ledgerPage().locator('[role="alert"]').count(), 0);
     check('a 500 shows one friendly role=alert with no HTTP text and no toast; Retry loads the ledger');
 
@@ -544,10 +568,14 @@ try {
     verification = false;
     await freshPage();
     await open();
-    await ledgerPage().getByText('New arrivals', { exact: true }).waitFor();
+    await flowCard('New arrivals').waitFor();
     await ledgerPage().getByText('Receipt verification is unavailable for this ledger, so arrivals are not split.', { exact: true }).waitFor();
     assert.equal(await ledgerPage().getByRole('button', { name: 'View receipt tags' }).count(), 0);
-    assert.match(await flowRow('arr').locator('.ledger-flow__value').innerText(), /^—\s*not reported$/);
+    assert.equal(await figureOf(flowCard('New arrivals')), 'No data');
+    /* LED-01 without verification: arrivals stay unsplit per category too. */
+    await branchCard('Alpha').locator('button.ax-list-head').click();
+    assert.deepEqual((await movementOf(branchCard('Alpha')))['Gold Plain movement'],
+        ['In +4: new arrivals +3 · transfers in 0 · customer returns +1', OUT_LINE]);
     verification = true;
     check('without receipt verification the movement table shows unsplit New arrivals and no drill');
 
@@ -555,45 +583,64 @@ try {
     for (const width of widths) {
         await freshPage({ width, height: 900 });
         await open();
-        await ledgerPage().getByText('Verified inward', { exact: true }).waitFor();
+        await flowCard('Verified inward').waitFor();
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `No horizontal overflow at ${width}.`);
+        /* Phone layout (owner request 24-Sep-2026): the probe holds the page to
+           the owner's alignment rules on this touch screen. */
+        if (PHONE_WIDTHS.includes(width)) await assertPhoneLayout(page, `/stock/daily-ledger ${width}`, { results: report.phoneLayout });
+        /* LED-01: an opened showroom card (its category movement lines) holds
+           the same phone rules. */
+        if (PHONE_WIDTHS.includes(width)) {
+            const betaHead = branchCard('Beta').locator('button.ax-list-head');
+            await betaHead.click();
+            await branchCard('Beta').getByRole('group', { name: 'B02 movement by category' }).waitFor();
+            await settleAnimations(page);
+            await assertPhoneLayout(page, `/stock/daily-ledger ${width} showroom open`, { results: report.phoneLayout });
+            await betaHead.click();
+        }
         const small = (boxes) => boxes.filter((box) => box.visible && (box.height < 43.5 || box.width < 43.5));
-        const measure = (selector) => page.locator(selector).evaluateAll((nodes) => nodes.map((node) => {
+        const measure = (locator) => locator.evaluateAll((nodes) => nodes.map((node) => {
             const box = node.getBoundingClientRect();
             return { label: node.getAttribute('aria-label') || node.textContent.trim().slice(0, 40), width: box.width, height: box.height, visible: box.width > 0 && box.height > 0 && getComputedStyle(node).visibility !== 'hidden' };
         }));
         if (width < 768) {
-            const trigger = ledgerPage().locator('.ledger-toolbar .app-filter-bar__mobile > .app-button').first();
-            await trigger.waitFor();
-            const barBoxes = await measure('.daily-ledger-page .ledger-toolbar .app-filter-bar__mobile .app-button, .daily-ledger-page .ledger-row__head, .daily-ledger-page .ledger-anomalies-card__head');
-            assert.deepEqual(small(barBoxes), [], `Phone targets at ${width}: ${JSON.stringify(small(barBoxes))}`);
-            /* U095: the 44px heads measured above are the shared DisclosureButton. */
-            const disclosureHeads = await measure('.daily-ledger-page button.app-disclosure:is(.ledger-row__head, .ledger-anomalies-card__head)');
-            assert.equal(disclosureHeads.length, 4, `Three showroom heads and the anomalies head are DisclosureButton at ${width}: ${JSON.stringify(disclosureHeads)}`);
-            assert.deepEqual(small(disclosureHeads), [], `DisclosureButton heads at ${width}: ${JSON.stringify(small(disclosureHeads))}`);
-            const toolbarHeight = await page.locator('.daily-ledger-page .ledger-toolbar').evaluate((el) => el.getBoundingClientRect().height);
-            report.measurements[`toolbar-${width}`] = toolbarHeight;
-            assert.ok(toolbarHeight < 180, `Phone toolbar stays within the Filters button plus two control rows at ${width}: ${toolbarHeight}`);
-            await trigger.click();
-            const dialog = page.getByRole('dialog', { name: 'Ledger filters' });
-            await dialog.waitFor();
-            const drawerBoxes = await dialog.locator('.date-display-input-wrap, .ss-trigger').evaluateAll((nodes) => nodes.map((node) => {
-                const box = node.getBoundingClientRect();
-                return { height: box.height, left: box.left, right: box.right };
-            }));
-            assert.equal(drawerBoxes.length, 3, 'Date, category and showroom are in the drawer.');
-            assert.ok(drawerBoxes.every((box) => box.height >= 43.5 && box.left >= 0 && box.right <= width), `Drawer controls at ${width}: ${JSON.stringify(drawerBoxes)}`);
-            await page.keyboard.press('Escape');
-            await dialog.waitFor({ state: 'hidden' });
-            /* useDialogFocus restores focus on the next animation frame. */
-            const triggerHandle = await trigger.elementHandle();
-            await page.waitForFunction((el) => document.activeElement === el, triggerHandle, { timeout: 5000 })
-                .catch(() => { throw new Error(`Escape returns focus to the Filters button at ${width}.`); });
-            await triggerHandle.dispose();
-        } else {
-            const fieldBoxes = await measure('.daily-ledger-page .ledger-toolbar .app-filter-bar__desktop :is(.date-display-input-wrap, .ss-trigger, .app-button)');
-            assert.deepEqual(small(fieldBoxes), [], `Desktop toolbar targets at ${width}: ${JSON.stringify(small(fieldBoxes))}`);
+            /* Every row head is a 44px touch target on a phone or small tablet. */
+            const heads = await measure(ledgerPage().locator('button.ax-list-head'));
+            assert.ok(heads.length >= 3, `Row heads at ${width}`);
+            assert.deepEqual(small(heads), [], `Row heads at ${width}: ${JSON.stringify(small(heads))}`);
         }
+        if (width < 600) {
+            /* Below 600px the filters leave the bar for the Filters sheet. */
+            const trigger = page.locator('button.ax-fab').filter({ hasText: /^Filters/ });
+            await trigger.waitFor();
+            assert.deepEqual(small(await measure(trigger)), [], `Filters button at ${width}`);
+            // Retired: pre-batch-18 design (the phone toolbar height budget under 180px).
+            await trigger.click();
+            const dialog = page.getByRole('dialog', { name: 'Filters' });
+            await dialog.waitFor();
+            if (PHONE_WIDTHS.includes(width)) {
+                await settleAnimations(page);
+                await assertPhoneLayout(page, `daily ledger Filters sheet ${width}`, { results: report.phoneLayout, checks: DIALOG_CHECKS });
+            }
+            const controls = await dialog.locator('.ax-modal-body').locator('button, input').evaluateAll((nodes) => nodes
+                .filter((node) => node.getBoundingClientRect().width > 0)
+                .map((node) => { const box = node.getBoundingClientRect(); return { label: node.getAttribute('aria-label') || node.textContent.trim().slice(0, 30), height: box.height, left: box.left, right: box.right }; }));
+            report.measurements[`filters-sheet-${width}`] = controls;
+            for (const name of ['Category', 'Showroom']) assert.equal(await dialog.getByRole('combobox', { name }).count(), 1, `${name} is in the Filters sheet at ${width}`);
+            assert.ok(controls.length >= 3, `Date, category and showroom are in the sheet: ${JSON.stringify(controls)}`);
+            assert.ok(controls.every((box) => box.height >= 43.5 && box.left >= 0 && box.right <= width), `Sheet controls at ${width}: ${JSON.stringify(controls)}`);
+            /* A modal sheet must close on Escape and give focus back to its trigger. */
+            await page.keyboard.press('Escape');
+            const closed = await dialog.waitFor({ state: 'hidden', timeout: 3000 }).then(() => true, () => false);
+            if (!closed) {
+                a11yFindings.push(`Filters sheet (anvatrix Tools/PhoneFilters) does not close on Escape at ${width}`);
+                await dialog.getByRole('button', { name: 'Done', exact: true }).click();
+                await dialog.waitFor({ state: 'hidden' });
+            }
+            const returned = await page.waitForFunction(() => document.activeElement?.matches('button.ax-fab'), null, { timeout: 3000 }).then(() => true, () => false);
+            if (!returned) a11yFindings.push(`Closing the Filters sheet does not return focus to the Filters button at ${width}`);
+        }
+        // Retired: pre-batch-18 design (44px desktop toolbar controls at 768 and wider; 44px is the phone rule).
         if (width === 360 || width === 1440) {
             await page.mouse.move(0, 0);
             await page.screenshot({ path: path.join(output, `daily-ledger-${width}.png`), fullPage: true, animations: 'disabled' });
@@ -601,59 +648,51 @@ try {
         report.viewports.push(width);
         process.stdout.write(`Daily ledger ${width} passed\n`);
     }
-    check('no horizontal overflow at every width; phone Filters drawer with 44px date/category/showroom controls, 44px actions and rows, Escape focus return; desktop toolbar controls at least 44px');
+    check('no horizontal overflow at every width; phone Filters sheet with 44px date/category/showroom controls and 44px row heads');
+    check('phone layout probe on the page and its Filters sheet at 360, 390 and 430');
 
     /* ─── 9b. Roster coverage: a showroom the build missed (U096) ────── */
     coverageMode = 'missing';
     for (const width of [360, 1440]) {
         await freshPage({ width, height: 900 });
         await open();
-        const notice = ledgerPage().locator('[data-coverage-notice][role="status"]');
+        const notice = ledgerPage().getByRole('status').filter({ hasText: 'Roster coverage' });
         await notice.getByText('Built for 3 of 4 showrooms · missing: D04', { exact: true }).waitFor();
         const order = await page.evaluate(() => ({
-            notice: document.querySelector('.daily-ledger-page [data-coverage-notice]').getBoundingClientRect().top,
-            kpis: document.querySelector('.daily-ledger-page .ledger-kpis').getBoundingClientRect().top,
+            notice: [...document.querySelectorAll('.daily-ledger-page .ax-banner')].find((node) => node.textContent.includes('Roster coverage')).getBoundingClientRect().top,
+            kpis: document.querySelector('.daily-ledger-page .ax-stat').getBoundingClientRect().top,
         }));
         assert.ok(order.notice < order.kpis, `The notice sits above the totals at ${width}: ${JSON.stringify(order)}`);
-        const noData = ledgerPage().locator('[data-no-data="true"]');
-        await noData.getByText('No data for this date · the ledger build has no rows for this showroom', { exact: true }).waitFor();
+        const noData = ledgerPage().locator('#stx-ledger-branches .ax-list-card').filter({ hasText: 'No data for this date' });
         assert.equal(await noData.count(), 1, 'One no-data row, for D04 only.');
-        /* The visible line is the key phrase alone and is never cut off;
-           the reason is its tooltip and screen-reader text. */
-        const noDataLine = noData.locator('[data-no-data-line]');
-        assert.equal(await noDataLine.getAttribute('title'), 'The ledger build has no rows for this showroom');
-        const lineFit = await noDataLine.evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth,
-            visible: el.childNodes[0]?.textContent }));
-        assert.equal(lineFit.visible, 'No data for this date');
-        assert.ok(lineFit.scroll <= lineFit.client, `The no-data line is not cut off at ${width}: ${JSON.stringify(lineFit)}`);
-        assert.equal((await noData.locator('.ledger-row__code').innerText()).trim(), 'D04');
-        const noDataText = await noData.innerText();
-        assert.match(noDataText, /Delta/);
-        assert.match(noDataText, /NO DATA/);
+        assert.equal((await noData.locator('.ax-list-title').innerText()).trim(), 'Delta');
+        assert.match(await metaOf(noData), /^D04 · No data$/);
+        assert.equal(await figureOf(noData), 'No data');
+        assert.equal((await factsOf(noData)).Coverage, 'No data for this date');
+        const noDataText = await noData.textContent();
         assert.doesNotMatch(noDataText, /Open|Close|pcs/, 'The missing showroom shows no figures.');
         assert.doesNotMatch(noDataText.replace('D04', ''), /\d/, 'No digit other than its code: never zeros.');
-        assert.equal(await noData.locator('button').count(), 0, 'Nothing to expand on a showroom with no rows.');
-        const sectionSub = ledgerPage().locator('section.sov-card', { has: page.locator('#stx-ledger-branch-list') }).locator('.sov-card__sub');
-        assert.equal((await sectionSub.evaluate((el) => el.textContent)).trim(), '3 showrooms · 1 with no data · open → close per category');
+        // Retired: pre-batch-18 design (the no-data line's title tooltip, its clip measurement and a head with no button).
+        assert.equal((await ledgerPage().locator('#stx-ledger-branches .ax-section-sub').textContent()).trim(), '3 showrooms · 1 with no data · warehouses tagged');
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `No horizontal overflow with the notice at ${width}.`);
         await page.mouse.move(0, 0);
         await page.screenshot({ path: path.join(output, `daily-ledger-coverage-${width}.png`), fullPage: true, animations: 'disabled' });
         if (width === 1440) {
-            await desktopBar().getByRole('combobox', { name: 'Showroom' }).click();
+            await tools().getByRole('combobox', { name: 'Showroom' }).click();
             await page.getByRole('option', { name: 'A01 · Alpha', exact: true }).waitFor();
-            const missingOption = page.getByRole('option', { name: 'D04 · Delta · no data', exact: true });
+            const missingOption = page.getByRole('option', { name: /^D04 · Delta · no data/ });
             await missingOption.waitFor();
             await Promise.all([
                 page.waitForResponse((response) => response.url().includes('/api/stock/daily-ledger?') && new URL(response.url()).searchParams.get('branchId') === '4'),
                 missingOption.click(),
             ]);
-            const empty = ledgerPage().locator('.entity-empty');
+            const empty = ledgerPage().locator('.ax-empty');
             await empty.getByText('No data for this date', { exact: true }).waitFor();
-            assert.equal((await empty.locator('.entity-empty__hint').innerText()).trim(),
-                'The ledger for 13-Sep-2026 was built without D04 · Delta, so it has no figures for this date. Choose another showroom or date.');
-            assert.equal(await ledgerPage().locator('.kpi').count(), 0, 'No zero KPIs for the missing showroom.');
-            await desktopBar().getByRole('combobox', { name: 'Showroom' }).click();
-            await page.getByRole('option', { name: 'D04 · Delta · no data', exact: true }).waitFor();
+            assert.equal((await empty.locator('.ax-empty-body').innerText()).trim(),
+                'The ledger for 13-Sep-2026 was built without D04 · Delta, so it has no figures for this date.');
+            assert.equal(await ledgerPage().locator('.ax-stat').count(), 0, 'No zero KPIs for the missing showroom.');
+            await tools().getByRole('combobox', { name: 'Showroom' }).click();
+            await page.getByRole('option', { name: /^D04 · Delta · no data/ }).waitFor();
             await page.keyboard.press('Escape');
             await empty.getByRole('button', { name: 'Reset filters', exact: true }).click();
             await notice.waitFor();
@@ -673,9 +712,9 @@ try {
     closedMode = true;
     await freshPage();
     await open();
-    await ledgerPage().getByText('Verified inward', { exact: true }).waitFor();
-    await desktopBar().getByRole('combobox', { name: 'Showroom' }).click();
-    const closedOption = page.getByRole('option', { name: 'E05 · Epsilon · Closed showroom', exact: true });
+    await flowCard('Verified inward').waitFor();
+    await tools().getByRole('combobox', { name: 'Showroom' }).click();
+    const closedOption = page.getByRole('option', { name: /^E05 · Epsilon · Closed showroom/ });
     await closedOption.waitFor();
     assert.equal(await closedOption.count(), 1, 'A closed showroom is offered for a past date, labelled "Closed showroom".');
     /* The wording is the label, not a second "no data" note, and no OTHER
@@ -690,18 +729,18 @@ try {
         waitForLedger((url) => url.searchParams.get('branchId') === '5'),
         closedOption.click(),
     ]);
-    await ledgerPage().getByText('Verified inward', { exact: true }).waitFor();
-    assert.match(await desktopBar().getByRole('combobox', { name: 'Showroom' }).innerText(), /E05 · Epsilon · Closed showroom/,
+    await flowCard('Verified inward').waitFor();
+    assert.match(await tools().getByRole('combobox', { name: 'Showroom' }).innerText(), /E05 · Epsilon · Closed showroom/,
         'The control keeps the closed label while the closed showroom is selected.');
-    assert.match(await ledgerPage().locator('.ledger-total__label').innerText(), /E05 · Epsilon · Closed showroom/,
-        'and the figures on screen say which showroom they answer for.');
+    await waitForTotal('Filtered total · E05 · Epsilon · Closed showroom');
+    assert.match(await totalLabel(), /E05 · Epsilon · Closed showroom/, 'and the figures on screen say which showroom they answer for.');
 
     /* TODAY: the server does not offer it, and the page must not carry it over
        from the remembered list — nothing current may be filed against a closed
        showroom. The dangling selection falls back to All showrooms. */
     await page.goto(`${base}/stock/daily-ledger?date=${istToday()}`, { waitUntil: 'domcontentloaded' });
-    await ledgerPage().getByText('Verified inward', { exact: true }).waitFor();
-    await desktopBar().getByRole('combobox', { name: 'Showroom' }).click();
+    await flowCard('Verified inward').waitFor();
+    await tools().getByRole('combobox', { name: 'Showroom' }).click();
     await page.getByRole('option', { name: 'A01 · Alpha', exact: true }).waitFor();
     const todayOptionLabels = await page.getByRole('option').allInnerTexts();
     report.measurements.closedShowroomOptionsToday = todayOptionLabels;
@@ -710,7 +749,7 @@ try {
     assert.equal(todayOptionLabels.filter((label) => label.includes('E05')).length, 0,
         'not even unlabelled, and not from the remembered list');
     await page.keyboard.press('Escape');
-    assert.match(await desktopBar().getByRole('combobox', { name: 'Showroom' }).innerText(), /All showrooms/,
+    assert.match(await tools().getByRole('combobox', { name: 'Showroom' }).innerText(), /All showrooms/,
         'A closed showroom left selected falls back to All showrooms, never a dangling "Showroom 5" chip.');
     assert.doesNotMatch(await ledgerPage().innerText(), /Showroom 5/, 'and no fallback id leaks into the page.');
     closedMode = false;
@@ -724,6 +763,7 @@ try {
     ledgerMode = 'ok';
     check('a 401 from the ledger redirects to sign-in via the shared api client');
 
+    assert.deepEqual(a11yFindings, [], 'Phone Filters sheet: Escape closes it and returns focus to its trigger.');
     assert.deepEqual(report.errors, []);
     assert.deepEqual(unexpectedWrites, [], 'Only the realtime ticket and the page\'s anomaly review may write.');
     report.requests = { ledgerReads: ledgerReads.length, exportReads, eventReads, unexpectedWrites };

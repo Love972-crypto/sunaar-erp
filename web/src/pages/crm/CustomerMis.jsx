@@ -13,13 +13,17 @@ import { downloadCsv, fetchAllPages, toCsv, toReportMeta } from '../../utils/csv
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import { customerCount, customerDate, customerMoney, customerMoneyFull } from './components/customerDisplay.js';
+import { misAppliedFilters } from './components/customerMisFilters.js';
 
 function ResponsiveGrid({ children, className = '', ...rest }) {
   return <div className={`ax-field-grid ${className}`.trim()} {...rest}>{children}</div>;
 }
 
-function MisTable({ caption, columns, rows, getRowId, loading, error, onRetry, emptyTitle, emptyMessage, emptyAction, pagination, expand }) {
+function MisTable({ caption, columns, rows, getRowId, loading, error, onRetry, emptyTitle, emptyMessage, emptyAction, pagination, expand, renderExpandedRow }) {
   const list = rows || [];
+  /* A row's drill-down (renderExpandedRow) mounts only while its card is
+     open, so a page of cards does not load every customer's bills. */
+  const [openId, setOpenId] = useState(null);
   if (loading && !error && !list.length) return <SkeletonRows count={5} />;
   if (error && !list.length) {
     return <Banner tone="danger" title={error} action={onRetry ? <Button label="Retry" variant="ghost" onClick={onRetry} /> : undefined} />;
@@ -30,9 +34,11 @@ function MisTable({ caption, columns, rows, getRowId, loading, error, onRetry, e
   return (
     <>
             <RecordList
+        onOpenChange={(next) => setOpenId(next)}
         items={misRecordItems(list, columns, getRowId).map((item, index) => ({
           ...item,
-          actions: expand ? expand(list[index]) : item.actions
+          actions: expand ? expand(list[index]) :
+          renderExpandedRow && openId === item.id ? renderExpandedRow(list[index]) : item.actions
         }))} />
       
             {pagination && (pagination.pageCount > 0 || pagination.totalRecords > 0) ?
@@ -563,6 +569,17 @@ function NewVsExistingSection({ filters }) {
 
 }
 
+/* The Actionable Segments. Each applies a real filter (CRM-24). MIS-01: the
+   applied one is pressed where it was tapped, and a second tap removes it,
+   as its chip under the filter bar does. */
+const MIS_SEGMENTS = [
+{ label: 'Repeat buyers · 2+ period bills', key: 'minPeriodBills', value: '2', cleared: '' },
+{ label: 'Purchased within 3 months', key: 'recency', value: 'within_3', cleared: 'all' },
+{ label: '3 to under 6 months', key: 'recency', value: 'months_3_6', cleared: 'all' },
+{ label: '6 to under 12 months', key: 'recency', value: 'months_6_12', cleared: 'all' },
+{ label: '12 months or more', key: 'recency', value: 'months_12_plus', cleared: 'all' }];
+
+
 export default function CustomerMis() {
   const location = useLocation();
   const navigate = useNavigate();
@@ -587,7 +604,8 @@ export default function CustomerMis() {
      (coverage.never_purchased_filter). Until then the service refuses it and
      the option stays visible, disabled, with a hint. The last answer is kept
      while the next report loads or if it fails, so the option does not turn
-     disabled on every filter or page change; a refusal disables it again. */
+     disabled on every filter or page change; a refusal disables it again.
+     The hint rides in `meta`, the part of an option the list prints. */
   const [neverPurchasedFilter, setNeverPurchasedFilter] = useState(null);
   const reportedNeverPurchased = report.data?.coverage?.never_purchased_filter;
   /* refreshError also covers a refused refresh that keeps earlier rows on screen. */
@@ -598,7 +616,7 @@ export default function CustomerMis() {
   }, [reportedNeverPurchased, neverPurchasedRefused]);
   const neverPurchasedReady = neverPurchasedFilter === 'available';
   const recencyOptions = options(RECENCY).map((option) => option.value === 'never_purchased' && !neverPurchasedReady ?
-  { ...option, disabled: true, hint: NEVER_PURCHASED_HINT } : option);
+  { ...option, disabled: true, meta: NEVER_PURCHASED_HINT } : option);
   const edit = (key) => (value) => setDraft((old) => ({ ...old, [key]: value }));
   const apply = (event) => {
     event?.preventDefault();
@@ -765,6 +783,14 @@ export default function CustomerMis() {
 
   const activeCount = filters.branchIds.length + Number(filters.cohort !== 'all') + Number(filters.recency !== 'all') +
   Number(Boolean(filters.q)) + Number(Boolean(filters.minPeriodBills)) + Number(Boolean(filters.minPeriodNet));
+  /* MIS-01 / MIS-02 (owner decision 25-Sep-2026): every applied filter is a
+     chip under the filter bar at every width, and removes only itself. A
+     segment's threshold ("Period bills ≥ 2") has no other control, so this
+     is the one place that says the whole report is filtered by it. */
+  const appliedChips = misAppliedFilters(filters, {
+    recency: RECENCY,
+    showroomCode: (id) => (optionsQ.data?.showrooms || []).find((row) => String(row.branch_id) === id)?.code
+  });
   const cohortCell = (row) => row.cohort === 'first_observed' && row.history_since ?
   <div className="customer360-cell"><span>{COHORTS[row.cohort]}</span><small>History from {customerDate(row.history_since)}</small></div> :
   COHORTS[row.cohort] || '—';
@@ -821,6 +847,7 @@ export default function CustomerMis() {
           key: 'cohort',
           label: 'Customer cohort',
           value: draft.cohort,
+          all: 'all',
           options: options(COHORTS),
           onChange: edit('cohort')
         },
@@ -829,6 +856,7 @@ export default function CustomerMis() {
           key: 'recency',
           label: 'Age of latest observed purchase',
           value: draft.recency,
+          all: 'all',
           options: recencyOptions,
           onChange: edit('recency')
         },
@@ -850,7 +878,15 @@ export default function CustomerMis() {
           <Button label={exporting ? 'Preparing…' : 'Export CSV'} variant="secondary" onClick={exportReport} disabled={exporting || !(Number(result?.total) > 0)} />
         </>
         } />
-      
+
+            {appliedChips.length > 0 &&
+        <div className="ax-inline-actions customer-mis-chips" role="group" aria-label="Applied filters">
+                    {appliedChips.map((chip) =>
+          <Button key={chip.key} label={chip.label} title={chip.label} variant="ghost" size="sm" icon="close"
+          aria-label={`Remove ${chip.label} filter`} onClick={() => removeFilter(chip.key, chip.cleared)} />
+          )}
+                </div>
+        }
             {validation && <p role="alert" className="customer360-error">{validation}</p>}
         </form>
         {JSON.stringify(draft) !== JSON.stringify(filters) && <p className="customer360-note" role="status">Filters changed. Apply report to update the data.</p>}
@@ -891,20 +927,25 @@ export default function CustomerMis() {
             ) : null}
         </div>
         <Section title="Actionable Segments" caption="Each opens the matching records with the filter applied">
-            <div className="customer360-form-actions" style={{ justifyContent: 'flex-start', flexWrap: 'wrap' }}>
-                <Button label="Repeat buyers · 2+ period bills" variant="secondary" size="sm" onClick={() => applySegment({ minPeriodBills: '2' })} />
-                <Button label="Purchased within 3 months" variant="secondary" size="sm" onClick={() => applySegment({ recency: 'within_3' })} />
-                <Button label="3 to under 6 months" variant="secondary" size="sm" onClick={() => applySegment({ recency: 'months_3_6' })} />
-                <Button label="6 to under 12 months" variant="secondary" size="sm" onClick={() => applySegment({ recency: 'months_6_12' })} />
-                <Button label="12 months or more" variant="secondary" size="sm" onClick={() => applySegment({ recency: 'months_12_plus' })} />
+            <div className="customer360-form-actions customer-mis-segments" style={{ justifyContent: 'flex-start', flexWrap: 'wrap' }}>
+                {MIS_SEGMENTS.map((segment) => {
+          const pressed = String(filters[segment.key] ?? '').trim() === segment.value;
+          return <Button key={segment.value} label={segment.label} variant="secondary" size="sm" aria-pressed={pressed}
+            onClick={() => pressed ? removeFilter(segment.key, segment.cleared) : applySegment({ [segment.key]: segment.value })} />;
+        })}
             </div>
-            <div className="customer360-form-actions" style={{ justifyContent: 'flex-start', flexWrap: 'wrap' }}>
+            <div className="customer360-form-actions customer-mis-segment-links" style={{ justifyContent: 'flex-start', flexWrap: 'wrap' }}>
                 <Link className="customer360-link" to="/crm/follow-ups" state={{ followUpState: 'overdue' }}>Overdue callbacks</Link>
                 <Link className="customer360-link" to="/crm/scheme-calling?dueStatus=pending">Kitty with pending installments</Link>
                 <Link className="customer360-link" to={`/crm/celebrations?from=${occasionWindow().from}&to=${occasionWindow().to}`}>Upcoming occasions · next 30 days</Link>
             </div>
-            <p className="customer360-note">
-                A high-value segment uses the explicit rupee threshold in the filter bar, so the rule is always visible in the chip.
+            {/* MIS-01: what filters the report is named here too, beside the
+          segments, not only in the chip row far above them. */}
+            <p className="customer360-note customer-mis-segment-state" aria-live="polite">
+                {appliedChips.length ?
+        `Applied now: ${appliedChips.map((chip) => chip.label).join(' · ')}. The KPIs, Sales Reconciliation, Breakdowns and customer records use these filters; remove one with its chip under the filter bar, or tap a pressed segment again.` :
+        'No segment or filter is applied beyond the purchase dates.'}
+                {' '}A high-value segment uses the explicit rupee threshold in the filter bar.
                 Follow-ups, Kitty calling and celebrations are separate registers with their own access rules.
             </p>
         </Section>

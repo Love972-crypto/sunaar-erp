@@ -35,6 +35,7 @@ import { prettyMonth as prettyMonthOf } from '../src/utils/numberFormat.js';
 import { answerLiveEvents, liveEventsStats } from './helpers/liveEvents.mjs';
 import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
+import { phoneSweep } from './helpers/phone-sweep.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(path.join(process.env.SUNAAR_QA_NODE_MODULES || 'C:/Users/samir/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules', 'playwright'));
@@ -87,10 +88,11 @@ const browser = await chromium.launch({ channel: 'chrome', headless: true });
 let page;
 try {
     const context = await browser.newContext();
-    await context.addInitScript((session) => {
+    const seedSession = (session) => {
         localStorage.setItem('sunaar.token', 'synthetic-payout-token');
         localStorage.setItem('sunaar.user', JSON.stringify(session));
-    }, user);
+    };
+    await context.addInitScript(seedSession, user);
     /* The page downloads its CSV from a Blob and revokes the object URL in the
        same tick, which races Chrome's own fetch of it. Read the exact string
        the page hands the browser instead, by recording every Blob it turns into
@@ -103,7 +105,7 @@ try {
             return create(blob);
         };
     });
-    await context.route('**/*', async (route) => {
+    const answer = async (route) => {
         const request = route.request();
         const address = new URL(request.url());
         if (!address.pathname.startsWith('/api/')) return address.origin === new URL(base).origin ? route.continue() : route.abort();
@@ -118,14 +120,21 @@ try {
         if (address.pathname === '/api/targets/branches') return route.fulfill({ json: BRANCHES });
         if (address.pathname === '/api/targets/incentive-payout') return route.fulfill({ json: payout });
         return route.fulfill({ status: 503, json: { message: 'Synthetic unrelated data unavailable' } });
-    });
+    };
+    await context.route('**/*', answer);
     page = await context.newPage();
     page.setDefaultTimeout(15000);
     page.setDefaultNavigationTimeout(60000);
     page.on('pageerror', (error) => report.pageErrors.push(error.message));
 
     const finalize = () => page.getByRole('button', { name: 'Finalize & Save', exact: true });
-    const grandCard = () => page.locator('.tgx-kpis .kpi').first();
+    const grandCard = () => page.locator('#payout-panel .ax-stat').first();
+    const paidStat = () => page.locator('#payout-panel .ax-stat').filter({ hasText: 'RSO paid' }).locator('.ax-stat-value');
+    /* The anvatrix Section names itself with aria-label, so a breakdown card is a named region. */
+    const breakdownCard = (name) => page.getByRole('region', { name, exact: true });
+    /* innerText keeps a note whole even when CSS cuts it to "… payo…", so the note must also fit its box. */
+    const clippedNotes = (p) => p.locator('.tva-perf-head--rso .tva-perf-hold').evaluateAll((nodes) => nodes
+        .filter((node) => node.scrollWidth > node.clientWidth + 1).map((node) => `${node.textContent} (${node.clientWidth}px of ${node.scrollWidth}px)`));
 
     for (const width of [390, 1440]) {
         payout = UNAVAILABLE;
@@ -150,10 +159,21 @@ try {
         assert.equal(await finalize().isDisabled(), true, `Finalize is disabled at ${width}`);
 
         /* 4. No row is shown at its pre-scoring amount. */
-        const pills = await page.locator('.tva-perf-head--rso .tva-perf-metric .tva-pill').allInnerTexts();
+        const pills = await page.locator('.tva-perf-head--rso .tva-perf-metric .ax-list-meta').allInnerTexts();
         assert.deepEqual(pills.map((text) => text.trim()), ['—', '—'], `row amounts at ${width}`);
-        assert.equal(await page.locator('.tva-rso-card').getByText('₹5,000', { exact: false }).count(), 0,
-            'the un-scored figure is never shown as a payout amount');
+        /* PAY-01 (owner decision 25-Sep-2026, the check un-relaxed): the row head's Actual / Final / Incentive
+           all read "—" - the pre-scoring ₹ is never on a row's face, not even under "Actual" - and each row
+           says the scorecard could not be read and its payout is on hold. */
+        for (const cell of ['actual', 'final']) {
+            const texts = await page.locator(`.tva-perf-head--rso .tva-perf-score--${cell} .ax-list-meta`).allInnerTexts();
+            assert.deepEqual(texts.map((text) => text.trim()), ['—', '—'], `${cell} column at ${width}`);
+        }
+        const notes = await page.locator('.tva-perf-head--rso .tva-perf-hold').allInnerTexts();
+        assert.deepEqual(notes.map((text) => text.trim()), ['Scorecard could not be read · payout on hold', 'Scorecard could not be read · payout on hold'],
+            `every row says its payout is on hold at ${width}`);
+        assert.deepEqual(await clippedNotes(page), [], `no on-hold note is cut to an ellipsis at ${width}`);
+        const faces = (await page.locator('.tva-perf-head--rso').allInnerTexts()).join(' | ');
+        assert.equal(/₹/.test(faces), false, `no rupee figure on any row's face at ${width}: ${faces}`);
 
         /* 4b. And no figure anywhere else reads ₹0. A showroom at "₹0 · 0%" beside
            a "-" grand total is missing data shown as zero, and it contradicts the
@@ -164,10 +184,10 @@ try {
         assert.equal(/₹\s?0(?![\d,.])/.test(panelText), false,
             `no ₹0 anywhere while the payable figure is unknown at ${width}: ${panelText.slice(0, 400)}`);
         for (const card of ['Incentive by showroom', 'Incentive by head']) {
-            assert.equal(await page.locator('.sov-card__title', { hasText: card }).count(), 0,
+            assert.equal(await breakdownCard(card).count(), 0,
                 `"${card}" is hidden while every row total is unknown at ${width}`);
         }
-        assert.equal((await page.locator('.tgx-kpis .kpi').filter({ hasText: 'RSO paid' }).locator('.kpi__value').innerText()).trim(), '—',
+        assert.equal((await paidStat().innerText()).trim(), '—',
             `nobody is known to be paid or unpaid at ${width}`);
 
         /* 5. The expanded row explains, and says the figure is not payable. */
@@ -208,22 +228,46 @@ try {
         assert.equal(await page.getByRole('alert').filter({ hasText: 'The scorecard could not be read' }).count(), 0,
             `no alert on an ordinary payout at ${width}`);
         assert.equal(await finalize().isDisabled(), false, `Finalize is usable on an ordinary payout at ${width}`);
+        /* PAY-01 is conditional: a scored row has no on-hold note and keeps its Actual (pre-scoring) / Final columns. */
+        assert.equal(await page.locator('.tva-perf-head--rso .tva-perf-hold').count(), 0, `no on-hold note on a scored payout at ${width}`);
+        assert.deepEqual((await page.locator('.tva-perf-head--rso .tva-perf-score--actual .ax-list-meta').allInnerTexts()).map((text) => text.trim()),
+            ['₹5,000', '₹1,200'], `a scored row's Actual is its pre-scoring ₹ at ${width}`);
+        assert.deepEqual((await page.locator('.tva-perf-head--rso .tva-perf-score--final .ax-list-meta').allInnerTexts()).map((text) => text.trim()),
+            ['₹4,500', '₹1,080'], `a scored row's Final is its payable at ${width}`);
         const scoredGrand = (await grandCard().innerText()).replace(/\s+/g, ' ');
         assert.match(scoredGrand, /₹5,580/);
         assert.equal(/Scorecard could not be read/.test(scoredGrand), false);
         /* The breakdown and the count are hidden only while the figures are
            unknown: on a scored payout both are back, with real figures. */
-        assert.equal(await page.locator('.sov-card__title', { hasText: 'Incentive by showroom' }).count(), 1,
+        assert.equal(await breakdownCard('Incentive by showroom').count(), 1,
             `the showroom breakdown is back on an ordinary payout at ${width}`);
         const scoredPanel = (await page.locator('#payout-panel').innerText()).replace(/\s+/g, ' ');
         assert.match(scoredPanel, /of ₹5,580 grand total/i, `the showroom card names the real grand total at ${width}`);
-        assert.equal((await page.locator('.tgx-kpis .kpi').filter({ hasText: 'RSO paid' }).locator('.kpi__value').innerText()).trim(), '2',
+        assert.equal((await paidStat().innerText()).trim(), '2',
             `the paid count is a real number on an ordinary payout at ${width}`);
 
         report.checks.push({ width, alertBesideGrandTotal: 'pass', grandTotalNotANumber: 'pass', finalizeBlocked: 'pass',
             rowsNotPaidAtBaseIncentive: 'pass', noRupeeZeroAnywhere: 'pass', breakdownCardsHidden: 'pass', paidCountNotClaimed: 'pass',
             expandedRowExplains: 'pass', exportSaysScorecardUnreadable: 'pass', scoredPayoutUnaffected: 'pass', overflow: 'none' });
     }
+
+    /* Phone layout (owner 24-Sep-2026): the payout with the scorecard
+       unreadable, on a touch phone at 360 / 390 / 430. */
+    report.phoneLayout = [];
+    await phoneSweep(browser, {
+        name: 'payout-scoring-unavailable', output, results: report.phoneLayout,
+        prepare: async (phoneContext) => { await phoneContext.addInitScript(seedSession, user); await phoneContext.route('**/*', answer); },
+        onPage: (phone) => phone.on('pageerror', (error) => report.pageErrors.push(error.message)),
+        states: [{ label: 'scorecard unreadable', open: async (phone) => {
+            payout = UNAVAILABLE;
+            await phone.goto(url);
+            await phone.getByRole('alert').filter({ hasText: 'The scorecard could not be read' }).waitFor();
+            await phone.locator('.tva-perf-head--rso .tva-perf-hold').first().waitFor();
+            /* PAY-01 on a phone: "payout on hold" is read on screen, never lost to an ellipsis. */
+            assert.deepEqual(await clippedNotes(phone), [], `no on-hold note is cut to an ellipsis at ${phone.viewportSize().width}`);
+        } }],
+    });
+    report.checks.push({ phoneLayoutProbe: 'pass', widths: [360, 390, 430] });
 
     assert.deepEqual(report.unexpectedWrites, [], 'a read-only payout page writes nothing but the stream ticket');
     assert.ok(liveEventsStats.tickets > 0, 'the realtime stream ticket was requested');

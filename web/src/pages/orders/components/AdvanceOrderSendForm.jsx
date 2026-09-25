@@ -4,17 +4,22 @@ import {
   ADVANCE_ORDER_CATEGORY_OPTIONS,
   ADVANCE_ORDER_SPEC_FIELDS,
   ADVANCE_ORDER_SPEC_OPTION_TYPES,
+  MAX_ADVANCE_ORDER_SPEC_VALUE_LENGTH,
   MAX_ADVANCE_ORDER_UPLOADS,
   advanceOrderSendValuesEqual,
   clearHiddenAdvanceOrderFields,
   countExistingAdvanceOrderUploads,
   createAdvanceOrderSendInitialValues,
+  findSpecOption,
+  mergeAdvanceOrderPhotoPick,
   normalizeAdvanceOrderSendPayload,
   normalizeAdvanceOrderSpecOptions,
+  normalizeNewSpecOptionValue,
   validateAdvanceOrderSend } from
 './AdvanceOrderSendForm.rules.js';
 
 import { Button } from '../../../anvatrix/Button.jsx';
+import { getApiErrorMessage } from '../../../utils/errorText.js';
 
 
 const OPTION_GROUP_BY_TYPE = {
@@ -117,6 +122,125 @@ const WeightInput = ({ id, label, field, values, errors, disabled, onChange }) =
   disabled={disabled}
   required />;
 
+
+/* The first control inside a field's wrapper: the anvatrix SelectField takes
+   no id, so the Send form ids a wrapper and focuses what is inside it. */
+const FOCUSABLE = 'input:not([type="hidden"]), textarea, button, [role="combobox"]';
+const focusTarget = (element) => element?.matches?.(FOCUSABLE) ? element : element?.querySelector?.(FOCUSABLE);
+
+const addRow = { display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: 'var(--space-2)', minWidth: 0 };
+const addField = { flex: '1 1 10rem', minWidth: 0 };
+const specCell = { display: 'flex', flexDirection: 'column', gap: 'var(--space-1)', minWidth: 0 };
+const startAligned = { alignSelf: 'flex-start' };
+
+/* A Diamond spec picker with its own "Add Gold Carat" (AO-02, restored
+   25-Sep-2026). The old dropdown had a create row; the anvatrix SelectField
+   has none, so the add sits under it: the trigger opens a one-line field
+   whose Add saves the value to the shared master list and selects it. A
+   value the list already holds (any case or spacing) is selected with no
+   request. Without a create handler (not inventory) there is no trigger. */
+const SpecSelect = ({ id, label, value, options, onChange, onCreate, loading, error, disabled }) => {
+  const [adding, setAdding] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [addError, setAddError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const cellRef = useRef(null);
+  const triggerRef = useRef(null);
+  const noun = label.toLocaleLowerCase();
+
+  const close = (focus) => {
+    setAdding(false);
+    setDraft('');
+    setAddError('');
+    window.requestAnimationFrame(() => {
+      if (focus === 'trigger') triggerRef.current?.focus();
+      else if (focus === 'select') cellRef.current?.querySelector('[role="combobox"]')?.focus();
+    });
+  };
+
+  const submit = async () => {
+    const { value: next, error: invalid } = normalizeNewSpecOptionValue(draft, label);
+    if (invalid) {
+      setAddError(invalid);
+      return;
+    }
+    const existing = findSpecOption(options, next);
+    if (existing) {
+      onChange(existing.value);
+      close('select');
+      return;
+    }
+    setSaving(true);
+    try {
+      const created = await onCreate(next);
+      onChange(created.value);
+      close('select');
+    } catch (createError) {
+      setAddError(getApiErrorMessage(createError, `Could not add this ${noun}. Try again.`));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const onKeyDown = (event) => {
+    /* Enter adds the value instead of submitting the whole brief; Escape
+       closes the add row, not the drawer around the form. */
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      if (!saving) submit();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      if (!saving) close('trigger');
+    }
+  };
+
+  return (
+    <div id={id} ref={cellRef} style={specCell}>
+      <SelectField
+        label={label}
+        value={value}
+        onChange={onChange}
+        options={options}
+        placeholder={loading ? 'Loading options...' : `Select ${noun}`}
+        error={error}
+        disabled={disabled} />
+
+      {onCreate && adding ?
+      <div style={addRow} data-phone-row="">
+          <div style={addField}>
+            <TextField
+            aria-label={`New ${label}`}
+            placeholder={`Enter new ${noun}`}
+            value={draft}
+            onChange={(next) => {
+              setDraft(next);
+              if (addError) setAddError('');
+            }}
+            onKeyDown={onKeyDown}
+            error={addError}
+            maxLength={MAX_ADVANCE_ORDER_SPEC_VALUE_LENGTH}
+            disabled={saving}
+            autoFocus />
+
+          </div>
+          <Button label="Add" aria-label={`Add ${label}`} variant="secondary" onClick={submit} loading={saving} />
+          <Button label="Cancel" aria-label={`Cancel adding ${label}`} variant="ghost" onClick={() => close('trigger')} disabled={saving} />
+        </div> :
+      null}
+      {onCreate && !adding ?
+      <Button
+        ref={triggerRef}
+        label={`Add ${label}`}
+        icon="plus"
+        variant="ghost"
+        size="sm"
+        style={startAligned}
+        onClick={() => setAdding(true)}
+        disabled={disabled} /> :
+      null}
+    </div>);
+
+};
 
 
 export const AdvanceOrderSendForm = ({
@@ -293,39 +417,25 @@ export const AdvanceOrderSendForm = ({
     return created;
   }, [onCreateSpecOption]);
 
-  const handleFilePick = (_, event) => {
-    const incoming = Array.from(event?.target?.files || []);
-    const invalidFiles = incoming.filter((file) => file.type && !file.type.startsWith('image/'));
-    const validFiles = incoming.filter((file) => !file.type || file.type.startsWith('image/'));
-    const signatures = new Set(files.map((file) => `${file.name}-${file.size}-${file.lastModified}`));
-    const uniqueIncoming = validFiles.filter((file) => {
-      const signature = `${file.name}-${file.size}-${file.lastModified}`;
-      if (signatures.has(signature)) return false;
-      signatures.add(signature);
-      return true;
+  /* AO-01 (restored 25-Sep-2026): the picker is a native file input the
+     "Choose photos" button opens. It had been an anvatrix TextField, whose
+     onChange passes the value and no event, so no file was ever read and an
+     order without a server photo could not be sent. */
+  const photoInputRef = useRef(null);
+  const handleFilePick = (event) => {
+    const picked = mergeAdvanceOrderPhotoPick({
+      current: files,
+      incoming: event?.target?.files,
+      availableSlots: availableNewUploadSlots
     });
-    const combined = [...files, ...uniqueIncoming];
-    const slotsBeforePick = Math.max(0, availableNewUploadSlots - files.length);
-    const limited = combined.slice(0, availableNewUploadSlots);
-    setFiles(limited);
+    setFiles(picked.files);
     setErrors((current) => {
       if (!current.photos) return current;
       const next = { ...current };
       delete next.photos;
       return next;
     });
-
-    if (invalidFiles.length) {
-      setFileSelectionError('Only image files can be added');
-    } else if (combined.length > availableNewUploadSlots) {
-      setFileSelectionError(
-        slotsBeforePick === 1 ?
-        'Only 1 additional photo was added; the saved-photo limit is now reached' :
-        `Only ${slotsBeforePick} additional photos were added; the saved-photo limit is now reached`
-      );
-    } else {
-      setFileSelectionError('');
-    }
+    setFileSelectionError(picked.error);
     if (event?.target) event.target.value = '';
   };
 
@@ -338,7 +448,7 @@ export const AdvanceOrderSendForm = ({
     const firstField = FIELD_ORDER.find((field) => nextErrors[field]);
     if (!firstField) return;
     window.requestAnimationFrame(() => {
-      const element = document.getElementById(fieldId(firstField));
+      const element = focusTarget(document.getElementById(fieldId(firstField)));
       element?.focus({ preventScroll: false });
       element?.scrollIntoView({ block: 'center', behavior: 'smooth' });
     });
@@ -416,9 +526,14 @@ export const AdvanceOrderSendForm = ({
         </fieldset>;
 
 
-  const masterHint = typeof onCreateSpecOption === 'function' ?
-  'Search saved values or use the Add action in the dropdown' :
-  undefined;
+  const createSpec = typeof onCreateSpecOption === 'function' ?
+  (optionType) => handleCreateMaster(optionType) :
+  () => undefined;
+  const photoFieldId = fieldId('photos');
+  const photoError = errors.photos || fileSelectionError;
+  const photoHelp = availableNewUploadSlots === 0 ?
+  `All ${MAX_ADVANCE_ORDER_UPLOADS} upload slots are already used by saved photos` :
+  `${resolvedHasReferencePhoto || resolvedExistingPhotoCount > 0 ? 'Optional. ' : ''}${remainingUploadSlots} additional photo slot${remainingUploadSlots === 1 ? '' : 's'} remaining`;
   const optionLoadMessage = optionsError ?
   `Couldn't load saved specification options.${
   typeof onCreateSpecOption === 'function' ? ' You can still add a new value.' : ''}` :
@@ -435,30 +550,28 @@ export const AdvanceOrderSendForm = ({
             <fieldset className="aosf__section">
                 <legend>Vendor Brief</legend>
                 <div className="aosf__grid">
-                    <SelectField
-
-            label="Vendor"
-            value={values.vendorId}
-            onChange={(value) => updateField('vendorId', value)}
-            options={vendorOptions}
-            placeholder="Select vendor"
-            error={errors.vendorId}
-            disabled={busy} />
-
-
-          
-                    <SelectField
-
-            label="Category"
-            value={values.category}
-            onChange={updateCategory}
-            options={ADVANCE_ORDER_CATEGORY_OPTIONS}
-            placeholder="Select category"
-            error={errors.category}
-            disabled={busy} />
-
-
-          
+                    <div id={fieldId('vendorId')} style={specCell}>
+                        <SelectField
+              label="Vendor"
+              value={values.vendorId}
+              onChange={(value) => updateField('vendorId', value)}
+              options={vendorOptions}
+              placeholder="Select vendor"
+              error={errors.vendorId}
+              disabled={busy} />
+            
+                    </div>
+                    <div id={fieldId('category')} style={specCell}>
+                        <SelectField
+              label="Category"
+              value={values.category}
+              onChange={updateCategory}
+              options={ADVANCE_ORDER_CATEGORY_OPTIONS}
+              placeholder="Select category"
+              error={errors.category}
+              disabled={busy} />
+            
+                    </div>
                     <TextField
             id={fieldId('productName')}
             className="aosf__span"
@@ -483,101 +596,49 @@ export const AdvanceOrderSendForm = ({
         <p className="aosf__option-state" role="alert">{optionLoadMessage}</p>
         }
                     <div className="aosf__grid">
-                        <SelectField
-
+                        <SpecSelect
+            id={fieldId('goldCarat')}
             label="Gold Carat"
             value={values.goldCarat}
             onChange={(value) => updateField('goldCarat', value)}
             options={masterOptions.goldCarat}
-            onCreateOption={typeof onCreateSpecOption === 'function' ?
-            handleCreateMaster(ADVANCE_ORDER_SPEC_OPTION_TYPES.goldCarat) :
-            undefined}
-            createActionLabel="Add Gold Carat"
-            createTriggerLabel="Add"
-            createAriaLabel="Add Gold Carat"
-            createActionVariant="text"
-            createInputPlaceholder="Enter new gold carat"
-            createSubmitLabel="Add"
-            searchPlaceholder="Search gold carat"
-            placeholder={loadingOptions ? 'Loading options...' : 'Select gold carat'}
-            help={masterHint}
+            onCreate={createSpec(ADVANCE_ORDER_SPEC_OPTION_TYPES.goldCarat)}
+            loading={loadingOptions}
             error={errors.goldCarat}
-
             disabled={busy} />
-
-
           
-                        <SelectField
-
+                        <SpecSelect
+            id={fieldId('diamondColor')}
             label="Diamond Color"
             value={values.diamondColor}
             onChange={(value) => updateField('diamondColor', value)}
             options={masterOptions.diamondColor}
-            onCreateOption={typeof onCreateSpecOption === 'function' ?
-            handleCreateMaster(ADVANCE_ORDER_SPEC_OPTION_TYPES.diamondColor) :
-            undefined}
-            createActionLabel="Add Diamond Color"
-            createTriggerLabel="Add"
-            createAriaLabel="Add Diamond Color"
-            createActionVariant="text"
-            createInputPlaceholder="Enter new diamond color"
-            createSubmitLabel="Add"
-            searchPlaceholder="Search diamond color"
-            placeholder={loadingOptions ? 'Loading options...' : 'Select diamond color'}
-            help={masterHint}
+            onCreate={createSpec(ADVANCE_ORDER_SPEC_OPTION_TYPES.diamondColor)}
+            loading={loadingOptions}
             error={errors.diamondColor}
-
             disabled={busy} />
-
-
           
-                        <SelectField
-
+                        <SpecSelect
+            id={fieldId('clarity')}
             label="Clarity"
             value={values.clarity}
             onChange={(value) => updateField('clarity', value)}
             options={masterOptions.clarity}
-            onCreateOption={typeof onCreateSpecOption === 'function' ?
-            handleCreateMaster(ADVANCE_ORDER_SPEC_OPTION_TYPES.clarity) :
-            undefined}
-            createActionLabel="Add Clarity"
-            createTriggerLabel="Add"
-            createAriaLabel="Add Clarity"
-            createActionVariant="text"
-            createInputPlaceholder="Enter new clarity"
-            createSubmitLabel="Add"
-            searchPlaceholder="Search clarity"
-            placeholder={loadingOptions ? 'Loading options...' : 'Select clarity'}
-            help={masterHint}
+            onCreate={createSpec(ADVANCE_ORDER_SPEC_OPTION_TYPES.clarity)}
+            loading={loadingOptions}
             error={errors.clarity}
-
             disabled={busy} />
-
-
           
-                        <SelectField
-
+                        <SpecSelect
+            id={fieldId('goldColor')}
             label="Gold Color"
             value={values.goldColor}
             onChange={(value) => updateField('goldColor', value)}
             options={masterOptions.goldColor}
-            onCreateOption={typeof onCreateSpecOption === 'function' ?
-            handleCreateMaster(ADVANCE_ORDER_SPEC_OPTION_TYPES.goldColor) :
-            undefined}
-            createActionLabel="Add Gold Color"
-            createTriggerLabel="Add"
-            createAriaLabel="Add Gold Color"
-            createActionVariant="text"
-            createInputPlaceholder="Enter new gold color"
-            createSubmitLabel="Add"
-            searchPlaceholder="Search gold color"
-            placeholder={loadingOptions ? 'Loading options...' : 'Select gold color'}
-            help={masterHint}
+            onCreate={createSpec(ADVANCE_ORDER_SPEC_OPTION_TYPES.goldColor)}
+            loading={loadingOptions}
             error={errors.goldColor}
-
             disabled={busy} />
-
-
           
                         <WeightInput
             id={fieldId('diamondCaratMin')}
@@ -629,20 +690,37 @@ export const AdvanceOrderSendForm = ({
                     </div>
                 </div>
 
-                <TextField
-          id={fieldId('photos')}
-          className="aosf__file-field"
-          label="Additional Photos"
-          type="file"
-          accept="image/*"
-          multiple
-          onChange={handleFilePick}
-          help={availableNewUploadSlots === 0 ?
-          `All ${MAX_ADVANCE_ORDER_UPLOADS} upload slots are already used by saved photos` :
-          `${resolvedHasReferencePhoto || resolvedExistingPhotoCount > 0 ? 'Optional. ' : ''}${remainingUploadSlots} additional photo slot${remainingUploadSlots === 1 ? '' : 's'} remaining`}
-          error={errors.photos || fileSelectionError}
-          disabled={busy || remainingUploadSlots === 0} />
-        
+                <div
+          className={`ax-field aosf__file-field${photoError ? ' ax-field-invalid' : ''}`}
+          role="group"
+          aria-labelledby={`${photoFieldId}-label`}>
+          
+                    <span className="ax-field-label" id={`${photoFieldId}-label`}>Additional Photos</span>
+                    <Button
+            id={photoFieldId}
+            label={files.length ? 'Add more photos' : 'Choose photos'}
+            icon="plus"
+            variant="secondary"
+            style={startAligned}
+            onClick={() => photoInputRef.current?.click()}
+            disabled={busy || remainingUploadSlots === 0}
+            aria-describedby={photoError ? `${photoFieldId}-error` : `${photoFieldId}-help`} />
+          
+                    <input
+            ref={photoInputRef}
+            type="file"
+            accept="image/*"
+            multiple
+            hidden
+            tabIndex={-1}
+            aria-label="Additional photos"
+            data-testid="aosf-photo-input"
+            onChange={handleFilePick} />
+          
+                    {photoError ?
+          <div className="ax-field-error" id={`${photoFieldId}-error`} role="alert">{photoError}</div> :
+          <div className="ax-field-help" id={`${photoFieldId}-help`}>{photoHelp}</div>}
+                </div>
 
                 {previews.length > 0 &&
         <ul className="aosf__photo-list" aria-label="Photos to upload">

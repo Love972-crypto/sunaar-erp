@@ -1,10 +1,11 @@
-﻿/* W1-04: norm structure authorization, norm change history and safe deletes.
+/* W1-04: norm structure authorization, norm change history and safe deletes.
  *
  * Mock-pool scenarios run everywhere. The PostgreSQL scenario runs only against
  * an EMPTY loopback database named sunaar_norm_audit_test_* (NORM_AUDIT_TEST_URL,
  * with DB_* pointing at the same database) and drops only the schemas it creates. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { PAGINATION_PAGE_SIZE } from '../src/utils/pagination.js';
 import { readFile } from 'node:fs/promises';
 import pg from 'pg';
 import { pool } from '../src/config/db.js';
@@ -208,7 +209,7 @@ test('saving two cells with one change writes exactly one audit row with old and
         const foreign = response();
         await saveNormValues({ user: MANAGER, body: { values: cells, reason: WHY } }, foreign.res);
         assert.equal(foreign.state.status, 403, 'a branch manager cannot write another showroom');
-        /* OQ-12: a branch manager's DECREASE (5 â†’ 4) applies at once; an increase
+        /* OQ-12: a branch manager's DECREASE (5 → 4) applies at once; an increase
            would only be proposed (normValidation.test.js covers proposals). */
         const missing = response();
         await saveNormValues({ user: MANAGER, body: { values: [{ slab_id: 7, branch_id: 2, norm_pcs: 4 }] } }, missing.res);
@@ -284,23 +285,23 @@ test('a product used by vendor mappings is refused with its counts, never cascad
     });
 });
 
-test('slab history is filtered in SQL, fixed at 50 per page, and prunes deleted values to the viewer showrooms', async () => {
+test('slab history is filtered in SQL, fixed at PAGINATION_PAGE_SIZE per page, and prunes deleted values to the viewer showrooms', async () => {
     const event = { id: '12', event_type: 'norm_slab_changed', actor_type: 'admin', actor_id: 1, scope_id: null, reason: WHY,
         created_at: '2026-09-14T05:00:00+00:00',
         before_state: { action: 'deleted', slab_id: 3, values: [{ slab_id: 3, branch_id: 2, norm_pcs: 4 }, { slab_id: 3, branch_id: 5, norm_pcs: 8 }], mfg_values: [] },
         after_state: { action: 'deleted', slab_id: 3, deleted_value_count: 2, actor_name: 'Admin QA', actor_role: 'admin' } };
-    await withMockDb((sql) => (/FROM audit\.stock_order_events/.test(sql) ? result([{ total: 16, rows: [event] }]) : undefined), async (calls) => {
+    await withMockDb((sql) => (/FROM audit\.stock_order_events/.test(sql) ? result([{ total: PAGINATION_PAGE_SIZE + 1, rows: [event] }]) : undefined), async (calls) => {
         const reply = response();
         await getNormSlabHistory({ user: MANAGER, params: { id: '3' }, query: { page: '2', perPage: '100' } }, reply.res);
         assert.equal(reply.state.status, 200);
-        assert.deepEqual(reply.state.body.pagination, { page: 2, perPage: 50, total: 16, pages: 1 });
+        assert.deepEqual(reply.state.body.pagination, { page: 2, perPage: PAGINATION_PAGE_SIZE, total: PAGINATION_PAGE_SIZE + 1, pages: 2 });
         const [row] = reply.state.body.data;
         assert.equal(row.action, 'deleted');
         assert.equal(row.actor_name, 'Admin QA');
         assert.equal(row.branch_id, null);
         assert.deepEqual(row.before.values, [{ slab_id: 3, branch_id: 2, norm_pcs: 4 }], 'another showroom value is not disclosed');
-        assert.deepEqual(calls[0].params, ['3', ['norm_slab_changed', 'norm_value_changed', 'mfg_norm_value_changed'], false, ['2'], 50, 50]);
-        const admin = await listSlabHistory(3, ADMIN, { limit: 50, offset: 0 });
+        assert.deepEqual(calls[0].params, ['3', ['norm_slab_changed', 'norm_value_changed', 'mfg_norm_value_changed'], false, ['2'], PAGINATION_PAGE_SIZE, PAGINATION_PAGE_SIZE]);
+        const admin = await listSlabHistory(3, ADMIN, { limit: PAGINATION_PAGE_SIZE, offset: 0 });
         assert.equal(admin.rows[0].before.values.length, 2);
         assert.equal(calls[1].params[2], true);
     });
@@ -436,7 +437,7 @@ test('owned PostgreSQL: norm audit rows, capacity gate, safe deletes, history pa
         });
 
         await t.test('a missing reason gives 422 with no write, and a failed audit insert rolls the value back', async () => {
-            /* OQ-12: a branch manager's decrease (5 â†’ 4) applies at once, so it
+            /* OQ-12: a branch manager's decrease (5 → 4) applies at once, so it
                writes norm_value_changed; an increase would only be proposed. */
             const reply = response();
             await saveNormValues({ user: MANAGER, body: { values: [{ slab_id: 7, branch_id: 2, norm_pcs: 4 }] } }, reply.res);
@@ -550,7 +551,7 @@ test('owned PostgreSQL: norm audit rows, capacity gate, safe deletes, history pa
             assert.equal(await auditCount('norm_product_changed'), 4, 'product 12 delete, two creates and one visibility change');
         });
 
-        await t.test('slab history is newest first, fixed at 50 per page and branch-filtered for showroom roles', async () => {
+        await t.test('slab history is newest first, fixed at PAGINATION_PAGE_SIZE per page and branch-filtered for showroom roles', async () => {
             for (let step = 1; step <= 10; step++) await upsertValues([{ slab_id: 10, branch_id: 2, norm_pcs: step }], ADMIN, { reason: `Showroom A step ${step}` });
             for (let step = 1; step <= 6; step++) await upsertValues([{ slab_id: 10, branch_id: 3, norm_pcs: step }], ADMIN, { reason: `Showroom B step ${step}` });
             await updateSlab(10, { avg_weight: 3, reason: 'Average reviewed' }, ADMIN);
@@ -560,13 +561,19 @@ test('owned PostgreSQL: norm audit rows, capacity gate, safe deletes, history pa
                 assert.equal(reply.state.status, 200);
                 return reply.state.body;
             };
-            const first = await read(ADMIN, 1), second = await read(ADMIN, 2);
-            assert.deepEqual(first.pagination, { page: 1, perPage: 50, total: 17, pages: 1 });
-            assert.equal(first.data.length, 17);
-            assert.equal(second.data.length, 0);
+            /* 17 changes, read on every fixed page the shared page size implies. */
+            const pageCount = Math.ceil(17 / PAGINATION_PAGE_SIZE);
+            const first = await read(ADMIN, 1);
+            assert.deepEqual(first.pagination, { page: 1, perPage: PAGINATION_PAGE_SIZE, total: 17, pages: pageCount });
+            assert.equal(first.data.length, Math.min(17, PAGINATION_PAGE_SIZE));
+            const history = [first];
+            for (let page = 2; page <= pageCount; page += 1) history.push(await read(ADMIN, page));
+            assert.equal(history.at(-1).data.length, 17 - (pageCount - 1) * PAGINATION_PAGE_SIZE, 'the last page holds the remainder');
+            const all = history.flatMap((body) => body.data);
+            assert.equal(new Set(all.map((row) => row.id)).size, 17, 'no change repeats across pages');
             assert.equal(first.data[0].event_type, 'norm_slab_changed');
             assert.equal(first.data[0].reason, 'Average reviewed');
-            assert.equal(first.data.at(-1).reason, 'Showroom A step 1');
+            assert.equal(all.at(-1).reason, 'Showroom A step 1');
             const scoped = await read(MANAGER, 1);
             assert.equal(scoped.pagination.total, 11);
             assert.ok(scoped.data.every((row) => row.branch_id === null || row.branch_id === 2));

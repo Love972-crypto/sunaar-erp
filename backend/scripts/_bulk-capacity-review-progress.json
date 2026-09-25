@@ -1,29 +1,40 @@
 {
-  "phase": "scopes_done",
-  "at": "2026-09-24T09:16:59.038Z",
+  "phase": "done",
+  "at": "2026-09-24T09:39:07.024Z",
   "summary": {
     "mappings_created": 0,
-    "mappings_already_active": 48260,
-    "mappings_skipped_no_name_match": 30,
-    "mappings_skipped_other": {
-      "PRODUCT_CATEGORY_MISMATCH": 4
-    },
+    "mappings_already_active": 0,
+    "mappings_skipped_no_name_match": 0,
+    "mappings_skipped_other": {},
     "scopes_created": 0,
-    "scopes_already_active": 2480,
+    "scopes_already_active": 0,
     "scopes_skipped_no_stock_name": 0,
-    "scopes_skipped_no_positive_slabs_branches": [
-      "BR1",
-      "BR2",
-      "HO",
-      "KHO"
-    ],
+    "scopes_skipped_no_positive_slabs_branches": [],
     "scopes_skipped_other": {},
     "scopes_republish_failed": 0,
     "scopes_republish_ok": 0,
-    "legacy_lines_committed": 0,
-    "legacy_orders_applied": 0,
-    "legacy_skipped": {},
-    "kho_sells_after": null,
-    "selling_showroom_send": null
+    "legacy_lines_committed": 1335,
+    "legacy_orders_applied": 142,
+    "legacy_skipped": {
+      "NO_SHOWROOM": 1,
+      "NORM_MISSING": 46,
+      "_blocked_lines": 5384,
+      "CAPACITY_SCOPE_NOT_REVIEWED": 104,
+      "PRODUCT_MAPPING_MISSING": 2,
+      "BRANCH_NOT_TRADING": 15
+    },
+    "kho_sells_after": {
+      "code": "KHO",
+      "sells": false
+    },
+    "selling_showroom_send": {
+      "branch": "N18",
+      "active_scopes": 303,
+      "fresh_complete_scopes": 215,
+      "active_mappings": 48260,
+      "blocking": [],
+      "can_send_for_scope_and_mapping_gates": true,
+      "note": "Scope + mapping readiness gates clear for this showroom. Legacy warnings do not disable Send."
+    }
   }
 }

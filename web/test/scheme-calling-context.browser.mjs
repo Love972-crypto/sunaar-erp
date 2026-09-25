@@ -10,6 +10,9 @@
  *   - a stale notice with bills_as_of when the bill figures are stale;
  *   - "Unavailable right now" when the eligible part failed, never a zero.
  *
+ * SCH-01 (owner decision 25-Sep-2026, restored): opening the queue reads no
+ * account profile; each account's detail is read when its card is opened.
+ *
  * Every /api call is answered with synthetic data; every other origin is
  * aborted. Opening a profile writes nothing: the realtime ticket POST is the
  * one write allowed (helpers/liveEvents.mjs) and any other write fails.
@@ -24,6 +27,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { evidenceDir } from './helpers/evidenceDir.mjs';
 import { answerLiveEvents } from './helpers/liveEvents.mjs';
+import { sweepPhoneAll } from './helpers/phone-sweep-all.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
 
 const require = createRequire(import.meta.url);
@@ -87,9 +91,15 @@ const CONTEXTS = {
     },
 };
 let contextMode = 'stale';
+/* SCH-01: a queue of several accounts, so "one detail read per account on
+   open" (the batch-18 regression: 50 reads on a real page) is measurable. */
+const QUEUE = [41, 42, 43, 44, 45].map((id) => (id === row.task_id ? row : {
+    ...row, task_id: id, customer_id: `000${id}`, customer_name: `Synthetic Queue Customer ${id}`, mobile: `90000000${id}`, account_number: `A${id}`,
+}));
+let queueMode = 'one';
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
-const report = { fixtureOnly: true, checks: [], pageErrors: [], unexpectedWrites: [], blockedExternal: [], detailReads: 0 };
+const report = { fixtureOnly: true, checks: [], pageErrors: [], unexpectedWrites: [], blockedExternal: [], detailReads: 0, detailReadsByTask: {}, phoneLayout: [] };
 try {
     const context = await browser.newContext();
     const user = { id: 999999, role: 'super_admin', account_type: 'admin', full_name: 'QA Fixture', role_display: 'Super Admin', branch_ids: [] };
@@ -117,15 +127,19 @@ try {
         if (endpoint === '/crm/scheme-calling/filter-options') data = { cycleMonth: month, showrooms: [{ branch_id: 999, showroom_code: 'QA', name: 'Synthetic', coverage_state: 'covered' }],
             rsos: [], cycles: [month], callStatuses: [], dueStatuses: [], callbackStatuses: ['due_today', 'overdue'] };
         if (endpoint === '/crm/scheme-calling') {
-            data = { rows: [row], total: 1, pages: 1, page: 1, perPage: 15, cycleMonth: month, editable: true,
-                kpis: { total: 1, accounts_with_pending: 1, pending_installments: 1, overdue: 0, due_soon: 0, contacted: 0, untouched: 1, callbacks_due_today: 0, callbacks_overdue: 0 },
+            const rows = queueMode === 'many' ? QUEUE : [row];
+            data = { rows, total: rows.length, pages: 1, page: 1, perPage: 15, cycleMonth: month, editable: true,
+                kpis: { total: rows.length, accounts_with_pending: rows.length, pending_installments: rows.length, overdue: 0, due_soon: 0, contacted: 0, untouched: rows.length, callbacks_due_today: 0, callbacks_overdue: 0 },
                 callbacks: { callbacks_due_today: 0, callbacks_overdue: 0 },
                 coverage: { eligibleShowrooms: 1, coveredShowrooms: 1, missingShowrooms: [], complete: true },
                 sync: { status: 'success', finished_at: '2026-09-19T00:30:00Z' }, contact_restriction_storage: 'configured' };
         }
-        if (endpoint === '/crm/scheme-calling/41') {
+        const detail = /^\/crm\/scheme-calling\/(\d+)$/.exec(endpoint);
+        const task = detail ? QUEUE.find((item) => item.task_id === Number(detail[1])) : null;
+        if (task) {
             report.detailReads += 1;
-            data = { task: row, accounts: [], call_history: [], customer_profile: CONTEXTS[contextMode], contact_masked: false, editable: true, callable: true };
+            report.detailReadsByTask[task.task_id] = (report.detailReadsByTask[task.task_id] || 0) + 1;
+            data = { task, accounts: [], call_history: [], customer_profile: CONTEXTS[contextMode], contact_masked: false, editable: true, callable: true };
         }
         return route.fulfill({ status: 200, json: data });
     });
@@ -136,7 +150,10 @@ try {
     const openContext = async (width) => {
         await page.setViewportSize({ width, height: 900 });
         await page.goto(`${base}/crm/scheme-calling`);
-        await main().getByRole('button', { name: `Show ${row.customer_name} scheme profile`, exact: true }).first().click();
+        /* The queue row is a RecordList card; its head is the disclosure that opens the profile. */
+        const head = main().locator('button.ax-list-head').filter({ hasText: row.customer_name }).first();
+        await head.click();
+        assert.equal(await head.getAttribute('aria-expanded'), 'true', `the ${row.customer_name} card opened`);
         const block = main().getByRole('region', { name: 'Purchases and linked records', exact: true }).first();
         await block.waitFor();
         return block;
@@ -144,6 +161,38 @@ try {
     /* OB-30: the richer meta line under the customer name, in the profile's
        identity header (not the Customer 360 block). */
     const metaLine = async () => (await main().locator('.scheme-call-profile__meta').first().innerText()).replace(/\s+/g, ' ').trim();
+
+    /* SCH-01 (owner decision 25-Sep-2026, restored): opening the calling
+       queue reads NO account profile; an account's detail is read when its
+       card is opened, one read for that account only, as the old expanded
+       row did. A shut card holds no call form (nothing hidden in the tab
+       order). */
+    queueMode = 'many';
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${base}/crm/scheme-calling`);
+    const queueHead = (id) => main().locator('button.ax-list-head').filter({ hasText: `Synthetic Queue Customer ${id}` }).first();
+    await queueHead(45).waitFor();
+    /* The fixture answers at once; the batch-18 page fired every read on mount. */
+    await page.waitForTimeout(1500);
+    assert.deepEqual(report.detailReadsByTask, {}, `the queue opened without reading any account profile (read ${JSON.stringify(report.detailReadsByTask)})`);
+    assert.equal(await main().locator('.scheme-call-form').count(), 0, 'no hidden call form while every card is shut');
+    const detailRead = (id) => page.waitForResponse((response) => new URL(response.url()).pathname === `/api/crm/scheme-calling/${id}`);
+    let read = detailRead(43);
+    await queueHead(43).click();
+    await read;
+    await main().getByRole('region', { name: 'Purchases and linked records', exact: true }).first().waitFor();
+    assert.deepEqual(report.detailReadsByTask, { 43: 1 }, 'opening one account reads that account only');
+    read = detailRead(44);
+    await queueHead(44).click();
+    await read;
+    await page.waitForFunction(() => document.querySelectorAll('#main-content .scheme-call-profile').length === 1);
+    await main().getByRole('region', { name: 'Purchases and linked records', exact: true }).first().waitFor();
+    assert.deepEqual(report.detailReadsByTask, { 43: 1, 44: 1 }, 'the next account is read when it is opened');
+    assert.equal(await queueHead(43).getAttribute('aria-expanded'), 'false', 'the first account closed as the next opened');
+    report.checks.push({ item: 'SCH-01', readsOnOpen: 0, readsAfterTwoOpens: { ...report.detailReadsByTask } });
+    queueMode = 'one';
+    report.detailReads = 0;
+
     for (const width of [360, 1440]) {
         contextMode = 'stale';
         let block = await openContext(width);
@@ -184,6 +233,21 @@ try {
         assert.equal(await metaLine(), '0 eligible bills Customer since 01-May-2024 · QA', `zero meta line at ${width}`);
         report.checks.push({ width, eligiblePurchases: 'pass', staleNotice: 'pass', failedPartUnavailable: 'pass', noEligibleBill: 'pass', metaLine: 'pass' });
     }
+    /* Phone layout (owner, 24-Sep-2026): the scheme calling queue with a
+       customer's card opened on its calling profile (stale figures, the
+       longest notice), at 360 / 390 / 430 on a touch screen
+       (helpers/mobile-probe.mjs). */
+    await sweepPhoneAll(page, 'scheme-calling-context profile', {
+        results: report.phoneLayout,
+        shots: output,
+        open: async () => {
+            contextMode = 'stale';
+            await page.goto(`${base}/crm/scheme-calling`);
+            await main().locator('button.ax-list-head').filter({ hasText: row.customer_name }).first().click();
+            await main().getByRole('region', { name: 'Purchases and linked records', exact: true }).first().waitFor();
+        },
+    });
+    report.checks.push({ phoneLayoutProbe: 'pass', widths: [360, 390, 430] });
     assert.ok(report.detailReads >= 6, 'each profile read its calling context');
     assert.deepEqual(report.pageErrors, []);
     assert.deepEqual(report.unexpectedWrites, [], 'opening a profile writes nothing');

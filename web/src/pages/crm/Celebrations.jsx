@@ -1105,7 +1105,8 @@ export default function Celebrations() {
               id: rowKey(row),
               title: row.customer_name || row.customer_id || 'Customer',
               meta: `${row.showroom_code || '—'} · ${row.customer_id || '—'}`,
-              figure: row.call_status || '—',
+              /* The status in words ("No answer"), never its raw value. */
+              figure: row.call_status ? statusLabel(row.call_status) : '—',
               facts: [
               { k: 'Showroom', v: row.showroom_code || '—' },
               { k: 'Customer', v: customerCell(row) },

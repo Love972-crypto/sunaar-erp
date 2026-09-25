@@ -43,6 +43,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { answerLiveEvents, liveEventsStats } from './helpers/liveEvents.mjs';
 import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
+import { DIALOG_CHECKS, sweepPhoneAll } from './helpers/phone-sweep-all.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
 
 const require = createRequire(import.meta.url);
@@ -51,7 +52,7 @@ const base = process.env.SUNAAR_QA_BASE || 'http://127.0.0.1:5401';
 const output = evidenceDir();
 clearStaleFailure(output, 'scheme-calling-celebrations-failure.png');
 
-const report = { fixtureOnly: true, checks: [], pageErrors: [], writes: [], unexpectedWrites: [], blockedExternal: [], schemeListRequests: [] };
+const report = { fixtureOnly: true, checks: [], pageErrors: [], writes: [], unexpectedWrites: [], blockedExternal: [], schemeListRequests: [], phoneLayout: [] };
 const admin = { id: 1, sub: 1, role: 'super_admin', account_type: 'admin', full_name: 'QA Admin', branch_ids: [] };
 const empty = { rows: [], total: 0, pages: 0, page: 1, perPage: 15 };
 const envelope = (rows) => ({ rows, total: rows.length, pages: rows.length ? 1 : 0, page: 1, perPage: 15 });
@@ -280,13 +281,29 @@ try {
                 return {
                     actual: getComputedStyle(element).getPropertyValue(prop),
                     expected: resolve(`var(${name})`),
-                    emerald: resolve(prop.startsWith('border') ? 'var(--color-primary-border)' : 'var(--color-primary-soft)'),
                 };
             }, [property, token]);
             assert.equal(colours.actual, colours.expected, `${label}: ${property} must be var(${token})`);
-            assert.notEqual(colours.actual, colours.emerald, `${label}: ${property} must not be the emerald tint`);
+            // Retired: pre-batch-18 design (not the emerald --color-primary-* tint; those tokens no longer exist).
             report.checks.push({ [`${label} ${property}`]: colours.actual });
         }
+    };
+    /* The anvatrix DateField is a read-only input that opens a month picker;
+       a user picks the day there (it cannot be typed). */
+    const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const pickDate = async (field, ymd) => {
+        const [year, monthNo, day] = ymd.split('-').map(Number);
+        await field.click();
+        const pop = page.locator('.ax-dp-head').last().locator('..');
+        await pop.waitFor();
+        for (let step = 0; step < 60; step++) {
+            const [shownMonth, shownYear] = (await pop.locator('.ax-dp-switch').innerText()).trim().split(/\s+/);
+            const delta = (year - Number(shownYear)) * 12 + (monthNo - 1 - MONTHS.indexOf(shownMonth));
+            if (delta === 0) break;
+            await pop.getByRole('button', { name: delta < 0 ? 'Previous month' : 'Next month', exact: true }).click();
+        }
+        await pop.locator('.ax-dp-day:not([data-outside])').getByText(String(day), { exact: true }).click();
+        await pop.waitFor({ state: 'detached' });
     };
     const choose = async (scope, label, option) => {
         await scope.getByRole('combobox', { name: label, exact: true }).click();
@@ -311,13 +328,15 @@ try {
     const create = drawer.getByRole('button', { name: /^Create \d+ thank-you tasks?$/ });
     assert.equal(await create.isDisabled(), true, 'nothing can be created before a preview');
     const fromPicker = drawer.getByLabel('From · IST', { exact: true }).filter({ visible: true });
-    await fromPicker.fill(istDay(-41));
+    await pickDate(fromPicker, istDay(-41));
     await drawer.getByRole('button', { name: 'Preview backfill', exact: true }).click();
     await drawer.getByText('Choose a range of up to 31 days.').waitFor();
     assert.equal(previewRequests, 0, 'a range over the server cap is refused before any request');
-    await fromPicker.fill(istDay(-1));
+    await pickDate(fromPicker, istDay(-1));
     await drawer.getByRole('button', { name: 'Preview backfill', exact: true }).click();
-    await drawer.getByText('Tasks this backfill would create').waitFor();
+    /* The preview is its own "Preview" section now, the would-be tasks listed as cards. */
+    await drawer.getByRole('region', { name: 'Preview', exact: true }).waitFor();
+    await drawer.getByText('Backfill Customer 3', { exact: true }).first().waitFor({ state: 'attached' });
     const drawerText = await drawer.innerText();
     assert.match(drawerText, /To create\s+3/i);
     assert.match(drawerText, /Already have a task\s+1/i);
@@ -368,7 +387,7 @@ try {
     await page.getByRole('button', { name: 'Thank-you backfill', exact: true }).click();
     await drawer.waitFor();
     /* A range not previewed before, so no cached preview stands in for the answer. */
-    await drawer.getByLabel('From · IST', { exact: true }).filter({ visible: true }).fill(istDay(-3));
+    await pickDate(drawer.getByLabel('From · IST', { exact: true }).filter({ visible: true }), istDay(-3));
     await drawer.getByRole('button', { name: 'Preview backfill', exact: true }).click();
     await drawer.getByText('Choose a range of up to 31 days.').waitFor();
     assert.equal(await drawer.getByText('The preview could not load.').count(), 0);
@@ -423,24 +442,35 @@ try {
         await noOverflow(`celebrations overflow ${width}`);
         if (width === 360) await page.screenshot({ path: path.join(output, 'scheme-calling-celebrations-celebrations-360.png'), fullPage: true });
     }
+    /* Register rows are RecordList cards: the call status, history and log
+       buttons sit in the card body, and one card is open at a time. */
+    const celebCard = (name) => main().locator('.ax-list-card').filter({ has: page.locator('.ax-list-title', { hasText: name }) }).first();
+    const openCelebCard = async (name) => {
+        const card = celebCard(name);
+        if ((await card.getAttribute('data-open')) !== 'true') await card.locator('button.ax-list-head').click();
+        await card.locator('.ax-list-body').waitFor();
+        return card;
+    };
+    const statusBox = (name) => celebCard(name).getByRole('combobox', { name: 'Call status', exact: true });
     const telLinks = await main().locator('a[href^="tel:"]').evaluateAll((links) => links.map((link) => link.getAttribute('href')));
     assert.ok(telLinks.includes('tel:9000000001'), 'a contactable customer keeps tap-to-call');
     assert.equal(telLinks.includes('tel:9000000002'), false, 'a do-not-contact customer has no tap-to-call');
-    assert.ok(await main().getByText('Do not contact', { exact: true }).first().isVisible());
+    await openCelebCard('Restricted Birthday Customer');
+    assert.ok(await celebCard('Restricted Birthday Customer').getByText('Do not contact', { exact: true }).first().isVisible());
     const bodyText = await main().innerText();
     assert.match(bodyText, /Call · No answer · .+ · QA Agent · Rang twice, no answer/, 'the latest history entry shows under the status');
-    const statusBoxes = main().locator('.celeb-status-control:visible').getByRole('combobox', { name: 'Call status', exact: true });
-    await statusBoxes.nth(1).click();
+    await statusBox('Restricted Birthday Customer').click();
     const restrictedOptions = await page.getByRole('option').allInnerTexts();
     assert.deepEqual(restrictedOptions.map((text) => text.trim()).sort(), ['Pending', 'Skip'], 'a do-not-contact customer can only be marked Pending or Skip');
     await page.keyboard.press('Escape');
-    await statusBoxes.nth(0).click();
+    await openCelebCard('Synthetic Birthday Customer');
+    await statusBox('Synthetic Birthday Customer').click();
     await page.getByRole('option', { name: 'Wished', exact: true }).click();
     await page.waitForFunction(() => document.querySelectorAll('.celeb-status-control').length > 0);
     await new Promise((resolve) => setTimeout(resolve, 300));
     const statusWrite = report.writes.filter((write) => write.endpoint === '/crm/celebrations').at(-1);
     assert.deepEqual([statusWrite.body.call_status, statusWrite.body.notes], ['wished', null], 'a status change does not resend the earlier remark');
-    await main().getByRole('button', { name: 'History · 2 entries', exact: true }).first().click();
+    await (await openCelebCard('Synthetic Birthday Customer')).getByRole('button', { name: 'History · 2 entries', exact: true }).click();
     const celebrate = page.getByRole('dialog', { name: 'Celebrate', exact: true });
     await celebrate.waitFor();
     const history = await celebrate.innerText();
@@ -470,7 +500,7 @@ try {
 
     /* The form at 360: no overflow; an untouched form closes without a prompt. */
     await page.setViewportSize({ width: 360, height: 900 });
-    await main().getByRole('button', { name: 'Log another attempt', exact: true }).first().click();
+    await (await openCelebCard('Synthetic Birthday Customer')).getByRole('button', { name: 'Log another attempt', exact: true }).click();
     await attemptDrawer.waitFor();
     /* Let the slide-in transition finish before measuring and capturing. */
     await attemptDrawer.evaluate((element) => Promise.all(element.getAnimations({ subtree: true }).map((animation) => animation.finished)));
@@ -486,7 +516,7 @@ try {
           request key and call time; the call is its own entry. */
     celebrationPatchFailures = 1;
     let before = celebrationWrites().length;
-    await main().getByRole('button', { name: 'Log another attempt', exact: true }).first().click();
+    await (await openCelebCard('Synthetic Birthday Customer')).getByRole('button', { name: 'Log another attempt', exact: true }).click();
     await attemptDrawer.waitFor();
     assert.equal(await attemptDrawer.getByRole('combobox', { name: 'Customer’s answer', exact: true }).count(), 0,
         'no answer list for a call that did not reach the customer');
@@ -513,7 +543,7 @@ try {
     /* 2. Backdated beyond 24 hours is refused in the form; a reached call
           offers the occasion answers; Do not contact needs a reason. */
     before = celebrationWrites().length;
-    await main().getByRole('button', { name: 'Log another attempt', exact: true }).first().click();
+    await (await openCelebCard('Synthetic Birthday Customer')).getByRole('button', { name: 'Log another attempt', exact: true }).click();
     await attemptDrawer.waitFor();
     const calledAtField = attemptDrawer.getByLabel('Called at (IST)');
     await calledAtField.fill(istInput(Date.now() - 30 * 3_600_000));
@@ -558,8 +588,9 @@ try {
     const infoNotice = main().locator('.scheme-call-notice.is-info').filter({ hasText: 'A source refresh is in progress' });
     await infoNotice.waitFor();
     await assertTokenColours(infoNotice, 'scheme info notice', [
-        ['background-color', '--color-provenance-soft'],
-        ['border-left-color', '--color-provenance-border'],
+        /* anvatrix crm-bridge.css: the info note is the brand-soft fill on the hairline border. */
+        ['background-color', '--brand-soft'],
+        ['border-left-color', '--border'],
     ]);
     await page.screenshot({ path: path.join(output, 'scheme-calling-celebrations-info-notice-1440.png'), fullPage: false });
     schemeSync = { status: 'success', finished_at: '2026-09-19T00:30:00Z' };
@@ -577,7 +608,11 @@ try {
     await page.goto(`${base}/crm/scheme-calling`);
     await main().getByText('Carried Promise Customer').first().waitFor();
     assert.match(await main().innerText(), /promised in .+20\d\d/i, 'a callback carried from last month is labelled');
-    const expandScheme = (name) => main().getByRole('button', { name: `Show ${name} scheme profile`, exact: true }).first().click();
+    /* A queue row is a RecordList card; its head opens (and closes) the scheme profile. */
+    const schemeHead = (name) => main().locator('button.ax-list-head').filter({ hasText: name }).first();
+    const expandScheme = async (name) => {
+        if ((await schemeHead(name).getAttribute('aria-expanded')) !== 'true') await schemeHead(name).click();
+    };
     /* Restricted: no call, only a payment or a reset. */
     await expandScheme('Restricted Scheme Customer');
     const restrictedProfile = main().locator('.scheme-call-profile').filter({ hasText: 'Restricted Scheme Customer' });
@@ -586,7 +621,7 @@ try {
     await restrictedProfile.getByRole('combobox', { name: '1 · Call result', exact: true }).click();
     assert.deepEqual((await page.getByRole('option').allInnerTexts()).map((text) => text.trim()), ['No call · record a payment or reset']);
     await page.keyboard.press('Escape');
-    await main().getByRole('button', { name: 'Hide Restricted Scheme Customer scheme profile', exact: true }).first().click().catch(() => {});
+    if ((await schemeHead('Restricted Scheme Customer').getAttribute('aria-expanded')) === 'true') await schemeHead('Restricted Scheme Customer').click();
     /* Two steps: switched off, then connected with a Do not contact answer. */
     await expandScheme('Synthetic Scheme Customer');
     const profile = main().locator('.scheme-call-profile').filter({ hasText: 'Synthetic Scheme Customer' });
@@ -594,8 +629,9 @@ try {
     const callForm = profile.locator('.scheme-call-form');
     await callForm.waitFor();
     await assertTokenColours(callForm, 'scheme call form', [
-        ['background-color', '--color-surface'],
-        ['border-top-color', '--color-border'],
+        /* anvatrix crm-bridge.css: a line-bordered surface panel. */
+        ['background-color', '--surface'],
+        ['border-top-color', '--border'],
     ]);
     await callForm.screenshot({ path: path.join(output, 'scheme-calling-celebrations-call-form-1440.png') });
     report.checks.push({ schemeCallFormPearl: 'pass' });
@@ -630,6 +666,40 @@ try {
     assert.deepEqual([schemeWrite.body.status, schemeWrite.body.callResult, schemeWrite.body.customerOutcome, schemeWrite.body.remark],
         ['do_not_contact', 'connected', 'do_not_contact', 'Asked us to stop calling']);
     report.checks.push({ schemeTwoStep: 'pass', schemeDoNotContactReason: 'pass', schemeRestrictedNoCall: 'pass', schemeCarriedCallback: 'pass' });
+
+    /* ═══ Phone layout (owner, 24-Sep-2026) ═══
+       The celebrations register with a card opened, its Log another attempt
+       drawer, and the scheme calling queue with a profile's call form open,
+       at 360 / 390 / 430 on a touch screen (helpers/mobile-probe.mjs). The
+       drawer covers the page on purpose, so it skips the floating check.
+       Nothing is saved: each width reloads the page. */
+    const writesBeforeProbe = report.writes.length;
+    for (const [label, route, ready, checks] of [
+        ['celebrations card', '/crm/celebrations', async () => {
+            await main().getByText('Synthetic Birthday Customer').first().waitFor();
+            await openCelebCard('Synthetic Birthday Customer');
+        }],
+        ['log attempt drawer', '/crm/celebrations', async () => {
+            await main().getByText('Synthetic Birthday Customer').first().waitFor();
+            await (await openCelebCard('Synthetic Birthday Customer')).getByRole('button', { name: 'Log another attempt', exact: true }).click();
+            await attemptDrawer.waitFor();
+            await attemptDrawer.evaluate((element) => Promise.all(element.getAnimations({ subtree: true }).map((animation) => animation.finished)));
+        }, DIALOG_CHECKS],
+        ['scheme profile', '/crm/scheme-calling', async () => {
+            await main().getByText('Carried Promise Customer').first().waitFor();
+            await expandScheme('Carried Promise Customer');
+            await main().locator('.scheme-call-profile').filter({ hasText: 'Carried Promise Customer' }).locator('.scheme-call-form').waitFor();
+        }],
+    ]) {
+        await sweepPhoneAll(page, `scheme-calling-celebrations ${label}`, {
+            results: report.phoneLayout,
+            shots: output,
+            ...(checks ? { checks } : {}),
+            open: async () => { await page.goto(`${base}${route}`); await ready(); },
+        });
+    }
+    assert.equal(report.writes.length, writesBeforeProbe, 'the phone probe saved nothing');
+    report.checks.push({ phoneLayoutProbe: 'pass', widths: [360, 390, 430] });
 
     assert.deepEqual(report.unexpectedWrites, [], 'only the writes under test left the pages');
     assert.equal(await page.evaluate(() => window.__confirmCalls), 0, 'window.confirm is never used');

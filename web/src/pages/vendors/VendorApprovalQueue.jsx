@@ -201,6 +201,11 @@ const ApprovalCard = ({
 
   const submittedRel = fmtRelative(row.submitted_at);
   const pieces = knownPieces(row.stock_pcs);
+  /* The collapsed body stays in the DOM for the CSS expand, so the details
+     (a product fetch plus the photo strip) mount on the first open only —
+     never one fetch and a second copy of every photo per card on load. */
+  const [opened, setOpened] = useState(isOpen);
+  useEffect(() => {if (isOpen) setOpened(true);}, [isOpen]);
 
   return (
     <article
@@ -333,7 +338,7 @@ const ApprovalCard = ({
                         <div className="ax-expand-clip">
           
                         <div className="vaq-card__body-inner">
-                            <ExpandedDetails row={row} onOpenPhoto={onOpenPhoto} />
+                            {opened ? <ExpandedDetails row={row} onOpenPhoto={onOpenPhoto} /> : null}
                             <div className="vaq-card__body-foot">
                                 <Button label="View timeline"
               size="sm" variant="ghost"

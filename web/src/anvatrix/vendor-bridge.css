@@ -86,3 +86,485 @@
 .capacity-review .ax-section {
     margin-top: 0;
 }
+
+/* Catalog weight / carat range (the catalog Tools actions): the label,
+   Min – Max and the clear button in one wrapping row (was an inline style). */
+.vnx .vnx-range {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+    flex-wrap: wrap;
+}
+.vnx .vnx-range-box {
+    display: inline-flex;
+    width: calc(var(--control-height-md) * 1.5);
+    min-width: 0;
+}
+
+/* ================================================================
+   Phones (owner request 24-Sep-2026: "Mobile me UI ache se align nahi
+   hai ... bariki se Mobile ke layouts ko sahi karo"). Layout only - no
+   colour, face or token changes; a desktop with a mouse keeps its look.
+   ================================================================ */
+
+/* Queue tab strips (Capacity Review, Order Exceptions): a wrapping row on a
+   wide screen. On a phone the tabs wrapped into ragged lines - Order
+   Exceptions put its eight tabs one under the other, each its own width -
+   so below 600px they are a grid of equal cells, two a line (the first cell
+   spans the line when the count is odd). Every tab name stays on one line
+   with its count right after it: a name that wrapped in a half or third of
+   the line ("Legacy orders 4", "Waiting for stock fetch 0") left names of
+   one and two lines side by side, with the count at the text in one cell
+   and at the cell edge in the next. A strip of more than three tabs (Order
+   Exceptions' long type names) is one full-width tab a line, the name at
+   the left and its count at the right, like a menu. */
+.vnx-tabstrip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    min-width: 0;
+}
+@media (max-width: 599px) {
+    .vnx-tabstrip {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .vnx-tabstrip > [role="tab"] {
+        width: 100%;
+        min-width: 0;
+        max-width: none;
+        height: auto;
+        min-height: var(--control-md);
+        padding-block: var(--space-1);
+        padding-inline: var(--space-2);
+        white-space: nowrap !important;
+        text-align: center;
+        justify-content: center;
+    }
+    .vnx-tabstrip > [role="tab"] > em { flex: none; }
+    .vnx-tabstrip > [role="tab"]:first-child:nth-last-child(odd) { grid-column: 1 / -1; }
+    .vnx-tabstrip:has(> [role="tab"]:nth-child(4)) { grid-template-columns: minmax(0, 1fr); }
+    .vnx-tabstrip:has(> [role="tab"]:nth-child(4)) > [role="tab"] {
+        justify-content: flex-start;
+        padding-inline: var(--space-3);
+    }
+    .vnx-tabstrip:has(> [role="tab"]:nth-child(4)) > [role="tab"] > em { margin-inline-start: auto !important; }
+}
+@media (max-width: 599px) and (pointer: coarse) {
+    .vnx-tabstrip > [role="tab"] { min-height: var(--touch-target); }
+}
+
+/* Capacity Review readiness figures: auto-fit columns on a wide screen (the
+   look they had as an inline style). On a phone the tiles are the shared
+   .ax-field-grid tile grid (phone-layout.css): two equal columns instead of
+   four full-width cards filling the first screen. */
+@media (min-width: 905px) {
+    .capacity-review .cr-kpis {
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+        gap: var(--space-3);
+    }
+}
+
+@media (max-width: 904px) {
+    /* The page's own phone actions (Summary CSV + Orders XLSX, Export all +
+       receipt register, Approve / Reject / Cancel order). floor-bridge.css
+       stacks every phone action bar into a column below 905px; on these pages
+       that grew the bar under the Filters button and gave three actions three
+       full lines. Two equal cells a line instead (the first button spans the
+       line when the count is odd); a note in the bar keeps its own line. */
+    .ax-app > .ax-screen:has(.vnx, .vendor-order-exceptions, .capacity-review, .vendors-list-page) > .ax-actionbar {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        align-items: stretch;
+    }
+    .ax-app > .ax-screen:has(.vnx, .vendor-order-exceptions, .capacity-review, .vendors-list-page) > .ax-actionbar > * {
+        min-width: 0;
+    }
+    .ax-app > .ax-screen:has(.vnx, .vendor-order-exceptions, .capacity-review, .vendors-list-page) > .ax-actionbar > :not(.ax-btn),
+    .ax-app > .ax-screen:has(.vnx, .vendor-order-exceptions, .capacity-review, .vendors-list-page) > .ax-actionbar > .ax-btn:first-of-type:nth-last-of-type(odd) {
+        grid-column: 1 / -1;
+    }
+    /* A long label ("Export receipt register") wraps inside its half rather
+       than being cut; two lines still fit the bar's control height. */
+    .ax-app > .ax-screen:has(.vnx, .vendor-order-exceptions, .capacity-review, .vendors-list-page) > .ax-actionbar > .ax-btn {
+        width: 100%;
+        height: auto;
+        padding-inline: var(--space-2);
+        white-space: normal;
+        line-height: 1.2;
+    }
+}
+
+@media (max-width: 599px) {
+    /* A Tools bar whose only controls moved into the phone Filters sheet
+       (the date window of the orders dashboard, the exception filters) left
+       an empty white strip on the page. Nothing to show: no strip. */
+    :is(.vnx, .vendor-order-exceptions, .capacity-review, .vendors-list-page, .vendor-advance-orders) .ax-appbar-wrap:not(:has(.ax-appbar-leading, .ax-appbar-search, .ax-appbar-count, .ax-appbar-filters, .ax-appbar-trailing)) {
+        display: none;
+    }
+
+    /* A list card's own actions (Check stock proof / Reverse receipt, Edit /
+       Deactivate): two equal cells a line instead of a ragged wrap. */
+    :is(.vnx, .vendor-order-exceptions, .capacity-review, .vendors-list-page, .vendor-advance-orders) .ax-list-actions:not(:has(> :not(.ax-btn))) {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    :is(.vnx, .vendor-order-exceptions, .capacity-review, .vendors-list-page, .vendor-advance-orders) .ax-list-actions:not(:has(> :not(.ax-btn))) > .ax-btn {
+        width: 100%;
+        min-width: 0;
+        padding-inline: var(--space-2);
+    }
+    :is(.vnx, .vendor-order-exceptions, .capacity-review, .vendors-list-page, .vendor-advance-orders) .ax-list-actions:not(:has(> :not(.ax-btn))) > .ax-btn:first-child:nth-last-child(odd) {
+        grid-column: 1 / -1;
+    }
+
+    /* Vendor dashboard next-step cards: the call to action sat beside two
+       lines of text and was squeezed until "Review drafts" ran out of its
+       button. On a phone the button takes its own full line under the text. */
+    .vnx > .ax-card > .ax-card-head {
+        flex-direction: column;
+        align-items: stretch;
+        gap: var(--space-3);
+        margin-bottom: 0;
+    }
+    .vnx > .ax-card > .ax-card-head > .ax-btn { width: 100%; }
+
+    /* Catalog weight range: the label takes its line, and Min – Max share the
+       next one in equal boxes, so "Min" / "Max" are never cut to "M" / "Ma". */
+    .vnx .vnx-range {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto;
+        align-items: center;
+        width: 100%;
+    }
+    .vnx .vnx-range > .vnx-range-label { grid-column: 1 / -1; }
+    .vnx .vnx-range > .vnx-range-box { width: auto; }
+}
+
+/* Vendor cart (VendorCartDrawer): below 28rem shared.css stacks Keep
+   shopping / Clear all and stretches them, but its rule names the retired
+   .app-button, so the two sat centred at their own widths. */
+@media (max-width: 28rem) {
+    .vp-drawer-foot__actions > .ax-btn {
+        width: 100%;
+        min-width: 0;
+        justify-content: center;
+    }
+}
+
+
+/* Vendor product drawers (My Products detail / add, catalog): the drawer
+   renders in the Shell's portal, outside .vnx, so layer.css's `.vnx .vp-*`
+   drawer rules never reached it - "Draft4 pcs available" ran together, the
+   empty photo box lost its dashed frame and centring, and the body lost its
+   gap. On a phone or tablet the drawer gets those same rules. */
+@media (max-width: 904px) {
+    .ax-drawer .vp-thumb-wrap {
+        position: relative;
+        flex-shrink: 0;
+    }
+    .ax-drawer .vp-preview-thumb {
+        aspect-ratio: 1 / 1;
+        overflow: hidden;
+        border: var(--app-border-width) solid var(--border);
+        background: var(--surface-sunken);
+    }
+    .ax-drawer .vp-preview-thumb img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+    }
+    .ax-drawer .vp-preview-grid {
+        display: grid;
+        gap: var(--space-2);
+        grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--space-24)), 1fr));
+    }
+    .ax-drawer .vp-thumb-open {
+        display: block;
+        width: var(--space-16);
+        height: var(--space-16);
+        min-width: var(--space-16);
+        min-height: var(--space-16);
+        padding: 0;
+        overflow: hidden;
+        border-radius: var(--radius-md);
+        border: var(--app-border-width) solid var(--border);
+        background: var(--surface-sunken);
+        color: inherit;
+        box-shadow: none;
+        cursor: zoom-in;
+    }
+    .ax-drawer .vp-thumb-open:hover:not(:disabled) {
+        background: var(--surface-sunken);
+    }
+    .ax-drawer .vp-thumb-open.is-primary {
+        border-width: calc(var(--app-border-width) * 2);
+        border-color: var(--border-strong);
+        box-shadow: 0 0 0 calc(var(--app-border-width) * 2) var(--surface-selected);
+    }
+    .ax-drawer .vp-thumb-open img,
+    .ax-drawer .vp-thumb-open .safe-img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+    }
+    .ax-drawer .vp-photo-add {
+        display: inline-flex;
+        flex-shrink: 0;
+        align-items: center;
+        justify-content: center;
+        width: var(--space-16);
+        height: var(--space-16);
+        min-width: var(--space-16);
+        padding: 0;
+        border: var(--app-border-width) dashed var(--border-strong);
+        border-radius: var(--radius-md);
+        background: var(--surface-sunken);
+        color: var(--ink-muted);
+        cursor: pointer;
+        gap: var(--space-1);
+    }
+    .ax-drawer .vp-photo-add.ax-btn:hover:not(:disabled) {
+        background: var(--surface-sunken);
+        color: var(--ink-muted);
+    }
+    .ax-drawer .vp-photo-empty {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: var(--space-2);
+        aspect-ratio: 4 / 3;
+        border: var(--app-border-width) dashed var(--border-strong);
+        border-radius: var(--radius-md);
+        background: var(--surface-sunken);
+        color: var(--ink-muted);
+        padding: var(--space-3);
+    }
+    .ax-drawer .vp-photo-main {
+        aspect-ratio: 4 / 3;
+        overflow: hidden;
+        border-radius: var(--radius-md);
+        border: var(--app-border-width) solid var(--border);
+        background: var(--surface-sunken);
+        cursor: zoom-in;
+    }
+    .ax-drawer .vp-photo-main img,
+    .ax-drawer .vp-photo-main .safe-img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+    }
+    .ax-drawer .vp-thumb-strip {
+        display: flex;
+        align-items: center;
+        gap: var(--space-2);
+        margin-top: var(--space-2);
+        overflow-x: auto;
+        padding-bottom: var(--space-2);
+    }
+    .ax-drawer .vp-status-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-2);
+    }
+    .ax-drawer .vp-footer-meta {
+        display: inline-flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: var(--space-2);
+        min-width: 0;
+    }
+    .ax-drawer .vp-footer-stack {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-2);
+        width: 100%;
+    }
+    .ax-drawer .vp-drawer-body {
+        display: grid;
+        gap: var(--space-3);
+    }
+    .ax-drawer .vp-footer-actions {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: var(--space-2);
+        width: 100%;
+    }
+    .ax-drawer .vp-thumb-cover {
+        position: absolute;
+        bottom: var(--space-1);
+        left: var(--space-1);
+        padding: 0 var(--space-1);
+        border-radius: var(--radius-sm);
+        background: color-mix(in srgb, var(--ink) 85%, transparent);
+        color: var(--ink-inverse);
+        font-size: var(--fs-3xs);
+        font-weight: var(--font-weight-heading, 700);
+        line-height: 1.5;
+        pointer-events: none;
+        white-space: nowrap;
+    }
+}
+
+/* Approval queue card actions on a phone: Approve / Reject were two uneven
+   buttons with Delete and the expand chevron wrapped under them at their own
+   widths. Two equal cells a line; the chevron keeps the right-hand cell. */
+@media (max-width: 599px) {
+    .vnx .vaq-card__actions {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        align-items: center;
+    }
+    .vnx .vaq-card__actions > .ax-btn {
+        width: 100%;
+        min-width: 0;
+    }
+    /* The chevron fills its cell like Delete beside it, so both sit in the
+       middle of their halves (Delete was centred, the chevron at the right
+       edge); with no Delete it takes the line under Approve / Reject. */
+    .vnx .vaq-card__actions > .ax-iconbtn {
+        grid-column: 2;
+        justify-self: stretch;
+        width: 100%;
+    }
+    .vnx .vaq-card__actions > .ax-iconbtn:nth-child(3) { grid-column: 1 / -1; }
+}
+/* "Focus the card, then: A approve · R reject" is a keyboard hint; a touch
+   phone has no keys to press, so it is not shown there. */
+@media (pointer: coarse) {
+    .vnx .vaq-card__kbd-hint { display: none; }
+}
+
+/* The card's vendor line ("FIXTURE VENDOR · SUBMITTED 2 H AGO") was cut to
+   an ellipsis on a phone; it wraps instead - the time is the point of it. */
+@media (max-width: 599px) {
+    .vnx .vaq-card__eyebrow {
+        white-space: normal;
+        overflow: visible;
+        text-overflow: clip;
+    }
+}
+
+/* My Products cards on a phone: Delete draft is the one tray icon without
+   the tray's framed 44px square, and the card's primary action sat at its
+   own width under the tray with a chevron after it. The tray icons match,
+   and the primary action takes the card's full line (a card with no action
+   keeps its chevron). */
+@media (max-width: 599px) {
+    .vnx .vp-card__actions-tray > .ax-btn:not(.vp-card__icon-btn) {
+        width: var(--touch-target);
+        height: var(--touch-target);
+        min-height: var(--touch-target);
+        padding: var(--space-0);
+        border: var(--app-border-width) solid var(--border);
+        border-radius: var(--radius-md);
+        background: var(--surface);
+    }
+    .vnx .vp-card__actions-primary {
+        flex: 1 1 100%;
+        min-width: 0;
+    }
+    .vnx .vp-card__actions-primary > .ax-btn {
+        flex: 1 1 auto;
+        min-width: 0;
+    }
+    .vnx .vp-card__actions-primary:has(> .ax-btn) > .ax-list-caret { display: none; }
+}
+
+/* The vendor product drawer's footer actions (Cancel / Save, Edit / Submit
+   for approval) share the line in equal cells on a phone. */
+@media (max-width: 599px) {
+    .ax-drawer .vp-footer-actions > .ax-btn {
+        flex: 1 1 0;
+        min-width: 0;
+    }
+}
+
+/* Product cards (catalog, My Products) two a line on a phone: the name was
+   cut to "UNSIGNED PRIVATE R…" and even the short design code "QA-1" lost a
+   character. The name wraps; the code keeps its width. */
+@media (max-width: 599px) {
+    .vnx .vp-card__title {
+        white-space: normal;
+        overflow: visible;
+        text-overflow: clip;
+        overflow-wrap: anywhere;
+    }
+    .vnx .vp-card__head > .ax-list-meta {
+        flex: none;
+        overflow: visible;
+        text-overflow: clip;
+    }
+}
+
+/* ---------- Phones: follow-ups from the verification pass (25-Sep-2026) ---------- */
+
+/* Vendor dashboard, Ageing: the counts are the section's only drill-downs,
+   and each was a bare figure link 7px wide and 18px tall on a touch screen. */
+@media (pointer: coarse) {
+    .ax-list-fact-v > .vod-ageing-link {
+        display: inline-flex;
+        align-items: center;
+        min-width: var(--touch-target);
+        min-height: var(--touch-target);
+    }
+    /* The card head's Total is that same link inside the head's own
+       disclosure button: a 7px target inside a 44px one. On a touch screen
+       it reads as the head's figure and a tap opens the card; its link is the
+       Total fact inside. */
+    .ax-list-figure > .vod-ageing-link { pointer-events: none; color: inherit; text-decoration: none; }
+}
+
+/* Catalog cards two a line: a card with Add to cart wrapped its actions to
+   two lines, so its Details sat one line above the Details of the card
+   beside it. Each action takes the card's width, and Details is always the
+   card's last line. */
+@media (max-width: 599px) {
+    .vnx .vp-card__actions:not(:has(> .vp-card__actions-tray)) {
+        flex-direction: column-reverse;
+        align-items: stretch;
+    }
+    .vnx .vp-card__actions:not(:has(> .vp-card__actions-tray)) > .ax-btn { width: 100%; }
+}
+
+/* Product drawer photo strip: each thumbnail carries its remove button
+   under it, and the strip centred its items, so the upload tile sat 22px
+   below the thumbnails' top edge and the Cover badge (pinned to the foot of
+   the whole column) sat on the remove button. The tiles share their top
+   edge, the remove button sits centred under its photo, and Cover is on the
+   photo's own lower corner. */
+@media (max-width: 904px) {
+    .ax-drawer .vp-thumb-strip { align-items: flex-start; }
+    .ax-drawer .vp-thumb-wrap {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: var(--space-1);
+    }
+    .ax-drawer .vp-thumb-cover {
+        top: calc(var(--space-16) - var(--space-1));
+        bottom: auto;
+        transform: translateY(-100%);
+    }
+}
+
+/* Order status tiles (/vendors/orders, /vendor/orders: 8; /vendors/dashboard:
+   9) filled more than the first phone screen two a line, and the order list
+   started 1.4 screens down. On a phone a strip of six or more status tiles
+   is compact: the label and the count, the smaller figure size, no
+   description line (each tile's name says what it counts; the count and the
+   filter are unchanged). */
+@media (max-width: 599px) {
+    .vnx .ax-field-grid:has(> .ax-stat-pick:nth-child(6)) > .ax-stat-pick > .ax-stat {
+        padding: var(--space-3);
+        gap: var(--space-1);
+    }
+    .vnx .ax-field-grid:has(> .ax-stat-pick:nth-child(6)) > .ax-stat-pick .ax-stat-value:not(.ax-stat-missing) {
+        font-size: 20px;
+        line-height: 26px;
+    }
+    .vnx .ax-field-grid:has(> .ax-stat-pick:nth-child(6)) > .ax-stat-pick .ax-stat-foot { display: none; }
+}

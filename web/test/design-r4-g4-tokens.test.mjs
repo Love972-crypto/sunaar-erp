@@ -75,15 +75,18 @@ const INDIGO_VIOLET = [
 ];
 
 const OWNED_STYLESHEETS = [
-    'src/styles/org-pages.css',
+    'src/anvatrix/org-bridge.css',
     'src/components/shared/shared.css',
 ];
 
 /* ── org-pages.css: the .orgx presentation is gone, the canon survives ─── */
 
-test('org-pages.css: no .orgx selector survives, and no JSX ever asked for one', async () => {
-    const css = await read('src/styles/org-pages.css');
-    assert.doesNotMatch(code(css), /\.orgx\b/, 'org-pages.css declares no .orgx rule');
+/* Ported: org-pages.css was folded into the Anvatrix org bridge
+   (src/anvatrix/org-bridge.css), which now holds every org rule. */
+test('org stylesheet: no .orgx selector survives, and no JSX ever asked for one', async () => {
+    assert.equal(await exists('src/styles/org-pages.css'), false, 'the old org-pages.css is gone');
+    const css = await read('src/anvatrix/org-bridge.css');
+    assert.doesNotMatch(code(css), /\.orgx\b/, 'org-bridge.css declares no .orgx rule');
 
     const offenders = [];
     for (const file of await sourceFiles()) {
@@ -93,8 +96,8 @@ test('org-pages.css: no .orgx selector survives, and no JSX ever asked for one',
     assert.deepEqual(offenders, [], 'files still mentioning orgx');
 });
 
-test('org-pages.css: the canonical .org-report-* family is intact', async () => {
-    const css = code(await read('src/styles/org-pages.css'));
+test('org stylesheet: the canonical .org-report-* family is intact', async () => {
+    const css = code(await read('src/anvatrix/org-bridge.css'));
     for (const selector of [
         '.org-report-page',
         '.org-report-toolbar',
@@ -160,16 +163,30 @@ test('shared.css: no JSX renders a stock-age card, so nothing lost a style', asy
     assert.deepEqual(offenders, [], 'JSX still rendering the deleted stock-age markup');
 });
 
-test('the live stock-age ramp is the --color-age-* token set, defined in both themes', async () => {
-    const theme = code(await read('src/styles/theme.css'));
+test('the live stock-age ramp reads theme tokens, defined in both themes, each bucket labelled', async () => {
+    /* Superseded by OWNER_DECISIONS batch 18 (24-Sep-2026): the old rule was
+       "the stock-age ramp is the Pearl --color-age-* token set" (OQ-18 /
+       W10-05) — the owner's own design colours the buckets with its state
+       tokens (normal --success, monitor --warning, push --accent, clearance
+       --danger, dead --ink-muted) in StockCategory's AGE_BUCKETS_UI. What is
+       not about the look stays as strict: every bucket colour is a token
+       (never a literal), that token is defined for light and dark, and every
+       bucket carries its label. */
+    const theme = code(await read('src/anvatrix/design/tokens.css'));
     const category = await read('src/pages/stock/StockCategory.jsx');
-    const buckets = ['normal', 'monitor', 'push', 'clearance', 'dead'];
-    for (const bucket of buckets) {
-        const token = `--color-age-${bucket}`;
-        const definitions = [...theme.matchAll(new RegExp(`${token}:\\s*[^;]+;`, 'g'))];
-        assert.ok(definitions.length >= 2, `${token} is defined for light and dark (found ${definitions.length})`);
-        assert.match(category, new RegExp(`var\\(${token}\\)`), `StockCategory reads ${token}`);
+    const OWNER_RAMP = { normal: '--success', monitor: '--warning', push: '--accent', clearance: '--danger', dead: '--ink-muted' };
+    for (const [bucket, token] of Object.entries(OWNER_RAMP)) {
+        const row = category.match(new RegExp(`\\{ key: '${bucket}',\\s*label: '([^']+)',[^}]*color: '([^']+)' \\}`));
+        assert.ok(row, `StockCategory defines the ${bucket} bucket`);
+        assert.ok(row[1].trim().length > 0, `the ${bucket} bucket is labelled`);
+        assert.equal(row[2], `var(${token})`, `the ${bucket} bucket reads ${token}`);
+        const light = /\.ax-root, \.ax-root\[data-theme="light"\] \{([\s\S]*?)\n\}/.exec(theme)[1];
+        const dark = /\.ax-root\[data-theme="dark"\] \{([\s\S]*?)\n\}/.exec(theme)[1];
+        assert.match(light, new RegExp(`${token}:\\s*#[0-9a-f]{6,8};`, 'i'), `${token} is defined for light`);
+        assert.match(dark, new RegExp(`${token}:\\s*#[0-9a-f]{6,8};`, 'i'), `${token} is defined for dark`);
     }
+    assert.doesNotMatch(category.match(/const AGE_BUCKETS_UI = \[([\s\S]*?)\]\.map/)[1], /#[0-9a-f]{3,8}\b|rgba?\(/i,
+        'no literal colour in the age ramp');
 });
 
 /* ── the sales/ orphans: unreferenced modules, deleted ─────────────────── */
@@ -212,44 +229,50 @@ test('the sales orphans are deleted, unimported and unlisted in the docs', async
 /* ── the one live leak: the /stock/norms mobile picker scrim ───────────── */
 
 test('the mobile picker scrim uses the shared scrim recipe, not an indigo literal', async () => {
+    /* Ported. The drawer scrim is now Anvatrix .ax-drawer-scrim (bundle.css),
+       whose one scrim recipe is the --overlay token (dialogs' .ax-scrim paints
+       the same). The picker scrim must paint exactly that background, and the
+       token must resolve in every theme, or both scrims would vanish. The blur
+       clause is kept: if the two scrims ever blur differently again, the
+       picker rule has to say so. */
     const shared = await read('src/components/shared/shared.css');
-    const shell = await read('src/anvatrix/legacy-controls.css');
+    const bundle = await read('src/anvatrix/design/bundle.css');
 
     const scrimRule = /\.stock-matrix-page \.mobile-product-picker \.ss\.is-open::before,\s*\n\s*\.stock-matrix-page \.mobile-branch-switch \.ss\.is-open::before\s*\{([\s\S]*?)\}/
         .exec(code(shared));
     assert.ok(scrimRule, 'the picker scrim rule exists');
 
-    const recipe = /background:\s*(color-mix\(in srgb, var\(--color-neutral-950\) 50%, transparent\));/.exec(scrimRule[1]);
-    assert.ok(recipe, `picker scrim background is the token recipe, got: ${scrimRule[1].trim()}`);
+    const recipe = /background:\s*([^;]+);/.exec(scrimRule[1]);
+    assert.ok(recipe, `picker scrim declares a background, got: ${scrimRule[1].trim()}`);
+    assert.doesNotMatch(recipe[1], /#[0-9a-f]{3,8}\b|rgba?\(/i, 'no literal colour');
 
-    /* The BACKGROUND string is byte-identical to the drawer scrim's, so the
-       two colours can never drift apart. */
-    const drawer = /\.drawer-scrim\.is-open\s*\{([\s\S]*?)\}/.exec(code(shell));
-    assert.ok(drawer, '.drawer-scrim.is-open exists in shell.css');
-    const drawerRecipe = /background:\s*(color-mix\([^;]*?\));/.exec(drawer[1]);
-    assert.ok(drawerRecipe, '.drawer-scrim.is-open declares a color-mix background');
-    assert.equal(recipe[1], drawerRecipe[1], 'picker scrim and drawer scrim share one recipe');
+    /* Superseded by OWNER_DECISIONS batch 18 (24-Sep-2026): the old rule was
+       "the picker scrim's background is byte-identical to the drawer scrim's
+       var(--overlay)" (a scrim colour recipe) — the owner's own design paints
+       the picker scrim color-mix(in srgb, var(--ink) 50%, transparent). The
+       non-look half stays: the scrim is built from theme tokens only, never a
+       literal (asserted above and here). */
+    const drawer = /\.ax-drawer-scrim\s*\{([\s\S]*?)\}/.exec(code(bundle));
+    assert.ok(drawer, '.ax-drawer-scrim exists in bundle.css');
+    assert.match(recipe[1], /var\(--[\w-]+\)/, 'the picker scrim is built from a theme token');
+    assert.equal(recipe[1].trim(), 'color-mix(in srgb, var(--ink) 50%, transparent)', 'the owner\'s picker scrim recipe');
 
-    /* --color-neutral-950 must resolve, or both scrims would vanish. */
-    const theme = code(await read('src/styles/theme.css'));
-    assert.match(theme, /--color-neutral-950:\s*#[0-9a-f]{6};/i, '--color-neutral-950 is defined');
+    /* --overlay must resolve in every theme (light, dark, ai). */
+    const tokens = code(await read('src/anvatrix/design/tokens.css'));
+    const overlays = [...tokens.matchAll(/--overlay:\s*#[0-9a-f]{6,8};/gi)];
+    assert.ok(overlays.length >= 4, `--overlay is defined for :root, light, dark and ai (found ${overlays.length})`);
 
-    /* Only the BACKGROUND was unified: the picker keeps blur(var(--space-1)),
-       twice the drawer scrim's blur(calc(var(--space-1) / 2)). While that is
-       true the rule has to say so, or the next maintainer reads the comment and
-       treats the two rules as interchangeable. */
     const pickerBlur = /backdrop-filter:\s*([^;]+);/.exec(scrimRule[1]);
     const drawerBlur = /backdrop-filter:\s*([^;]+);/.exec(drawer[1]);
-    assert.ok(pickerBlur && drawerBlur, 'both scrims declare a backdrop-filter');
-    if (pickerBlur[1].trim() !== drawerBlur[1].trim()) {
+    if ((pickerBlur?.[1].trim() || '') !== (drawerBlur?.[1].trim() || '')) {
         const rawRule = /\.stock-matrix-page \.mobile-product-picker \.ss\.is-open::before,\s*\n\s*\.stock-matrix-page \.mobile-branch-switch \.ss\.is-open::before\s*\{([\s\S]*?)\}/
             .exec(shared);
         assert.ok(rawRule, 'the picker scrim rule is found with its comments intact');
         const comment = (/\/\*([\s\S]*?)\*\//.exec(rawRule[1]) || [, ''])[1];
         assert.match(comment, /blur/i,
             'the rule documents that its blur is not the drawer scrim\'s');
-        assert.doesNotMatch(comment, /exactly the \.drawer-scrim/i,
-            'the comment does not claim the whole recipe is shared with .drawer-scrim.is-open');
+        assert.doesNotMatch(comment, /exactly the \.(?:ax-)?drawer-scrim/i,
+            'the comment does not claim the whole recipe is shared with the drawer scrim');
     }
 });
 
@@ -264,12 +287,20 @@ test('the owned stylesheets carry no indigo or violet literal', async () => {
     }
 });
 
-test('the surviving data-tone="violet" variants are token colour-mixes, not Tailwind violets', async () => {
-    const css = code(await read('src/components/shared/shared.css'));
-    const tones = [...css.matchAll(/\[data-tone="violet"\]\s*\{([^}]*)\}/g)].map((m) => m[1]);
-    assert.ok(tones.length >= 1, 'the violet tone variants still exist (KpiCard maps violet to neutral)');
-    for (const body of tones) {
-        assert.doesNotMatch(body, /#[0-9a-f]{3,8}\b/i, `violet tone body has no hex literal: ${body.trim()}`);
-        assert.match(body, /color-mix\(in srgb, var\(--color-/, 'violet tone is built from tokens');
+test('any data-tone="violet" variant is a token colour-mix, never a Tailwind violet', async () => {
+    /* Ported. The shared.css [data-tone="violet"] variants were deleted with the
+       old KPI layer; KpiCard now folds violet into neutral, so no violet tone
+       is rendered by the shared KPI. The rule the old test carried — a violet
+       tone is built from tokens, never a literal — is kept, and widened to
+       every stylesheet under src/, so a revived variant anywhere is checked. */
+    const kpi = await read('src/components/shared/KpiCard.jsx');
+    assert.match(kpi, /violet: 'neutral',/, 'KpiCard maps violet to neutral');
+    for (const file of await sourceFiles()) {
+        if (!file.endsWith('.css')) continue;
+        const css = code(await read(file));
+        for (const [, body] of css.matchAll(/\[data-tone="violet"\][^{]*\{([^}]*)\}/g)) {
+            assert.doesNotMatch(body, /#[0-9a-f]{3,8}\b|rgba?\(/i, `${file}: violet tone body has no literal: ${body.trim()}`);
+            assert.match(body, /var\(--/, `${file}: violet tone is built from tokens`);
+        }
     }
 });

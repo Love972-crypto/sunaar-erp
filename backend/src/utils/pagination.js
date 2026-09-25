@@ -36,6 +36,9 @@ export const pagination = (
  */
 export const operationalPagination = (query = {}) => pagination(query, {
     fixedPerPage: PAGINATION_PAGE_SIZE,
+    /* Its own cap, so the fixed page is never silently clipped by the flexible
+       cap of 50 if PAGINATION_PAGE_SIZE is ever set above it. */
+    max: PAGINATION_PAGE_SIZE,
 });
 
 /**

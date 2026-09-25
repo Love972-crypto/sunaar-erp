@@ -23,6 +23,33 @@ export const presentDirty = (people, present) => {
     return !sameIds(shownPresent(people, present), server);
 };
 
+/** Today's saved "In · no walking" names. */
+export const savedOff = (people) => (people || [])
+    .filter((person) => person.present === true && person.noWalking === true)
+    .map((person) => person.id);
+
+/** "No walking" on screen, only for names shown in. */
+export const shownOff = (people, present, off) => (people || [])
+    .filter((person) => shownIn(person, present) && (off || []).includes(person.id))
+    .map((person) => person.id);
+
+/** Unsaved In, No walking or Out. Give uses the saved floor, so it stays off until these match. */
+export const rosterDirty = (people, present, off) => (
+    presentDirty(people, present) || !sameIds(shownOff(people, present, off), savedOff(people))
+);
+
+/** In, No walking or Out, as the row's control shows it. */
+export const floorMark = (person, present, off) => {
+    if (!shownIn(person, present)) return 'out';
+    return (off || []).includes(person?.id) ? 'no_walking' : 'in';
+};
+
+/** Status after a board load fails. A live refresh over a board already on
+    screen keeps that board (null: leave the status alone). With no board
+    yet, the page must say it failed and offer Try again, or it would say
+    "Loading" forever. */
+export const failedLoadStatus = (keepEdits, hasBoard) => (keepEdits && hasBoard ? null : 'error');
+
 /** Keep unsaved ticks. `baseline` is the last saved floor on a live refresh,
     or the ticks at the moment of a tap. When nothing has changed since that
     list, the server's list is used. A fresh load passes no baseline. */

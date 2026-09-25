@@ -42,6 +42,16 @@
     background: var(--surface); box-shadow: var(--shadow-card);
 }
 .rso-incentive-toolbar > .rso-incentive-tools { grid-column: 1 / -1; }
+/* TargetMonthFilter sits in a toolbar slot far narrower than 600px, so the
+   Tools @container (max-width: 599px) rule hid the inline Month at EVERY
+   width, while its Filters button only appears below a 600px viewport: from
+   600px up there was no Month control at all. Size this one Tools by the
+   viewport instead, the same test that shows the Filters button. */
+.tgx-month-tools { min-width: 0; }
+.tgx-month-tools .ax-appbar-wrap { container-type: normal; }
+@media (max-width: 599px) {
+    .tgx-month-tools .ax-appbar-wide { display: none; }
+}
 .rso-incentive-context { display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--fs-caption); }
 .rso-incentive-tools { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); min-width: 0; }
 .rso-incentive-settings { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--grid-gap); }
@@ -2246,6 +2256,12 @@
         align-items: flex-start;
     }
 
+    /* The status dot is level with the middle of the status words, not
+       pinned to the top of their line (it sat about 5px high). */
+    .wis-freshness__indicator {
+        align-self: center;
+    }
+
     .wis-freshness__detail,
     .wis-freshness__quality {
         flex-basis: 100%;
@@ -2370,3 +2386,149 @@
     white-space: normal;
 }
 
+/* The month on show is written out in the month bar on a phone only; from
+   600px the Month field itself is there. */
+@media (min-width: 600px) {
+    .tgx-month-tools .ax-appbar-leading:has(> .tgx-month-now) { display: none; }
+}
+
+/* Payout summary tiles (was an inline style on the page). */
+.tgx--payout .tgx-kpis {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+    gap: var(--space-3);
+    margin-block: var(--space-2) var(--space-5);
+}
+
+/* ---------- Phone layout (owner 24-Sep-2026: "Mobile me UI ache se align
+   nahi hai ... bariki se Mobile ke layouts ko sahi karo") ----------
+   Every Target page (.tgx: Achievement, Incentive, the six Set pages). Layout
+   and spacing only; colours, faces and tokens are the page's own. */
+@media (max-width: 599px) {
+    /* On a phone the Month moves into the Filters sheet, which left the month
+       Tools bar an empty white band; it now names the month on show. */
+    .tgx-month-tools .tgx-month-now {
+        display: inline-flex;
+        align-items: center;
+        min-height: var(--control-md);
+        font-size: 13px;
+        line-height: 20px;
+        color: var(--ink-muted);
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+    }
+
+    /* Class tabs (RSO / Showroom Manager / Floor Manager / Other Staff) wrapped
+       to a ragged second line: two equal columns, the first tab spanning the
+       line when the count is odd. */
+    .tgx .tva-tabs {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .tgx .tva-tabs > :first-child:nth-last-child(odd):not(:only-child) { grid-column: 1 / -1; }
+    .tgx .tva-tabs > span { display: flex; min-width: 0; }
+    .tgx .tva-tabs .ax-btn { width: 100%; min-width: 0; }
+
+    /* The month's own actions (Copy / Lock / Excel template / Import / Clear,
+       Sync current / Sync this month): equal cells in two columns, not a
+       ragged wrap of different widths. A lone action keeps its place. */
+    .tgx .tgs-top > .tgs-actions:has(> .ax-btn ~ .ax-btn) {
+        flex: 1 1 100%;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .tgx .tgs-top > .tgs-actions:has(> .ax-btn ~ .ax-btn) > .ax-btn { width: 100%; min-width: 0; }
+    .tgx .tgs-top > .tgs-actions > .ax-btn:nth-child(1 of .ax-btn):nth-last-child(odd of .ax-btn) { grid-column: 1 / -1; }
+
+    /* Summary tiles: two equal columns (an odd first tile spans the line), and
+       the eyebrow, figure and caption of the tiles on one line share their
+       rows, so a two-line eyebrow no longer drops its figure below the
+       neighbour's. A caption wraps rather than ending in "…" - it can carry a
+       number. */
+    .tgx--payout .tgx-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .tgx :is(.tgs-summary, .tgx-kpis) > :first-child:nth-last-child(odd) { grid-column: 1 / -1; }
+    .tgx :is(.tgs-summary, .tgx-kpis) > .ax-stat {
+        /* A size container lays itself out on its own and cannot be a
+           subgrid (bundle.css makes every Stat one), so without this the
+           rows were not shared and a two-line eyebrow still dropped its
+           figure 16px ("TOTAL INCENTIVE · SEP 2026" beside "RSO PAID"). */
+        container-type: normal;
+        display: grid;
+        grid-row: span 3;
+        grid-template-rows: subgrid;
+        row-gap: var(--space-2);
+        align-content: start;
+        padding: var(--space-4);
+    }
+    .tgx :is(.tgs-summary, .tgx-kpis) > .ax-stat > .ax-stat-foot { align-self: start; }
+    .tgx :is(.tgs-summary, .tgx-kpis) .ax-stat-foot > span:not([class]) {
+        white-space: normal;
+        overflow: visible;
+        text-overflow: clip;
+    }
+
+    /* Payout toolbar: the month bar takes the card's whole first line (it
+       sat in half of it, its rule stopping short) and lines up with the
+       status text under it instead of keeping the Tools inset. */
+    .tgx .tva-toolbar > .tgx-month-tools { grid-column: 1 / -1; }
+    .tgx .tva-toolbar > .tgx-month-tools .ax-appbar-tools { padding: 0 0 var(--space-2); }
+
+    /* Payout toolbar: Finalize & Save sits in a wrapper span; it fills its
+       cell like More actions beside it. */
+    .tgx .tva-toolbar > span:has(> .ax-btn) { display: flex; min-width: 0; }
+    .tgx .tva-toolbar > span > .ax-btn { width: 100%; min-width: 0; }
+
+    /* Payout rows: Actual and Final read as a pair of facts, both from the
+       left of their column, not one hugging the amount beside it. */
+    .tgx--payout .tva-perf-head .tva-perf-score--final { align-items: flex-start; }
+}
+@media (max-width: 599px) {
+    /* A narrow tile steps its figure down a size ("01 Sep 2026" broke over
+       two lines). The tiles are no longer size containers (above), so the
+       screen width stands in for the tile's: a half-width tile is 200px or
+       narrower up to a 476px screen (phone-layout.css). */
+    @media (max-width: 476px) {
+        .tgx :is(.tgs-summary, .tgx-kpis) > .ax-stat:not(:first-child:nth-last-child(odd)) .ax-stat-value:not(.ax-stat-missing) {
+            font-size: 22px;
+            line-height: 28px;
+            overflow-wrap: anywhere;
+        }
+    }
+}
+
+/* Achievement rows in a narrow card: the amount and the badge share the first
+   line (amount left, badge right) and the meter takes the full width under
+   them. The figure block kept its right-aligned desktop column, so amounts
+   sat at ragged indents and the meter was a stub. */
+@container (max-width: 440px) {
+    .tgx--achievement .ax-list-aside {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center;
+        gap: var(--space-1) var(--space-2);
+    }
+    .tgx--achievement .ax-list-aside > .ax-list-figure,
+    .tgx--achievement .ax-list-aside .dbx-ach-row { display: contents; }
+    .tgx--achievement .ax-list-aside .dbx-ach-row > .ax-list-meta { grid-column: 1; grid-row: 1; min-width: 0; }
+    .tgx--achievement .ax-list-aside > .ax-badge { grid-column: 2; grid-row: 1; justify-self: end; }
+    .tgx--achievement .ax-list-aside .dbx-ach-row > .ax-meter { grid-column: 1 / -1; grid-row: 2; width: 100%; min-width: 0; }
+}
+
+/* Phones, follow-up (25-Sep-2026): the editors' sticky Save bar stopped in
+   the middle of the screen. A sticky box keeps its offset from the scroll
+   area's padding edge, and on a phone the Shell pads its page body for the
+   pinned bars (data-pinned="both"), so bottom: 12px sat about 143px above
+   the body's foot, with page content showing through the band under it.
+   The offset now counts that padding back: the bar rides 12px above the
+   body's foot, and on a phone with a Filters button it rides just above
+   that button (16px off the foot, 52px tall) instead of under it. */
+@media (max-width: 904px) {
+    .ax-screen-body[data-pinned="both"] .tgx .tgx-savebar {
+        bottom: calc(var(--space-3) - (var(--space-4) + var(--bottomnav-height) + var(--control-lg) + var(--space-4) + var(--safe-bottom)));
+    }
+}
+@media (max-width: 599px) {
+    .ax-screen-body[data-pinned="both"] .tgx .tgx-savebar {
+        bottom: calc(var(--space-4) + 52px + var(--space-2) - (var(--space-4) + var(--bottomnav-height) + var(--control-lg) + var(--space-4) + var(--safe-bottom)));
+    }
+}

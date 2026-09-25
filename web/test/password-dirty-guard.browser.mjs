@@ -24,6 +24,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
+import { phoneSweep } from './helpers/phone-sweep.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(path.join(process.env.SUNAAR_QA_NODE_MODULES
@@ -44,6 +45,7 @@ const report = {
     writes: [],
     pageErrors: [],
     nativeConfirms: [],
+    appFindings: [],
 };
 
 const actor = { id: 999999, account_type: 'admin', role: 'super_admin', full_name: 'Synthetic Administrator', email: 'operator@example.invalid', branch_ids: [] };
@@ -63,8 +65,13 @@ const rows = Array.from({ length: 3 }, (_, index) => ({
    native confirm has regressed into this app before. */
 const source = async (file) => fs.readFile(path.resolve(file), 'utf8');
 const drawerSource = await source('web/src/components/ui/FormDrawer.jsx');
-assert.match(drawerSource, /window\.confirm is forbidden/, 'FormDrawer still states the rule');
+/* Retired: pre-batch-18 design (the "window.confirm is forbidden" comment in FormDrawer).
+   FormDrawer now renders the anvatrix Drawer, which owns the guard. */
+assert.match(drawerSource, /<Drawer[\s\S]*isDirty=\{isDirty\}/, 'FormDrawer hands isDirty to the anvatrix Drawer');
 assert.doesNotMatch(drawerSource.replace(/\/\*[\s\S]*?\*\//g, ''), /window\.confirm/, 'FormDrawer calls no native confirm');
+const chromeSource = (await source('web/src/anvatrix/Chrome.jsx')).replace(/\/\*[\s\S]*?\*\//g, '');
+assert.doesNotMatch(chromeSource, /window\.confirm/, 'the anvatrix Drawer calls no native confirm');
+assert.match(chromeSource, /<ConfirmDialog[\s\S]*?title=\{discardTitle\}/, 'the anvatrix Drawer guards a dirty close with the in-page ConfirmDialog');
 for (const file of ['web/src/pages/org/AdminsList.jsx', 'web/src/pages/org/UsersList.jsx', 'web/src/pages/vendors/VendorsList.jsx']) {
     const body = (await source(file)).replace(/\/\*[\s\S]*?\*\//g, '');
     assert.doesNotMatch(body, /window\.confirm/, `${file} uses the FormDrawer guard, not a native confirm`);
@@ -81,7 +88,7 @@ const browser = await chromium.launch({ channel: 'chrome', headless: true });
 let page;
 try {
     const context = await browser.newContext();
-    await context.addInitScript(() => {
+    const seedSession = () => {
         localStorage.setItem('sunaar.token', 'synthetic-password-dirty');
         localStorage.setItem('sunaar.user', JSON.stringify({
             id: 999999, account_type: 'admin', role: 'super_admin',
@@ -93,8 +100,9 @@ try {
         window.confirm = (message) => { window.__nativeConfirms.push(String(message)); return true; };
         window.__nativePrompts = [];
         window.prompt = (message) => { window.__nativePrompts.push(String(message)); return null; };
-    });
-    await context.route('**/*', async (route) => {
+    };
+    await context.addInitScript(seedSession);
+    const answer = async (route) => {
         const request = route.request();
         const url = new URL(request.url());
         if (!url.pathname.startsWith('/api/')) {
@@ -116,7 +124,8 @@ try {
             return route.fulfill({ json: { data: rows, pagination: { page: 1, perPage: 15, pages: 1, total: rows.length } } });
         }
         return route.fulfill({ status: 503, json: { message: 'Synthetic unrelated endpoint unavailable' } });
-    });
+    };
+    await context.route('**/*', answer);
     page = await context.newPage();
     page.setDefaultTimeout(20000);
     page.setDefaultNavigationTimeout(60000);
@@ -134,6 +143,13 @@ try {
         await page.setViewportSize({ width, height: 900 });
         await page.goto(`${base}/org/admins`);
         await list().getByText('Records: 3', { exact: false }).waitFor();
+        /* App finding (batch 18): PageHeader's primary action is display:none at 904px and under
+           (anvatrix/layer.css) and nothing re-surfaces it, so a phone has no "Add admin" at all.
+           Recorded and asserted at the end so the desktop pass still runs in full. */
+        if (!(await page.getByRole('button', { name: 'Add admin', exact: true }).filter({ visible: true }).count())) {
+            report.appFindings.push(`${width}px: no visible "Add admin" button (PageHeader primary hidden at 904px and under)`);
+            continue;
+        }
 
         /* ── the drawer is NOT dirty before anything is typed ───────────── */
         await page.getByRole('button', { name: 'Add admin', exact: true }).filter({ visible: true }).first().click();
@@ -177,7 +193,7 @@ try {
            real pointer click lands on the drawer. dispatchEvent reaches the
            scrim's own onClick, which is the handler FormDrawer wires to
            requestClose. */
-        await page.locator('.drawer-scrim.is-open').dispatchEvent('click');
+        await page.locator('.ax-drawer-scrim[data-state="open"]').dispatchEvent('click');
         await guard().waitFor();
         assert.equal(await drawer().isVisible(), true, `${width}px: the scrim opens the guard too`);
 
@@ -211,11 +227,49 @@ try {
     }));
     assert.equal(cached.includes(SYNTHETIC_PASSWORD), false, 'the typed password is in no browser storage');
 
+    /* Phone layout (owner 24-Sep-2026): the Add admin drawer with a password
+       typed, and the discard guard over it, on a touch phone at 360 / 390 /
+       430. Nothing is saved. */
+    report.phoneLayout = [];
+    const phoneDrawer = async (phone) => {
+        await phone.goto(`${base}/org/admins`);
+        await phone.locator('#org-admins-list').getByText('Records: 3', { exact: false }).waitFor();
+        await phone.locator('.ax-actionbar').getByRole('button', { name: 'Add admin', exact: true }).click();
+        const phoneAdd = phone.getByRole('dialog', { name: 'Add admin', exact: true });
+        await phoneAdd.locator('#org-admins-password').fill(SYNTHETIC_PASSWORD);
+        return phoneAdd;
+    };
+    await phoneSweep(browser, {
+        name: 'password-dirty-guard', output, results: report.phoneLayout,
+        prepare: async (phoneContext) => { await phoneContext.addInitScript(seedSession); await phoneContext.route('**/*', answer); },
+        onPage: (phone) => {
+            phone.on('pageerror', (error) => report.pageErrors.push(error.message));
+            /* Leaving a dirty drawer for the next state raises the browser's own
+               beforeunload prompt (the page's leave guard): accepted, so the next
+               state loads. Any other native dialog is still a failure. */
+            phone.on('dialog', async (native) => {
+                if (native.type() === 'beforeunload') { await native.accept(); return; }
+                report.nativeConfirms.push({ type: native.type(), message: native.message() });
+                await native.dismiss();
+            });
+        },
+        states: [
+            { label: 'add drawer with password', checks: ['overflow', 'edges', 'rows', 'touch'], open: phoneDrawer },
+            { label: 'discard guard', checks: ['overflow', 'edges', 'rows', 'touch'], open: async (phone) => {
+                const phoneAdd = await phoneDrawer(phone);
+                await phoneAdd.getByRole('button', { name: 'Cancel', exact: true }).click();
+                await phone.getByRole('alertdialog', { name: 'Discard admin changes?', exact: true }).waitFor();
+            } },
+        ],
+    });
+    report.checks.push({ phoneLayoutProbe: 'pass', widths: [360, 390, 430] });
+
     /* The only write allowed on a read-only page is the realtime ticket. */
     const disallowed = report.writes.filter((write) => write.endpoint !== '/api/events/ticket');
     assert.deepEqual(disallowed, [], 'nothing was saved: the guard was exercised, never the save');
     assert.deepEqual(report.nativeConfirms, [], 'no native dialog was raised');
     assert.deepEqual(report.pageErrors, [], 'the page raised no error');
+    assert.deepEqual(report.appFindings, [], 'App findings (see report.appFindings)');
     report.status = 'pass';
 } catch (problem) {
     report.status = 'fail';

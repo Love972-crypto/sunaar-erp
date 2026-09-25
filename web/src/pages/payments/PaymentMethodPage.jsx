@@ -9,7 +9,7 @@ import { paymentsApi } from '../../api/payments.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { Surface, PageHeader, Tools } from '../../anvatrix/Chrome.jsx';
 import { Button } from '../../anvatrix/Button.jsx';
-import { Banner, EmptyState, Pager, RecordList, SkeletonRows, Stat } from '../../anvatrix/Data.jsx';
+import { Banner, EmptyState, Pager, RecordList, SkeletonRows, Stat, keepDates } from '../../anvatrix/Data.jsx';
 import { MISSING, formatDate, formatMoney, formatRange } from '../../anvatrix/format.js';
 import { formatPctKnown, fullN, prettyDate } from '../../utils/numberFormat.js';
 import { toReportCsv, downloadCsv, fetchAllPages } from '../../utils/csv.js';
@@ -17,6 +17,7 @@ import { getApiErrorMessage } from '../../utils/errorText.js';
 import {
     paymentNumber, paymentMoney, paymentMoneyTitle, paymentDifferenceDetails, paymentCount,
     paymentCoverageLabel, paymentObservedSum, mergePaymentShowrooms, paymentShowroomStatus, paymentGepRows,
+    paymentExact, paymentExactCaption, paymentShowroomCsv,
 } from '../../utils/paymentPresentation.js';
 import { useSalesReportingFilters } from '../../hooks/useSalesReportingFilters.js';
 import { businessToday, reportingRange } from '../../utils/salesReporting.js';
@@ -91,12 +92,30 @@ const moneyFig = (value, hasReport) => {
     if (paymentNumber(value) == null) return { missing: MISSING.noData };
     return { value: formatMoney(value, { compact: true }) };
 };
+/* A KPI tile's caption leads with its exact ₹ unless the tile's own figure
+   (moneyFig's compact ₹1.2K) already is exact (PAYM-03). */
+const tileCaption = (value, caption) => paymentExactCaption(value, caption, moneyFig(value, true).value);
 /* Share %: missing → "No data"; measured 0 stays "0.0%" (never formatPct's "—"). */
 const shareText = (pct) => (paymentNumber(pct) == null ? MISSING.noData : formatPctKnown(pct));
+/* Opened-card figures are exact (PAYM-03): a phone has no hover, and the open
+   card is where a showroom or bill is reconciled against the ERP. */
 const mixLine = (mix = []) => {
     const active = normaliseMix(mix);
     if (!active.length) return 'No method split';
-    return active.map((m) => `${m.label} ${paymentMoney(m.value)} (${shareText(m.pct)})`).join(' · ');
+    return active.map((m) => `${m.label} ${paymentMoneyTitle(m.value)} (${shareText(m.pct)})`).join(' · ');
+};
+/* A compact ₹ in running text (a section subtotal): its exact figure on hover
+   and, since a phone cannot hover, written beside it whenever the compact
+   form hides something (PAYM-03). */
+const MoneyText = ({ value }) => {
+    const exact = paymentExact(value);
+    return <><span title={exact ?? undefined}>{paymentMoney(value)}</span>{paymentExactCaption(value) ? ` (exact ${exact})` : ''}</>;
+};
+/* A subtotal is the plain sum of the rows whose figure is known; when some
+   are unknown it says how many it covers, so it never passes for complete. */
+const observedCoverage = (rows = []) => {
+    const known = rows.filter((row) => paymentNumber(row.value) != null).length;
+    return known && known < rows.length ? ` for ${fullN(known)} of ${fullN(rows.length)} with a figure` : '';
 };
 const rsoLabel = (raw) => {
     const { name, empCode } = rsoDisplay({ name: raw });
@@ -143,11 +162,13 @@ function HealthBillList({ title, subtitle, expectedTotal = 0, status, branchCode
             title: `Invoice #${bill.invoice_no || '—'}`,
             meta: `${prettyDate(bill.sale_date || bill.pay_date)} · ${bill.customer_name || 'Unidentified customer'}`,
             figure: paymentMoney(bill.net_value_diff),
+            exact: paymentExact(bill.net_value_diff),
+            exactLabel: false, // "Sales minus payments" below is the same figure, exact
             facts: [
                 { k: 'Bill identity', v: bill.unique_bill_id || MISSING.noData },
-                { k: 'Sales net', v: paymentMoney(bill.sale_net_value) },
-                { k: 'Payment vouchers', v: paymentMoney(bill.pay_net_value) },
-                { k: 'Sales minus payments', v: paymentMoney(bill.net_value_diff) },
+                { k: 'Sales net', v: paymentMoneyTitle(bill.sale_net_value) },
+                { k: 'Payment vouchers', v: paymentMoneyTitle(bill.pay_net_value) },
+                { k: 'Sales minus payments', v: paymentMoneyTitle(bill.net_value_diff) },
                 { k: 'RSO', v: rsoLabel(bill.rso_name) },
                 { k: 'Comparison', v: `${reason.headline} ${reason.body}` },
             ],
@@ -269,12 +290,14 @@ function ModeBillsSection({ view, viewMeta, from, to, branchCodes = [], rangeLab
         title: `Invoice #${row.invoice_no || '—'}`,
         meta: `${row.branch_code} · ${prettyDate(row.date)} · ${row.cut_name || 'Unidentified customer'}`,
         figure: paymentMoney(row.view_amount),
+        exact: paymentExact(row.view_amount),
+        exactLabel: false, // the mode amount below is the same figure, exact
         facts: [
             { k: 'Bill identity', v: row.unique_bill_id || MISSING.noData },
             { k: 'Customer ID', v: row.customer_id || 'ID unavailable' },
             { k: 'RSO', v: rsoLabel(row.rso_name) },
-            { k: 'Recorded invoice', v: paymentMoney(row.invoice_amt) },
-            { k: label, v: paymentMoney(row.view_amount) },
+            { k: 'Recorded invoice', v: paymentMoneyTitle(row.invoice_amt) },
+            { k: label, v: paymentMoneyTitle(row.view_amount) },
             { k: 'Voucher identity', v: row.doc_id || 'Unavailable' },
         ],
     }));
@@ -328,10 +351,12 @@ function GepIssuedPanel({ from, to, branchCodes = [], byBranchApplied = [], rang
         title: row.name || row.branch_code,
         meta: `${row.branch_code} · ${paymentCoverageLabel(row)}`,
         figure: paymentMoney(row.delta),
+        exact: paymentExact(row.delta),
+        exactLabel: false, // "Period movement" below is the same figure, exact
         facts: [
-            { k: 'Issued', v: paymentMoney(row.total_value) },
-            { k: 'Applied', v: paymentMoney(row.applied) },
-            { k: 'Period movement', v: paymentMoney(row.delta) },
+            { k: 'Issued', v: paymentMoneyTitle(row.total_value) },
+            { k: 'Applied', v: paymentMoneyTitle(row.applied) },
+            { k: 'Period movement', v: paymentMoneyTitle(row.delta) },
             { k: 'Issued receipts', v: paymentCount(row.receipt_count) },
             ...(row.windows || []).map((window) => ({
                 k: `FY ${window.year}`,
@@ -349,9 +374,12 @@ function GepIssuedPanel({ from, to, branchCodes = [], byBranchApplied = [], rang
         >
             <p className="ax-muted">Issued vouchers come from purchase-ledger events; applied vouchers come from invoice payment records.</p>
             <div className="ax-field-grid">
-                <Stat label="Issued · eligible roster" value={paymentMoney(data?.totals?.value)} missing={paymentNumber(data?.totals?.value) == null ? MISSING.noData : undefined} />
-                <Stat label="Applied · observed subtotal" value={paymentMoney(paymentObservedSum(rows, 'applied'))} missing={paymentObservedSum(rows, 'applied') == null ? MISSING.noData : undefined} />
-                <Stat label={`Movement · ${paired.length} paired`} value={paymentMoney(paymentObservedSum(paired, 'delta'))} missing={paymentObservedSum(paired, 'delta') == null ? MISSING.noData : undefined} />
+                <Stat label="Issued · eligible roster" value={paymentMoney(data?.totals?.value)} missing={paymentNumber(data?.totals?.value) == null ? MISSING.noData : undefined}
+                    exact={paymentExact(data?.totals?.value)} caption={paymentExactCaption(data?.totals?.value) || undefined} />
+                <Stat label="Applied · observed subtotal" value={paymentMoney(paymentObservedSum(rows, 'applied'))} missing={paymentObservedSum(rows, 'applied') == null ? MISSING.noData : undefined}
+                    exact={paymentExact(paymentObservedSum(rows, 'applied'))} caption={paymentExactCaption(paymentObservedSum(rows, 'applied')) || undefined} />
+                <Stat label={`Movement · ${paired.length} paired`} value={paymentMoney(paymentObservedSum(paired, 'delta'))} missing={paymentObservedSum(paired, 'delta') == null ? MISSING.noData : undefined}
+                    exact={paymentExact(paymentObservedSum(paired, 'delta'))} caption={paymentExactCaption(paymentObservedSum(paired, 'delta')) || undefined} />
                 <Stat label="Issued receipts" value={paymentCount(data?.totals?.receipts)} missing={paymentNumber(data?.totals?.receipts) == null ? MISSING.noData : undefined} />
             </div>
             {data && gepQ.refreshError ? <Banner tone="warning" title="Issued source could not refresh" body="Previous results remain displayed." /> : null}
@@ -386,6 +414,10 @@ export const PaymentMethodPage = () => {
     const [showroomPage, setShowroomPage] = useState(1);
     const [rsoQ, setRsoQ] = useState('');
     const [rsoPage, setRsoPage] = useState(1);
+    /* PAYM-02: the one showroom whose bill lists are open. Only it mounts its
+       drill-down, so its /payments/bill-health reads start when it is opened -
+       never up to 50 showrooms × 6 lists on every page load. */
+    const [openShowroom, setOpenShowroom] = useState(null);
 
     useEffect(() => {
         setDraftFrom(from);
@@ -409,6 +441,7 @@ export const PaymentMethodPage = () => {
         setRsoPage(1);
         setShowroomPage(1);
         setShowroomStatus('all');
+        setOpenShowroom(null);
     }, [view, from, to, branchCodes]);
 
     const totals = data?.totals || {};
@@ -531,32 +564,15 @@ export const PaymentMethodPage = () => {
         return [...set].sort();
     };
 
+    /* PAYM-01: the showroom file carries the reconciliation half again (sales
+       net, vouchers, difference, bill counts per group), why a showroom is
+       blank ("Trading date not set" …), and how many selected showrooms have
+       observed collection records. */
     const exportShowroomsCsv = () => {
-        const merged = mergePaymentShowrooms(branches, showroomHealth);
-        const codes = collectMethodCodes();
-        const rows = merged.map((r, idx) => ({
-            rank: idx + 1,
-            code: r.code,
-            name: r.name,
-            value: paymentNumber(r.value),
-            bills: paymentNumber(r.bills),
-            customers: paymentNumber(r.customers),
-            status: paymentShowroomStatus(r).label,
-            ...flattenMethodMix(r.method_mix),
-        }));
-        const cols = [
-            { key: 'rank', label: 'Rank' },
-            { key: 'code', label: 'Code', text: true },
-            { key: 'name', label: 'Showroom' },
-            { key: 'value', label: 'Collection (₹)' },
-            { key: 'bills', label: 'Bills' },
-            { key: 'customers', label: 'Customers' },
-            { key: 'status', label: 'Comparison' },
-            ...codes.map((c) => ({ key: `mode_${c}`, label: `${c} (₹)` })),
-        ];
+        const { rows, cols, coverage } = paymentShowroomCsv(branches, showroomHealth, byMode.map((m) => m.mode));
         downloadCsv(
             `payments-showrooms-${from}-to-${to}.csv`,
-            toReportCsv(paymentsExportMeta({ report: `${meta.label} — showroom collection`, from, to, branchCodes }), rows, cols),
+            toReportCsv(paymentsExportMeta({ report: `${meta.label} — showroom collection and reconciliation`, from, to, branchCodes, coverage }), rows, cols),
         );
     };
 
@@ -594,12 +610,14 @@ export const PaymentMethodPage = () => {
             title: m.label,
             meta: m.mode.toUpperCase(),
             figure: paymentMoney(m.value),
+            exact: paymentExact(m.value),
+            exactLabel: 'Exact amount',
             facts: [
                 { k: 'Share', v: shareText(m.pct) },
                 { k: 'Showrooms with records', v: fullN(showrooms.length) },
                 ...showrooms.slice(0, 12).map((b) => {
                     const hit = (b.method_mix || []).find((x) => String(x.mode || '').toLowerCase() === m.mode);
-                    return { k: b.code, v: `${b.name || b.code} · ${paymentMoney(hit?.value)}` };
+                    return { k: b.code, v: `${b.name || b.code} · ${paymentMoneyTitle(hit?.value)}` };
                 }),
             ],
         };
@@ -623,16 +641,18 @@ export const PaymentMethodPage = () => {
                 </>
             ),
             figure: paymentMoney(row.value),
+            exact: paymentExact(row.value),
+            exactLabel: false, // "Collection" below is the same figure, exact
             facts: [
-                { k: 'Collection', v: paymentMoney(row.value) },
+                { k: 'Collection', v: paymentMoneyTitle(row.value) },
                 { k: 'Payment bills', v: paymentCount(row.bills) },
                 { k: 'Customers', v: paymentCount(row.customers) },
-                { k: 'Sales net', v: paymentMoney(row.sale_net_value) },
-                { k: 'Payment vouchers', v: paymentMoney(row.pay_net_value) },
-                { k: 'Sales minus payments', v: paymentMoney(row.value_diff) },
+                { k: 'Sales net', v: paymentMoneyTitle(row.sale_net_value) },
+                { k: 'Payment vouchers', v: paymentMoneyTitle(row.pay_net_value) },
+                { k: 'Sales minus payments', v: paymentMoneyTitle(row.value_diff) },
                 { k: 'Method mix', v: mixLine(row.method_mix) },
             ],
-            actions: <ShowroomHealthDrilldown row={row} from={from} to={to} />,
+            actions: openShowroom === row.code ? <ShowroomHealthDrilldown row={row} from={from} to={to} /> : null,
         };
     });
 
@@ -641,6 +661,8 @@ export const PaymentMethodPage = () => {
         title: rsoLabel(row.name),
         meta: rangeLabel,
         figure: paymentMoney(row.value),
+        exact: paymentExact(row.value),
+        exactLabel: 'Exact collection',
         facts: [
             { k: 'Bills', v: paymentCount(row.bills) },
             { k: 'Customers', v: paymentCount(row.customers) },
@@ -653,10 +675,13 @@ export const PaymentMethodPage = () => {
 
     return (
         <Surface>
+            {/* Refresh is the header's own action, as on Home and Sales: as the
+                docked primary it filled the phone action bar with one borderless
+                word (owner, 24-Sep-2026: "Mobile me UI ache se align nahi hai"). */}
             <PageHeader
                 title={meta.label}
                 subtitle={meta.tag}
-                primary={<Button label={busy ? 'Refreshing…' : 'Refresh'} variant="ghost" disabled={busy} onClick={() => insightsQ.refetch()} />}
+                secondary={<Button label={busy ? 'Refreshing…' : 'Refresh'} variant="ghost" disabled={busy} onClick={() => insightsQ.refetch()} />}
             />
 
             <Tools
@@ -738,18 +763,22 @@ export const PaymentMethodPage = () => {
                             label={headlineLabel}
                             value={headlineFig.value}
                             missing={headlineFig.missing}
-                            caption={view === 'dashboard'
+                            exact={paymentExact(headlineValue)}
+                            caption={tileCaption(headlineValue, view === 'dashboard'
                                 ? `Invoice gross ${paymentMoney(returns?.gross_value)} − returns ${paymentMoney(returns?.return_value)} · ${rangeLabel}`
-                                : `${headlineBasis === 'mode-gross' ? 'Gross collection (this mode)' : 'Mode total'} · ${rangeLabel}`}
+                                : `${headlineBasis === 'mode-gross' ? 'Gross collection (this mode)' : 'Mode total'} · ${rangeLabel}`)}
                         />
                         {view === 'dashboard' ? (
-                            <Stat label="Invoice gross" value={moneyFig(returns?.gross_value, hasReport).value} missing={moneyFig(returns?.gross_value, hasReport).missing} caption={`Before GRN · ${paymentCount(headlineBills)} bills`} />
+                            <Stat label="Invoice gross" value={moneyFig(returns?.gross_value, hasReport).value} missing={moneyFig(returns?.gross_value, hasReport).missing}
+                                exact={paymentExact(returns?.gross_value)} caption={tileCaption(returns?.gross_value, `Before GRN · ${paymentCount(headlineBills)} bills`)} />
                         ) : null}
                         {view === 'dashboard' ? (
-                            <Stat label="GRN returns" value={moneyFig(returns?.return_value, hasReport).value} missing={moneyFig(returns?.return_value, hasReport).missing} caption={`${paymentCount(returns?.bills_with_return)} bills with returns`} />
+                            <Stat label="GRN returns" value={moneyFig(returns?.return_value, hasReport).value} missing={moneyFig(returns?.return_value, hasReport).missing}
+                                exact={paymentExact(returns?.return_value)} caption={tileCaption(returns?.return_value, `${paymentCount(returns?.bills_with_return)} bills with returns`)} />
                         ) : null}
                         {view === 'dashboard' && recon ? (
-                            <Stat label="Sales ↔ pay diff" value={moneyFig(recon.diff_net, hasReport).value} missing={moneyFig(recon.diff_net, hasReport).missing} caption={`Sales net ${paymentMoney(recon.sales_net)} − vouchers ${paymentMoney(recon.pay_net)}`} />
+                            <Stat label="Sales ↔ pay diff" value={moneyFig(recon.diff_net, hasReport).value} missing={moneyFig(recon.diff_net, hasReport).missing}
+                                exact={paymentExact(recon.diff_net)} caption={tileCaption(recon.diff_net, `Sales net ${paymentMoney(recon.sales_net)} − vouchers ${paymentMoney(recon.pay_net)}`)} />
                         ) : null}
                         <Stat
                             label="Payment methods"
@@ -761,9 +790,10 @@ export const PaymentMethodPage = () => {
                             label={view === 'dashboard' ? 'Average bill (net)' : `Average ${meta.amountLabel.split(' ')[0]}/bill`}
                             value={avgFig.value}
                             missing={avgFig.missing}
-                            caption={view === 'dashboard'
+                            exact={paymentExact(avgBill)}
+                            caption={tileCaption(avgBill, view === 'dashboard'
                                 ? `Net ÷ ${paymentCount(headlineBills)} bills`
-                                : `${meta.amountLabel} ÷ ${paymentCount(totals.bills)} bills`}
+                                : `${meta.amountLabel} ÷ ${paymentCount(totals.bills)} bills`)}
                         />
                         <Stat
                             label="Customers touched"
@@ -776,7 +806,7 @@ export const PaymentMethodPage = () => {
                     <Section
                         id="pmx-methods"
                         title="Payment method mix"
-                        sub={`${activeModes.length} methods with nonzero amounts · ${paymentMoney(methodSummary?.total)} · ${rangeLabel}`}
+                        sub={<>{`${activeModes.length} methods with nonzero amounts · `}<MoneyText value={methodSummary?.total} />{keepDates(` · ${rangeLabel}`)}</>}
                         empty={activeModes.length === 0}
                         emptyTitle="No observed method amounts"
                         emptyBody="No nonzero method amounts were reported for this selection."
@@ -789,7 +819,7 @@ export const PaymentMethodPage = () => {
                     <Section
                         id="pmx-showrooms"
                         title="Showroom collection & health"
-                        sub={`${fullN(mergedShowrooms.length)} selected showrooms · observed subtotal ${paymentMoney(paymentObservedSum(mergedShowrooms, 'value'))} · ${rangeLabel}`}
+                        sub={<>{`${fullN(mergedShowrooms.length)} selected showrooms · observed subtotal `}<MoneyText value={paymentObservedSum(mergedShowrooms, 'value')} />{keepDates(`${observedCoverage(mergedShowrooms)} · ${rangeLabel}`)}</>}
                         empty={filteredShowrooms.length === 0}
                         emptyTitle="No showrooms match this filter"
                         emptyBody="Change the status or search to show the selected roster."
@@ -813,14 +843,14 @@ export const PaymentMethodPage = () => {
                             ]}
                         />
                         <p className="ax-muted">An observed match compares available records only. Missing source records do not establish an unpaid balance.</p>
-                        <RecordList items={showroomItems} empty="No showrooms match this filter" />
+                        <RecordList items={showroomItems} empty="No showrooms match this filter" openId={openShowroom} onOpenChange={(next) => setOpenShowroom(next)} />
                         <Pager page={showroomPage} pages={filteredShowrooms.length ? showroomPages : 0} records={filteredShowrooms.length} recordLabel="Showrooms" onGo={setShowroomPage} />
                     </Section>
 
                     <Section
                         id="pmx-rsos"
                         title="RSO wise payments"
-                        sub={`${fullN(rsoRows.length)} RSO groups · displayed subtotal ${paymentMoney(paymentObservedSum(rsoRows, 'value'))} · ${rangeLabel}`}
+                        sub={<>{`${fullN(rsoRows.length)} RSO groups · displayed subtotal `}<MoneyText value={paymentObservedSum(rsoRows, 'value')} />{keepDates(`${observedCoverage(rsoRows)} · ${rangeLabel}`)}</>}
                         empty={filteredRsos.length === 0}
                         emptyTitle="No RSO payment records"
                         emptyBody={rsoQ ? `No RSO matches “${rsoQ}”.` : 'No records were observed for this selection.'}

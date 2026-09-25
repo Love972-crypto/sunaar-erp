@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { pool } from '../src/config/db.js';
+import { PAGINATION_PAGE_SIZE } from '../src/utils/pagination.js';
 import {
     getMissingEmpCode,
     getUntargeted,
@@ -33,7 +34,7 @@ const alphaKey = (value) => {
     return out;
 };
 
-test('missing employee-code queue fixes page-size overrides at 50', async () => {
+test('missing employee-code queue fixes page-size overrides at the fixed PAGINATION_PAGE_SIZE', async () => {
     const originalQuery = pool.query;
     const sourceRows = Array.from({ length: 123 }, (_, index) => ({
         branch_id: 1,
@@ -58,17 +59,17 @@ test('missing employee-code queue fixes page-size overrides at 50', async () => 
 
         assert.equal(state.status, 200);
         assert.equal(state.body.page, 3);
-        assert.equal(state.body.perPage, 50);
+        assert.equal(state.body.perPage, PAGINATION_PAGE_SIZE);
         assert.equal(state.body.total, 123);
-        assert.equal(state.body.pages, 3);
-        assert.equal(state.body.rows.length, 23);
-        assert.equal(state.body.rows[0].value, 23);
+        assert.equal(state.body.pages, Math.ceil(123 / PAGINATION_PAGE_SIZE));
+        assert.equal(state.body.rows.length, Math.max(0, Math.min(PAGINATION_PAGE_SIZE, 123 - (3 - 1) * PAGINATION_PAGE_SIZE)));
+        assert.equal(state.body.rows[0].value, 123 - (3 - 1) * PAGINATION_PAGE_SIZE);
     } finally {
         pool.query = originalQuery;
     }
 });
 
-test('active and inactive untargeted queues have independent fixed-50 pages', async () => {
+test('active and inactive untargeted queues have independent fixed PAGINATION_PAGE_SIZE pages', async () => {
     const originalQuery = pool.query;
     const sourceRows = Array.from({ length: 196 }, (_, index) => ({
         rsoname: `RSO-${index + 1}`,
@@ -110,10 +111,10 @@ test('active and inactive untargeted queues have independent fixed-50 pages', as
         assert.equal(activeHarness.state.status, 200);
         assert.equal(activeHarness.state.body.status, 'active');
         assert.equal(activeHarness.state.body.page, 3);
-        assert.equal(activeHarness.state.body.perPage, 50);
+        assert.equal(activeHarness.state.body.perPage, PAGINATION_PAGE_SIZE);
         assert.equal(activeHarness.state.body.total, 123);
-        assert.equal(activeHarness.state.body.pages, 3);
-        assert.equal(activeHarness.state.body.rows.length, 23);
+        assert.equal(activeHarness.state.body.pages, Math.ceil(123 / PAGINATION_PAGE_SIZE));
+        assert.equal(activeHarness.state.body.rows.length, Math.max(0, Math.min(PAGINATION_PAGE_SIZE, 123 - (3 - 1) * PAGINATION_PAGE_SIZE)));
 
         const inactiveHarness = responseHarness();
         await getUntargeted({
@@ -125,10 +126,10 @@ test('active and inactive untargeted queues have independent fixed-50 pages', as
         assert.equal(inactiveHarness.state.status, 200);
         assert.equal(inactiveHarness.state.body.status, 'inactive');
         assert.equal(inactiveHarness.state.body.page, 2);
-        assert.equal(inactiveHarness.state.body.perPage, 50);
+        assert.equal(inactiveHarness.state.body.perPage, PAGINATION_PAGE_SIZE);
         assert.equal(inactiveHarness.state.body.total, 73);
-        assert.equal(inactiveHarness.state.body.pages, 2);
-        assert.equal(inactiveHarness.state.body.rows.length, 23);
+        assert.equal(inactiveHarness.state.body.pages, Math.ceil(73 / PAGINATION_PAGE_SIZE));
+        assert.equal(inactiveHarness.state.body.rows.length, Math.max(0, Math.min(PAGINATION_PAGE_SIZE, 73 - (2 - 1) * PAGINATION_PAGE_SIZE)));
     } finally {
         pool.query = originalQuery;
     }

@@ -45,6 +45,11 @@ export const salesApi = {
     pulse:        ({ asOf, from, to, cat, branchCode, branchCodes } = {}) =>
         api.get(`/sales/pulse${buildQS({ asOf, from, to, cat, branchCode, branchCodes })}`, { timeout: 60_000 }).then(r => r.data),
 
+    /* Kitty gross new / new accounts / JewelDB collection for a range, with the
+       stored month or period window that answers it (never split by day). */
+    kittyWindow:  ({ from, to, branchCodes } = {}) =>
+        api.get(`/sales/kitty-window${buildQS({ from, to, branchCodes })}`, { timeout: 60_000 }).then(r => r.data),
+
     /* Single-day snapshot (yesterday / today live) */
     day:          ({ date, cat, branchCode, branchCodes } = {}) =>
         api.get(`/sales/day${buildQS({ date, cat, branchCode, branchCodes })}`, { timeout: 60_000 }).then(r => r.data),

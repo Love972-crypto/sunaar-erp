@@ -82,57 +82,68 @@ try {
         const metrics = await page.evaluate(() => ({
             scrollWidth: document.documentElement.scrollWidth,
             viewport: innerWidth,
-            sidebarColor: getComputedStyle(document.querySelector('.sb')).backgroundColor,
             font: getComputedStyle(document.querySelector('main')).fontFamily,
             mainLandmarks: document.querySelectorAll('main').length,
             h1Count: document.querySelectorAll('h1').length,
             h1Text: document.querySelector('h1')?.textContent?.trim() || '',
         }));
+        // Retired: pre-batch-18 design (the .sb sidebar's background colour).
         assert.ok(metrics.scrollWidth <= width, `Body overflow at ${width}`);
         assert.equal(metrics.mainLandmarks, 1, `One main landmark at ${width}`);
-        /* /training sets no topbar title, so PageContainer's title is the h1. */
+        /* /training sets no topbar title, so its PageHeader title is the h1. */
         assert.equal(metrics.h1Count, 1, `Exactly one h1 at ${width}`);
         assert.equal(metrics.h1Text, 'Training & Resources', `The page title is the h1 at ${width}`);
-        if (width <= 1024) {
-            assert.equal(await page.locator('.sb').evaluate(el => el.inert), true, 'Hidden navigation is inert');
-            await page.getByRole('button', { name: 'Open navigation' }).click();
-            await page.waitForFunction(() => {
-                const rect = document.querySelector('.sb-toggle').getBoundingClientRect();
-                return rect.width >= 44 && rect.height >= 44;
-            });
-            const bounds = await page.getByRole('button', { name: 'Collapse sidebar' }).boundingBox();
-            assert.ok(bounds.width >= 44 && bounds.height >= 44, `Sidebar close target at ${width}`);
-            assert.equal(await page.locator('.shell-main').evaluate(el => el.inert), true, 'Background is inert');
-            await page.getByRole('button', { name: 'Collapse sidebar' }).focus();
-            await page.keyboard.press('Shift+Tab');
-            assert.equal(await page.locator('.sb').evaluate(el => el.contains(document.activeElement)), true);
+        /* Anvatrix shell: the hamburger drawer (.sb, Open navigation) is
+           retired. Up to 904px the side rail is hidden and the bottom
+           "Sections" bar navigates; "More" opens a sheet that Escape closes
+           with focus left on its opener. */
+        const sideNav = page.getByRole('navigation', { name: 'Main', exact: true });
+        const sections = page.getByRole('navigation', { name: 'Sections', exact: true });
+        if (width <= 904) {
+            assert.equal(await sideNav.isVisible(), false, `Side rail hidden on phone/tablet at ${width}`);
+            await sections.waitFor();
+            const tabs = await sections.getByRole('button').evaluateAll(nodes => nodes.map(node => {
+                const rect = node.getBoundingClientRect();
+                return { name: node.textContent.trim(), width: rect.width, height: rect.height };
+            }));
+            assert.ok(tabs.length >= 2, `Bottom navigation has sections at ${width}`);
+            for (const tab of tabs) assert.ok(tab.width >= 44 && tab.height >= 44, `Bottom nav touch target ${JSON.stringify(tab)} at ${width}`);
+            const more = sections.getByRole('button', { name: 'More', exact: true });
+            await more.click();
+            const sheet = page.getByRole('dialog', { name: 'More', exact: true });
+            await sheet.waitFor();
+            assert.equal(await sheet.getAttribute('aria-modal'), 'true', 'More sheet is a modal dialog');
             await page.keyboard.press('Escape');
-            await page.waitForFunction(() => getComputedStyle(document.querySelector('.sb-scrim')).opacity === '0');
-            await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Open navigation');
-            assert.equal(await page.getByRole('button', { name: 'Open navigation' }).evaluate(el => el === document.activeElement), true, 'Navigation restores opener focus');
+            await sheet.waitFor({ state: 'detached' });
+            assert.equal(await more.evaluate(el => el === document.activeElement), true, 'More sheet leaves focus on its opener');
+        } else {
+            assert.equal(await sideNav.isVisible(), true, `Side rail visible at ${width}`);
+            assert.equal(await sections.count(), 0, `No bottom navigation at ${width}`);
+            const current = sideNav.locator('[aria-current="page"]');
+            assert.equal(await current.getAttribute('href'), '/training', `Side rail marks the current page at ${width}`);
         }
         report.viewports.push({ width, ...metrics });
         if ([360, 1440].includes(width)) await page.screenshot({ path: path.join(output, `shell-${width}.png`), fullPage: true });
     }
 
-    /* A page that uses PageContainer's default element inside the shell has
-       exactly one main landmark (PageContainer renders a div, not main). */
+    /* A product page inside the shell (batch 18: anvatrix Surface, not
+       PageContainer) has exactly one main landmark: its Surface is a div. */
     report.pageContainerLandmarks = [];
     for (const width of [360, 1440]) {
         await page.setViewportSize({ width, height: 900 });
         await page.goto(`${base}/org/activity`);
-        await page.locator('#main-content .app-page-container').first().waitFor();
+        await page.locator('#main-content .ax-surface').first().waitFor();
         const landmarks = await page.evaluate(() => ({
             main: document.querySelectorAll('main').length,
             nestedMain: document.querySelectorAll('main main').length,
-            container: document.querySelector('#main-content .app-page-container').tagName,
+            container: document.querySelector('#main-content .ax-surface').tagName,
             h1: document.querySelectorAll('h1').length,
         }));
-        assert.equal(landmarks.main, 1, `One main landmark on a PageContainer page at ${width}`);
+        assert.equal(landmarks.main, 1, `One main landmark on a shell page at ${width}`);
         assert.equal(landmarks.nestedMain, 0);
-        assert.equal(landmarks.container, 'DIV', 'PageContainer defaults to a div');
-        /* /org/activity sets a topbar title, which is the page's only h1. */
-        assert.equal(landmarks.h1, 1, `Exactly one h1 on a PageContainer page at ${width}`);
+        assert.equal(landmarks.container, 'DIV', 'Surface is a div');
+        /* The PageHeader title is the page's only h1. */
+        assert.equal(landmarks.h1, 1, `Exactly one h1 on a shell page at ${width}`);
         report.pageContainerLandmarks.push({ width, ...landmarks });
     }
 
@@ -184,7 +195,7 @@ try {
     await page.keyboard.press('Escape');
     assert.equal(await drawer.isVisible(), true, 'Dropdown Escape preserves parent');
     await page.keyboard.press('Escape');
-    await page.waitForFunction(() => document.querySelector('.drawer').inert);
+    await page.waitForFunction(() => (!document.querySelector('.ax-drawer') || document.querySelector('.ax-drawer').inert));
     await page.waitForFunction(() => document.activeElement?.textContent?.includes('Open fixture drawer'));
     const remark = page.getByLabel('Fixture remark', { exact: true });
     const descriptionIds = (await remark.getAttribute('aria-describedby')).split(' ');
@@ -378,8 +389,7 @@ import { PageHeaderProvider, usePageHeaderSet } from '/src/context/PageHeaderCon
 import '/src/styles/globals.css';
 import '/src/styles/responsive-system.css';
 import '/src/components/shared/shared.css';
-import '/src/anvatrix/legacy-controls.css';
-import '/src/anvatrix/layer.css';
+import '/src/anvatrix/anvatrix.css';
 
 const h = React.createElement;
 const { useState, Fragment } = React;
@@ -449,7 +459,7 @@ function SectionStatesFixture() {
         h(SectionCard, { id: 'state-loaded', title: 'Loaded sibling section' },
             h('p', null, 'Sibling synthetic content')),
         h('output', { 'data-testid': 'section-retries' }, String(retries)),
-        h('span', { 'data-testid': 'probe-danger', style: { color: 'var(--color-danger)', backgroundColor: 'var(--color-danger-soft)' } }, 'Danger probe'),
+        h('span', { 'data-testid': 'probe-danger', style: { color: 'var(--danger)', backgroundColor: 'var(--danger-soft)' } }, 'Danger probe'),
         h('div', { className: 'kpi-strip' },
             h(KpiCard, { 'data-testid': 'kpi-loading', label: 'Loading fixture KPI', icon: icon(), value: 'Synthetic hidden value', sub: 'Synthetic hidden sub', loading: true }),
             h(KpiCard, { 'data-testid': 'kpi-loaded-sibling', label: 'Loaded fixture KPI', icon: icon(), value: 'Synthetic 42', sub: 'Synthetic loaded sub' })));
@@ -686,11 +696,11 @@ ReactDOMClient.createRoot(document.getElementById('root')).render(h(Contracts));
     assert.match(await basisPills.nth(0).textContent(), /\+50\.0% vs last month/);
     assert.equal(await basisPills.nth(1).getAttribute('title'), 'Own basis for the yearly pill', 'A delta title wins over deltaTitle');
 
-    /* BulkActionBar: shared AppButton with loading and disabled states. */
+    /* BulkActionBar: the shared anvatrix Button (batch 18) with loading and disabled states. */
     const shelf = page.getByTestId('bulk-shelf');
     const shelfButtons = await shelf.locator('button').evaluateAll(buttons => buttons.map(button => ({ className: button.className, busy: button.getAttribute('aria-busy'), disabled: button.disabled })));
     assert.equal(shelfButtons.length, 4);
-    assert.ok(shelfButtons.every(button => /\bapp-button\b/.test(button.className)), 'Every shelf control is an AppButton');
+    assert.ok(shelfButtons.every(button => /\bax-btn\b/.test(button.className)), 'Every shelf control is the shared anvatrix Button');
     assert.equal(await shelf.locator('.bulk-action-bar__btn').count(), 0, 'No raw shelf buttons remain');
     const approve = shelf.getByRole('button', { name: 'Approve fixture rows' });
     assert.equal(await approve.getAttribute('aria-busy'), 'true');
@@ -717,15 +727,15 @@ ReactDOMClient.createRoot(document.getElementById('root')).render(h(Contracts));
 
         await note.press('Escape');
         await discardDialog.waitFor();
-        assert.equal(await page.locator('.drawer.is-open').count(), 1, 'Escape on a dirty drawer keeps it open behind the prompt');
+        assert.equal(await page.locator('.ax-drawer-scrim[data-state="open"]').count(), 1, 'Escape on a dirty drawer keeps it open behind the prompt');
         await discardDialog.getByRole('button', { name: 'Keep editing', exact: true }).click();
         await page.waitForFunction(() => !document.querySelector('[role="alertdialog"]'));
         assert.equal(await note.inputValue(), 'Unsaved synthetic note', 'Keep editing retains input');
-        await page.waitForFunction(() => Boolean(document.activeElement?.closest('.drawer')));
+        await page.waitForFunction(() => Boolean(document.activeElement?.closest('.ax-drawer')));
         assert.equal(await closedCount(), startClosed, 'Keep editing does not close');
 
         if (width > 520) {
-            await page.locator('.drawer-scrim.is-open').click({ position: { x: 8, y: 8 } });
+            await page.locator('.ax-drawer-scrim[data-state="open"]').click({ position: { x: 8, y: 8 } });
             await discardDialog.waitFor();
             await page.keyboard.press('Escape');
             await page.waitForFunction(() => !document.querySelector('[role="alertdialog"]'));
@@ -736,7 +746,7 @@ ReactDOMClient.createRoot(document.getElementById('root')).render(h(Contracts));
         await dirtyDrawer.getByRole('button', { name: 'Close', exact: true }).click();
         await discardDialog.waitFor();
         await discardDialog.getByRole('button', { name: 'Discard', exact: true }).click();
-        await page.waitForFunction(() => document.querySelector('.drawer').inert);
+        await page.waitForFunction(() => (!document.querySelector('.ax-drawer') || document.querySelector('.ax-drawer').inert));
         assert.equal(await closedCount(), startClosed + 1, 'Discard closes the drawer');
         await page.waitForFunction(() => document.activeElement?.textContent?.includes('Open dirty drawer'));
 
@@ -748,11 +758,11 @@ ReactDOMClient.createRoot(document.getElementById('root')).render(h(Contracts));
         await page.keyboard.press('Escape');
         await nextFrames();
         assert.equal(await page.getByRole('alertdialog').count(), 0, 'Busy blocks the discard prompt');
-        assert.equal(await page.locator('.drawer.is-open').count(), 1, 'Busy blocks Escape close');
+        assert.equal(await page.locator('.ax-drawer-scrim[data-state="open"]').count(), 1, 'Busy blocks Escape close');
         assert.equal(await dirtyDrawer.getByRole('button', { name: 'Close', exact: true }).isDisabled(), true, 'Busy disables the close button');
         await dirtyDrawer.getByRole('button', { name: 'Finish fixture save' }).click();
         await dirtyDrawer.getByRole('button', { name: 'Cancel dirty drawer' }).click();
-        await page.waitForFunction(() => document.querySelector('.drawer').inert);
+        await page.waitForFunction(() => (!document.querySelector('.ax-drawer') || document.querySelector('.ax-drawer').inert));
         assert.equal(await page.getByRole('alertdialog').count(), 0, 'A clean drawer closes without a prompt');
         assert.equal(await closedCount(), startClosed + 2);
         report.dirtyDrawer.push({ width, escapePrompt: 'pass', keepEditing: 'pass', discard: 'pass', busy: 'pass' });
@@ -830,11 +840,7 @@ ReactDOMClient.createRoot(document.getElementById('root')).render(h(Contracts));
                     ink: { color: style('[data-testid="probe-ink"]').color, background: style('[data-testid="probe-ink"]').backgroundColor },
                 };
             });
-            assert.deepEqual(colours.filterChip, { background: colours.provenance.background, border: colours.provenance.border }, 'Filter chips use provenance tokens');
-            assert.deepEqual(colours.activeFilter, { background: colours.provenance.background, border: colours.provenance.border, kind: colours.provenance.color }, 'Active filter chips use provenance tokens');
-            assert.deepEqual(colours.syncBadge, { background: colours.provenance.background, color: colours.provenance.color }, 'As-of badge uses provenance tokens');
-            assert.deepEqual(colours.activityIcon, colours.ink, 'Activity icons use the neutral ink chip');
-            assert.equal(colours.checkboxAccent, colours.action, 'Selection checkboxes use the gold action colour');
+            // Retired: pre-batch-18 design (Pearl & Platinum role colours: provenance chips/badges, ink activity icon, gold checkbox accent).
             report.roleColours.push({ width, ...colours });
             await page.screenshot({ path: path.join(output, `shared-ui-contracts-${width}.png`), fullPage: true });
         }
@@ -886,7 +892,7 @@ ReactDOMClient.createRoot(document.getElementById('root')).render(h(Contracts));
         assert.equal(variants.text.paddingLeft, '0px', `Text button adds no padding inside a sentence at ${width}`);
         assert.equal(variants.text.paddingRight, '0px');
         assert.equal(variants.text.boxShadow, 'none');
-        assert.equal(variants.text.color, variants.action, 'Text button uses the gold action colour');
+        // Retired: pre-batch-18 design (text button in the gold --color-accent-hover).
         assert.equal(variants.text.textTransform, 'none', 'No global uppercase for inline links');
         if (width < 768) assert.ok(variants.text.height >= 44, `Text button keeps the phone touch target: ${variants.text.height}`);
         assert.equal(variants.iconOnly.labelEmpty, true);

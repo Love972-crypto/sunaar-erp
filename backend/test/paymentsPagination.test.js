@@ -2,6 +2,7 @@ import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { pool } from '../src/config/db.js';
+import { PAGINATION_PAGE_SIZE } from '../src/utils/pagination.js';
 import {
     getBillHealth, getInsights, getGepIssued,
     getTransactions,
@@ -25,9 +26,9 @@ const responseHarness = () => {
 
 const fixedPageCases = [
     { page: 1, perPage: undefined, offset: 0 },
-    { page: 2, perPage: 10, offset: 50 },
-    { page: 3, perPage: 50, offset: 100 },
-    { page: 4, perPage: 200, offset: 150 },
+    { page: 2, perPage: 10, offset: 1 * PAGINATION_PAGE_SIZE },
+    { page: 3, perPage: 50, offset: 2 * PAGINATION_PAGE_SIZE },
+    { page: 4, perPage: 200, offset: 3 * PAGINATION_PAGE_SIZE },
 ];
 
 const initialConnect = pool.connect;
@@ -54,7 +55,7 @@ before(async () => {
     pool.connect = async () => ({ query: (sql, params) => /^(BEGIN|COMMIT|ROLLBACK)/.test(sql) ? Promise.resolve({rows:[]}) : pool.query(sql, params), release() {} });
 });
 
-test('payments transactions fix omitted, 10, 50, and 200 page-size requests at 50', async () => {
+test('payments transactions fix omitted, 10, 50, and 200 page-size requests at the fixed PAGINATION_PAGE_SIZE', async () => {
     const originalQuery = pool.query;
     const calls = [];
     const from = '2026-07-01';
@@ -108,7 +109,7 @@ test('payments transactions fix omitted, 10, 50, and 200 page-size requests at 5
                 metadata: { readConsistency: 'repeatable_read_request', rowIdentity: 'invoice_date/source_code/doc_id', grain: 'voucher_source_record' },
                 total: 123,
                 page: expected.page,
-                perPage: 50,
+                perPage: PAGINATION_PAGE_SIZE,
                 rows: [row],
             });
 
@@ -119,7 +120,7 @@ test('payments transactions fix omitted, 10, 50, and 200 page-size requests at 5
             const filterParams = [from, to, 'CHK', [7], '%VIP%'];
             assert.deepEqual(countCall.params, filterParams);
             assert.deepEqual(dataCall.params, filterParams);
-            assert.match(dataCall.sql, new RegExp(`LIMIT 50 OFFSET ${expected.offset}`));
+            assert.match(dataCall.sql, new RegExp(`LIMIT ${PAGINATION_PAGE_SIZE} OFFSET ${expected.offset}`));
             assert.match(dataCall.sql, /_branch_id = ANY\(\$4::int\[\]\)/);
             assert.match(dataCall.sql, /COALESCE\(gep, 0\)\s+<> 0/);
             assert.match(dataCall.sql, /AS cash/);
@@ -191,7 +192,7 @@ test('payments bill-health fixes page size while preserving scope, status filter
                 summary,
                 total: 123,
                 page: expected.page,
-                perPage: 50,
+                perPage: PAGINATION_PAGE_SIZE,
                 rows: [row],
                 selection: { branchCodes: ['CHK'], valid: true },
                 metadata: { readConsistency: 'repeatable_read_request', differenceSign: 'sales_minus_payments', billIdentity: 'fy/branch_id/invoice_no', completeness: 'unverified', summaryScope: 'selected_showrooms_and_dates_before_search_and_status' },
@@ -208,7 +209,7 @@ test('payments bill-health fixes page size while preserving scope, status filter
             assert.deepEqual(summaryCall.params, scopeParams);
             assert.deepEqual(dataCall.params, filteredParams);
             assert.deepEqual(countCall.params, filteredParams);
-            assert.match(dataCall.sql, new RegExp(`LIMIT 50 OFFSET ${expected.offset}`));
+            assert.match(dataCall.sql, new RegExp(`LIMIT ${PAGINATION_PAGE_SIZE} OFFSET ${expected.offset}`));
             assert.match(dataCall.sql, /s\._branch_id = ANY\(\$3::int\[\]\)/);
             assert.match(dataCall.sql, /p\._branch_id = ANY\(\$3::int\[\]\)/);
             assert.match(dataCall.sql, /WHERE match_status = 'DIFF_OTHER'/);

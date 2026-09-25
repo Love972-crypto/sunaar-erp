@@ -1,4 +1,4 @@
-﻿/* U154 on real PostgreSQL: the showroom drill, the RSO drill and the showroom
+/* U154 on real PostgreSQL: the showroom drill, the RSO drill and the showroom
  * grid carry five disjoint category buckets (Gold Plain, Diamond, Antique /
  * PJWS, mapped Others, Unclassified) that add up to the total. The contract
  * test mocks the database; this suite runs the real SQL, so a category scan

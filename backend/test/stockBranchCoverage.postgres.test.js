@@ -1,4 +1,4 @@
-﻿/* W3-08 (STOCK-28): N18 / newly opened branch coverage audit.
+/* W3-08 (STOCK-28): N18 / newly opened branch coverage audit.
  *
  * A showroom is registered weeks before it trades (N18 opened 15-Aug-2026).
  * This suite audits that case end to end: master id and source code,
@@ -19,6 +19,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { PAGINATION_PAGE_SIZE } from '../src/utils/pagination.js';
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import express from 'express';
@@ -275,7 +276,7 @@ test('N18 missing from the source blocks only N18; CHK orders; cross-branch 403;
             assert.deepEqual(capacityOf(own.body.capacity), { norm: 100, stock: 3, commitments: 5, requested: 0, allowance: 92 },
                 'CHK capacity excludes the pending N18 obligation');
             assert.equal(own.body.products.length, 1);
-            assert.equal(own.body.pagination.perPage, 50);
+            assert.equal(own.body.pagination.perPage, PAGINATION_PAGE_SIZE, 'the shared operational page size, never a literal');
 
             for (const actor of [ACTORS.n18Manager, ACTORS.multiManager]) {
                 const n18 = await normVendors(actor, 18);

@@ -9,6 +9,7 @@ import path from 'node:path';
 import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
 import assert from 'node:assert/strict';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
+import { sweepPhoneLayout } from './helpers/mobile-probe.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(path.join(process.env.SUNAAR_QA_NODE_MODULES, 'playwright'));
@@ -23,14 +24,28 @@ await assertFixtureServer(base);
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 let page;
 const text = async (locator) => (await locator.innerText()).replace(/\s+/g, ' ');
-const records = (compact) => page.locator(compact
-    ? '.app-data-table__mobile-record'
-    : '.app-data-table__table > tbody > tr:not(.app-data-table__expanded-row)');
+/* Anvatrix layout (batch 18): one RecordList of cards at every width. Each
+   card head is a disclosure button (title 'CODE · Name', coverage meta, sale
+   figure); its body holds the column facts and, for a trading showroom, the
+   expanded breakdown. The 'Observed total' row is its own one-card list in
+   the summary status, outside the records and the Pager. */
+const recordList = () => page.locator('.showroom-target-table > .ax-list');
+const records = () => recordList().locator(':scope > .ax-list-card');
+const card = (name) => records().filter({ hasText: name });
+const head = (name) => card(name).locator(':scope > .ax-list-head');
+const totalCard = () => page.locator('.showroom-target-table__summary[role="status"] .ax-list-card');
+const pager = () => page.locator('.showroom-target-table > nav.ax-pager');
+const openCard = async (locator) => {
+    const toggle = locator.locator(':scope > .ax-list-head');
+    if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
+    await locator.locator(':scope > .ax-list-body').waitFor({ state: 'visible' });
+};
+const facts = (locator) => locator.locator(':scope > .ax-list-body .ax-list-facts').first();
+const factKeys = async (locator) => (await facts(locator).locator('.ax-list-fact-k').allTextContents()).map((label) => label.trim());
 const rupees = (value) => Number(String(value).replace(/[^\d.-]/g, ''));
-/* U157: the 'Observed total' footer row over the whole selection. */
-const FOOTER_DESKTOP = /Observed total · 4 showrooms ?₹500 ?₹98 ?₹25 ?₹40 · not in total ?₹400 ?87\.5% ?100\.0% ?4 of 5 open/;
-const FOOTER_MOBILE = /Observed total · 4 showrooms.*Total sales ?₹500.*Sale target · base tier ?₹400.*Sale achievement ?87\.5%.*Diamond ?₹98.*Antique \/ PJWS ?₹25.*Kitty gross new ?₹40 · not in total.*Coverage ?4 of 5 open/;
-const footer = (compact) => page.locator(compact ? '.app-data-table__mobile-summary' : '.app-data-table__table > tfoot > tr.app-data-table__summary-row');
+/* U157: the 'Observed total' card over the whole selection. */
+const TOTAL = /Observed total · 4 showrooms.*Total sales ?₹500.*Sale target · base tier ?₹400.*Sale achievement ?87\.5%.*Diamond ?₹98.*Antique \/ PJWS ?₹25.*Kitty gross new ?₹40 · not in total · 3 of 5 open with Kitty records.*Coverage ?4 of 5 open/;
+const FACT_KEYS = ['Total Sales', 'Diamond', 'Antique / PJWS', 'Kitty · gross new (month)', 'Sale target', 'Sale achievement %', 'Share of selection %', 'Coverage'];
 const noPageOverflow = async (label) => assert.ok(
     await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1),
     `${label}: the page must not scroll horizontally`,
@@ -38,14 +53,15 @@ const noPageOverflow = async (label) => assert.ok(
 
 try {
     const context = await browser.newContext({ reducedMotion: 'reduce' });
-    await context.route('**/*', (route) => {
+    const handleRoute = (route) => {
         const url = new URL(route.request().url());
         if (url.origin !== new URL(base).origin || url.pathname.startsWith('/api/')) {
             report.blockedRequests.push(`${route.request().method()} ${url.pathname}`);
             return route.abort();
         }
         return route.continue();
-    });
+    };
+    await context.route('**/*', handleRoute);
     page = await context.newPage();
     page.setDefaultTimeout(20000);
     page.setDefaultNavigationTimeout(60000);
@@ -56,7 +72,7 @@ try {
         const compact = width < 768;
         await page.setViewportSize({ width, height: 1000 });
         await page.goto(fixture);
-        await page.locator('.showroom-target-table .app-pagination').waitFor();
+        await pager().waitFor();
         await page.evaluate(() => document.fonts.ready);
 
         const context = await text(page.locator('.showroom-target-table__context'));
@@ -68,94 +84,81 @@ try {
         assert.match(summary, /Total sales ?₹500/);
         assert.match(summary, /Sale target · base tier ?₹400/);
         assert.match(summary, /Kitty gross new · not in Total Sales ?₹40/);
-        assert.match(summary, /2 of 3 targeted showrooms · 1 without actual records · 4 of 18 showrooms with sale records/);
+        assert.match(summary, /2 of 3 targeted showrooms · 1 without actual records · 4 of 18 showrooms with sale records · 3 of 18 showrooms with Kitty records/,
+            `${width}: the partial Kitty sum says how many showrooms it covers`);
+        /* The target window, the achievement rule and the coverage line wrap; none ends in an ellipsis. */
+        const cut = await page.locator('.showroom-target-table__context .ax-list-meta, .showroom-target-table__summary[role="group"] .ax-list-meta')
+            .evaluateAll((nodes) => nodes.filter((node) => node.scrollWidth > node.clientWidth + 1).map((node) => node.textContent.slice(0, 60)));
+        assert.deepEqual(cut, [], `${width}: no honesty line is cut off`);
+        /* A phone cannot hover: the achievement's own basis is written out there, and only there. */
+        if (compact) assert.match(summary, /Exact · Achievement ₹350 ÷ ₹400/, `${width}: the achievement basis on a phone`);
+        else assert.equal(await page.locator('.showroom-target-table [data-exact-line]').count(), 0, `${width}: exact lines are phone-only`);
 
-        assert.equal(await records(compact).count(), 18, `${width}: all 18 showrooms fit on the fixed 50-row page`);
-        /* U157: one footer row, outside the records, pagination and selection. */
-        assert.equal(await footer(compact).count(), 1, `${width}: one Observed total row`);
-        assert.match(await text(footer(compact)), compact ? FOOTER_MOBILE : FOOTER_DESKTOP, `${width}: observed totals`);
-        if (compact) {
-            assert.equal(await page.getByRole('group', { name: 'Observed total · 4 showrooms' }).count(), 1);
-            assert.equal(await footer(true).locator('input[type="checkbox"], .app-data-table__expand-button').count(), 0, `${width}: the summary card is not a record`);
-        } else {
-            assert.equal(await page.locator('.app-data-table__table > tbody > tr.app-data-table__summary-row').count(), 0, `${width}: the total is not a body row`);
-            assert.equal(await footer(false).locator('th[scope="row"]').innerText(), 'Observed total · 4 showrooms');
-            assert.equal(await footer(false).locator('button, input').count(), 0, `${width}: no expansion or selection on the total`);
-            const title = await footer(false).locator('td').nth(5).locator('[title]').first().getAttribute('title');
-            assert.equal(title, '₹350 ÷ ₹400 base-tier target', `${width}: Σ actual ÷ Σ base target`);
-            const overflow = await page.evaluate(() => {
-                const wrap = document.querySelector('.showroom-target-table .app-data-table__desktop');
-                return wrap.getBoundingClientRect().right - document.documentElement.clientWidth;
-            });
-            assert.ok(overflow <= 1, `${width}: the table frame stays inside the page`);
+        assert.equal(await records().count(), 18, `${width}: all 18 showrooms fit on the fixed 50-row page`);
+        /* U157: one total card, outside the records, the pagination and selection. */
+        assert.equal(await totalCard().count(), 1, `${width}: one Observed total`);
+        assert.equal(await recordList().getByText('Observed total', { exact: false }).count(), 0, `${width}: the total is not a record`);
+        await openCard(totalCard());
+        assert.match(await text(totalCard()), TOTAL, `${width}: observed totals`);
+        assert.equal(await totalCard().locator('[title="₹350 ÷ ₹400 base-tier target"]').count(), 1, `${width}: Σ actual ÷ Σ base target`);
+        if (compact) assert.match(await text(totalCard()), /Sale achievement ?87\.5% ?₹350 ÷ ₹400 base-tier target/, `${width}: and on a phone in words`);
+        assert.equal(await totalCard().locator('input, .ax-list-detail').count(), 0, `${width}: no selection or breakdown on the total`);
+        assert.match(await text(pager()), /Total pages: ?1 ?\|? ?Records: ?18/);
+        assert.match(await text(records().first().locator(':scope > .ax-list-head')), /QA2 · Synthetic Tiered Two/, 'highest achievement first');
+
+        const qa1 = card('Synthetic Targeted One');
+        await openCard(qa1);
+        /* The exact total sales behind the compact figure: the figure's title
+           and, since a phone has no hover, the opened card's first fact. */
+        assert.deepEqual(await factKeys(qa1), ['Exact total sales', ...FACT_KEYS], `${width}: the exact sales, then every column as a card fact`);
+        assert.equal(await qa1.locator(':scope > .ax-list-head .ax-list-figure').getAttribute('title'), '₹50');
+        assert.match(await text(facts(qa1)), /^Exact total sales ?₹50 /);
+        const qa1Facts = await text(facts(qa1));
+        for (const expected of [/Total Sales ?₹50/, /Sale target ?₹100/, /Sale achievement % ?50\.0%/, /Share of selection % ?10\.0%/,
+            /Kitty · gross new \(month\) ?₹30/, /Diamond ?₹8/, /Antique \/ PJWS ?₹5/, /Coverage ?Observed/]) {
+            assert.match(qa1Facts, expected, `${width}: QA1 ${expected}`);
         }
-        assert.match(await text(page.locator('.showroom-target-table .app-pagination')), /Total pages: ?2 ?\|? ?Records: ?18/);
-        /* The phone card's identity is ShowroomName — a code chip beside the
-           name — so 'CODE · Name' is only in its title attribute there; the
-           desktop ShowroomIdentity still prints it. Rows are matched on the
-           name, which is unique across the 18 synthetic showrooms. */
-        assert.match(await text(records(compact).first()), compact ? /QA2 Synthetic Tiered Two/ : /QA2 · Synthetic Tiered Two/, 'highest achievement first');
-        const qa1 = records(compact).filter({ hasText: 'Synthetic Targeted One' });
-        const qa1Text = await text(qa1);
-        for (const expected of [/₹50/, /₹100/, /50\.0%/]) assert.match(qa1Text, expected, `${width}: QA1 ${expected}`);
-        if (!compact) {
-            /* Share of selection and Kitty gross new are desktop columns; on a
-               phone they moved into the expanded card, asserted below. */
-            for (const expected of [/10\.0%/, /₹30/]) assert.match(qa1Text, expected, `${width}: QA1 ${expected}`);
-            assert.match(qa1Text, /₹8/, 'Diamond column');
-            assert.match(qa1Text, /₹5/, 'Antique / PJWS column');
-            assert.match(await text(page.locator('.app-data-table__table thead')), /Total Sales.*Diamond.*Antique \/ PJWS.*Kitty · gross new \(month\).*Sale target.*Sale achievement %.*Share of selection %/i);
-        } else {
-            /* D-Main-Dashboard-mobile-39-1: the phone card carries exactly the
-               three figures — Sales / Target / Achv. — and a coverage chip ONLY
-               for an exception row (ShowroomTargetTable mobileCard). A normal
-               showroom shows no chip and no coverage note, so the exception
-               still reads as an exception. */
-            /* allTextContents, not allInnerTexts: the shared type scale
-               upper-cases the field labels visually. */
-            assert.deepEqual((await qa1.locator('.mobile-data-card__row dt').allTextContents()).map((label) => label.trim()),
-                ['Sales', 'Target', 'Achv.'], `${width}: the phone card's three fields`);
-            assert.equal(await qa1.locator('.showroom-target-card__coverage').count(), 0,
-                `${width}: a showroom with records carries no coverage chip`);
-            assert.equal(await qa1.locator('[data-coverage-note="missing"]').count(), 0,
-                `${width}: and no missing-records note`);
-            const missingCard = records(compact).filter({ hasText: 'Synthetic Missing Records' });
-            assert.equal(await missingCard.locator('.showroom-target-card__coverage').count(), 1,
-                `${width}: the exception row carries the coverage chip`);
-            assert.equal(await missingCard.locator('[data-coverage-note="missing"]').count(), 1,
-                `${width}: with its visible note, because a phone reader cannot reach a tooltip`);
-        }
-        assert.match(await text(records(compact).filter({ hasText: 'Synthetic Tiered Two' })),
-            compact ? /₹300.*Base tier of 2.*100\.0%/ : /₹300.*Base tier of 2.*100\.0%.*60\.0%/);
-        /* A showroom without records never reads Rs 0: the phone card states it
-           in the chip, in a visible note and in the achievement cell. */
-        assert.match(await text(records(compact).filter({ hasText: 'Synthetic Missing Records' })),
-            compact ? /Missing records.*No actual records · not counted as zero.*No data.*₹1k.*Excluded · no records/i
-                : /No actual records available.*No data.*₹1k.*Not available/);
-        assert.match(await text(records(compact).filter({ hasText: 'Synthetic Untargeted Sales' })),
-            compact ? /₹150.*Target not set.*Target not set/ : /₹150.*Target not set.*Target not set.*30\.0%/);
-        /* A real zero stays ₹0 and is never 'No data'. The 0.0% beside it is
-           the desktop share-of-selection column, which the phone card drops. */
-        assert.match(await text(records(compact).filter({ hasText: 'QA6' })), compact ? /Sales ?₹0/i : /₹0.*0\.0%/, 'real zero stays zero');
+        const tiered = card('Synthetic Tiered Two');
+        await openCard(tiered);
+        assert.match(await text(facts(tiered)), /Total Sales ?₹300.*Sale target ?₹300 ?Base tier of 2.*Sale achievement % ?100\.0%.*Share of selection % ?60\.0%/);
+        /* A showroom without records never reads Rs 0: its head says so in
+           visible text (not only a tooltip) and its achievement is not available. */
+        const missingCard = card('Synthetic Missing Records');
+        assert.match(await text(head('Synthetic Missing Records')), /QA3 · Synthetic Missing Records ?No actual records available · Trading since 01-Apr-2024 ?No data/);
+        assert.match(await text(head('Synthetic Targeted One')), /Observed records · Trading since 01-Apr-2024/, `${width}: the trading start date under the name`);
+        assert.doesNotMatch(await text(head('F01')), /Trading since/, `${width}: a showroom not open yet says Opens, never Trading since`);
+        await openCard(missingCard);
+        assert.match(await text(facts(missingCard)), /Total Sales ?No data.*Sale target ?₹1k.*Sale achievement % ?Not available.*Coverage ?Missing records/);
+        assert.equal(await facts(missingCard).locator('[data-exact]').count(), 0, `${width}: no exact figure for a missing total`);
+        assert.doesNotMatch(await text(facts(missingCard)), /Total Sales ?₹0/, `${width}: missing is never zero`);
+        assert.match(await missingCard.locator('[title^="Not available: no actual records"]').first().getAttribute('title'), /left out of the overall/);
+        const untargeted = card('Synthetic Untargeted Sales');
+        await openCard(untargeted);
+        assert.match(await text(facts(untargeted)), /Total Sales ?₹150.*Sale target ?Target not set.*Sale achievement % ?Target not set.*Share of selection % ?30\.0%/);
+        /* A real zero stays ₹0 and is never 'No data'. */
+        assert.match(await text(head('QA6')), /₹0/, 'real zero stays zero');
+        const qa6 = card('QA6');
+        await openCard(qa6);
+        assert.match(await text(facts(qa6)), /Total Sales ?₹0.*Share of selection % ?0\.0%/, 'real zero stays zero');
 
         /* Keyboard expansion. Under 768px the expanded showroom is ONE compact
-           card (ShowroomTargetTable CompactDetail, D-Main-Dashboard-mobile-39-15)
-           carrying the buckets, Kitty gross new and share of selection, then the
-           two drill buttons; at 768px and up it is still the category grid, the
-           four head blocks and the Kitty detail card. */
-        const show = page.getByRole('button', { name: 'Show QA1 target and Kitty breakdown' });
-        await show.focus();
+           card (CompactDetail) with the buckets, Kitty gross new and share of
+           selection, then the drill buttons; at 768px and up it is the category
+           grid, the four head blocks and the Kitty detail. */
+        await page.goto(fixture);
+        await pager().waitFor();
+        const qa1Head = head('Synthetic Targeted One');
+        await qa1Head.focus();
         await page.keyboard.press('Enter');
-        const region = page.getByRole('region', { name: 'QA1 target and Kitty breakdown details' });
-        await region.waitFor();
-        assert.equal(await page.getByRole('button', { name: 'Hide QA1 target and Kitty breakdown' }).getAttribute('aria-expanded'), 'true');
+        assert.equal(await qa1Head.getAttribute('aria-expanded'), 'true');
+        const region = page.locator(`[id="${await qa1Head.getAttribute('aria-controls')}"]`);
+        await region.waitFor({ state: 'visible' });
         if (compact) {
-            const card = region.locator('.showroom-target-detail__card');
-            assert.equal(await card.count(), 1, `${width}: one compact detail card`);
-            const cardText = await text(card);
+            const detailCard = region.locator('.showroom-target-detail__card');
+            assert.equal(await detailCard.count(), 1, `${width}: one compact detail card`);
+            const cardText = await text(detailCard);
             /* U154: Unclassified keeps its own row, never folded into Others. */
             assert.match(cardText, /Gold Plain ?₹30.*Diamond ?₹8.*Antique \/ PJWS ?₹5.*Others ?₹4.*Unclassified ?₹3/i, `${width}: five buckets on the card`);
-            /* The two figures the phone row no longer carries. */
             assert.match(cardText, /Kitty gross new ?₹30/i, `${width}: Kitty gross new on the card`);
             assert.match(cardText, /Share of selection ?10\.0%/i, `${width}: share of selection on the card`);
             assert.equal(await region.locator('.sales-cat-grid__cell, .showroom-target-table__head, .showroom-target-table__kitty').count(), 0,
@@ -181,7 +184,7 @@ try {
         const kitty = await text(region.locator('.showroom-target-table__kitty'));
         assert.match(kitty, /Kitty detail · September 2026/);
         assert.match(kitty, /Monthly source — not included in Total Sales · amounts as recorded in JewelDB, meaning not yet confirmed/);
-        assert.match(await region.locator('.showroom-target-table__kitty .mobile-data-card__row').filter({ hasText: 'collection_value' }).locator('dd span').first().getAttribute('title'),
+        assert.match(await region.locator('.showroom-target-table__kitty [title*="collection_value"]').first().getAttribute('title'),
             /collection_value as recorded in JewelDB/, 'U216: the value title names the JewelDB source');
         assert.match(kitty, /Gross new value ?₹30.*New accounts ?3.*Pre-matured · pre_value_total ?₹12 · 1 account.*Net · net_value_total ?₹18.*Collection · collection_value ?₹55.*Linked invoice sales ?Source not configured/);
         }
@@ -189,42 +192,99 @@ try {
         assert.equal(await region.getByRole('button', { name: 'Open achievement for September 2026' }).count(), 1);
         const clipped = await region.evaluate((node) => {
             const box = node.getBoundingClientRect();
-            return [...node.querySelectorAll('.mobile-data-card, .sales-cat-grid, .app-button')]
+            return [...node.querySelectorAll('.ax-list-facts, .sales-cat-grid, .ax-btn, .showroom-target-detail__card')]
                 .filter((child) => { const b = child.getBoundingClientRect(); return b.left < box.left - 1 || b.right > box.right + 1; })
                 .map((child) => child.className);
         });
-        assert.deepEqual(clipped, [], `${width}: expanded content stays inside its region`);
+        assert.deepEqual(clipped, [], `${width}: expanded content stays inside its card`);
         if (compact) {
-            const tap = await page.getByRole('button', { name: 'Hide QA1 target and Kitty breakdown' }).boundingBox();
+            const tap = await qa1Head.boundingBox();
             assert.ok(tap.height >= 44, `${width}: 44px expand target`);
         }
         await noPageOverflow(`${width} expanded`);
         if ([360, 1440].includes(width)) await page.locator('.showroom-target-table').screenshot({ path: path.join(out, `showroom-target-table-${width}.png`) });
 
-        /* Registered showroom stays listed and cannot expand. */
-        await page.getByRole('textbox', { name: 'Search showroom targets' }).fill('qa4');
-        await page.waitForFunction((selector) => document.querySelectorAll(selector).length === 1, compact
-            ? '.app-data-table__mobile-record'
-            : '.app-data-table__table > tbody > tr:not(.app-data-table__expanded-row)');
-        assert.match(await text(records(compact).first()),
-            compact ? /QA4 Synthetic Registered.*Registered/ : /QA4 · Synthetic Registered.*Registered · not yet trading/);
-        const registeredToggle = page.getByRole('button', { name: 'Show QA4 target and Kitty breakdown' });
-        if (compact) assert.equal(await registeredToggle.count(), 0, `${width}: a registered card offers no expansion`);
-        else assert.equal(await registeredToggle.isDisabled(), true, `${width}: a registered row cannot expand`);
+        /* Registered showroom stays listed and has no breakdown to open. */
+        await page.getByRole('searchbox', { name: 'Search showroom targets' }).fill('qa4');
+        await page.waitForFunction(() => document.querySelectorAll('.showroom-target-table > .ax-list > .ax-list-card').length === 1);
+        assert.match(await text(records().first().locator(':scope > .ax-list-head')), /QA4 · Synthetic Registered.*Registered · not yet trading/);
+        await openCard(records().first());
+        assert.equal(await records().first().locator('.ax-list-detail').count(), 0, `${width}: a registered showroom has no breakdown`);
+        assert.equal(await page.getByRole('button', { name: 'Open showroom QA4' }).count(), 0, `${width}: and no drill`);
         await noPageOverflow(`${width} search`);
         report.viewports.push(width);
     }
-    report.checks.push('Observed total footer row (tfoot / pinned summary card): ₹500, ₹400 base target, 87.5%, Kitty ₹40 · not in total, 4 of 5 open; body still 15 rows',
+    report.checks.push('Observed total card (outside the records list and pager): ₹500, ₹400 base target, 87.5%, Kitty ₹40 · not in total, 4 of 5 open',
         '87.5% overall from Σ actual ÷ Σ base-tier target at 8 widths', 'fixed 50-row pagination (18 rows fit on one page)',
         'keyboard Enter expansion: desktop category grid, 4 head blocks and Kitty detail; phones one compact card with the five buckets, Kitty gross new and share of selection',
-        'registered showroom non-expandable',
-        'Target not set vs Not available vs real zero', 'no horizontal page overflow 360-1920');
+        'registered showroom has no breakdown',
+        'Target not set vs Not available vs real zero; missing records never ₹0', 'no horizontal page overflow 360-1920');
+
+    /* Exact rupees (owner rule, 25-Sep-2026): a phone has no hover, so the
+       full amount behind every compact figure is written in the opened card;
+       a wide screen keeps it in the title. */
+    for (const width of [390, 1440]) {
+        await page.setViewportSize({ width, height: 1000 });
+        await page.goto(`${fixture}?large=1`);
+        await pager().waitFor();
+        const ql1 = card('Synthetic Lakh Scale');
+        await openCard(ql1);
+        const summary = await text(page.getByRole('group', { name: 'Selection total' }));
+        const ql1Facts = await text(facts(ql1));
+        if (width < 768) {
+            assert.match(summary, /Exact · Total sales ₹6,12,845 · Sale target ₹7,00,400 · Achievement ₹6,12,695 ÷ ₹7,00,400 · Kitty gross new ₹33,373/);
+            for (const expected of [/Diamond ?₹[\d.]+ ?L ?₹1,23,456/, /Antique \/ PJWS ?₹[\d.]+ ?k ?₹54,321/i, /Kitty · gross new \(month\) ?₹[\d.]+ ?k ?₹33,333/i,
+                /Sale target ?₹7 ?L ?₹7,00,000/]) {
+                assert.match(ql1Facts, expected, `${width}: QL1 ${expected}`);
+            }
+            assert.doesNotMatch(ql1Facts, /Total Sales ?₹[\d.]+ ?L ?₹6,12,345/, 'the first fact already carries the exact total sales');
+            const detail = await text(ql1.locator('.showroom-target-detail__card'));
+            assert.match(detail, /Gold Plain ?₹4 ?L ?₹4,00,000.*Diamond ?₹[\d.]+ ?L ?₹1,23,456.*Kitty gross new ?₹[\d.]+ ?k ?₹33,333/i, `${width}: the phone breakdown card`);
+            await openCard(totalCard());
+            assert.match(await text(totalCard()), /Kitty gross new ?₹[\d.]+ ?k · not in total · 4 of 6 open with Kitty records ?₹33,373/i);
+        } else {
+            assert.equal(await page.locator('.showroom-target-table [data-exact-line]').count(), 0, `${width}: no exact lines on a wide screen`);
+            assert.equal(await facts(ql1).locator('[title="₹1,23,456"]').count(), 1, `${width}: Diamond's exact rupees are its title`);
+        }
+    }
+    report.checks.push('exact rupees: written in the opened card and the Selection total on a phone, the title on a wide screen');
+
+    /* Phone layout (owner, 24-Sep-2026: "Mobile me UI ache se align nahi
+       hai"): the table at 360 / 390 / 430 on a touch screen, as opened and
+       with a trading showroom's breakdown open (web/test/helpers/mobile-probe.mjs). */
+    {
+        const touch = await browser.newContext({ reducedMotion: 'reduce', hasTouch: true });
+        await touch.route('**/*', handleRoute);
+        const phone = await touch.newPage();
+        phone.on('pageerror', (error) => report.errors.push(`phone: ${error.message}`));
+        const openTable = async () => {
+            await phone.goto(fixture);
+            await phone.locator('.showroom-target-table > nav.ax-pager').waitFor();
+        };
+        /* The harness has no Shell, so its Filters button is not the Shell's
+           pinned FAB: the floating check is left out, as for the Tools
+           harness in filter-alignment.browser.mjs. */
+        const checks = ['overflow', 'edges', 'rows', 'tiles', 'touch'];
+        report.phoneLayout = [];
+        await sweepPhoneLayout(phone, 'showroom target table', { checks, results: report.phoneLayout, open: openTable });
+        await sweepPhoneLayout(phone, 'showroom target table QA1 open', {
+            checks,
+            results: report.phoneLayout,
+            open: async () => {
+                await openTable();
+                const qa1 = phone.locator('.showroom-target-table > .ax-list > .ax-list-card').filter({ hasText: 'Synthetic Targeted One' });
+                await qa1.locator(':scope > .ax-list-head').click();
+                await qa1.locator(':scope > .ax-list-body').waitFor({ state: 'visible' });
+            },
+        });
+        await touch.close();
+        report.checks.push('phone layout probe: the table at 360 / 390 / 430 on a touch screen, closed and with a breakdown open');
+    }
 
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.goto(fixture);
-    await page.getByRole('button', { name: 'Show QA2 target and Kitty breakdown' }).click();
-    const qa2 = page.getByRole('region', { name: 'QA2 target and Kitty breakdown details' });
-    await qa2.waitFor();
+    await openCard(card('Synthetic Tiered Two'));
+    const qa2 = card('Synthetic Tiered Two').locator('.ax-list-detail');
     const qa2Heads = qa2.locator('.showroom-target-table__head');
     assert.match(await text(qa2Heads.nth(0)), /Target · base tier ?₹300.*Achievement ?100\.0%.*Tier 1: ₹300 \(base, met\).*Tier 2: ₹450 \(current\).*Tier 2 achievement ?66\.7%/);
     assert.match(await text(qa2Heads.nth(1)), /Actual ?₹60.*Target · base tier ?₹0.*Achievement ?Not available/, 'zero target is Not available');
@@ -234,16 +294,15 @@ try {
     report.checks.push('base/current/met tier labels; zero target Not available; absent Kitty detail is No data');
 
     /* U154 fallback: an older payload (no category_buckets) keeps four cells and discloses Unclassified inside Others. */
-    await page.getByRole('button', { name: 'Show QA5 target and Kitty breakdown' }).click();
-    const qa5 = page.getByRole('region', { name: 'QA5 target and Kitty breakdown details' });
-    await qa5.waitFor();
+    await openCard(card('Synthetic Untargeted Sales'));
+    const qa5 = card('Synthetic Untargeted Sales').locator('.ax-list-detail');
     assert.equal(await qa5.locator('.sales-cat-grid__cell').count(), 4, 'older payload: four-bucket fallback');
     assert.match(await text(qa5.locator('.sales-cat-grid__cell').nth(3)), /Others.*₹20.*Includes ₹5 unclassified \(1 line\)/);
     report.checks.push('five-bucket grid from category_buckets (cells sum to the total); four-bucket fallback discloses Unclassified inside Others');
 
     await page.goto(fixture);
-    await page.getByRole('button', { name: 'Show QA1 target and Kitty breakdown' }).click();
-    await page.getByRole('button', { name: 'Open showroom QA1' }).click();
+    await openCard(card('Synthetic Targeted One'));
+    await card('Synthetic Targeted One').getByRole('button', { name: 'Open showroom QA1' }).click();
     const showroomUrl = new URL(await page.getByTestId('location').innerText(), base);
     assert.equal(showroomUrl.pathname, '/sales/branch/QA1');
     assert.equal(showroomUrl.searchParams.get('from'), '2026-09-01');
@@ -251,43 +310,45 @@ try {
     assert.equal(showroomUrl.searchParams.get('branches'), 'QA1');
     assert.equal(showroomUrl.searchParams.get('originBranches'), 'QA1,QA2,QA3');
     await page.goto(fixture);
-    await page.getByRole('button', { name: 'Show QA1 target and Kitty breakdown' }).click();
-    await page.getByRole('button', { name: 'Open achievement for September 2026' }).click();
+    await openCard(card('Synthetic Targeted One'));
+    await card('Synthetic Targeted One').getByRole('button', { name: 'Open achievement for September 2026' }).click();
     const achievementUrl = new URL(await page.getByTestId('location').innerText(), base);
     assert.equal(achievementUrl.pathname, '/sales/achievement');
     assert.equal(achievementUrl.searchParams.get('month'), '2026-09');
     report.checks.push('Open showroom keeps actual window and selection; Open achievement carries ?month');
 
     await page.goto(fixture);
-    await page.getByRole('combobox', { name: 'Sort showroom targets' }).click();
+    await page.getByRole('combobox', { name: 'Sort', exact: true }).click();
     await page.getByRole('option', { name: 'Total sales, high first' }).click();
-    assert.match(await text(records(false).nth(0)), /QA2/);
-    assert.match(await text(records(false).nth(1)), /QA5/);
-    assert.match(await text(records(false).nth(2)), /QA1/);
-    assert.match(await text(records(false).last()), /QA4 · Synthetic Registered/, 'closed showrooms sort last');
-    assert.match(await text(footer(false)), FOOTER_DESKTOP, 'the whole-selection total stays with one page');
-    assert.match(await text(page.locator('.showroom-target-table .app-pagination')), /Total pages: ?1 ?\|? ?Records: ?18/, 'the total is not a record');
+    const heads = records().locator(':scope > .ax-list-head');
+    assert.match(await text(heads.nth(0)), /QA2/);
+    assert.match(await text(heads.nth(1)), /QA5/);
+    assert.match(await text(heads.nth(2)), /QA1/);
+    assert.match(await text(heads.last()), /QA4 · Synthetic Registered/, 'closed showrooms sort last');
+    await openCard(totalCard());
+    assert.match(await text(totalCard()), TOTAL, 'the whole-selection total stays with one page');
+    assert.match(await text(pager()), /Total pages: ?1 ?\|? ?Records: ?18/, 'the total is not a record');
     report.checks.push('sort by total sales; all 18 records fit on one fixed-50 page');
 
     await page.goto(`${fixture}?state=loading`);
-    await page.locator('.showroom-target-table .app-data-table.is-loading').waitFor();
+    await page.locator('.showroom-target-table .ax-skel-group').waitFor();
     assert.equal(await page.getByRole('group', { name: 'Selection total' }).count(), 0, 'no figures while loading');
-    assert.equal(await page.locator('.app-data-table__summary-row, .app-data-table__mobile-summary').count(), 0, 'no total row while loading');
+    assert.equal(await totalCard().count(), 0, 'no total while loading');
     await page.goto(`${fixture}?state=error`);
     const alert = page.locator('.showroom-target-table [role="alert"]');
     await alert.waitFor();
     assert.match(await text(alert), /Showroom targets are temporarily unavailable/);
     assert.equal(await page.getByRole('group', { name: 'Selection total' }).count(), 0, 'no stale figures beside an error');
-    assert.equal(await page.locator('.app-data-table__summary-row, .app-data-table__mobile-summary').count(), 0, 'no total row beside an error');
+    assert.equal(await totalCard().count(), 0, 'no total beside an error');
     await page.getByRole('button', { name: 'Retry targets' }).click();
     assert.equal(await page.getByTestId('retries').innerText(), '1');
     await page.goto(`${fixture}?state=empty`);
-    assert.match(await text(page.locator('.showroom-target-table .app-data-table')), /No authorized showrooms/);
-    assert.equal(await page.locator('.app-data-table__summary-row, .app-data-table__mobile-summary').count(), 0, 'no total row for an empty selection');
+    assert.match(await text(page.locator('.showroom-target-table')), /No authorized showrooms/);
+    assert.equal(await totalCard().count(), 0, 'no total for an empty selection');
     await page.goto(`${fixture}?window=unstarted`);
     assert.match(await text(page.locator('.showroom-target-table__context')), /Targets · October 2026 \(whole month\) · actuals not available · the month has not started/);
-    await page.getByRole('button', { name: 'Show QA1 target and Kitty breakdown' }).click();
-    assert.equal(await page.getByRole('button', { name: 'Open showroom QA1' }).isDisabled(), true, 'no drill into a month that has not started');
+    await openCard(card('Synthetic Targeted One'));
+    assert.equal(await card('Synthetic Targeted One').getByRole('button', { name: 'Open showroom QA1' }).isDisabled(), true, 'no drill into a month that has not started');
     report.checks.push('loading, error with retry, empty and not-started month states');
 
     assert.deepEqual(report.errors, []);

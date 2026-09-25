@@ -31,11 +31,15 @@ export function formatNumber(n, options = {}) {
 
 function formatCompact(value) {
     const abs = Math.abs(value);
-    const trim = (text) => text.replace(/\.?0+$/, '');
+    /* Only a decimal part loses trailing zeros: "10" (₹10K) must never become "1". */
+    const trim = (text) => (text.includes('.') ? text.replace(/\.?0+$/, '') : text);
     if (abs >= 1e7) return `${trim((value / 1e7).toFixed(abs >= 1e8 ? 1 : 2))}Cr`;
     if (abs >= 1e5) return `${trim((value / 1e5).toFixed(abs >= 1e6 ? 1 : 2))}L`;
     if (abs >= 1e3) return `${trim((value / 1e3).toFixed(abs >= 1e4 ? 0 : 1))}K`;
-    return String(value);
+    /* Under ₹1,000 an amount is shown to the paisa at most: an average per
+       bill arrives unrounded and printed "₹50.0833333333" across two lines of
+       a phone tile. */
+    return trim(value.toFixed(2));
 }
 
 export function formatMoney(n, options = {}) {

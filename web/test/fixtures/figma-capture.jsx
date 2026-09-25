@@ -14,9 +14,9 @@ import paymentFixture from './figma-payments.json';
 import '../../src/styles/globals.css';
 import '../../src/styles/responsive-system.css';
 import '../../src/components/shared/shared.css';
-import '../../src/styles/auth.css';
-import '../../src/anvatrix/legacy-controls.css';
-import '../../src/styles/sales-overview.css';
+// The app entry (src/main.jsx) loads the anvatrix layer last; styles/auth.css and
+// styles/sales-overview.css were retired with the batch-18 design (anvatrix.css imports legacy-controls).
+import '../../src/anvatrix/anvatrix.css';
 
 const user = { id: 999999, role: 'super_admin', account_type: 'admin', full_name: 'Synthetic Design Fixture' };
 const designView = new URLSearchParams(location.search).get('view');
@@ -63,7 +63,8 @@ api.defaults.adapter = async config => {
         const status = requestUrl.searchParams.get('status') || 'published';
         const rows = designState === 'empty' ? [] : trainingResources.filter(row => status === 'all' || row.status === status);
         const page = Number(requestUrl.searchParams.get('page') || 1);
-        data = { data: structuredClone(rows.slice((page - 1) * 15, page * 15)), pagination: { page, perPage: 15, total: rows.length, pages: 1 } };
+        // The catalogue decoder requires the app's page size (PAGINATION_PAGE_SIZE = 50) and a matching page count.
+        data = { data: structuredClone(rows.slice((page - 1) * 50, page * 50)), pagination: { page, perPage: 50, total: rows.length, pages: Math.max(1, Math.ceil(rows.length / 50)) } };
     }
     if (/^\/training\/resources\/\d+$/.test(endpoint)) data = { data: structuredClone(trainingResources.find(row => row.id === Number(endpoint.split('/').at(-1)))) };
     if (endpoint === '/payments/showrooms') data = { showrooms: [

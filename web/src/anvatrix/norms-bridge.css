@@ -296,6 +296,15 @@
 
 .stock-norms-page .mobile-branch-group-head strong { color: var(--ink); }
 
+/* The phone sales line keeps its label, pieces and weight apart (the retired
+   stock-pages.css rule), so "SALE FY 0 pcs 0 g" never runs together. */
+.stock-norms-page .mobile-norm-sales {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-1) var(--space-2);
+}
+
 /* ---------- Responsive collapse (1100 / 760) ----------------------- */
 
 
@@ -368,4 +377,191 @@
 .stock-norms-page .stx-alert.is-danger {
     background: var(--danger-soft);
     color: var(--danger);
+}
+
+/* Phones: below 600px the Tools row does not wrap, and the norm pages put the
+   Product / MFG tabs and the icon actions in that one row, which pushed
+   Reload norms past the clipped edge at 360 (unreachable). Let this row wrap
+   so every action stays on screen; nothing else about the bar changes. */
+@container (max-width: 599px) {
+    .stock-norms-page .ax-appbar-tools { flex-wrap: wrap; }
+}
+
+/* ---------- Phones (owner request 24-Sep-2026) ----------
+   Product norms (StockNorms). A phone rule in shared.css turns the grid
+   actions into two columns, but a later !important flex rule reset the
+   columns, so Add Slab / Edit layout / Approvals / Reload / Edit were five
+   full-width 36px bars. Two equal cells a line again (the first spans the line
+   when the count is odd), the pending-count badge inside its cell instead of
+   over the card edge, and 44px targets on a touch screen. */
+@media (max-width: 767px) {
+    body .stock-norms-page .norms-main .norms-main-actions {
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    }
+    body .stock-norms-page .norms-main .norms-main-actions > .norm-icon-action:first-child:nth-last-child(odd) {
+        grid-column: 1 / -1;
+    }
+    body .stock-norms-page .norms-main .norms-main-actions .norm-action-badge {
+        position: static;
+        transform: none;
+    }
+    /* Stock turn: the field and its guide link sit on the field's line. */
+    .stock-norms-page .norms-main-head .norms-divisor-field { align-items: flex-end; }
+}
+@media (max-width: 767px) and (pointer: coarse) {
+    body .stock-norms-page .norms-main .norms-main-actions .norm-icon-action { --norm-icon-size: var(--touch-target); }
+    .stock-norms-page .norms-main-head .norms-divisor-field input { height: var(--touch-target); }
+    .stock-norms-page .norms-main-head .norms-help-btn {
+        width: var(--touch-target);
+        height: var(--touch-target);
+    }
+    /* The tappable Actual figure in a slab card and the norm inputs being
+       edited are 44px targets, not 23px / 34px strips. */
+    .stock-norms-page .norms-mobile-view .ng-row-value.stock-metric-link,
+    .stock-norms-page .norms-mobile-view .norm-grid-field .ax-field-input { min-height: var(--touch-target); }
+}
+
+/* Category norms: the Actual figure of a phone card is a button, and it did
+   not take the tile look of Auto norm / Diff beside it - its larger bold text
+   ran out of the tile ("Not available" crossed its border). Same tile type,
+   wrapping inside the tile. */
+@media (max-width: 720px) {
+    .stock-category-norms .mobile-norm-metrics > .mobile-norm-act-btn.ax-btn {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: flex-start;
+        gap: 2px;
+        height: auto;
+        min-height: 0;
+        padding: 8px 6px;
+        font-size: 12px;
+        line-height: 1.2;
+        font-weight: 700;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+    .stock-category-norms .mobile-norm-metrics > .mobile-norm-act-btn.ax-btn > em {
+        display: block;
+        font-family: var(--font-sans);
+        font-style: normal;
+        font-size: 9px;
+        font-weight: 600;
+        letter-spacing: 0.22em;
+        text-transform: uppercase;
+        color: var(--ink-muted);
+    }
+}
+
+/* Norm coverage: the Category select leads the Tools bar; on a phone it
+   takes its whole line like the fields in the Filters sheet. */
+@container (max-width: 599px) {
+    .norm-coverage-page .ax-appbar-leading > .ax-field { width: 100%; }
+}
+
+/* Product norms phone cards (StockNorms). A slab card's two-column figures
+   kept the desktop matrix minimum widths, so in a showroom card the right
+   column (Actual sale) ran past the card and was cut; on a phone the two
+   columns share the card width. The MFG slab tiles: the Norm tile is a
+   field, whose label and input were drawn as two separate boxes beside the
+   single-box Actual / Diff tiles; it is one tile like them now, label on
+   top and the input inside, on a line of its own above Actual and Diff. */
+@media (max-width: 767px) {
+    .stock-matrix-page .norms-mobile-view .ng-stack-2col {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        min-width: 0;
+    }
+    .stock-matrix-page .norms-mobile-view .ng-stack-2col .ng-row-value { overflow-wrap: anywhere; }
+}
+@media (max-width: 720px) {
+    /* Three tiles in a nested slab card left the Norm input 37px wide; the
+       editable Norm tile takes the card's line, Actual and Diff share the next. */
+    .stock-norms-page .mobile-norm-metrics:has(> .ax-field) {
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    }
+    .stock-norms-page .mobile-norm-metrics > .ax-field {
+        grid-column: 1 / -1;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+        padding: 8px 6px;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        background: var(--surface);
+        text-align: center;
+    }
+    .stock-norms-page .mobile-norm-metrics > .ax-field > .ax-field-label {
+        display: block;
+        margin: 0;
+        padding: 0 !important;
+        border: 0 !important;
+        border-radius: 0;
+        background: none !important;
+        box-shadow: none !important;
+        color: var(--ink-muted);
+        font-family: var(--font-sans);
+        font-size: 9px !important;
+        font-weight: 600;
+        line-height: 1.2;
+        letter-spacing: 0.22em;
+        text-transform: uppercase;
+    }
+    .stock-norms-page .mobile-norm-metrics > .ax-field > .ax-field-input {
+        width: 100%;
+        min-width: 0;
+        height: auto;
+        min-height: 28px;
+        padding: 2px 4px;
+        text-align: center;
+        font-weight: 700;
+    }
+}
+@media (max-width: 720px) and (pointer: coarse) {
+    .stock-norms-page .mobile-norm-metrics > .ax-field > .ax-field-input { min-height: var(--touch-target); }
+}
+
+/* ---------- Phones: follow-ups from the verification pass (25-Sep-2026) ----------
+   The Products panel's Add button kept shared.css's 36px control height on
+   a touch screen (49.7x36 at 360 / 390 / 430, both tabs). */
+@media (pointer: coarse) {
+    .stock-matrix-page .stock-norm-sidebar-add {
+        height: var(--touch-target);
+        min-height: var(--touch-target);
+    }
+}
+/* Save is a bare ✓ beside the labelled Edit / Cancel / Reload on a wide
+   screen. In the phone grid of labelled cells a bare ✓ read as an empty or
+   disabled tile, so there it carries its word (StockNorms.jsx). */
+.stock-norms-page .norms-main-actions .norm-action-label { display: none; }
+@media (max-width: 767px) {
+    body .stock-norms-page .norms-main .norms-main-actions .norm-action-label { display: inline; }
+}
+/* A weight slab card sits four cards deep, which left each of its two
+   figure columns about 88px wide: "ACTUAL SALE (FY)" and "ACTUAL WEIGHT"
+   wrapped while "NORM PCS" beside them did not, so the rows of the two
+   columns fell out of line. On a narrow phone the stock figures and the
+   sales figures take a full line each, every label on one line. */
+@media (max-width: 420px) {
+    .stock-matrix-page .norms-mobile-view .mobile-norm-card .ng-stack-2col {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+/* Category norms: the Actual tile is a button, and it kept the button's
+   own type - a bigger "Not available" over two lines beside the one-line
+   Auto norm and Diff tiles. It takes their exact type (globals.css
+   .mobile-norm-metrics > span). */
+@media (max-width: 720px) {
+    .stock-category-norms .mobile-norm-metrics > .mobile-norm-act-btn.ax-btn {
+        gap: 0;
+        padding: 8px;
+        font-size: 13px;
+        font-weight: 800;
+    }
+    .stock-category-norms .mobile-norm-metrics > .mobile-norm-act-btn.ax-btn > em {
+        margin-bottom: 4px;
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: 0.08em;
+    }
 }

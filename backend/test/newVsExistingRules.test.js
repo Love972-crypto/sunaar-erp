@@ -7,16 +7,19 @@
  * one-hop identity resolution OB-23 chose deliberately, the SPLIT roster
  * (is_active = TRUE for the reported rows, unfiltered for the history behind
  * the buckets), and the promise that nothing here is a per-row LATERAL over
- * sales.v_transactions.
+ * sales.v_transactions. The RSO scope (owner decision 25-Sep-2026) is pinned
+ * by capturing the statement with pool.query replaced, still with no database.
  *
  *   node --test backend/test/newVsExistingRules.test.js
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { pool } from '../src/config/db.js';
 import {
     NEW_VS_EXISTING_BASES, NEW_VS_EXISTING_BASIS_LABELS, NEW_VS_EXISTING_BUCKETS, NEW_VS_EXISTING_EXPORT_MAX,
     NEW_VS_EXISTING_GRAINS, NEW_VS_EXISTING_SCOPE_BASIS_NOTE, NEW_VS_EXISTING_SORTS, NEW_VS_EXISTING_SORT_LABELS,
+    newVsExistingSummary,
 } from '../src/services/crmCustomerMis.service.js';
 
 const source = fs.readFileSync(new URL('../src/services/crmCustomerMis.service.js', import.meta.url), 'utf8');
@@ -160,10 +163,110 @@ test('the payload states what it is, and carries no customer identity', () => {
     assert.equal(Number.isSafeInteger(NEW_VS_EXISTING_EXPORT_MAX) && NEW_VS_EXISTING_EXPORT_MAX > 0, true);
 });
 
-test('an RSO is refused rather than shown a partial showroom figure', () => {
-    assert.match(body(), /if \(scope === 'own_and_assigned_customers'\) refuse\(NEW_VS_EXISTING_SCOPE_REFUSED\);/);
-    assert.match(source, /Your customer access covers only your own customers/);
+/* Owner decision 25-Sep-2026 ("as per hierarchy"): an RSO reads the report for
+   their OWN customers - the bills that carry one of their sale lines and their
+   own Kitty enrolments - while a manager and an admin read exactly what they
+   read before. The statement and its parameters are captured here without a
+   database, so "unchanged for everyone else" is proved, not assumed. The
+   behaviour itself is proved on PostgreSQL in newVsExisting.postgres.test.js. */
+const EMPTY_ROW = {
+    company: { total_bills: 0, total_value: 0, total_customers: 0, total_kitty_accounts: 0 },
+    unlinked: { bills: 0, value: 0 }, matched_rows: 0, rows: [], showrooms: [],
+};
+const capture = async (user, calls = []) => {
+    const original = pool.query;
+    pool.query = async (sql, params = []) => { calls.push({ sql, params }); return { rows: [EMPTY_ROW] }; };
+    try {
+        const report = await newVsExistingSummary({ user, from: '2026-09-01', to: '2026-09-20' });
+        return { report, calls };
+    } finally { pool.query = original; }
+};
+const manager = { role: 'manager', branch_ids: [1] };
+const rso = { role: 'user', emp_code: 'E42', branch_ids: [1] };
+
+test('an RSO reads their own bills; every other scope sends the unchanged statement', async () => {
+    const { report: mine, calls: rsoCalls } = await capture(rso);
+    assert.equal(rsoCalls.length, 1, 'one read');
+    const [{ sql: rsoSql, params: rsoParams }] = rsoCalls;
+    /* The RSO is matched by the canonical emp code: 'E42' is 42, as in their
+       own sales, achievement and scheme calling (utils/rso.js rsoEmpNumber). */
+    assert.equal(rsoParams.length, 11);
+    assert.equal(rsoParams[10], 42);
+    assert.deepEqual(rsoParams[2], [1], 'inside their own showrooms');
+    assert.match(rsoSql, /own_bills AS \([\s\S]*?FROM sales\.v_transactions s[\s\S]*?AND s\.rso_emp_code = \$11::int\s*\n\s*GROUP BY s\.unique_bill_id\s*\n\s*\)/,
+        'the bills that carry one of their sale lines, by the view\'s canonical rso_emp_code');
+    /* A shared bill's VALUE is only the RSO's own lines, as in their own sales
+       and achievement: the bill's net rule (sales less returns) over their
+       lines, never the whole bill's net_amount. */
+    assert.match(rsoSql, /\(SUM\(CASE WHEN s\.qty>0 THEN s\.finalsalepricewithtax ELSE 0 END\)\s*\n\s*- SUM\(CASE WHEN s\.qty<0 THEN ABS\(s\.finalsalepricewithtax\) ELSE 0 END\)\)::numeric AS own_net/);
+    const factsArm = /facts AS \(([\s\S]*?)UNION ALL/.exec(rsoSql)[1];
+    assert.match(factsArm, /o\.own_net AS net_amount/);
+    assert.doesNotMatch(factsArm, /b\.net_amount/, 'never the whole shared bill');
+    assert.match(rsoSql, /COALESCE\(SUM\(o\.own_net\),0\)::numeric AS value\s*\n\s*FROM qualified_bills q\s*\n\s*JOIN own_bills o ON o\.unique_bill_id = q\.unique_bill_id/,
+        'their bills without a customer count their own lines too');
+    assert.equal(mine.metadata.rsoValue, 'own_sale_lines_only');
+    /* Only the WINDOW narrows: the bill and Kitty arms of window_persons, the
+       facts and the unlinked bills. The history behind the buckets does not. */
+    assert.equal((rsoSql.match(/unique_bill_id IN \(SELECT unique_bill_id FROM own_bills\)/g) || []).length, 1, 'window_persons');
+    assert.equal((rsoSql.match(/JOIN own_bills o ON o\.unique_bill_id = [bq]\.unique_bill_id/g) || []).length, 2, 'the facts and the unlinked bills');
+    assert.equal((rsoSql.match(/rso_emp_code = \$11::int/g) || []).length, 3, 'own_bills and the two Kitty arms');
+    assert.match(rsoSql, /person_bill_first AS \(\s*\n\s*SELECT person_key,MIN\(purchase_date\) AS first_purchase FROM bill_person\s*\n\s*WHERE person_key IN \(SELECT person_key FROM window_persons\) GROUP BY person_key/,
+        'a person\'s first purchase is still read from every bill in the showrooms, not only the RSO\'s');
+    assert.deepEqual(mine.customerScope, {
+        key: 'own_bills', label: 'My customers',
+        note: 'The customers on the bills that carry your sales lines, and your own Kitty enrolments. '
+            + 'Sales values count your own lines only. '
+            + 'New or existing is still decided by every earlier purchase in the showrooms you can see.',
+    });
+    assert.equal(mine.basisNote, 'across the showrooms you can see');
+    assert.equal(mine.metadata.scope, 'own_and_assigned_customers');
+    assert.equal(mine.metadata.rsoAttribution, 'bill_with_a_sale_line_of_the_rso__kitty_account_of_the_rso');
+
+    /* A manager, a floor manager and an admin: no $11, no own_bills, the ten
+       parameters they always sent, and no new key in the payload. */
+    for (const viewer of [manager, { role: 'floor_manager', branch_ids: [1] }, { role: 'admin' }, { role: 'super_admin' }]) {
+        const { report, calls } = await capture(viewer);
+        assert.equal(calls.length, 1);
+        assert.equal(calls[0].params.length, 10, `${viewer.role}: the parameters are unchanged`);
+        assert.doesNotMatch(calls[0].sql, /\bown_bills\b|\$11\b/, `${viewer.role}: the statement is unchanged`);
+        assert.equal('customerScope' in report, false, `${viewer.role}: the payload has no new key`);
+        assert.equal('rsoAttribution' in report.metadata, false);
+        assert.equal('rsoValue' in report.metadata, false);
+    }
+    /* The RSO's statement is the manager's plus the own-bill pieces and
+       nothing else, so the two cannot drift apart on the definition. */
+    const { calls: managerCalls } = await capture(manager);
+    const stripped = rsoSql
+        .replace(/, own_bills AS \([\s\S]*?AND s\.rso_emp_code = \$11::int\s*\n\s*GROUP BY s\.unique_bill_id\s*\n\s*\)/, '')
+        .replace(/\n\s*AND (?:[bq]\.)?unique_bill_id IN \(SELECT unique_bill_id FROM own_bills\)/g, '')
+        .replace(/\n\s*JOIN own_bills o ON o\.unique_bill_id = [bq]\.unique_bill_id/g, '')
+        .replace('o.own_net AS net_amount', 'b.net_amount')
+        .replace('SUM(o.own_net)', 'SUM(q.net_amount)')
+        .replace(/ AND (?:k\.)?rso_emp_code = \$11::int/g, '');
+    assert.equal(stripped, managerCalls[0].sql);
+    assert.deepEqual(rsoParams.slice(0, 10), managerCalls[0].params);
+});
+
+test('an RSO with no emp code is refused with the reason, and a failed read is never a zero', async () => {
+    /* No emp code means no bill can be called theirs: refused, never zeros. */
+    for (const emp_code of [null, '', 'ABC', '0']) {
+        const calls = [];
+        await assert.rejects(() => capture({ role: 'user', emp_code, branch_ids: [1] }, calls), (error) => {
+            assert.equal(error.status, 403);
+            assert.match(error.message, /no employee code, so your own customers cannot be identified/);
+            return true;
+        });
+        assert.equal(calls.length, 0, `emp code ${JSON.stringify(emp_code)}: refused before any read`);
+    }
     /* A showroom account with no showroom matches nothing, so it is refused
-       instead of falling through to "every authorized showroom". */
+       instead of falling through to "every authorized showroom" - an RSO too. */
     assert.match(body(), /if \(scope !== 'full_business' && allowed\.length === 0\)/);
+    await assert.rejects(() => capture({ role: 'user', emp_code: '42', branch_ids: [] }), /No showroom is assigned/);
+    /* A read that fails reaches the caller as a failure (the route answers
+       500 and the card says it could not load), never as an empty report. */
+    const original = pool.query;
+    pool.query = async () => { throw new Error('synthetic read failure'); };
+    try {
+        await assert.rejects(() => newVsExistingSummary({ user: rso, from: '2026-09-01', to: '2026-09-20' }), /synthetic read failure/);
+    } finally { pool.query = original; }
 });

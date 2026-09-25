@@ -16,6 +16,7 @@ import assert from 'node:assert/strict';
 import { answerLiveEvents } from './helpers/liveEvents.mjs';
 import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
+import { DIALOG_CHECKS, sweepPhoneTouch } from './helpers/phone-touch.mjs';
 
 const require = createRequire(import.meta.url);
 const moduleRoot = process.env.SUNAAR_QA_NODE_MODULES;
@@ -68,7 +69,7 @@ const covers = (body, work) => body?.acknowledge_open_orders === true
     && work.fulfilments.every((fulfilment) => (body.acknowledged_fulfilment_ids || []).map(String).includes(String(fulfilment.id)));
 const REASON = 'Supplier contract ended';
 
-const report = { fixtureOnly: true, widths: [], checks: [], errors: [] };
+const report = { fixtureOnly: true, widths: [], checks: [], errors: [], phoneLayout: [] };
 let lastPage = null;                              // the page a failure screenshot comes from
 await assertFixtureServer(base);
 const browser = await chromium.launch({ headless: true, channel: 'chrome' });
@@ -137,27 +138,42 @@ try {
         await page.goto(`${base}/vendors/list`, { waitUntil: 'domcontentloaded', timeout: 60000 });
         await page.getByText('Fixture Gold Works', { exact: true }).first().waitFor();
 
-        const maskedRow = page.locator('.vnx-rg').filter({ hasText: 'Masked Vendor' });
-        if (width >= 1024) {
-            assert.equal(await maskedRow.getByText('Hidden', { exact: true }).count(), 2, 'masked email and mobile read "Hidden"');
-            report.checks.push(`${width}: hidden contacts render as Hidden`);
-        }
-        /* The expanded detail panel masks the same way as the table cells. */
-        await maskedRow.locator('.vnx-entity__name').click();
-        const maskedPanel = maskedRow.locator('.vnx-xp');
+        /* Batch 18 (anvatrix): each vendor is a RecordList card. Its contacts sit in
+           the card's facts and its Edit / Deactivate / Activate actions in the
+           card body, so a row action is scoped to the card and opens it first. */
+        const card = (name) => page.locator('.ax-list-card').filter({
+            has: page.locator('.ax-list-title').getByText(name, { exact: true }),
+        });
+        const openCard = async (name) => {
+            const head = card(name).locator('button.ax-list-head');
+            if (await head.getAttribute('aria-expanded') !== 'true') await head.click();
+            assert.equal(await head.getAttribute('aria-expanded'), 'true', `${name} card opens`);
+        };
+        const cardAction = async (name, label) => {
+            await openCard(name);
+            await card(name).locator('.ax-list-actions').getByRole('button', { name: label, exact: true }).click();
+        };
+
+        /* The expanded card masks hidden contacts the same way at every width
+           (the pre-batch-18 desktop table cells are gone; the facts are the cells). */
+        const maskedRow = card('Masked Vendor');
+        await openCard('Masked Vendor');
+        const maskedPanel = maskedRow.locator('.ax-list-facts');
         await maskedPanel.waitFor();
-        assert.equal(await maskedPanel.getByText('Hidden', { exact: true }).count(), 2, 'expanded panel reads "Hidden" for email and mobile');
-        assert.equal(await maskedPanel.getByText('—', { exact: true }).count(), 0, 'expanded panel shows no dash for hidden contacts');
-        const activeRow = page.locator('.vnx-rg').filter({ hasText: 'Fixture Gold Works' });
-        await activeRow.locator('.vnx-entity__name').click();
-        await activeRow.locator('.vnx-xp').getByText('vendor10@example.test', { exact: true }).waitFor();
-        await activeRow.locator('.vnx-entity__name').click();
-        await maskedRow.locator('.vnx-entity__name').click();
-        await maskedPanel.waitFor({ state: 'detached' });
-        report.checks.push(`${width}: expanded panel shows Hidden for masked contacts and real contacts otherwise`);
+        assert.equal(await maskedPanel.getByText('Hidden', { exact: true }).count(), 2, 'expanded card reads "Hidden" for email and mobile');
+        assert.equal(await maskedPanel.getByText('—', { exact: true }).count(), 0, 'expanded card shows no dash for hidden contacts');
+        await openCard('Fixture Gold Works');
+        await card('Fixture Gold Works').locator('.ax-list-facts').getByText('vendor10@example.test', { exact: true }).waitFor();
+        assert.equal(await maskedRow.locator('button.ax-list-head').getAttribute('aria-expanded'), 'false', 'opening another card closes the masked one');
+        report.checks.push(`${width}: expanded card shows Hidden for masked contacts and real contacts otherwise`);
+        /* Phone layout (owner request 24-Sep-2026): at the phone run the list,
+           the deactivate dialog, the edit drawer and the add drawer are each
+           resized through 360 / 390 / 430 on a touch screen. */
+        const phone = (label, options = {}) => (width < 768 ? sweepPhoneTouch(page, label, { results: report.phoneLayout, ...options }) : null);
+        await phone('/vendors/list');
 
         /* 1. Deactivate with open orders: reason + acknowledgement required. */
-        await page.getByRole('button', { name: 'Deactivate Fixture Gold Works', exact: true }).click();
+        await cardAction('Fixture Gold Works', 'Deactivate');
         const dialog = page.getByRole('alertdialog', { name: 'Deactivate Fixture Gold Works?' });
         await dialog.waitFor();
         await dialog.getByRole('link', { name: 'VO-71', exact: true }).waitFor();
@@ -186,6 +202,7 @@ try {
         const box = await dialog.boundingBox();
         assert.ok(box.x >= -1 && box.x + box.width <= width + 1, `dialog fits ${width}`);
         await page.screenshot({ path: path.join(out, `vendors-deactivate-${width}.png`) });
+        await phone('deactivate dialog', { checks: DIALOG_CHECKS });
         await dialog.getByRole('checkbox').check();
         await confirm.click();
         await dialog.waitFor({ state: 'hidden' });
@@ -204,7 +221,7 @@ try {
         report.checks.push(`${width}: open-order list, required reason, acknowledgement gate, PATCH payload`);
 
         /* 2. Preview empty, server finds new open work: 409 refresh keeps the reason. */
-        await page.getByRole('button', { name: 'Deactivate Masked Vendor', exact: true }).click();
+        await cardAction('Masked Vendor', 'Deactivate');
         const race = page.getByRole('alertdialog', { name: 'Deactivate Masked Vendor?' });
         await race.getByText('No open orders or advance-order fulfilments.').waitFor();
         await race.getByRole('textbox').fill('Duplicate vendor account');
@@ -226,7 +243,7 @@ try {
         /* 2b. Preview showed one order; another opened before confirm. The
                acknowledged ids do not cover it, so the server lists it back. */
         const staleStart = mutations.length;
-        await page.getByRole('button', { name: 'Deactivate Stale Vendor', exact: true }).click();
+        await cardAction('Stale Vendor', 'Deactivate');
         const stale = page.getByRole('alertdialog', { name: 'Deactivate Stale Vendor?' });
         await stale.getByRole('link', { name: 'VO-131', exact: true }).waitFor();
         assert.equal(await stale.getByRole('link', { name: 'VO-132', exact: true }).count(), 0, 'the preview does not show the later order');
@@ -252,7 +269,7 @@ try {
         report.checks.push(`${width}: stale acknowledgement gets 409, shows the new order, and re-acknowledges with its id`);
 
         /* 3. Activation stays a plain confirm with no reason. */
-        await page.getByRole('button', { name: 'Activate Idle Vendor', exact: true }).click();
+        await cardAction('Idle Vendor', 'Activate');
         const activate = page.getByRole('alertdialog', { name: 'Activate vendor?' });
         await activate.getByRole('button', { name: 'Activate', exact: true }).click();
         await activate.waitFor({ state: 'hidden' });
@@ -260,11 +277,12 @@ try {
         report.checks.push(`${width}: activation payload`);
 
         /* 4. Edit: no status field, payload has no is_active, sign-out toast. */
-        await page.getByRole('button', { name: 'Edit Fixture Gold Works', exact: true }).click();
+        await cardAction('Fixture Gold Works', 'Edit');
         const drawer = page.getByRole('dialog').filter({ hasText: 'Edit vendor' });
         await drawer.waitFor();
         assert.equal(await drawer.getByText('Status', { exact: true }).count(), 0, 'edit drawer has no status field');
         await drawer.getByText('A new password or email signs the vendor out.').waitFor();
+        await phone('edit vendor drawer', { checks: DIALOG_CHECKS });
         await drawer.locator('input[type="password"]').nth(0).fill('Rotated123');
         await drawer.locator('input[type="password"]').nth(1).fill('Rotated123');
         await drawer.getByRole('button', { name: 'Save changes', exact: true }).click();
@@ -275,12 +293,18 @@ try {
         assert.equal(put.body.password, 'Rotated123');
         report.checks.push(`${width}: edit drawer has no status, payload omits is_active, sign-out toast`);
 
-        /* 5. Create keeps its status field. */
-        await page.getByRole('button', { name: 'Add Vendor', exact: true }).first().click();
+        /* 5. Create keeps its status field. The create action is reachable at
+              every width: in the page header on desktop, and docked into the
+              Shell's phone action bar below 905px. */
+        const addHost = width < 905 ? page.locator('.ax-actionbar') : page.locator('.ax-pagehead-primary');
+        const addVendor = addHost.getByRole('button', { name: 'Add vendor', exact: true });
+        assert.equal(await addVendor.isVisible(), true, `"Add vendor" is reachable at ${width}`);
+        await addVendor.click();
         const addDrawer = page.getByRole('dialog').filter({ hasText: 'Add vendor' });
         await addDrawer.waitFor();
         assert.ok(await addDrawer.getByText('Status', { exact: true }).count() >= 1, 'create drawer keeps status');
-        report.checks.push(`${width}: create drawer keeps status`);
+        await phone('add vendor drawer', { checks: DIALOG_CHECKS });
+        report.checks.push(`${width}: create drawer keeps status; Add vendor reachable`);
 
         const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
         assert.equal(overflow, false, `no horizontal overflow at ${width}`);

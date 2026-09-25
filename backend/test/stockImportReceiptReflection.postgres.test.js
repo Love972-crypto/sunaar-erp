@@ -1,4 +1,4 @@
-﻿/* GAP-01: delivered pieces must stop being counted twice on their own.
+/* GAP-01: delivered pieces must stop being counted twice on their own.
  *
  * allowance = norm - stock - commitments. The moment a stock fetch shows a
  * delivered tag the piece is counted in `stock`; while its receipt is still

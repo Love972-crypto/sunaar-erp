@@ -24,6 +24,7 @@ import { evidenceDir } from './helpers/evidenceDir.mjs';
 import assert from 'node:assert/strict';
 import { answerLiveEvents } from './helpers/liveEvents.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
+import { phoneSweep } from './helpers/phone-sweep.mjs';
 
 const require = createRequire(import.meta.url);
 const moduleRoot = process.env.SUNAAR_QA_NODE_MODULES;
@@ -43,10 +44,14 @@ const output = evidenceDir();
 const read = (relative) => fs.readFile(new URL(relative, import.meta.url), 'utf8');
 const appShellSource = await read('../src/components/AppShell.jsx');
 const appSource = await read('../src/App.jsx');
-assert.match(appShellSource, /<main id="main-content"[^>]*>\s*<RouteErrorBoundary>\s*<Suspense fallback=\{<RouteContentSkeleton \/>\}>\s*<Outlet \/>\s*<\/Suspense>\s*<\/RouteErrorBoundary>\s*<\/main>/,
+/* Batch 18 (anvatrix shell): <main> may also hold the floor notice strip
+   before the boundary; the Outlet must still sit in Suspense, inside the
+   RouteErrorBoundary, inside <main>. */
+assert.match(appShellSource, /<main id="main-content"[^>]*>\s*(?:<FloorStrip \/>\s*)?<RouteErrorBoundary>\s*<Suspense fallback=\{<RouteContentSkeleton \/>\}>\s*<Outlet \/>\s*<\/Suspense>\s*<\/RouteErrorBoundary>\s*<\/main>/,
     'AppShell wraps its Outlet in its own Suspense inside <main>, behind the route error boundary');
 assert.doesNotMatch(appShellSource, /import\s*\{[^}]*\bBrandLoader\b|<BrandLoader\b/, 'the in-shell fallback is not a BrandLoader');
-assert.match(appSource, /<Suspense fallback=\{<BootSplash show/, 'App keeps BootSplash for boot and shell-less pages');
+/* Batch 18: cold boot is the ColdBoot Splash (once); App's own Suspense falls back to null so it never returns. */
+assert.match(appSource, /<ColdBoot>\s*<Suspense fallback=\{null\}>/, 'App boots through ColdBoot Splash; its Suspense never shows a loader again');
 assert.doesNotMatch(appSource, /BrandLoader/, 'BrandLoader ring is gone from App boot');
 
 const HELD_CHUNK = '/src/pages/org/RecentActivity.jsx';
@@ -63,11 +68,12 @@ await assertFixtureServer(base);
 const browser = await chromium.launch({ headless: true }).catch(() => chromium.launch({ headless: true, channel: 'chrome' }));
 try {
     const context = await browser.newContext({ reducedMotion: 'reduce' });
-    await context.addInitScript((user) => {
+    const seedSession = (user) => {
         localStorage.setItem('sunaar.token', 'isolated-test-fixture');
         localStorage.setItem('sunaar.user', JSON.stringify(user));
-    }, syntheticUser);
-    await context.route('**/*', async (route) => {
+    };
+    await context.addInitScript(seedSession, syntheticUser);
+    const answer = async (route) => {
         const request = route.request();
         const url = new URL(request.url());
         if (url.origin !== new URL(base).origin) return route.abort();
@@ -85,7 +91,8 @@ try {
             await new Promise((resolve) => { release = resolve; });
         }
         return route.continue();
-    });
+    };
+    await context.route('**/*', answer);
 
     const page = await context.newPage();
     page.setDefaultNavigationTimeout(90000);
@@ -96,23 +103,23 @@ try {
         await page.setViewportSize({ width, height: 900 });
         await page.goto(`${base}/training`);
         await page.getByRole('heading', { level: 1, name: 'Training & Resources' }).waitFor();
-        assert.equal(await page.locator('.brand-loader').count(), 0, `${width}: boot loader gone once the page renders`);
+        assert.equal(await page.locator('.brand-loader, .ax-splash').count(), 0, `${width}: boot loader gone once the page renders`);
 
         /* Watch the DOM through the switch: any commit that drops the shell is recorded. */
         await page.evaluate(() => {
             const watch = { missing: [], skeletonSeen: false, statusText: null, busy: null, brandLoaderSeen: false, mutations: 0 };
             const check = () => {
                 watch.mutations += 1;
-                for (const selector of ['.sb', '.shell-topbar', 'main#main-content']) {
+                for (const selector of ['.ax-app > .ax-sidenav', '.ax-appbar', 'main#main-content']) {
                     if (!document.querySelector(selector)) watch.missing.push(selector);
                 }
                 const skeleton = document.querySelector('#main-content > [aria-busy="true"]');
-                if (skeleton?.querySelector('.table-skeleton')) {
+                if (skeleton?.querySelector('.ax-skel-group')) {
                     watch.skeletonSeen = true;
                     watch.busy = skeleton.getAttribute('aria-busy');
                     watch.statusText = skeleton.querySelector('[role="status"]')?.textContent ?? null;
                 }
-                if (document.querySelector('.brand-loader')) watch.brandLoaderSeen = true;
+                if (document.querySelector('.brand-loader, .ax-splash')) watch.brandLoaderSeen = true;
             };
             window.__routeWatch = watch;
             window.__routeObserver = new MutationObserver(check);
@@ -129,27 +136,27 @@ try {
 
         /* While the chunk is held: shell visible, skeleton in <main>, no BrandLoader. */
         const skeleton = page.locator('#main-content > [aria-busy="true"]');
-        await skeleton.locator('.table-skeleton').waitFor();
+        await skeleton.locator('.ax-skel-group').waitFor();
         for (let tries = 0; heldRequests < 1 && tries < 200; tries += 1) await page.waitForTimeout(50);
         assert.ok(heldRequests >= 1, `${width}: the page chunk request is being held`);
-        assert.equal(await page.locator('.sb').count(), 1, `${width}: sidebar stays mounted`);
-        if (width > 1024) assert.equal(await page.locator('.sb').isVisible(), true, `${width}: sidebar stays visible`);
-        assert.equal(await page.locator('.shell-topbar').isVisible(), true, `${width}: topbar stays visible`);
+        assert.equal(await page.locator('.ax-app > .ax-sidenav').count(), 1, `${width}: sidebar stays mounted`);
+        if (width > 1024) assert.equal(await page.locator('.ax-app > .ax-sidenav').isVisible(), true, `${width}: sidebar stays visible`);
+        assert.equal(await page.locator('.ax-appbar').isVisible(), true, `${width}: topbar stays visible`);
         assert.equal(await page.locator('main').count(), 1, `${width}: one main landmark`);
-        assert.equal(await page.locator('.brand-loader').count(), 0, `${width}: no BrandLoader on an in-shell switch`);
+        assert.equal(await page.locator('.brand-loader, .ax-splash').count(), 0, `${width}: no BrandLoader on an in-shell switch`);
         assert.equal((await skeleton.locator('[role="status"]').textContent()).trim(), 'Loading page', `${width}: skeleton announces the load`);
-        assert.equal(await skeleton.locator('.table-skeleton').getAttribute('aria-hidden'), 'true', `${width}: skeleton shapes are hidden from assistive tech`);
+        assert.equal(await skeleton.locator('.ax-skel-group').getAttribute('aria-hidden'), 'true', `${width}: skeleton shapes are hidden from assistive tech`);
         /* React keeps the previous page mounted but hidden while the boundary
            shows its fallback; only the skeleton may be visible in <main>. */
-        assert.equal(await skeleton.locator('.app-page-container').count(), 0, `${width}: the skeleton is not a PageContainer`);
-        assert.equal(await page.locator('#main-content .app-page-container:visible').count(), 0, `${width}: no page is visible behind the skeleton`);
+        assert.equal(await skeleton.locator('.ax-surface').count(), 0, `${width}: the skeleton is not a PageContainer`);
+        assert.equal(await page.locator('#main-content .ax-surface:visible').count(), 0, `${width}: no page is visible behind the skeleton`);
         if (width === 1440) await page.screenshot({ path: path.join(output, 'route-suspense-skeleton-1440.png') });
 
         holding = false;
         release();
-        await page.locator('#main-content .app-page-container').first().waitFor();
-        await page.locator('.topbar-page-title', { hasText: 'Recent Activity' }).waitFor({ state: 'attached' });
-        await page.waitForFunction(() => !document.querySelector('#main-content > [aria-busy="true"] .table-skeleton'));
+        await page.locator('#main-content .ax-surface').first().waitFor();
+        await page.locator('#main-content').getByRole('heading', { level: 1, name: 'Recent Activity' }).waitFor();
+        await page.waitForFunction(() => !document.querySelector('#main-content > [aria-busy="true"] .ax-skel-group'));
 
         const watch = await page.evaluate(() => { window.__routeObserver.disconnect(); return window.__routeWatch; });
         assert.deepEqual(watch.missing, [], `${width}: the sidebar, topbar and main never left the DOM`);
@@ -161,6 +168,33 @@ try {
         report.checks.push({ width, heldRequests, mutationsObserved: watch.mutations, shellMissing: watch.missing.length,
             skeletonSeen: watch.skeletonSeen, statusText: watch.statusText, brandLoaderSeen: watch.brandLoaderSeen });
     }
+
+    /* Phone layout (owner 24-Sep-2026): the in-shell loading skeleton while a
+       page chunk is held, on a touch phone at 360 / 390 / 430. */
+    report.phoneLayout = [];
+    try {
+        await phoneSweep(browser, {
+            name: 'route-suspense', output, results: report.phoneLayout,
+            prepare: async (phoneContext) => { await phoneContext.addInitScript(seedSession, syntheticUser); await phoneContext.route('**/*', answer); },
+            onPage: (phone) => phone.on('pageerror', (error) => report.errors.push(error.message)),
+            states: [{ label: 'route skeleton', open: async (phone) => {
+                release();
+                holding = false;
+                await phone.goto(`${base}/training`);
+                await phone.getByRole('heading', { level: 1, name: 'Training & Resources' }).waitFor();
+                holding = true;
+                await phone.evaluate(() => {
+                    window.history.pushState({}, '', '/org/activity');
+                    window.dispatchEvent(new PopStateEvent('popstate'));
+                });
+                await phone.locator('#main-content > [aria-busy="true"] .ax-skel-group').waitFor();
+            } }],
+        });
+    } finally {
+        holding = false;
+        release();
+    }
+    report.checks.push({ phoneLayoutProbe: 'pass', widths: [360, 390, 430] });
 
     /* Read-only: the realtime ticket POST is the only write, and it is answered by the helper. */
     assert.deepEqual(report.writes, [], 'no write other than the realtime ticket');

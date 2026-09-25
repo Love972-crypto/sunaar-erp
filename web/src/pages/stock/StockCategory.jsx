@@ -18,8 +18,9 @@ import { prettyDate } from '../../utils/numberFormat.js';
 import { readBlobError, saveWorkbook } from '../../utils/workbookDownload.js';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import BelowProductNormSection from './components/BelowProductNormSection.jsx';
+import { healthParts, measurePart } from './stockMoneyModel.js';
 import {
-    stockToday as todayYMD, stockNumber, stockMoney as compactRs, stockMoneyTitle as fullRs,
+    stockToday as todayYMD, stockNumber, stockMoneyTitle as fullRs,
     stockNumberLabel as fullN, stockPercentLabel as formatPct, stockDecimalSum,
     stockSum, stockRatio, stockStateLabel, stockCoverageText,
 } from '../../utils/stockReporting.js';
@@ -75,9 +76,6 @@ const SORT_AGE = [
 ];
 
 const visiblePct = formatPct;
-const compactMeasure = new Intl.NumberFormat('en-IN',{notation:'compact',maximumFractionDigits:2});
-
-const ageOf = (sortBy, row) => sortBy === 'age_ho' ? row?.avgAgeHo : row?.avgAge;
 
 const AGE_BUCKETS_UI = [
     { key: 'normal',    label: 'Normal',    loDays: 0,   hiDays: 90,   color: 'var(--success)' },
@@ -382,13 +380,17 @@ export const StockCategory = () => {
     const maxSh    = useMemo(() => Math.max(1, ...(sh?.rows   || []).map((r) => Number(r.value) || 0)), [sh]);
 
     const known = (value) => stockNumber(value) != null;
+    /* SKC-02 (restored 25-Sep-2026): a weight, carat or piece count compacted
+       from 1,000 ("12.35K g") or rounded ("2.35 g") keeps the exact source
+       digits in its title. */
     const measureText = (value, suffix = '', digits = 0) => {
-        if (!known(value)) return MISSING.noData;
-        const abs = Math.abs(Number(value));
-        const shown = abs >= 1000 ? compactMeasure.format(Number(value)) : fullN(value, digits);
-        return suffix ? `${shown} ${suffix}` : shown;
+        const part = measurePart(value, suffix, digits);
+        return part.title ? <span title={part.title}>{part.text}</span> : part.text;
     };
     const moneyText = (value) => (known(value) ? formatMoney(value, { compact: true }) : MISSING.noData);
+    /* List figures keep the exact source amount (decimal carry included) in
+       their title, as the pre-batch-18 value cells did. */
+    const moneyCell = (value) => (known(value) ? <span title={fullRs(value)}>{moneyText(value)}</span> : MISSING.noData);
     /** Dead% status beside RecordList meta — token color only for danger/success/warning. */
     const statusMeta = (label, tone) => {
         if (!label) return null;
@@ -410,14 +412,20 @@ export const StockCategory = () => {
         const n = Number(pct);
         return statusMeta(`${fullN(pct, 1)}% dead`, n > 25 ? 'danger' : n > 12 ? 'warning' : 'success');
     };
+    /* SKC-01 (restored 25-Sep-2026): each Fresh / Aging / Dead share carries
+       the rupees behind it, exact amount in the title; unknown is No data
+       (a part with neither share nor rupees reads "Fresh No data"). */
     const healthLine = (row) => {
-        const parts = [
-            known(row?.freshPct) ? `Fresh ${formatPct(row.freshPct)}` : null,
-            known(row?.agingPct) ? `Aging ${formatPct(row.agingPct)}` : null,
-            known(row?.deadPct) ? `Dead ${formatPct(row.deadPct)}` : null,
-        ].filter(Boolean);
-        return parts.length ? parts.join(' · ') : MISSING.noData;
+        const parts = healthParts(row);
+        if (!parts) return MISSING.noData;
+        return parts.map((part, index) => (
+            <span key={part.key} data-health={part.key}>
+                {index ? ' · ' : ''}{part.text}
+                {part.money ? <> ({part.money.title ? <span title={part.money.title}>{part.money.text}</span> : part.money.text})</> : null}
+            </span>
+        ));
     };
+    const shareText = (row) => (known(row?.pct) ? visiblePct(row.pct) : MISSING.noData);
     const wtLabel = unit === 'ct' ? 'Carat' : 'Weight';
     const vendorRows = (ven?.rows || []).map((row, index) => ({
         ...row,
@@ -445,11 +453,11 @@ export const StockCategory = () => {
         id: row.key,
         title: row.label,
         meta: row.range || (row.isTotal ? 'All buckets' : ''),
-        figure: moneyText(row.value),
+        figure: moneyCell(row.value),
         facts: [
             { k: 'Pieces', v: measureText(row.pieces) },
             { k: wtLabel, v: measureText(row.weight, unit, 2) },
-            { k: 'Stock value', v: moneyText(row.value) },
+            { k: 'Stock value', v: moneyCell(row.value) },
             { k: `${wtLabel} share`, v: known(row.pct) ? visiblePct(row.pct) : MISSING.noData },
         ],
     }));
@@ -458,13 +466,14 @@ export const StockCategory = () => {
         id: String(row.karat ?? 'none'),
         title: String(row.karat ?? MISSING.noData),
         meta: deadStatus(row.deadPct),
-        figure: moneyText(row.value),
+        figure: moneyCell(row.value),
         facts: [
             { k: 'Pieces', v: measureText(row.pieces) },
             { k: wtLabel, v: measureText(row.weight, unit, 2) },
             { k: 'Showroom age', v: measureText(row.avgAge, 'd') },
             { k: 'HO age', v: measureText(row.avgAgeHo, 'd') },
-            { k: `${wtLabel} share`, v: known(row.pct) ? visiblePct(row.pct) : MISSING.noData },
+            { k: `${wtLabel} share`, v: shareText(row) },
+            { k: 'Dead value', v: moneyCell(row.deadValue) },
         ],
     }));
 
@@ -472,12 +481,15 @@ export const StockCategory = () => {
         id: String(row.product),
         title: row.product || MISSING.noData,
         meta: deadStatus(row.deadPct),
-        figure: moneyText(row.value),
+        figure: moneyCell(row.value),
         facts: [
             { k: 'Pieces', v: measureText(row.pieces) },
             { k: wtLabel, v: measureText(row.weight, unit, 2) },
-            { k: 'Showroom age', v: measureText(ageOf(szSortBy, row), 'd') },
+            { k: `${wtLabel} share`, v: shareText(row) },
+            /* Each age under its own label, whatever the sort (SKC-03). */
+            { k: 'Showroom age', v: measureText(row.avgAge, 'd') },
             { k: 'HO age', v: measureText(row.avgAgeHo, 'd') },
+            { k: 'Dead value', v: moneyCell(row.deadValue) },
             { k: 'Health', v: healthLine(row) },
         ],
     }));
@@ -486,12 +498,14 @@ export const StockCategory = () => {
         id: String(row.name),
         title: row.name || MISSING.noData,
         meta: withStatus(`#${row.rank}`, deadStatus(row.deadPct)),
-        figure: moneyText(row.value),
+        figure: moneyCell(row.value),
         facts: [
             { k: 'Pieces', v: measureText(row.pieces) },
             { k: wtLabel, v: measureText(row.weight, unit, 2) },
+            { k: `${wtLabel} share`, v: shareText(row) },
             { k: 'Showroom age', v: measureText(row.avgAge, 'd') },
             { k: 'HO age', v: measureText(row.avgAgeHo, 'd') },
+            { k: 'Dead value', v: moneyCell(row.deadValue) },
         ],
     }));
 
@@ -499,12 +513,14 @@ export const StockCategory = () => {
         id: String(row.branchId),
         title: row.name || row.code || MISSING.noData,
         meta: withStatus(`${row.code || ''} · ${stockStateLabel(row.state)}`, deadStatus(row.deadPct)),
-        figure: moneyText(row.value),
+        figure: moneyCell(row.value),
         facts: [
             { k: 'Pieces', v: measureText(row.pieces) },
             { k: wtLabel, v: measureText(row.weight, unit, 2) },
-            { k: 'Showroom age', v: measureText(ageOf(shSortBy, row), 'd') },
+            { k: `${wtLabel} share`, v: shareText(row) },
+            { k: 'Showroom age', v: measureText(row.avgAge, 'd') },
             { k: 'HO age', v: measureText(row.avgAgeHo, 'd') },
+            { k: 'Dead value', v: moneyCell(row.deadValue) },
             { k: 'Health', v: healthLine(row) },
             { k: 'Coverage', v: stockStateLabel(row.state) },
         ],
@@ -514,7 +530,7 @@ export const StockCategory = () => {
         id: `${date}-${row.branch}-${row.tagId}`,
         title: String(row.tagId || MISSING.noData),
         meta: row.branch || MISSING.noData,
-        figure: moneyText(row.value),
+        figure: moneyCell(row.value),
         facts: [
             { k: 'Vendor', v: row.vendor || MISSING.noData },
             { k: 'Product', v: row.product || MISSING.noData },
@@ -661,7 +677,7 @@ export const StockCategory = () => {
                 <div className="ax-field-grid">
                     <Stat
                         label="Stock value"
-                        value={hasInsights && known(insights?.totals?.value) ? moneyText(insights?.totals?.value) : undefined}
+                        value={hasInsights && known(insights?.totals?.value) ? moneyCell(insights?.totals?.value) : undefined}
                         missing={!hasInsights || !known(insights?.totals?.value) ? MISSING.noData : undefined}
                         caption={(() => {
                             const branches = known(insights?.totals?.branches) ? `${fullN(insights.totals.branches)} showrooms` : null;
@@ -687,13 +703,13 @@ export const StockCategory = () => {
                         value={hasInsights && known(insights?.age?.dead?.pct) ? visiblePct(insights.age.dead.pct) : undefined}
                         missing={!hasInsights || !known(insights?.age?.dead?.pct) ? MISSING.noData : undefined}
                         caption={(() => {
-                            const value = known(insights?.age?.dead?.value) ? compactRs(insights.age.dead.value) : null;
+                            /* SKC-02: the dead rupees keep their exact amount in a title. */
+                            const value = known(insights?.age?.dead?.value) ? moneyCell(insights.age.dead.value) : null;
                             const weight = known(insights?.age?.dead?.weight)
                                 ? `${fullN(insights.age.dead.weight, 1)} ${unit}`
                                 : null;
-                            const parts = [value, weight].filter(Boolean);
-                            if (!parts.length) return MISSING.noData;
-                            return `${parts.join(' · ')} over ${DEAD_LO_DAYS} d`;
+                            if (!value && !weight) return MISSING.noData;
+                            return <>{value}{value && weight ? ' · ' : ''}{weight}{` over ${DEAD_LO_DAYS} d`}</>;
                         })()}
                     />
                     <Stat

@@ -95,6 +95,12 @@ const FIELD_IDS = {
   mobile: 'cref-add-mobile'
 };
 const FIELD_ORDER = ['showroom', 'emp_code', 'referrer', 'referred_name', 'mobile'];
+/* The two pickers are anvatrix SelectFields, which take no id: they are
+   found by their accessible name inside the form instead. */
+const FIELD_SELECTORS = {
+  showroom: `#${ADD_FORM_ID} [role="combobox"][aria-label="Showroom"]`,
+  emp_code: `#${ADD_FORM_ID} [role="combobox"][aria-label="RSO (who logged it)"]`
+};
 
 const dateText = (value) => value ? formatDate(String(value).slice(0, 10)) : '—';
 
@@ -260,7 +266,8 @@ export default function CustomerReferences() {
     ...filterShowrooms.map((s) => ({
       value: s.id,
       label: s.code,
-      hint: s.name && s.name !== s.code ? s.name : undefined
+      /* U168: the showroom name beside its code (OptionList shows meta). */
+      meta: s.name && s.name !== s.code ? s.name : undefined
     }))],
     [filterShowrooms]
   );
@@ -501,7 +508,7 @@ export default function CustomerReferences() {
       const firstInvalid = FIELD_ORDER.find((k) => formErrors[k]);
       if (firstInvalid) {
         window.requestAnimationFrame(() => {
-          document.getElementById(FIELD_IDS[firstInvalid])?.focus({ preventScroll: false });
+          (document.getElementById(FIELD_IDS[firstInvalid]) || document.querySelector(FIELD_SELECTORS[firstInvalid]))?.focus({ preventScroll: false });
         });
       }
       return;
@@ -622,7 +629,7 @@ export default function CustomerReferences() {
 
 
 
-          exporting ? 'Exporting…' : 'Export CSV'} variant="secondary" size="sm" onClick={exportCsv} disabled={!data || !total || exporting} />
+          exporting ? 'Exporting…' : 'Export CSV'} variant="secondary" size="sm" onClick={exportCsv} disabled={!data || !total || exporting} aria-busy={exporting || undefined} />
           
                     </>
         } />

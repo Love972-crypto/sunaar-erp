@@ -503,11 +503,13 @@ export const SalesCategory = () => {
                                 <Stat
                                     label="Comparable month change"
                                     value={percentText(pulse.comparable?.mom?.growth?.value)}
+                                    missing={!known(pulse.comparable?.mom?.growth?.value) ? percentText(null) : undefined}
                                     caption={`${countText(pulse.comparable?.mom?.branchCount)} showrooms observed in both periods`}
                                 />
                                 <Stat
                                     label="Comparable year change"
                                     value={percentText(pulse.comparable?.yoy?.growth?.value)}
+                                    missing={!known(pulse.comparable?.yoy?.growth?.value) ? percentText(null) : undefined}
                                     caption={`${countText(pulse.comparable?.yoy?.branchCount)} showrooms observed in both periods`}
                                 />
                             </div>

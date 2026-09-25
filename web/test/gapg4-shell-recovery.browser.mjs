@@ -29,6 +29,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { answerLiveEvents } from './helpers/liveEvents.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
+import { sweepPhoneTouch } from './helpers/phone-touch.mjs';
 import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
 
 const require = createRequire(import.meta.url);
@@ -37,7 +38,7 @@ const { chromium } = require(moduleRoot ? path.join(moduleRoot, 'playwright') : 
 const base = process.env.SUNAAR_QA_BASE || 'http://127.0.0.1:5510';
 const output = evidenceDir();
 clearStaleFailure(output, 'gapg4-shell-recovery-failure.png');
-const report = { fixtureOnly: true, checks: [], errors: [] };
+const report = { fixtureOnly: true, checks: [], errors: [], phoneLayout: [] };
 
 /* The screen whose chunk we drop. Vite serves it as a module under this exact
    path in dev, so aborting the request is a dropped chunk, not a stub. */
@@ -162,11 +163,11 @@ try {
        one loaded tab — a page.goto would reload the document and hand React a
        fresh lazy cache, which is exactly the state this gap says staff cannot
        reach on their own. */
-    const nav = page.locator('#primary-navigation');
+    /* Batch 18: the anvatrix shell's side navigation lists every allowed screen as a flat link (no collapsible groups). */
+    const nav = page.locator('nav.ax-sidenav[aria-label="Main"]');
     const recovery = page.getByRole('alert').filter({ hasText: 'This screen could not open' });
     const stockLink = nav.locator('a[href="/stock/dashboard"]');
     const openStockGroup = async () => {
-        if (await stockLink.count() === 0) await nav.locator('button[title="Stock"]').click();
         await stockLink.first().waitFor();
     };
 
@@ -202,7 +203,7 @@ try {
     state.dropChunk = false;
     await nav.locator('a[href="/dashboard"]').first().click();
     await page.waitForURL('**/dashboard', { timeout: 30000 });
-    await page.locator('#main-content .app-page-container').first().waitFor();
+    await page.locator('#main-content h1').first().waitFor();
     assert.equal(await recovery.count(), 0, 'the boundary cleared itself for the next screen');
     report.checks.push('GAP-08: a route change clears the boundary, so one failed screen never poisons the next');
 
@@ -231,19 +232,22 @@ try {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`${base}${WORKING_ROUTE}`, { waitUntil: 'domcontentloaded', timeout: 60000 });
     await ageing.waitFor();
-    const cards = ageing.locator('.app-data-table__mobile .mobile-data-card');
+    /* Batch 18: each ageing row is an anvatrix RecordList card; its labelled figures are the card's facts. */
+    const cards = ageing.locator('.ax-list-card');
     await cards.first().waitFor();
-    const vendorCard = cards.filter({ hasText: 'Sample Vendor One' }).first();
+    const vendorCard = cards.filter({ has: page.locator('.ax-list-title', { hasText: 'Sample Vendor One' }) }).first();
     await vendorCard.waitFor();
+    await vendorCard.locator('button.ax-list-head').click();
+    assert.equal(await vendorCard.locator('button.ax-list-head').getAttribute('aria-expanded'), 'true');
 
-    const labels = await vendorCard.locator('.mobile-data-card__row dt').allInnerTexts();
+    const labels = (await vendorCard.locator('.ax-list-fact-k').allInnerTexts()).map((text) => text.trim());
     assert.deepEqual(labels.slice(0, 2), ['Total', 'Overdue'],
         'the two figures that say which vendor to chase lead the card, and they are labelled');
     assert.deepEqual(labels.slice(2), BUCKET_LABELS,
         'every server bucket keeps a labelled row — a seventh bucket cannot disappear silently');
     assert.equal(labels.length, 2 + BUCKET_LABELS.length);
 
-    const values = await vendorCard.locator('.mobile-data-card__row dd').allInnerTexts();
+    const values = await vendorCard.locator('.ax-list-fact-v').allInnerTexts();
     const valueFor = (label) => values[labels.indexOf(label)]?.trim();
     assert.equal(valueFor('Total'), '4', 'the row total is the desktop figure');
     assert.equal(valueFor('Overdue'), '3', 'so is the overdue count');
@@ -252,10 +256,20 @@ try {
 
     /* The unlabelled meta slot is what put a bare bucket figure under the
        vendor name with nothing saying what it was. */
-    assert.equal(await vendorCard.locator('.mobile-data-card__meta').count(), 0, 'no unlabelled figure under the title');
+    assert.equal(await vendorCard.locator('.ax-list-meta').count(), 0, 'no unlabelled figure under the title');
+    assert.equal((await vendorCard.locator('.ax-list-figure').innerText()).trim(), valueFor('Total'), 'the one figure in the card head is the labelled Total, never a bare bucket');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, 'no horizontal page scroll at 390px');
     await page.screenshot({ path: path.join(output, 'gapg4-ageing-390.png'), fullPage: true });
     report.checks.push('GAP-09: at 390px the ageing card labels Total, Overdue and all six buckets, with no unlabelled meta figure');
+    /* Phone layout (owner request 24-Sep-2026): the orders dashboard with the
+       vendor's ageing card open, at 360 / 390 / 430 on a touch screen. */
+    await sweepPhoneTouch(page, WORKING_ROUTE, { results: report.phoneLayout, open: async () => {
+        await page.goto(`${base}${WORKING_ROUTE}`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+        await vendorCard.waitFor();
+        await vendorCard.locator('button.ax-list-head').click();
+        await page.waitForFunction(() => !document.querySelector('.ax-skel-group'));
+    } });
+    report.checks.push('GAP-09: the orders dashboard passes the phone layout probe at 360, 390 and 430');
 
     assert.deepEqual(writes, [], 'only the realtime ticket POST is allowed');
     report.passed = true;

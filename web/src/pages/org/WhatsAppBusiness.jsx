@@ -248,7 +248,9 @@ export const WhatsAppBusiness = () => {
   const focusFormFailure = useRef(false);
 
   /* One stable ref callback per field, so a re-render does not detach and
-   * re-attach every input. */
+   * re-attach every input. Passed as the anvatrix TextField's inputRef: a
+   * plain `ref` on that function component is dropped (React 18), which left
+   * an invalid save unable to focus its first invalid field. */
   const fieldRef = useMemo(() => {
     const callbacks = {};
     return (key) => {
@@ -605,7 +607,7 @@ export const WhatsAppBusiness = () => {
                 <form className="wab-form" onSubmit={save} noValidate>
                     <div className="wab-form__grid">
                         <TextField
-              ref={fieldRef('businessPortfolioId')}
+              inputRef={fieldRef('businessPortfolioId')}
               label="Business Portfolio ID"
               value={form.businessPortfolioId}
               onChange={update('businessPortfolioId')}
@@ -615,7 +617,7 @@ export const WhatsAppBusiness = () => {
               help="Optional portfolio-level Meta identifier." />
             
                         <TextField
-              ref={fieldRef('wabaId')}
+              inputRef={fieldRef('wabaId')}
               label="WhatsApp Business Account (WABA) ID"
               value={form.wabaId}
               onChange={update('wabaId')}
@@ -625,7 +627,7 @@ export const WhatsAppBusiness = () => {
               required />
             
                         <TextField
-              ref={fieldRef('phoneNumberId')}
+              inputRef={fieldRef('phoneNumberId')}
               label="Phone Number ID"
               value={form.phoneNumberId}
               onChange={update('phoneNumberId')}
@@ -635,7 +637,7 @@ export const WhatsAppBusiness = () => {
               required />
             
                         <TextField
-              ref={fieldRef('metaAppId')}
+              inputRef={fieldRef('metaAppId')}
               label="Meta App ID"
               value={form.metaAppId}
               onChange={update('metaAppId')}
@@ -645,7 +647,7 @@ export const WhatsAppBusiness = () => {
               required />
             
                         <TextField
-              ref={fieldRef('appSecret')}
+              inputRef={fieldRef('appSecret')}
               label="App Secret"
               type="password"
               value={form.appSecret}
@@ -657,7 +659,7 @@ export const WhatsAppBusiness = () => {
               required={!connection?.hasAppSecret} />
             
                         <TextField
-              ref={fieldRef('accessToken')}
+              inputRef={fieldRef('accessToken')}
               label="System User Access Token"
               type="password"
               value={form.accessToken}
@@ -669,7 +671,7 @@ export const WhatsAppBusiness = () => {
               required={!connection?.hasAccessToken} />
             
                         <TextField
-              ref={fieldRef('verifyToken')}
+              inputRef={fieldRef('verifyToken')}
               label="Webhook Verify Token"
               type="password"
               value={form.verifyToken}
@@ -681,7 +683,7 @@ export const WhatsAppBusiness = () => {
               required={!connection?.hasVerifyToken} />
             
                         <TextField
-              ref={fieldRef('webhookCallbackUrl')}
+              inputRef={fieldRef('webhookCallbackUrl')}
               label="Public Webhook Callback URL"
               type="url"
               value={form.webhookCallbackUrl}
@@ -781,7 +783,7 @@ export const WhatsAppBusiness = () => {
                 <div className="wab-lookup">
                     <form className="wab-lookup__form" onSubmit={lookup} noValidate>
                         <TextField
-              ref={lookupInputRef}
+              inputRef={lookupInputRef}
               label="Customer WhatsApp number"
               value={lookupNumber}
               onChange={(value) => {setLookupNumber(value);setLookupError('');}}

@@ -185,6 +185,11 @@ function CategoryDirectory({ actorKey }) {
                     </>
                 )}
             />
+            {/* Enter in the search box applies the drafted filters, as the Apply button does (IME composition excluded). */}
+            <div style={{ display: 'contents' }} onKeyDown={(event) => {
+                if (event.key !== 'Enter' || event.target?.type !== 'search' || event.nativeEvent.isComposing || event.keyCode === 229) return;
+                event.preventDefault(); apply();
+            }}>
             <Tools
                 ariaLabel="Category filters"
                 search={filterDraft.q}
@@ -217,6 +222,7 @@ function CategoryDirectory({ actorKey }) {
                     </>
                 )}
             />
+            </div>
             {filterSignature(filterDraft) !== filterSignature(filters) ? <Banner tone="info" title="Filters changed" body="Apply categories to update the list." /> : null}
             {showingPrevious ? <Banner tone="info" title="Loading filters" body="Previously loaded categories remain visible." /> : null}
             {listQ.backgroundError ? <Banner tone="warning" title="Refresh failed" body="Previously loaded categories remain visible; use Refresh to retry." action={<Button label="Refresh" variant="ghost" onClick={listQ.refetch} />} /> : null}

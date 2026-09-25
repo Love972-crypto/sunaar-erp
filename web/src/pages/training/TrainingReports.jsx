@@ -37,6 +37,7 @@ import {
     trainingReportScope,
 } from './trainingReportsModel.js';
 
+const FILTER_LABELS = { q: 'User search', from: 'From', to: 'To', resourceId: 'Resource', type: 'Type', branchId: 'Showroom', role: 'Role' };
 const knownText = (value) => value || 'Not recorded';
 const countText = (value) => reportCount(value);
 const durationText = (value) => reportDuration(value);
@@ -85,7 +86,8 @@ function ReportWorkspace({ actorKey }) {
         const invalid = trainingReportFilterError(next);
         setAttempted(true);
         if (invalid) {
-            requestAnimationFrame(() => [...document.querySelectorAll(`.training-report-field-${invalid.field} input, .training-report-field-${invalid.field} [role="combobox"]`)].find((node) => node.offsetParent !== null)?.focus());
+            /* The Tools filters carry no per-field class; find the first visible control by its accessible name. */
+            requestAnimationFrame(() => [...document.querySelectorAll(`.training-reports [aria-label="${FILTER_LABELS[invalid.field]}"]`)].find((node) => node.offsetParent !== null)?.focus());
             return false;
         }
         setDraft(next);

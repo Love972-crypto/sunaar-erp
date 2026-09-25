@@ -1,5 +1,6 @@
-﻿import test, { after } from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
+import { PAGINATION_PAGE_SIZE } from '../src/utils/pagination.js';
 import pg from 'pg';
 import { pool } from '../src/config/db.js';
 import { byCategory } from '../src/controllers/stock.controller.js';
@@ -40,10 +41,17 @@ test('owned PostgreSQL stock drill: deterministic unique paging and honest sourc
             INSERT INTO inventory.stock_snapshots(snapshot_date,_tag_id,_branch_id,_branch_code,_category,_main_category,"Product","MFG_Type","NW","Carat","Stock_Value")
                 SELECT '2026-09-13','SAME/TAG',n,'OLD'||n,'RING','gold-plain','RING','HAND','1.000000000001','0','9007199254740993.01'
                 FROM generate_series(20,1,-1)n;`);
-        await t.test('same tag in twenty showrooms survives fixed15 page boundaries in deterministic branch order', async () => {
-            const first = await read({ page: 1, perPage: 100 }), second = await read({ page: 2, perPage: 100 });
-            assert.equal(first.pagination.perPage, 50); assert.equal(first.total, 20); assert.equal(second.rows.length, 0);
-            const rows = [...first.rows, ...second.rows];
+        await t.test('same tag in twenty showrooms survives fixed-page boundaries in deterministic branch order', async () => {
+            /* Every fixed page the shared page size implies (two at 15: 15 + 5). With a
+               page size of 20 or more this 20-showroom fixture fits on one page, so the
+               boundary itself is only crossed at smaller sizes. */
+            const pageCount = Math.ceil(20 / PAGINATION_PAGE_SIZE);
+            const pages = [];
+            for (let page = 1; page <= pageCount; page += 1) pages.push(await read({ page, perPage: 100 }));
+            const [first] = pages, second = pages.at(-1);
+            assert.equal(first.pagination.perPage, PAGINATION_PAGE_SIZE); assert.equal(first.total, 20);
+            assert.equal(second.rows.length, 20 - (pageCount - 1) * PAGINATION_PAGE_SIZE, 'the last page holds the remainder');
+            const rows = pages.flatMap((result) => result.rows);
             assert.ok(rows.every(row => row.snapshot_date === date), 'DATE remains the selected calendar date across the real JSON boundary');
             assert.deepEqual(rows.map(row => row._branch_id), Array.from({ length: 20 }, (_, i) => i + 1));
             assert.equal(new Set(rows.map(row => row.id)).size, 20);

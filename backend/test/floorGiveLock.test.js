@@ -722,7 +722,7 @@ test('closing a form clears the current customer before an earlier waiter is han
 
 test('an RSO closes only their own complete form, and the pointer stays', async () => {
     const rotation = { last_employee_id: 1, last_full_name: 'Farhan', last_emp_code: 'E1', last_visit_id: 10 };
-    const fields = { customer_name: 'Asha', customer_mobile: '9812345678', purchased: false, kitty_enrolled: true, source: 'gate' };
+    const fields = { customer_name: 'Asha', customer_mobile: '9812345678', purchased: false, kitty_enrolled: true, source: 'gate', not_purchased_reason: 'come_later' };
     const farhan = { sub: 1, role: 'user', full_name: 'Farhan', branch_ids: [7] };
     await withFloor(async ({ visits, rotation: saved, connects }) => {
         await assert.rejects(() => closeAsRso(greeter, 10, fields), /RSO/i);
@@ -872,7 +872,7 @@ test('closing a form a customer did not wait for hands the RSO they asked for', 
         id: 40, token_no: 4, status: 'waiting_personal', visit_kind: 'personal',
         assigned_employee_id: null, requested_employee_id: 1, counts_as_walking: false,
     });
-    const fields = { customer_name: 'Asha', customer_mobile: '9812345678', purchased: false, kitty_enrolled: false, source: 'gate' };
+    const fields = { customer_name: 'Asha', customer_mobile: '9812345678', purchased: false, kitty_enrolled: false, source: 'gate', not_purchased_reason: 'rate_high' };
     const firoz = { sub: 2, role: 'user', full_name: 'Firoz', branch_ids: [7] };
     await withFloor(async ({ visits, rotation: saved }) => {
         await closeAsRso(firoz, 30, fields);

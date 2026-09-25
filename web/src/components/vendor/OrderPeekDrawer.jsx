@@ -389,7 +389,11 @@ export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfte
   variant="ghost"
   size="sm"
 
-  onClick={() => {onNavigateFull?.(order?.id);}}>{<IconArrowR size={12} />}</Button>;
+  onClick={() => {onNavigateFull?.(order?.id);}}>
+    {/* Children replace the label inside Button, so the name is spelled out
+        here; with only the arrow the button had no accessible name. */}
+    <span>Open full detail</span>{<IconArrowR size={12} />}
+  </Button>;
 
 
 

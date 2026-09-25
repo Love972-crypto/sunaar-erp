@@ -89,6 +89,10 @@ test('U200 (b): the legacy review uses the history-only branch read and records 
     assert.match(review, /const plan = historyOnly \? closedShowroomLegacyPlan\(planned\) : planned;/);
     assert.match(review, /completed \|\| historyOnly \? null : 'commit'/, 'a closed showroom has no default disposition');
     assert.match(review, /history_only: true, rule: 'OWNER_DECISIONS batch 8 U200 \(b\)'/);
-    /* New ordering stays on the active roster only. */
-    assert.match(source, /SELECT id,code,active_since::text FROM core\.v_active_branches WHERE id=\$1 AND is_active=TRUE/);
+    /* New ordering stays on the active roster only.
+       Changed 2026-09-24 (openly): the order-branch read now also selects `sells` from the same
+       roster view row (warehouse flag, migration 2026_09_28_branch_sells.sql). What this pins is
+       unchanged: the read is core.v_active_branches filtered by is_active=TRUE, with no join or
+       second source that could let a closed showroom through. */
+    assert.match(source, /SELECT id,code,active_since::text,sells FROM core\.v_active_branches WHERE id=\$1 AND is_active=TRUE/);
 });

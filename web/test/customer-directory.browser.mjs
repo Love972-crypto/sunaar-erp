@@ -11,13 +11,17 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';
+import { DIALOG_CHECKS, sweepPhoneAll } from './helpers/phone-sweep-all.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(path.join(process.env.SUNAAR_QA_NODE_MODULES || 'C:/Users/samir/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules', 'playwright'));
 const base = process.env.SUNAAR_QA_BASE || 'http://127.0.0.1:5264';
 const evidenceDir = process.env.SUNAAR_QA_EVIDENCE_DIR ? path.resolve(process.env.SUNAAR_QA_EVIDENCE_DIR) : null;
-const report = { fixtureOnly: true, checks: [], pageErrors: [], requests: [] };
+const report = { fixtureOnly: true, checks: [], pageErrors: [], requests: [], appFindings: [], phoneLayout: [] };
+/* A control the batch-18 UI no longer offers is recorded here and fails the
+   run at the end, after every other check has run (FIXTURE_BRIEF (c)). */
+const finding = (text) => report.appFindings.push(text);
 
 const user = { id: 999998, role: 'super_admin', account_type: 'admin', full_name: 'Directory QA Fixture', role_display: 'Super Admin' };
 const emptyEnvelope = { rows: [], data: [], count: 0, total: 0, pages: 0, page: 1, perPage: 15, status: 'ok', resources: [], pagination: { total: 0, pages: 0, page: 1, perPage: 15 } };
@@ -168,15 +172,12 @@ try {
         const url = new URL(request.url());
         return url.pathname === '/api/crm/customers' && predicate(url.searchParams);
     });
-    const combobox = (name) => page.locator('.app-filter-bar__desktop').getByRole('combobox', { name, exact: true });
-    const choose = async (label, option) => {
-        await combobox(label).click();
-        await page.getByRole('option', { name: option, exact: true }).click();
-    };
-    const search = () => page.locator('.app-filter-bar__desktop').getByRole('textbox', { name: 'Find customer', exact: true });
-    const chip = (label) => page.getByRole('button', { name: `Remove ${label} filter`, exact: true });
-    const chipCount = () => page.locator('.app-filter-bar__chips .app-filter-chip').count();
-    const pageStatus = () => page.locator('.app-pagination__page-status').first().textContent();
+    /* Batch-18 Tools bar: the search is a searchbox, the showroom picker a
+       multi-select button, and the phone filters sit behind a "Filters N" button. */
+    const toolsBar = () => page.locator('#customer-directory-panel-customers .ax-appbar-tools');
+    const showroomPicker = () => toolsBar().getByRole('button', { name: 'Showrooms', exact: true });
+    const search = () => toolsBar().getByRole('searchbox', { name: 'Find customer', exact: true });
+    const pageStatus = () => page.locator('.ax-pager-page').first().textContent();
     const lastList = () => [...report.requests].reverse().find((entry) => !entry.coverage);
     const noOverflow = async (label) => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${label}: page overflow`);
 
@@ -196,6 +197,8 @@ try {
         await filterDrawer.getByRole('combobox', { name: label, exact: true }).click();
         await page.getByRole('option', { name: option, exact: true }).click();
     };
+    /* Nothing is applied yet, so the filter button counts none. */
+    assert.equal((await page.getByRole('button', { name: /^Filters/ }).innerText()).trim(), 'Filters', 'no filter counted before one is chosen');
     let applied = listRequest((params) => params.get('kittyStatus') === 'active');
     await chooseInDrawer('Kitty status', 'Active Kitty');
     await applied;
@@ -205,20 +208,40 @@ try {
     applied = listRequest((params) => params.get('occasion') === 'next_30' && params.get('callback') === 'overdue' && params.get('kittyStatus') === 'active');
     await chooseInDrawer('Upcoming occasion', 'Occasion within 30 days');
     await applied;
-    await filterDrawer.getByRole('button', { name: 'Close', exact: true }).click();
+    await filterDrawer.getByRole('button', { name: 'Done', exact: true }).click();
     await filterDrawer.waitFor({ state: 'hidden' });
-    await page.getByRole('button', { name: 'Filters (3)', exact: true }).waitFor();
-    for (const label of ['Active Kitty', 'Callback overdue', 'Occasion within 30 days']) await chip(label).waitFor();
-    assert.equal(await chipCount(), 3);
+    await page.getByRole('button', { name: 'Filters 3', exact: true }).waitFor();
+    /* U071 remove chips: the batch-18 Tools bar renders no chip row and no
+       "Clear all" at any width, so the applied filters are named only inside
+       the Filters sheet. One filter is cleared there instead. */
+    if (await page.getByRole('button', { name: 'Remove Active Kitty filter', exact: true }).count() === 0) {
+        finding('Customer Directory: no remove chips for applied filters (U071: "Remove Active Kitty filter" etc.) at any width');
+    }
+    await page.getByRole('button', { name: /^Filters/ }).click();
     applied = listRequest((params) => !params.has('kittyStatus') && params.get('callback') === 'overdue' && params.get('occasion') === 'next_30');
-    await chip('Active Kitty').click();
+    await chooseInDrawer('Kitty status', 'Any Kitty status');
     await applied;
-    assert.equal(await chipCount(), 2);
-    applied = listRequest((params) => !params.has('callback') && !params.has('occasion') && !params.has('kittyStatus'));
-    await page.getByRole('button', { name: 'Clear all', exact: true }).click();
-    await applied;
-    assert.equal(await chipCount(), 0);
-    report.checks.push({ step: 'three filters, one chip removed, reset all (390 px)', status: 'pass' });
+    await filterDrawer.getByRole('button', { name: 'Done', exact: true }).click();
+    await filterDrawer.waitFor({ state: 'hidden' });
+    await page.getByRole('button', { name: 'Filters 2', exact: true }).waitFor();
+    if (await page.getByRole('button', { name: 'Clear all', exact: true }).count() === 0) {
+        finding('Customer Directory: no "Clear all" / reset-all control while filters are applied (only the empty-state "Clear filters")');
+        await page.getByRole('button', { name: /^Filters/ }).click();
+        applied = listRequest((params) => !params.has('callback') && params.get('occasion') === 'next_30');
+        await chooseInDrawer('Callback', 'Any callback');
+        await applied;
+        applied = listRequest((params) => !params.has('callback') && !params.has('occasion') && !params.has('kittyStatus'));
+        await chooseInDrawer('Upcoming occasion', 'Any occasion date');
+        await applied;
+        await filterDrawer.getByRole('button', { name: 'Done', exact: true }).click();
+        await filterDrawer.waitFor({ state: 'hidden' });
+    } else {
+        applied = listRequest((params) => !params.has('callback') && !params.has('occasion') && !params.has('kittyStatus'));
+        await page.getByRole('button', { name: 'Clear all', exact: true }).click();
+        await applied;
+    }
+    assert.equal((await page.getByRole('button', { name: /^Filters/ }).innerText()).trim(), 'Filters', 'no filter counted once all are cleared');
+    report.checks.push({ step: 'three filters, one cleared, then all cleared (390 px)', status: 'pass' });
 
     /* 2. Desktop: search, showroom and page 2 survive a profile visit and browser Back. */
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -227,32 +250,30 @@ try {
     await search().press('Enter');
     await applied;
     applied = listRequest((params) => params.get('q') === 'Kumar' && params.get('branchIds') === '7');
-    await combobox('Showrooms').click();
+    await showroomPicker().click();
     await page.getByRole('option', { name: 'CHK · Synthetic showroom seven', exact: true }).click();
     await page.keyboard.press('Escape');
     await applied;
-    const showroomChip = () => page.locator('.app-filter-chip[aria-label="Remove CHK filter"]').count();
-    assert.equal(await showroomChip(), 1);
-    /* U071: at 1440 px the remove chip is visible and reachable by role, not
-       only rendered, and the chips row wraps instead of widening the page. */
-    assert.ok(await chip('CHK').isVisible(), 'the showroom remove chip is visible on a computer');
-    await noOverflow('desktop filter chips');
-    assert.match(await combobox('Showrooms').textContent(), /CHK · Synthetic showroom seven/);
+    /* U071: at 1440 px the applied showroom is named on the bar itself. */
+    if (await page.getByRole('button', { name: 'Remove CHK filter', exact: true }).count() === 0) {
+        finding('Customer Directory: no "Remove CHK filter" chip on a computer (U071)');
+    }
+    await noOverflow('desktop filters');
+    assert.match(await showroomPicker().textContent(), /CHK · Synthetic showroom seven/);
     applied = listRequest((params) => params.get('page') === '2' && params.get('q') === 'Kumar' && params.get('branchIds') === '7');
     await page.getByRole('button', { name: 'Next page', exact: true }).click();
     await applied;
-    await page.getByRole('link', { name: 'Synthetic Customer 16', exact: true }).waitFor();
-    assert.match(await pageStatus(), /Page 2/);
-    await page.getByRole('link', { name: 'Synthetic Customer 16', exact: true }).click();
+    await page.getByRole('link', { name: 'Synthetic Customer 16', exact: true }).first().waitFor();
+    assert.match(await pageStatus(), /Page\s*2/);
+    await page.getByRole('link', { name: 'Synthetic Customer 16', exact: true }).first().click();
     await page.waitForURL((url) => url.pathname.startsWith('/crm/customer/'));
     const requestsBeforeBack = report.requests.length;
     await page.goBack();
     await page.waitForURL((url) => url.pathname === '/crm/customers');
-    await page.getByRole('link', { name: 'Synthetic Customer 16', exact: true }).waitFor();
+    await page.getByRole('link', { name: 'Synthetic Customer 16', exact: true }).first().waitFor();
     assert.equal(await search().inputValue(), 'Kumar', 'search restored');
-    assert.match(await combobox('Showrooms').textContent(), /CHK · Synthetic showroom seven/, 'showroom restored');
-    assert.equal(await showroomChip(), 1, 'showroom chip restored');
-    assert.match(await pageStatus(), /Page 2/, 'page restored');
+    assert.match(await showroomPicker().textContent(), /CHK · Synthetic showroom seven/, 'showroom restored');
+    assert.match(await pageStatus(), /Page\s*2/, 'page restored');
     // Back may be answered from the query cache for the restored key; any request it makes must carry the restored criteria.
     assert.ok(report.requests.slice(requestsBeforeBack).filter((entry) => !entry.coverage)
         .every((entry) => entry.q === 'Kumar' && entry.branchIds === '7' && entry.page === '2'), 'Back never requests other criteria');
@@ -268,11 +289,11 @@ try {
     loaded = listRequest();
     await page.reload();
     const afterReload = new URL((await loaded).url()).searchParams;
-    await page.getByRole('link', { name: 'Synthetic Customer 2', exact: true }).waitFor();
+    await page.getByRole('link', { name: 'Synthetic Customer 2', exact: true }).first().waitFor();
     assert.equal(await search().inputValue(), '');
-    assert.equal(await chipCount(), 0);
+    assert.match(await showroomPicker().textContent(), /All active showrooms/, 'no showroom carried over a reload');
     assert.equal(afterReload.has('q') || afterReload.has('branchIds'), false);
-    assert.match(await pageStatus(), /Page 1/);
+    assert.match(await pageStatus(), /Page\s*1/);
     report.checks.push({ step: 'reload starts clean', status: 'pass' });
 
     /* 4. Match context, the single exact-match action and unlinked bills. */
@@ -315,7 +336,10 @@ try {
     await search().press('Enter');
     await applied;
     await page.getByText(/Eligible purchase figures could not load/).waitFor();
-    assert.ok(await page.locator('.app-data-table').getByText('Unavailable', { exact: true }).count() >= 2, 'eligible figures and inactivity show as unavailable');
+    const failedCard = page.locator('#customer-directory-panel-customers .ax-list-card').filter({ hasText: 'Synthetic Customer 105' });
+    await failedCard.locator('.ax-list-caret').click();
+    await failedCard.locator('.ax-list-facts').getByText('Unavailable', { exact: true }).first().waitFor();
+    assert.ok(await failedCard.locator('.ax-list-facts').getByText('Unavailable', { exact: true }).count() >= 2, 'eligible figures and inactivity show as unavailable');
     report.checks.push({ step: 'storage_not_configured and failed purchase states', status: 'pass' });
 
     /* 5b. OB-23 (clause 5): the two bases in one list, said out loud. The
@@ -324,8 +348,8 @@ try {
        reader to assume - the Customer 360 profile and this list must never
        read as a contradiction. A linked ID the viewer cannot open is counted
        and stated, never silently included and never silently dropped. */
-    await page.getByRole('button', { name: 'Clear customer search', exact: true }).click();
-    await page.getByRole('link', { name: 'Synthetic Customer 2', exact: true }).waitFor();
+    await toolsBar().getByRole('button', { name: 'Clear search', exact: true }).click();
+    await page.getByRole('link', { name: 'Synthetic Customer 2', exact: true }).first().waitFor();
     const basisNote = page.locator('[data-directory-basis="linked_showroom_customer_ids_in_viewer_scope"]');
     await basisNote.waitFor();
     const basisText = (await basisNote.innerText()).replace(/\s+/g, ' ');
@@ -337,7 +361,7 @@ try {
     await search().fill('scopedcohort');
     await search().press('Enter');
     await applied;
-    await page.getByRole('link', { name: 'Synthetic Customer 106', exact: true }).waitFor();
+    await page.getByRole('link', { name: 'Synthetic Customer 106', exact: true }).first().waitFor();
     const scopedText = (await basisNote.innerText()).replace(/\s+/g, ' ');
     assert.match(scopedText, /1 customer on this page has linked showroom IDs outside your access; those IDs are NOT included in the cohort\./, scopedText);
 
@@ -345,20 +369,20 @@ try {
     await search().fill('failedidentity');
     await search().press('Enter');
     await applied;
-    await page.getByRole('link', { name: 'Synthetic Customer 107', exact: true }).waitFor();
+    await page.getByRole('link', { name: 'Synthetic Customer 107', exact: true }).first().waitFor();
     const failedText = (await basisNote.innerText()).replace(/\s+/g, ' ');
     assert.match(failedText, /The linked identity could not be read for this page, so the cohort covers this showroom customer ID only\./, failedText);
     assert.doesNotMatch(failedText, /outside your access/, 'a failed identity read is never reported as a hidden showroom');
     report.checks.push({ step: 'OB-23 directory basis: cohort covers the linked identity, money stays per record, hidden IDs stated', status: 'pass' });
 
     /* 6. Link coverage loads only when its section is opened. */
-    await page.getByRole('button', { name: 'Clear customer search', exact: true }).click();
-    await page.getByRole('link', { name: 'Synthetic Customer 2', exact: true }).waitFor();
+    await toolsBar().getByRole('button', { name: 'Clear search', exact: true }).click();
+    await page.getByRole('link', { name: 'Synthetic Customer 2', exact: true }).first().waitFor();
     assert.equal(report.requests.some((entry) => entry.coverage), false, 'collapsed coverage does not fetch');
     const coverageRequest = page.waitForRequest((request) => new URL(request.url()).pathname === '/api/crm/customers/coverage');
     await page.getByRole('button', { name: /^Data coverage/ }).click();
     await coverageRequest;
-    await page.locator('.sov-card').getByText('NRB', { exact: true }).first().waitFor();
+    await page.getByRole('region', { name: 'Data coverage', exact: true }).getByText('NRB', { exact: true }).first().waitFor();
     await page.getByText(/Kitty accounts without a showroom: ZZX/).waitFor();
     if (evidenceDir) {
         await fs.mkdir(evidenceDir, { recursive: true });
@@ -376,21 +400,67 @@ try {
         await page.evaluate(() => document.fonts.ready);
         await noOverflow(`directory ${width}`);
         if (width < 768) {
-            const card = page.locator('.mobile-data-card').filter({ hasText: 'Synthetic Customer 2' }).first();
+            const card = page.locator('.ax-list-card').filter({ has: page.getByRole('link', { name: 'Synthetic Customer 2', exact: true }) }).first();
+            await card.locator('.ax-list-caret').click();
             await card.getByText('Inactivity', { exact: true }).waitFor();
-            await card.getByText('Next callback', { exact: true }).waitFor();
+            await card.getByText('Next Callback · IST', { exact: true }).waitFor();
             await card.getByText('No purchase in 3–6 months', { exact: true }).waitFor();
             await page.getByRole('button', { name: /^Filters/ }).click();
             const drawer = page.getByRole('dialog', { name: 'Filters', exact: true });
             await drawer.getByRole('combobox', { name: 'Kitty status', exact: true }).waitFor();
             await noOverflow(`filter drawer ${width}`);
-            await drawer.getByRole('button', { name: 'Close', exact: true }).click();
+            await drawer.getByRole('button', { name: 'Done', exact: true }).click();
             await drawer.waitFor({ state: 'hidden' });
             if (width === 360 && evidenceDir) await page.screenshot({ path: path.join(evidenceDir, 'customer-directory-360.png'), fullPage: true });
         }
         report.checks.push({ width, overflow: 'pass' });
     }
+
+    /* 8. Phone layout (owner, 24-Sep-2026): the directory with a card opened,
+          its Filters sheet, a bill-number search with match context and the
+          unlinked-bill notice, and the opened data coverage, at 360 / 390 /
+          430 on a touch screen (helpers/mobile-probe.mjs). The sheet covers
+          the page on purpose, so that state skips the floating check. */
+    /* The directory keeps its search in its own history entry, so the bill
+       search runs last: a reload after it comes back with that search. */
+    const openDirectory = async () => {
+        await page.goto(`${base}/crm/customers`);
+        await page.getByRole('link', { name: 'Synthetic Customer 2', exact: true }).first().waitFor();
+    };
+    for (const [label, ready, checks] of [
+        ['card', async () => {
+            await openDirectory();
+            const card = page.locator('.ax-list-card').filter({ has: page.getByRole('link', { name: 'Synthetic Customer 2', exact: true }) }).first();
+            await card.locator('.ax-list-caret').click();
+            await card.getByText('Next Callback · IST', { exact: true }).waitFor();
+        }],
+        ['filters sheet', async () => {
+            await openDirectory();
+            await page.getByRole('button', { name: /^Filters/ }).click();
+            await page.getByRole('dialog', { name: 'Filters', exact: true }).getByRole('combobox', { name: 'Kitty status', exact: true }).waitFor();
+        }, DIALOG_CHECKS],
+        ['data coverage', async () => {
+            await openDirectory();
+            await page.getByRole('button', { name: /^Data coverage/ }).click();
+            await page.getByRole('region', { name: 'Data coverage', exact: true }).getByText('NRB', { exact: true }).first().waitFor();
+        }],
+        ['bill search', async () => {
+            await page.goto(`${base}/crm/customers`);
+            await search().fill('1949');
+            await search().press('Enter');
+            await page.getByText(/Bill 1949 found but not linked to a customer/).waitFor();
+        }],
+    ]) {
+        await sweepPhoneAll(page, `customer-directory ${label}`, {
+            results: report.phoneLayout,
+            shots: evidenceDir,
+            ...(checks ? { checks } : {}),
+            open: ready,
+        });
+    }
+    report.checks.push({ step: 'phone layout probe at 360 / 390 / 430', status: 'pass' });
     assert.deepEqual(report.pageErrors, []);
+    assert.deepEqual(report.appFindings, [], 'controls the batch-18 UI dropped (see report.appFindings)');
 } finally {
     if (evidenceDir) {
         await fs.mkdir(evidenceDir, { recursive: true });

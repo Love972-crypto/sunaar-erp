@@ -122,9 +122,32 @@ test('event stream authenticates EventSource tickets and header tokens against t
             const connected = JSON.parse(res.frames[0].slice(6));
             assert.equal(connected.type, 'connected');
             // Showroom roles are not subscribed to staff:catalog: its events name no showroom.
-            assert.deepEqual(connected.payload.channels, ['all', 'staff:orders']);
+            /* Changed 2026-09-24 (openly): the floor-greeter feature (Cursor commit 724b0c0, not yet
+               approved by the owner) subscribes branch_manager to staff:floor. That is not a wider
+               scope: staff:* deliveries are branch-gated by the event bus (canReceiveBranchEvent) and
+               every floor event names its showroom, so this account hears only branch 7's floor.
+               The test below proves that gate for staff:floor. */
+            assert.deepEqual(connected.payload.channels, ['all', 'staff:orders', 'staff:floor']);
             req.emit('close');
         }
+    });
+});
+
+test('staff:floor reaches a showroom account only for its own showroom; a floor event without a showroom reaches no showroom role', async (t) => {
+    await fixture(t, async ({ open }) => {
+        const { req, res } = await open({ mode: 'ticket' });
+        assert.equal(res.statusCode, 200);
+        const before = res.frames.length;
+        const floorTypes = () => res.frames.slice(before).map((frame) => JSON.parse(frame.slice(6)).type);
+        broadcastEvent('staff:floor', { type: 'floor.board', payload: { branch_id: 8 } }, { branchId: 8 });
+        broadcastEvent('staff:floor', { type: 'floor.turn', payload: { branch_id: 8, employee_id: 5, turn: 'yours' } }, { branchId: 8 });
+        broadcastEvent('staff:floor', { type: 'floor.board', payload: {} }, { branchId: null });
+        await settle();
+        assert.deepEqual(floorTypes(), [], 'another showroom\'s floor, or a floor event naming no showroom, is never delivered');
+        broadcastEvent('staff:floor', { type: 'floor.board', payload: { branch_id: 7 } }, { branchId: 7 });
+        await settle();
+        assert.deepEqual(floorTypes(), ['floor.board'], 'its own showroom\'s floor is delivered');
+        req.emit('close');
     });
 });
 

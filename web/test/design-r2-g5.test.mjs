@@ -89,14 +89,50 @@ test('D-tokens-17: tablets and phones never lower the 13px cells or 11px headers
     assert.doesNotMatch(code(responsive), /0\.78125rem|0\.65625rem/);
 });
 
-test('D-tokens-18: a neutral --surface-3, Roboto Condensed, targets chip on Anvatrix tokens', () => {
+test('D-tokens-18: no off-sheet canvas literal, a neutral --surface-3, no raw action colour as text in targets', () => {
+    /* Ported to the Anvatrix token file and targets bridge.
+       - The off-sheet #f3f5f7 literal stays banned (restored: the Cursor
+         rewrite of this test had dropped it).
+       - --surface-3 is the neutral inset, Anvatrix --surface-sunken.
+       - Pearl's "gold text uses the text-safe --color-accent-active" is, in
+         Anvatrix, "action-coloured text uses the text-safe --brand-ink" (the
+         .ax-link colour), and the orange --accent is never text here.
+       The .tva-chip half is gone with the chip: SetRsoTargets no longer
+       renders .tva-chip and no stylesheet defines it (checked below, so a
+       revived chip without its neutral recipe fails). */
+    assert.doesNotMatch(code(theme), /#f3f5f7/i);
     assert.match(theme, /--surface-3: var\(--surface-sunken\);/);
-    assert.match(theme, /font-family: "Roboto Condensed"/);
-    assert.doesNotMatch(code(theme), /Oswald|Italiana|Cormorant|Manrope/i);
     const css = code(targets);
-    const chip = css.match(/\.tgx \.tva-chip \{([^}]*)\}/)[1];
-    assert.match(chip, /background: var\(--surface-sunken\);/);
-    assert.match(chip, /color: var\(--ink-muted\);/);
+    assert.doesNotMatch(css, /(^|[^-])color:\s*var\(--brand\)/m, 'action text uses --brand-ink');
+    /* Superseded by OWNER_DECISIONS batch 18 (24-Sep-2026): the old rule was
+       "the orange --accent is never text in targets; the empty-state link is
+       --brand-ink" (a Pearl palette role) — the owner's own design colours the
+       empty-state link with the orange --accent token. It is still a token,
+       never a literal, and --brand is still never used as text (above). */
+    assert.match(css, /\.tgx \.tva-empty a \{ color: var\(--accent\);/);
+    assert.doesNotMatch(css, /(^|[^-])color:\s*#[0-9a-f]{3,8}\b/im, 'targets text colours come from tokens, never a hex literal');
+    const chip = css.match(/\.tva-chip \{([^}]*)\}/);
+    if (chip) {
+        assert.match(chip[1], /background: var\(--surface-sunken\);/);
+        assert.match(chip[1], /color: var\(--ink-muted\);/);
+    }
+});
+
+test('D-tokens-18 (font): Roboto Condensed is the only product font', () => {
+    /* Superseded by OWNER_DECISIONS batch 18 (24-Sep-2026): the old rule was
+       "Oswald is the only product font" — the owner's own design ships Roboto
+       Condensed (tokens.css @font-face + --font-sans). Only the family name
+       changes: the "only ONE font" rule is not about the look and stays as
+       strict — every alias is --font-sans and no second family is loaded. */
+    const stack = code(theme).match(/--font-sans:\s*([^;]+);/)[1];
+    for (const alias of ['--font', '--font-brand', '--font-display', '--font-heading', '--font-condensed', '--font-mono']) {
+        assert.match(theme, new RegExp(`${alias}:\\s*var\\(--font-sans\\);`), `${alias} is the one family`);
+    }
+    assert.match(stack, /^"?Roboto Condensed"?,/, `--font-sans leads with Roboto Condensed, got ${stack}`);
+    const faces = [...theme.matchAll(/@font-face\s*\{[^}]*font-family:\s*"?([^";]+)"?;/g)].map((m) => m[1]);
+    assert.ok(faces.length > 0, 'the product font is self-hosted');
+    assert.deepEqual([...new Set(faces)], ['Roboto Condensed'], `only one font family is loaded, got ${faces}`);
+    assert.doesNotMatch(code(theme), /Oswald|Italiana|Cormorant|Manrope/i, 'no second (old) family lingers in the token file');
 });
 
 test('D-tokens-19: browser chrome follows Anvatrix page surface', () => {

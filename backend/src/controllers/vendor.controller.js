@@ -6,7 +6,7 @@
    other 5xx errors are sanitised in production.
    ─────────────────────────────────────────────────────────────────── */
 
-import { PAGINATION_PAGE_SIZE, pagination } from '../utils/pagination.js';
+import { operationalPagination } from '../utils/pagination.js';
 import * as vendorSvc from '../services/vendor.service.js';
 
 const ok   = (res, body) => res.json(body);
@@ -52,9 +52,7 @@ const parseVendorId = (raw) => {
 // ═══════════════════════════════════════════════════════════════════════
 export const listVendors = async (req, res) => {
     try {
-        const { page, perPage, limit, offset } = pagination(req.query, {
-            fixedPerPage: PAGINATION_PAGE_SIZE,
-        });
+        const { page, perPage, limit, offset } = operationalPagination(req.query);
         const { q = '', is_active = '', main_categories = '' } = req.query;
         /* req.user decides whether email and mobile are selected at all. */
         const { rows, total } = await vendorSvc.listVendors({

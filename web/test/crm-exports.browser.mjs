@@ -17,6 +17,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { answerLiveEvents, liveEventsStats } from './helpers/liveEvents.mjs';
 import { clearStaleFailure } from './helpers/evidenceDir.mjs';
+import { sweepPhoneAll } from './helpers/phone-sweep-all.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
 
 const require = createRequire(import.meta.url);
@@ -25,7 +26,7 @@ const { chromium } = require(moduleRoot ? path.join(moduleRoot, 'playwright') : 
 const base = process.env.SUNAAR_QA_BASE || 'http://127.0.0.1:5174';
 const evidence = process.env.SUNAAR_QA_EVIDENCE_DIR || '';
 clearStaleFailure(evidence, 'crm-exports-failure.png');
-const report = { fixtureOnly: true, checks: [], pageErrors: [], blockedExternal: [], writes: [], requests: [] };
+const report = { fixtureOnly: true, checks: [], pageErrors: [], blockedExternal: [], writes: [], requests: [], phoneLayout: [] };
 
 const user = { id: 999996, role: 'super_admin', account_type: 'admin', full_name: 'W7-05 QA Fixture', branch_ids: [] };
 const empty = { rows: [], total: 0, pages: 0, page: 1, perPage: 50, data: [], pagination: { total: 0, pages: 0, page: 1, perPage: 50 } };
@@ -168,19 +169,28 @@ try {
             return page.evaluate((index) => window.__downloads[index], before);
         };
     };
-    const choose = async (label, option) => {
-        await page.getByRole('combobox', { name: label, exact: true }).click();
+    const choose = async (label, option, scope = page) => {
+        await scope.getByRole('combobox', { name: label, exact: true }).click();
         await page.getByRole('option', { name: option, exact: true }).click();
     };
 
     /* 1. Customer follow-ups: applied filters, 3 pages, 120 rows. */
     await page.goto(`${base}/crm/follow-ups`);
     await page.getByText('Synthetic Customer 1', { exact: true }).first().waitFor();
-    /* Since the calling-workspace redesign the queue filters live behind the
-       toolbar's More filters button; only the search and the queue tabs are
-       on the bar itself. */
-    await page.getByRole('button', { name: 'More filters', exact: true }).click();
-    await choose('Task state', 'All states');
+    /* The queue filters are anvatrix Tools selects. At 1440 the queue column
+       is narrower than the Tools container breakpoint (600px), so they sit
+       behind the toolbar's own Filters button, which opens the Filters sheet. */
+    const queueTools = page.getByRole('group', { name: 'Follow-up queue filters', exact: true });
+    const inlineState = queueTools.getByRole('combobox', { name: 'Task state', exact: true });
+    if (await inlineState.isVisible()) {
+        await choose('Task state', 'All states', queueTools);
+    } else {
+        await queueTools.getByRole('button', { name: /^Filters/ }).click();
+        const sheet = page.getByRole('dialog', { name: 'Filters', exact: true });
+        await choose('Task state', 'All states', sheet);
+        await sheet.getByRole('button', { name: 'Done', exact: true }).click();
+        await sheet.waitFor({ state: 'hidden' });
+    }
     await page.getByRole('button', { name: 'Apply filters', exact: true }).click();
     await page.waitForFunction(() => true);
     await page.getByText('Records: 120', { exact: false }).first().waitFor().catch(() => {});
@@ -306,10 +316,35 @@ try {
     /* 3. Celebrations: metadata rows and the 366-day picker limit. */
     await page.goto(`${base}/crm/celebrations?from=2026-09-01&to=2026-09-30`);
     await page.getByText('Synthetic Celebrant 1', { exact: true }).first().waitFor();
-    const limits = await page.evaluate(() => [...document.querySelectorAll('.crx-date-toolbar input[type="date"]')].map((input) => ({ min: input.min, max: input.max })));
-    assert.deepEqual(limits, [{ min: '2025-09-30', max: '2026-09-30' }, { min: '2026-09-01', max: '2027-09-01' }], `picker limits ${JSON.stringify(limits)}`);
+    /* The anvatrix DateField has no min/max attributes: the limits are the
+       days its month picker disables. Probe each edge day and its neighbour. */
+    const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const toolbar = page.getByRole('group', { name: 'Celebrations filters', exact: true });
+    const dayDisabled = async (label, ymd) => {
+        const [year, month, day] = ymd.split('-').map(Number);
+        await toolbar.getByRole('textbox', { name: label, exact: true }).click();
+        const pop = page.locator('.ax-dp-head').last().locator('..');
+        for (let step = 0; step < 60; step++) {
+            const [shownMonth, shownYear] = (await pop.locator('.ax-dp-switch').innerText()).trim().split(/\s+/);
+            const delta = (year - Number(shownYear)) * 12 + (month - 1 - MONTHS.indexOf(shownMonth));
+            if (delta === 0) break;
+            await pop.getByRole('button', { name: delta < 0 ? 'Previous month' : 'Next month', exact: true }).click();
+        }
+        const disabled = await pop.locator('.ax-dp-day:not([data-outside])').getByText(String(day), { exact: true }).isDisabled();
+        await page.keyboard.press('Escape');
+        await pop.waitFor({ state: 'detached' });
+        return disabled;
+    };
+    const limits = {
+        fromMin: [await dayDisabled('From date', '2025-09-29'), await dayDisabled('From date', '2025-09-30')],
+        fromMax: [await dayDisabled('From date', '2026-09-30'), await dayDisabled('From date', '2026-10-01')],
+        toMin: [await dayDisabled('To date', '2026-08-31'), await dayDisabled('To date', '2026-09-01')],
+        toMax: [await dayDisabled('To date', '2027-09-01'), await dayDisabled('To date', '2027-09-02')],
+    };
+    assert.deepEqual(limits, { fromMin: [true, false], fromMax: [false, true], toMin: [true, false], toMax: [false, true] },
+        `picker limits (from 2025-09-30..2026-09-30, to 2026-09-01..2027-09-01) ${JSON.stringify(limits)}`);
     take = await nextDownload();
-    await page.locator('.crx-date-toolbar').getByRole('button', { name: 'Export CSV', exact: true }).click();
+    await toolbar.getByRole('button', { name: 'Export CSV', exact: true }).click();
     csv = await take();
     parsed = splitReport(csv);
     assert.equal(parsed.meta.Report, 'Celebrations register — birthdays and anniversaries');
@@ -319,6 +354,27 @@ try {
     assert.equal(parsed.body.length, 2);
     assert.equal(parsed.body[0][parsed.header.indexOf('Cust ID')], '="0012"');
     report.checks.push({ step: 'celebrations export metadata and 366-day picker limits', status: 'pass' });
+
+    /* 4. Phone layout (owner, 24-Sep-2026): the three exporting pages - and
+          the Follow-up MIS tab - at 360 / 390 / 430 on a touch screen: the
+          export buttons and filters stay inside the page, one top edge and
+          height per control line, 44px targets (helpers/mobile-probe.mjs). */
+    for (const [label, route, ready] of [
+        ['follow-ups', '/crm/follow-ups', () => page.getByText('Synthetic Customer 1', { exact: true }).first().waitFor()],
+        ['follow-up MIS', '/crm/follow-ups', async () => {
+            await page.getByRole('tab', { name: 'Follow-up MIS', exact: true }).click();
+            await page.getByRole('button', { name: 'Export agents CSV', exact: true }).waitFor();
+        }],
+        ['scheme-calling', '/crm/scheme-calling', () => page.getByText('Synthetic Scheme Customer 1', { exact: true }).first().waitFor()],
+        ['celebrations', '/crm/celebrations?from=2026-09-01&to=2026-09-30', () => page.getByText('Synthetic Celebrant 1', { exact: true }).first().waitFor()],
+    ]) {
+        await sweepPhoneAll(page, `crm-exports ${label}`, {
+            results: report.phoneLayout,
+            shots: evidence || null,
+            open: async () => { await page.goto(`${base}${route}`); await ready(); },
+        });
+    }
+    report.checks.push({ step: 'phone layout probe at 360 / 390 / 430', status: 'pass' });
 
     assert.deepEqual(report.pageErrors, [], 'no page errors');
     assert.deepEqual(report.writes, [], 'no writes other than the realtime ticket');

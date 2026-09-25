@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Button } from '../../anvatrix/Button.jsx';
+import { Badge, Button } from '../../anvatrix/Button.jsx';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
@@ -7,22 +7,24 @@ import { targetsApi, downloadBlob } from '../../api/targets.js';
 import { queryClient } from '../../api/queryClient.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { Surface, PageHeader, Section, Tools } from '../../anvatrix/Chrome.jsx';
-import { DisclosureButton } from '../../components/shared/index.js';
-import { EmptyState, Pager, RecordList } from '../../anvatrix/Data.jsx';
-import { FieldGrid, TextField } from '../../anvatrix/Fields.jsx';
+import { Banner, EmptyState, Pager, RecordList } from '../../anvatrix/Data.jsx';
+import { TextField } from '../../anvatrix/Fields.jsx';
 import { MISSING } from '../../anvatrix/format.js';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
 import { ConfirmWithReasonDialog } from '../../components/ui/ConfirmWithReasonDialog.jsx';
-import { IconChevR, IconChevD } from '../../components/ui/Icons.jsx';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import { useAuth } from '../../context/AuthContext.jsx';
-import { compactRs, prettyMonth } from '../../utils/numberFormat.js';
+import { prettyMonth } from '../../utils/numberFormat.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import {
   LEAVE_WHILE_SAVING, RSO_MULT_HEADS, TargetLoadFailure, TargetLoadingState, buildRsoPayload, currentMonthKey, fieldId, previousMonthKey,
   reasonRefusal, reviewDialogMessage, reviewDialogTitle, reviewRsoRows, rsoDraftKey, rsoFieldForServerError, rsoRowFingerprint,
-  savedRowNotes, seedRsoRow, useLeaveGuard, useReasonPrompt } from
+  rsoHeadRupees, rsoTotals, savedRowNotes, seedRsoRow, useLeaveGuard, useReasonPrompt } from
 './targetEditorModel.js';
+import {
+  EditedBadge, MonthStatus, ReadValue, SummaryStrip, TargetCard, plainNumber, referenceNote, rupees, rupeesShort, totalCaption,
+  useAchievementReference } from
+'./TargetCards.jsx';
 import { EntityHistoryPanel } from '../org/EntityHistoryPanel.jsx';
 
 
@@ -30,6 +32,8 @@ const ADMIN_ROLES = ['super_admin', 'admin'];
 const pageCountOf = (result) => result?.total > 0 ? Number(result.pages) || Math.ceil(result.total / PAGINATION_PAGE_SIZE) : 0;
 const listOf = (data) => data && Array.isArray(data.rows) ? data : null;
 const empOf = (item) => String(item.rso_key || '').replace(/^E:/, '');
+/* The editable heads in card order: the × of salary heads, then the ₹ Collection target. */
+const RSO_HEADS = [...RSO_MULT_HEADS, { slug: 'collection', label: 'Collection' }];
 
 export default function SetRsoTargets() {
   const [params, setParams] = useSearchParams();
@@ -53,7 +57,6 @@ function RsoTargetsEditor({ month, onMonthChange }) {
   const [missingPage, setMissingPage] = useState(1);
   const [untargetedPage, setUntargetedPage] = useState(1);
   const [inactivePage, setInactivePage] = useState(1);
-  const [openKeys, setOpenKeys] = useState(() => new Set());
   const [editing, setEditing] = useState(false);
   /* { [rsoDraftKey]: { row, baseline } } — edits survive server page and
      search changes until they are saved or discarded. */
@@ -65,7 +68,6 @@ function RsoTargetsEditor({ month, onMonthChange }) {
   const [errors, setErrors] = useState({});
   const [confirm, setConfirm] = useState(null);
   const reasonPrompt = useReasonPrompt();
-  const [moreOpen, setMoreOpen] = useState(false);
   const [rowNotes, setRowNotes] = useState([]);
   const pending = useRef(false);
   const rowPending = useRef(new Set());
@@ -173,7 +175,6 @@ function RsoTargetsEditor({ month, onMonthChange }) {
     if (!errors[id]) return;
     setErrors((current) => {const next = { ...current };delete next[id];return next;});
   };
-  const toggle = (key) => setOpenKeys((current) => {const next = new Set(current);if (next.has(key)) next.delete(key);else next.add(key);return next;});
 
   /* Focus a field. An RSO on another server page is brought back by searching its emp code. */
   const focusOn = (id) => {
@@ -182,7 +183,6 @@ function RsoTargetsEditor({ month, onMonthChange }) {
     if (row) {
       const key = rsoDraftKey(row);
       if (!visibleKeys.has(key) && row.emp_code) {setQ(row.emp_code);setDq(row.emp_code);}
-      setOpenKeys((current) => new Set(current).add(key));
     }
     focusField.current = id;
   };
@@ -397,391 +397,385 @@ function RsoTargetsEditor({ month, onMonthChange }) {
             <Button label="Retry" variant="secondary" size="sm" onClick={() => query.refetch()} disabled={query.isFetching} />
         </div>;
 
-  /* Salary and multiples sit in a labelled field grid: the label is visible,
-     because this is a form, not a dense table. */
-  const numberField = (row, field, label, placeholder) => {
-    const id = fieldId('rso', rsoDraftKey(row), field);
-    const empty = row[field] === '' || row[field] == null;
-    return (
-      <TextField
-        key={field}
-        id={id}
-        label={label}
-        type="number"
-        inputMode="decimal"
-        step="any"
-        value={row[field]}
-        disabled={ro}
-        placeholder={placeholder || MISSING.target}
-        error={errors[id]}
-        help={!editing && empty ? MISSING.target : undefined}
-        onChange={(value) => {clearError(id);setCell(row, { [field]: value });}} />);
-
-
-  };
-
   /* Alert queues are operational lists → RecordList + Pager. */
   const missingItems = (missing?.rows || []).map((m, index) => ({
     id: `${validMissingPage}-${index}`,
     title: m.rsoname || '—',
-    figure: compactRs(m.value),
+    figure: rupeesShort(m.value, MISSING.noData),
     facts: [
     { k: 'RSO name (as in sales)', v: m.rsoname || '—' },
-    { k: 'Sale this month', v: compactRs(m.value) }]
+    { k: 'Sale this month', v: rupeesShort(m.value, MISSING.noData) }]
 
   }));
   const queueItem = (u) => ({
     id: u.rso_key,
     title: u.name || '—',
     meta: `${empOf(u) || '—'} · ${(u.branch_codes || []).join(', ') || 'No showroom'}`,
-    figure: compactRs(u.value),
+    figure: rupeesShort(u.value, MISSING.noData),
     facts: [
     { k: 'Emp code', v: empOf(u) || '—' },
     { k: 'Showroom', v: (u.branch_codes || []).join(', ') || '—' },
-    { k: 'Sale', v: compactRs(u.value) },
-    { k: 'Kitty', v: compactRs(u.kitty) }]
+    { k: 'Sale', v: rupeesShort(u.value, MISSING.noData) },
+    { k: 'Kitty', v: rupeesShort(u.kitty, MISSING.noData) }]
 
   });
 
+
+  const startEditing = () => {setErrors({});setEditing(true);};
+  const reference = useAchievementReference(month);
+  const refNote = referenceNote(reference);
+  const totals = rsoTotals(rows);
+  const rsoStat = (key, label) => ({
+    key, label,
+    value: rupeesShort(totals[key].sum),
+    missing: totals[key].sum == null ? MISSING.target : undefined,
+    caption: totalCaption(totals[key])
+  });
+  const refColumns = [
+  reference.prevReady ? { side: 'prev', label: `${reference.prevLabel} actual` } : null,
+  reference.yearReady ? { side: 'year', label: `${reference.yearLabel} actual` } : null].
+  filter(Boolean);
+  const actualOf = (row, side, slug) => reference.rsos[side].get(rsoDraftKey(row))?.[slug] ?? null;
+
+  /* One RSO: salary, then one table row per head — the × of salary (or the ₹
+     Collection value), the ₹ target it resolves to, and the reference actuals. */
+  const rsoCard = (r) => {
+    const key = rsoDraftKey(r);
+    const salaryId = fieldId('rso', key, 'salary');
+    const salary = r.salary === '' || r.salary == null ? null : Number(r.salary);
+    const saleTarget = rsoHeadRupees(r, 'sale');
+    const entry = drafts[key];
+    const edited = editing && Boolean(entry) && rsoRowFingerprint(entry.row) !== rsoRowFingerprint(entry.baseline);
+    const who = r.emp_code || r.rso_name || 'RSO';
+    return (
+      <TargetCard
+        key={key}
+        id={`tgs-rso-${fieldId(key)}`}
+        className={edited ? 'is-edited' : ''}
+        title={`${r.rso_name || 'Name not recorded'} · ${r.emp_code || 'No emp code'}`}
+        headlineLabel="Sale target"
+        headline={rupeesShort(saleTarget)}
+        headlineMissing={saleTarget == null}
+        badges={
+        <>
+            <Badge label={r.branch_code || 'No showroom'} tone="neutral" />
+            {!r.user_exists ? <Badge label="User not added" tone="warning" /> : null}
+            <EditedBadge edited={edited} />
+          </>
+        }>
+        {editing ?
+        <TextField
+          id={salaryId}
+          label="Salary (₹)"
+          type="number"
+          inputMode="decimal"
+          step="any"
+          value={r.salary}
+          disabled={ro}
+          placeholder={MISSING.target}
+          error={errors[salaryId]}
+          help={salary != null && Number.isFinite(salary) ? rupees(salary) : undefined}
+          onChange={(value) => {clearError(salaryId);setCell(r, { salary: value });}} /> :
+        <ReadValue label="Salary" missing={salary == null}>{rupees(salary)}</ReadValue>}
+        <table className="tgs-tiers">
+          <caption className="ax-sr">{`${who} targets`}</caption>
+          <thead>
+            <tr>
+              <th scope="col">Head</th>
+              <th scope="col">Target</th>
+              <th scope="col">= ₹ target</th>
+              {refColumns.map((column) => <th scope="col" key={column.side}>{column.label}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {RSO_HEADS.map((h) => {
+              const id = fieldId('rso', key, h.slug);
+              const collection = h.slug === 'collection';
+              const value = r[h.slug];
+              const blank = value === '' || value == null;
+              const resolved = rsoHeadRupees(r, h.slug);
+              return (
+                <tr key={h.slug}>
+                  <th scope="row" className="tgs-tiers__head">{h.label}</th>
+                  <td data-label={collection ? 'Target (₹)' : 'Target (× salary)'}>
+                    {editing ?
+                    <TextField
+                      id={id}
+                      aria-label={collection ? `${who} Collection target (₹)` : `${who} ${h.label} target (× salary)`}
+                      type="number"
+                      inputMode="decimal"
+                      step="any"
+                      value={value}
+                      disabled={ro}
+                      placeholder={collection ? '₹' : '× salary'}
+                      error={errors[id]}
+                      onChange={(next) => {clearError(id);setCell(r, { [h.slug]: next });}} /> :
+                    blank ? <span className="tgs-empty">{MISSING.target}</span> : collection ? rupees(value) : `${plainNumber(value)} × salary`}
+                  </td>
+                  <td data-label="= ₹ target" className="tgs-tiers__fig">
+                    {blank ? '—' : resolved == null ? 'Needs a salary' : rupeesShort(resolved)}
+                  </td>
+                  {refColumns.map((column) => {
+                    const actual = actualOf(r, column.side, h.slug);
+                    return <td key={column.side} data-label={column.label} className={`tgs-tiers__fig${actual == null ? ' is-missing' : ''}`}>{actual == null ? MISSING.noData : rupeesShort(actual)}</td>;
+                  })}
+                </tr>);
+
+            })}
+          </tbody>
+        </table>
+      </TargetCard>);
+
+  };
+
   return (
-    <Surface className="tgx" themeControl={false}>
-            <PageHeader
+    <Surface className={`tgx tgs${editing ? '' : ' tgs-readonly'}`} themeControl={false}>
+      <PageHeader
         title="Set RSO targets"
-        subtitle={`Tracked by emp code · selling showrooms · ${prettyMonth(month)}`} />
-            <Tools
-                ariaLabel="RSO target filters"
-                search={q}
-                onSearch={setQ}
-                searchLabel="Search RSO"
-                searchPlaceholder="Search name or emp code"
-                filters={[{
-                    type: 'month',
-                    key: 'month',
-                    label: 'Month',
-                    ariaLabel: `Month · ${prettyMonth(month)}`,
-                    value: month,
-                    max: currentMonthKey(),
-                    disabled: busy,
-                    onChange: (value) => { if (value && value !== month) requestLeave(() => onMonthChange(value)); },
-                }]}
-            />
-            <div className="tva-toolbar">
-                <div className="tgx-toolbar-status">
-                    {scheme && (
-                      <span
-                        className="ax-list-meta"
-                        style={{ color: isLocked ? 'var(--success)' : 'var(--warning)' }}
-                      >
-                        {isLocked ? 'Locked' : 'Draft'} · {prettyMonth(month)}
-                      </span>
-                    )}
-                    {isAdmin && kPeriods > 1 && <Button label="Kitty ÷ kPeriods" variant="ghost"
-            size="sm"
+        subtitle={`Salary × multiple per head, tracked by emp code · selling showrooms · ${prettyMonth(month)}`}
+        primary={isAdmin && !editing ?
+        <span ref={editRef}><Button label="Edit" onClick={startEditing} disabled={!grid || busy} /></span> :
+        null}
+        secondary={
+        <>
+            <Button label="Showroom targets" variant="ghost" onClick={() => leaveTo(`/targets/set/showroom?month=${month}`)} />
+            <Button label="Dashboard" variant="ghost" onClick={() => leaveTo(`/sales/achievement?month=${month}`)} />
+          </>
+        } />
+      <Tools
+        ariaLabel="RSO target filters"
+        search={q}
+        onSearch={setQ}
+        searchLabel="Search RSO"
+        searchPlaceholder="Search name or emp code"
+        filters={[{
+          type: 'month',
+          key: 'month',
+          label: 'Month',
+          ariaLabel: `Month · ${prettyMonth(month)}`,
+          value: month,
+          max: currentMonthKey(),
+          disabled: busy,
+          onChange: (value) => {if (value && value !== month) requestLeave(() => onMonthChange(value));}
+        }]} />
 
-            onClick={() => leaveTo(`/targets/incentive?month=${month}`)} />
-
-
-            }
-                    {isAdmin && !incentiveQ.data && incentiveQ.error &&
-            <span
-              className="ax-list-meta"
-              style={{ color: 'var(--warning)' }}
-              role="status"
-              title="The RSO incentive configuration could not be loaded, so the Kitty period split is not shown."
-            >
+      <div className="tgs-top">
+        <MonthStatus scheme={scheme} isLocked={isLocked}>
+          {isAdmin && kPeriods > 1 ?
+          <Button label={`Kitty ÷ ${kPeriods} periods`} variant="ghost" size="sm" onClick={() => leaveTo(`/targets/incentive?month=${month}`)} /> :
+          null}
+          {isAdmin && !incentiveQ.data && incentiveQ.error ?
+          <span className="tgs-status__meta" role="status" title="The RSO incentive configuration could not be loaded, so the Kitty period split is not shown.">
               Kitty periods unavailable
-            </span>
-            }
-                    {dirty && (
-                      <span className="ax-list-meta" style={{ color: 'var(--warning)' }} role="status">
-                        Unsaved changes · {rsoCount(dirtyRows.length)}
-                      </span>
-                    )}
-                </div>
-                <span className="tva-toolbar__spacer" />
-                <Button label="Dashboard" variant="ghost" size="sm" onClick={() => leaveTo(`/sales/achievement?month=${month}`)} />
-                <Button label="Showroom targets" variant="ghost" size="sm" onClick={() => leaveTo(`/targets/set/showroom?month=${month}`)} />
-                {isAdmin && <Button label="Copy prettyMonth(prev)" variant="secondary" size="sm" onClick={onCopy} disabled={!grid || busy || operation === 'copy'} />}
-                {isAdmin && <Button label={isLocked ? 'Unlock' : 'Lock month'} variant={isLocked ? 'secondary' : 'primary'} size="sm" onClick={onLock} disabled={!grid || busy || operation === 'lock'} />}
-            </div>
+            </span> :
+          null}
+          {dirty ? <span role="status"><Badge label={`Unsaved changes · ${rsoCount(dirtyRows.length)}`} tone="warning" /></span> : null}
+        </MonthStatus>
+        <div className="tgs-actions" data-phone-row="">
+          {isAdmin ? <Button label={`Copy ${prettyMonth(prev)}`} variant="ghost" size="sm" onClick={onCopy} disabled={!grid || busy || operation === 'copy'} /> : null}
+          {isAdmin ? <Button label={isLocked ? 'Unlock' : 'Lock month'} variant="secondary" size="sm" onClick={onLock} disabled={!grid || busy || operation === 'lock'} /> : null}
+          <Button label="Excel template" variant="ghost" size="sm" onClick={downloadTemplate} />
+          {editing ? <Button label="Import Excel" variant="ghost" size="sm" onClick={onImportClick} disabled={busy || operation === 'import'} /> : null}
+          {editing ? <Button label="Clear all" variant="ghost" size="sm" className="tgx-btn-danger" onClick={onClear} disabled={busy || operation === 'clear'} /> : null}
+          <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" hidden onChange={onImportFile} />
+        </div>
+      </div>
 
-            {failure && <p ref={failureRef} className="tgx-feedback" role="alert" tabIndex={-1}>{failure}</p>}
-            {hold && <p className="tgx-status-note" role="status">{hold}</p>}
-            {rowNotes.length > 0 &&
-        <div className="tgx-status-note tgx-rows-note" role="status">
-                    <div className="tgx-rows-note__head">
-                        <strong>{rowNotes.length} row{rowNotes.length === 1 ? '' : 's'} were not saved exactly as sent</strong>
-                        <Button label="Dismiss" variant="ghost" size="sm" onClick={() => setRowNotes([])} />
-                    </div>
-                    <ul>{rowNotes.map((line, index) => <li key={index}>{line}</li>)}</ul>
-                </div>
-        }
-            {serverChanged &&
-        <div className="tgx-feedback" role="alert">
-                    <p>Saved targets changed while you were editing. Your draft is kept; Save stays off until you load the latest targets.</p>
-                    <Button label="Load latest" variant="secondary" size="sm"
-          onClick={() => requestLeave(discard, { title: 'Load the latest RSO targets?', message: `Your unsaved changes to ${rsoCount(dirtyRows.length)} will be replaced by the saved targets.`, label: 'Discard and load latest' })} disabled={busy} />
+      {grid ?
+      <SummaryStrip
+        label={`RSO target totals · ${prettyMonth(month)}`}
+        items={[
+        { key: 'count', label: 'RSOs', value: String(total), caption: rows.length < total ? `${rows.length} shown on this page` : 'All shown on this page' },
+        rsoStat('salary', 'Salary'),
+        rsoStat('sale', 'Sale target'),
+        rsoStat('diamond', 'Diamond'),
+        rsoStat('antique', 'Antique / PJWS'),
+        rsoStat('kitty', 'Kitty'),
+        rsoStat('collection', 'Collection')]
+        } /> :
+      null}
 
-          
-                </div>
-        }
-            {grid && gridQ.backgroundError &&
-        <p className="tgx-status-note" role="status">Refresh failed. The RSO targets shown are the last loaded copy{editing ? ', and your draft is kept' : ''}.</p>
-        }
+      {failure && <p ref={failureRef} className="tgx-feedback" role="alert" tabIndex={-1}>{failure}</p>}
+      {hold && <p className="tgx-status-note" role="status">{hold}</p>}
+      {rowNotes.length > 0 &&
+      <div className="tgx-status-note tgx-rows-note" role="status">
+          <div className="tgx-rows-note__head">
+            <strong>{rowNotes.length} row{rowNotes.length === 1 ? '' : 's'} were not saved exactly as sent</strong>
+            <Button label="Dismiss" variant="ghost" size="sm" onClick={() => setRowNotes([])} />
+          </div>
+          <ul>{rowNotes.map((line, index) => <li key={index}>{line}</li>)}</ul>
+        </div>
+      }
+      {serverChanged &&
+      <div className="tgx-feedback" role="alert">
+          <p>Saved targets changed while you were editing. Your draft is kept; Save stays off until you load the latest targets.</p>
+          <Button label="Load latest" variant="secondary" size="sm"
+        onClick={() => requestLeave(discard, { title: 'Load the latest RSO targets?', message: `Your unsaved changes to ${rsoCount(dirtyRows.length)} will be replaced by the saved targets.`, label: 'Discard and load latest' })} disabled={busy} />
+        </div>
+      }
+      {grid && gridQ.backgroundError &&
+      <p className="tgx-status-note" role="status">Refresh failed. The RSO targets shown are the last loaded copy{editing ? ', and your draft is kept' : ''}.</p>
+      }
 
-            {alertFailure(missingQ, 'Could not check RSOs in sales without an emp code.')}
-            {missing?.total > 0 &&
-        <div className="tva-card tva-alert">
-                    <div className="tva-card__head">
-                        <h2 className="tva-card__title tva-alert__title">
-                            {missing.total} RSO{missing.total === 1 ? '' : 's'} in sales without an emp code
-                        </h2>
-                        <Button label={showMissing ? 'Hide' : 'Show'} variant="ghost" size="sm" onClick={() => setShowMissing((v) => !v)} />
-                    </div>
-                    {showMissing &&
-          <div className="tgx-alert-body">
-                            {missingItems.length ?
-            <>
-                                    <RecordList items={missingItems} empty="No untracked RSO names" />
-                                    <Pager
-                page={validMissingPage}
-                pages={missingPageCount}
-                records={missing.total}
-                onGo={setMissingPage} />
-              
-                                </> :
-
-            <EmptyState title="No untracked RSO names" body="Every RSO name in sales carries an emp code this month." />
-            }
-                            <p className="tva-card__hint">
-                                Fix these at the source — the RSO name in sales/POS must carry the emp code (e.g. VIPIN-310) to be tracked.
-                            </p>
-                        </div>
+      {alertFailure(missingQ, 'Could not check RSOs in sales without an emp code.')}
+      {missing?.total > 0 &&
+      <div className="tva-card tva-alert">
+          <div className="tva-card__head">
+            <h2 className="tva-card__title tva-alert__title">
+              {missing.total} RSO{missing.total === 1 ? '' : 's'} in sales without an emp code
+            </h2>
+            <Button label={showMissing ? 'Hide' : 'Show'} variant="ghost" size="sm" onClick={() => setShowMissing((v) => !v)} />
+          </div>
+          {showMissing &&
+        <div className="tgx-alert-body">
+              {missingItems.length ?
+          <>
+                  <RecordList items={missingItems} empty="No untracked RSO names" />
+                  <Pager page={validMissingPage} pages={missingPageCount} records={missing.total} onGo={setMissingPage} />
+                </> :
+          <EmptyState title="No untracked RSO names" body="Every RSO name in sales carries an emp code this month." />
           }
-                </div>
+              <p className="tva-card__hint">
+                Fix these at the source — the RSO name in sales/POS must carry the emp code (e.g. VIPIN-310) to be tracked.
+              </p>
+            </div>
         }
+        </div>
+      }
 
-            {alertFailure(untargetedQ, 'Could not check RSOs with sales or Kitty this month but no target.')}
-            {alertFailure(inactiveQ, 'Could not load the inactive RSO list.')}
-            {(untargeted?.total > 0 || inactive?.total > 0) &&
-        <div className="tva-card tva-alert tva-alert--info">
-                    <div className="tva-card__head">
-                        <h2 className="tva-card__title tva-alert__title">
-                            {untargeted?.total > 0 ?
-              `${untargeted.total} RSO${untargeted.total === 1 ? '' : 's'} with sales/kitty this month but no target set` :
-              `${inactive.total} RSO${inactive.total === 1 ? '' : 's'} dismissed (no target)`}
-                        </h2>
-                        <Button label={showUntargeted ? 'Hide' : 'Show'} variant="ghost" size="sm" onClick={() => setShowUntargeted((v) => !v)} />
-                    </div>
-                    {showUntargeted &&
+      {alertFailure(untargetedQ, 'Could not check RSOs with sales or Kitty this month but no target.')}
+      {alertFailure(inactiveQ, 'Could not load the inactive RSO list.')}
+      {(untargeted?.total > 0 || inactive?.total > 0) &&
+      <div className="tva-card tva-alert tva-alert--info">
+          <div className="tva-card__head">
+            <h2 className="tva-card__title tva-alert__title">
+              {untargeted?.total > 0 ?
+            `${untargeted.total} RSO${untargeted.total === 1 ? '' : 's'} with sales/kitty this month but no target set` :
+            `${inactive.total} RSO${inactive.total === 1 ? '' : 's'} dismissed (no target)`}
+            </h2>
+            <Button label={showUntargeted ? 'Hide' : 'Show'} variant="ghost" size="sm" onClick={() => setShowUntargeted((v) => !v)} />
+          </div>
+          {showUntargeted &&
+        <div className="tgx-alert-body">
+              {untargeted?.total > 0 &&
+          <>
+                  <RecordList
+              items={(untargeted.rows || []).map((u) => ({
+                ...queueItem(u),
+                actions: isAdmin ?
+                <>
+                        <Button label="Add" variant="ghost" size="sm"
+                  onClick={() => addToTargets(u)} disabled={busy || rowOps.has(u.rso_key)} />
+                        <Button label="Mark inactive" variant="ghost" size="sm" className="tgx-btn-danger"
+                  onClick={() => onMarkInactive(u)} disabled={busy || rowOps.has(u.rso_key)} />
+                      </> :
+                undefined
+              }))}
+              empty="No untargeted RSOs" />
+                  <Pager page={validUntargetedPage} pages={untargetedPageCount} records={untargeted.total} onGo={setUntargetedPage} />
+                </>
+          }
+              <p className="tva-card__hint">
+                Set their targets (via Excel or by creating the user) — they match by emp code.
+                {isAdmin && ' To stop tracking an RSO, use “Mark inactive” — they disappear from this list.'}
+              </p>
+              {inactive?.total > 0 &&
           <div className="tgx-alert-body">
-                            {untargeted?.total > 0 &&
+                  <Button label={`${showInactive ? 'Hide' : 'Show'} ${inactive.total} inactive`} variant="ghost" size="sm" onClick={() => setShowInactive((v) => !v)} />
+                  {showInactive &&
             <>
-                                    <RecordList
-                items={(untargeted.rows || []).map((u) => ({
+                      <RecordList
+                items={(inactive.rows || []).map((u) => ({
                   ...queueItem(u),
-                  actions: isAdmin ?
-                  <>
-                                                    <Button label="Add" variant="ghost" size="sm"
-                    onClick={() => addToTargets(u)} disabled={busy || rowOps.has(u.rso_key)} />
-                                                    <Button label="Mark inactive" variant="ghost" size="sm" className="tgx-btn-danger"
-                    onClick={() => onMarkInactive(u)} disabled={busy || rowOps.has(u.rso_key)} />
-                                                </> :
+                  actions: isAdmin ? <Button label="Restore" variant="ghost" size="sm"
+                  onClick={() => onRestore(u)} disabled={busy || rowOps.has(u.rso_key)} /> :
                   undefined
                 }))}
-                empty="No untargeted RSOs" />
-              
-                                    <Pager
-                page={validUntargetedPage}
-                pages={untargetedPageCount}
-                records={untargeted.total}
-                onGo={setUntargetedPage} />
-              
-                                </>
-            }
-                            <p className="tva-card__hint">
-                                Set their targets (via Excel or by creating the user) — they match by emp code.
-                                {isAdmin && ' To stop tracking an RSO, use “Mark inactive” — they disappear from this list.'}
-                            </p>
-                            {inactive?.total > 0 &&
-            <div className="tgx-alert-body">
-                                    <Button label={`${showInactive ? 'Hide' : 'Show'} ${inactive.total} inactive`} variant="ghost" size="sm" onClick={() => setShowInactive((v) => !v)} />
-
-              
-                                    {showInactive &&
-              <>
-                                            <RecordList
-                  items={(inactive.rows || []).map((u) => ({
-                    ...queueItem(u),
-                    actions: isAdmin ? <Button label="Restore" variant="ghost"
-                    size="sm"
-                    onClick={() => onRestore(u)} disabled={busy || rowOps.has(u.rso_key)} /> :
-                    undefined
-                  }))}
-                  empty="No inactive RSOs" />
-                
-                                            <Pager
-                  page={validInactivePage}
-                  pages={inactivePageCount}
-                  records={inactive.total}
-                  onGo={setInactivePage} />
-                
-                                        </>
-              }
-                                </div>
-            }
-                        </div>
-          }
-                </div>
-        }
-
-            {isLocked &&
-        <div className="tva-note">
-                    This month is <strong>locked</strong>. {isAdmin ? 'You can still amend targets as an admin.' : 'Ask an admin to unlock to edit.'}
-                </div>
-        }
-
-            <Section
-          id="tgx-rso-targets"
-          title="RSO targets"
-          sub={grid ? `${total} RSOs · ${prettyMonth(month)}` : prettyMonth(month)}
-          right={
-          <div className="tgx-tools">
-                        {!editing && isAdmin && <span ref={editRef}><Button label="Edit" variant="primary" size="sm" onClick={() => {setErrors({});setEditing(true);}} disabled={!grid || busy} /></span>}
-                        <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" hidden onChange={onImportFile} />
-                        <div className="tgx-more">
-                            <Button label="More actions" variant="secondary" size="sm" className="tgx-more__toggle"
-
-              onClick={() => setMoreOpen((open) => !open)} />
-
-              
-                            <div id="tgx-rso-more-actions" className={`tgx-more__group${moreOpen ? '' : ' is-collapsed'}`}>
-                                <Button label="Excel template" variant="ghost" size="sm" onClick={downloadTemplate} />
-                                {editing && <Button label="Import Excel" variant="ghost" size="sm" onClick={onImportClick} disabled={busy || operation === 'import'} />}
-                                {editing && <Button label="Clear all" variant="ghost" size="sm" className="tgx-btn-danger" onClick={onClear} disabled={busy || operation === 'clear'} />}
-                            </div>
-                        </div>
-                    </div>
-          }
-          footer={grid ?
-          <Pager
-            page={grid.page || page}
-            pages={totalPages}
-            records={total}
-            onGo={setPage} /> :
-
-
-
-
-          undefined}>
-          
-                {!grid ?
-          gridFailed ?
-          <TargetLoadFailure title="Could not load RSO targets" message={gridMessage}>
-                            <Button label="Try again" variant="secondary" onClick={() => gridQ.refetch()} disabled={gridQ.isFetching} />
-                        </TargetLoadFailure> :
-          <TargetLoadingState label="Loading RSO targets" rows={8} /> :
-          rows.length === 0 ?
-          dq ?
-          <div className="tva-empty">No RSO matches “{dq}”.</div> :
-
-          <div className="tva-empty">
-                            No RSOs yet. Either <Link to="/org/users">add users (role User)</Link> with an emp code &amp; branch,
-                            or download the Excel template, fill emp codes + targets (branch can stay blank) and import — they’ll
-                            auto-map by emp code when you add the user later.
-                        </div> :
-
-
-          <>
-                        <div className="tva-rso-list">
-                            {rows.map((r) => {
-                const key = rsoDraftKey(r);
-                const open = openKeys.has(key);
-                const sal = Number(r.salary || 0);
-                const setCount = RSO_MULT_HEADS.filter((h) => r[h.slug] !== '' && r[h.slug] != null).length + (
-                r.collection !== '' && r.collection != null ? 1 : 0);
-                return (
-                  <div className={`tva-rso-card ${open ? 'is-open' : ''}`} key={key}>
-                                        <DisclosureButton className="tva-rso-head" onClick={() => toggle(key)} expanded={open}
-                    controls={open ? `tva-rso-panel-${String(key).replace(/[^a-zA-Z0-9_-]/g, '-')}` : undefined}>
-                                            <span className="tva-rso-emp ax-list-meta">{r.emp_code}</span>
-                                            <span className="tva-rso-name">
-                                                <span className="tva-rso-name__text">{r.rso_name || '—'}</span>
-                                                {!r.user_exists && <span className="ax-list-meta tva-rso-name__flag" style={{ color: 'var(--warning)' }}>user not added</span>}
-                                            </span>
-                                            <span className="tva-rso-branch">{r.branch_code || '—'}</span>
-                                            <span className="tva-rso-sum">{setCount ? `${setCount} target${setCount > 1 ? 's' : ''}${sal ? ` · ₹${compactRs(sal).slice(1)} sal` : ''}` : 'no targets yet'}</span>
-                                            <span className="tva-rso-chev">{open ? <IconChevD size={16} /> : <IconChevR size={16} />}</span>
-                                        </DisclosureButton>
-                                        <div id={`tva-rso-panel-${String(key).replace(/[^a-zA-Z0-9_-]/g, '-')}`} className={`ax-expand tva-rso-body${open ? ' is-open' : ''}`}>
-                                                    <div className="ax-expand-clip">
-                                                    <FieldGrid>
-                                                        {numberField(r, 'salary', 'Salary (₹)')}
-                                                        {RSO_MULT_HEADS.map((h) => numberField(r, h.slug, `${h.label} ×`, '× of salary'))}
-                                                        {numberField(r, 'collection', 'Collection (₹)', '₹ value')}
-                                                    </FieldGrid>
-                                                    <div className="tva-chips">
-                                                        {RSO_MULT_HEADS.filter((h) => r[h.slug] !== '' && r[h.slug] != null).map((h) =>
-                          <span className="ax-list-meta" key={h.slug}>{h.label}: <strong>{compactRs(sal * Number(r[h.slug]))}</strong></span>
-                          )}
-                                                        {r.collection !== '' && r.collection != null &&
-                          <span className="ax-list-meta">Collection: <strong>{compactRs(Number(r.collection))}</strong></span>
-                          }
-                                                        {setCount === 0 && <span className="tva-resolved">Salary × multiple = target. Collection is a ₹ value.</span>}
-                                                    </div>
-                                                </div>
-                                        </div>
-                                    </div>);
-
-              })}
-                        </div>
-
-                        {editing && offPageDirty > 0 &&
-            <p className="tgx-status-note" role="status">
-                                {rsoCount(offPageDirty)} changed on other pages or searches will be saved too.
-                            </p>
-            }
-                        <p className="tva-card__hint">
-                            Tap a row to set its targets. Branch comes from the user record; calculations run on the emp code.
-                            Edits are kept when you move between pages or search, until you save or cancel.
-                        </p>
+                empty="No inactive RSOs" />
+                      <Pager page={validInactivePage} pages={inactivePageCount} records={inactive.total} onGo={setInactivePage} />
                     </>
-          }
-            </Section>
-
-            {editing &&
-        <div className="tgx-savebar">
-                    <span className="tgx-savebar__state" role="status">
-                        {/* Not the toolbar chip's wording: two elements with the same
-              text would be ambiguous to a screen reader and to tests. */}
-                        {serverChanged ? 'Saved targets changed · load the latest before saving' :
-            dirtyRows.length ? `${rsoCount(dirtyRows.length)} with unsaved changes` : 'No changes yet'}
-                    </span>
-                    <Button label="Cancel" variant="secondary" size="sm" onClick={() => requestLeave(discard)} disabled={busy} />
-                    <Button label={`Save changes (${rsoCount(dirtyRows.length)})`} variant="primary" size="sm" onClick={onSave} disabled={busy || serverChanged || dirtyRows.length === 0 || operation === 'save'} />
-
-          
+            }
                 </div>
+          }
+            </div>
         }
+        </div>
+      }
 
-            <ConfirmDialog
-          open={Boolean(confirm)}
-          title={confirm?.title}
-          message={confirm?.message}
-          confirmLabel={confirm?.label}
-          cancelLabel={confirm?.cancelLabel || 'Cancel'}
-          tone={confirm?.tone || 'primary'}
-          fallbackFocusRef={editRef}
-          onCancel={() => {const current = confirm;setConfirm(null);current?.onCancel?.();}}
-          onConfirm={() => {const action = confirm?.action;setConfirm(null);action?.();}} />
-        
-            {/* busy also while an alert hide/restore request runs, so its dialog shows progress. */}
-            <ConfirmWithReasonDialog {...reasonPrompt.dialogProps} busy={busy || rowOps.size > 0} />
-            {/* OB-28 (owner decision, thirteenth batch, ref CLEANUP-R3-G3-FU3): who
-          changed this month's figures and when, from audit.entity_change_events.
-          Same admin scope as this screen (TARGET_SET_ROLES); the panel checks that
-          again itself and shows nothing while the month has no saved record. */}
-            <EntityHistoryPanel entityType="target_scheme" entityId={scheme?.id} recordLabel="this month’s target scheme" />
-        </Surface>);
+      {isLocked &&
+      <Banner tone="info" title="This month is locked" body={isAdmin ? 'You can still amend targets as an admin.' : 'Ask an admin to unlock to edit.'} />
+      }
+
+      <Section
+        id="tgx-rso-targets"
+        title="RSO targets"
+        sub={grid ? `${total} RSO${total === 1 ? '' : 's'} · ${prettyMonth(month)}` : prettyMonth(month)}
+        footer={grid && totalPages > 1 ?
+        <Pager page={grid.page || page} pages={totalPages} records={total} recordLabel="RSOs" onGo={setPage} /> :
+        undefined}>
+
+        {!grid ?
+        gridFailed ?
+        <TargetLoadFailure title="Could not load RSO targets" message={gridMessage}>
+              <Button label="Try again" variant="secondary" onClick={() => gridQ.refetch()} disabled={gridQ.isFetching} />
+            </TargetLoadFailure> :
+        <TargetLoadingState label="Loading RSO targets" rows={8} /> :
+        rows.length === 0 ?
+        dq ?
+        <EmptyState title={`No RSO matches “${dq}”.`} body="Clear the search to see every RSO." /> :
+        <div className="tva-empty">
+              No RSOs yet. Either <Link to="/org/users">add users (role User)</Link> with an emp code &amp; branch,
+              or download the Excel template, fill emp codes + targets (branch can stay blank) and import — they’ll
+              auto-map by emp code when you add the user later.
+            </div> :
+        <>
+              {refNote ? <p className="tgs-note" role="status">{refNote}</p> : null}
+              <div className="tgs-grid tgs-grid--wide">{rows.map(rsoCard)}</div>
+              {editing && offPageDirty > 0 &&
+          <p className="tgx-status-note" role="status">
+                  {rsoCount(offPageDirty)} changed on other pages or searches will be saved too.
+                </p>
+          }
+              <p className="tgs-note">
+                Each head’s target is salary × the multiple; Collection is a ₹ value. The showroom comes from the user record;
+                calculations run on the emp code. Edits are kept when you move between pages or search, until you save or cancel.
+                The “actual” columns are the RSO’s achievement in {reference.prevLabel} and {reference.yearLabel} where that month had a target for the head; otherwise “{MISSING.noData}”.
+              </p>
+            </>
+        }
+      </Section>
+
+      {editing &&
+      <div className="tgx-savebar">
+          <span className="tgx-savebar__state" role="status">
+            {/* Not the status chip's wording: two elements with the same
+              text would be ambiguous to a screen reader and to tests. */}
+            {serverChanged ? 'Saved targets changed · load the latest before saving' :
+          dirtyRows.length ? `${rsoCount(dirtyRows.length)} with unsaved changes` : 'No changes yet'}
+          </span>
+          <Button label="Cancel" variant="secondary" size="sm" onClick={() => requestLeave(discard)} disabled={busy} />
+          <Button label={`Save changes (${rsoCount(dirtyRows.length)})`} variant="primary" size="sm" onClick={onSave} disabled={busy || serverChanged || dirtyRows.length === 0 || operation === 'save'} />
+        </div>
+      }
+
+      <ConfirmDialog
+        open={Boolean(confirm)}
+        title={confirm?.title}
+        message={confirm?.message}
+        confirmLabel={confirm?.label}
+        cancelLabel={confirm?.cancelLabel || 'Cancel'}
+        tone={confirm?.tone || 'primary'}
+        fallbackFocusRef={editRef}
+        onCancel={() => {const current = confirm;setConfirm(null);current?.onCancel?.();}}
+        onConfirm={() => {const action = confirm?.action;setConfirm(null);action?.();}} />
+
+      {/* busy also while an alert hide/restore request runs, so its dialog shows progress. */}
+      <ConfirmWithReasonDialog {...reasonPrompt.dialogProps} busy={busy || rowOps.size > 0} />
+      {/* OB-28 (owner decision, thirteenth batch, ref CLEANUP-R3-G3-FU3): who
+        changed this month's figures and when, from audit.entity_change_events.
+        Same admin scope as this screen (TARGET_SET_ROLES); the panel checks that
+        again itself and shows nothing while the month has no saved record. */}
+      <EntityHistoryPanel entityType="target_scheme" entityId={scheme?.id} recordLabel="this month’s target scheme" />
+    </Surface>);
 
 }

@@ -1,5 +1,6 @@
-﻿import test, { after } from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
+import { PAGINATION_PAGE_SIZE } from '../src/utils/pagination.js';
 import pg from 'pg';
 import bcrypt from 'bcryptjs';
 import fs from 'node:fs/promises';
@@ -128,7 +129,7 @@ test('isolated PostgreSQL proves generic routes preserve dedicated admin surviva
             const missing = await invoke('put', '/users/:accountType/:id', { user: owner, params: { accountType: 'admin', id: 9999 }, body: account() }); assert.equal(missing.status, 404);
             const missingDelete = await invoke('delete', '/users/:accountType/:id', { user: owner, params: { accountType: 'admin', id: 9999 } }); assert.equal(missingDelete.status, 404);
         });
-        /* Owner decision, sixteenth batch (22-Sep-2026) â€” who may create a user
+        /* Owner decision, sixteenth batch (22-Sep-2026) — who may create a user
            account. The three showroom rungs create DOWNWARDS only, inside their
            own showrooms, and may do nothing else. The rule is one ladder,
            ACCOUNT_CREATE_LADDER in services/user.service.js, read by the route
@@ -186,7 +187,7 @@ test('isolated PostgreSQL proves generic routes preserve dedicated admin surviva
             // The active-roster check still applies inside a creator's own showrooms.
             const inactive = await invoke('post', '/users', { user: { ...branchManager, branch_ids: [7, 9] }, body: ladderAccount({ emp_code: 'LAD013', email: 'ladder-inactive@example.invalid', branch_ids: [9] }) });
             assert.equal(inactive.status, 422);
-            // Every creation is audited through the existing account audit path â€” no new table.
+            // Every creation is audited through the existing account audit path — no new table.
             const audit = await db.query(
                 `SELECT actor_type, actor_id, actor_role, action, entity_type FROM audit.entity_change_events
                   WHERE entity_type = 'employee' AND entity_id = $1`, [created.body.id]);
@@ -196,9 +197,9 @@ test('isolated PostgreSQL proves generic routes preserve dedicated admin surviva
            batch shipped). This subtest used to be called 'create only: the
            showroom rungs still cannot change or remove an account' and
            asserted 403 for GET /users and for every PUT. The owner changed the
-           decision after using it: a manager opened Organisation â†’ Users, saw
+           decision after using it: a manager opened Organisation → Users, saw
            only the Add form, and could not tell whether a person already had
-           an account â€” "yaha uske showroom ke Employee show nahi ho rahe
+           an account — "yaha uske showroom ke Employee show nahi ho rahe
            hain". The owner then said "dekh bhi paye, edit bhi kr paye, bs
            delete na kr paye".
            Reversed on purpose: the directory read, and a PUT on an employee
@@ -222,11 +223,11 @@ test('isolated PostgreSQL proves generic routes preserve dedicated admin surviva
                 { role: 'super_admin', is_active: true }, 'no admin account moved');
         });
 
-        /* â”€â”€ Seeing, and changing, the accounts of your own showrooms â”€â”€â”€â”€â”€â”€â”€â”€
+        /* ── Seeing, and changing, the accounts of your own showrooms ────────
            Owner, 22-Sep-2026 (the follow-on to the sixteenth batch). The rule
            is one sentence: a showroom rung sees the accounts whose showrooms
            OVERLAP its own, and may change only an account it could have
-           CREATED â€” a role on its rung, in showrooms entirely inside its own.
+           CREATED — a role on its rung, in showrooms entirely inside its own.
            Nothing in a query string or a body can widen either. */
         await db.query(`INSERT INTO hr.employees(emp_code,full_name,email,role,branch_id,branch_ids,is_active) VALUES
             ('SCOPE7A','Seven RSO','s7a@example.invalid','user',7,ARRAY[7],TRUE),
@@ -262,21 +263,21 @@ test('isolated PostgreSQL proves generic routes preserve dedicated admin surviva
            SCOPE7VEN are recorded in showroom 7 and are deliberately NOT here.
            The owner opened the screen as a showroom rung, saw three real
            `inventory` accounts carrying nearly every showroom, and said
-           "invantry wale show nhi hone chaiye" â€” they are head-office stock
+           "invantry wale show nhi hone chaiye" — they are head-office stock
            staff, not showroom staff. A showroom rung now sees only SHOWROOM
            roles, which is also how admin and super_admin stay out. */
         const SEVEN = ['LAD010', 'LAD011', 'LAD012', 'SCOPE78', 'SCOPE7A', 'SCOPE7B', 'SCOPE7BM', 'SCOPE7M'];
         const EIGHT = ['LAD010', 'SCOPE78', 'SCOPE8A', 'SCOPE8B'];
         const HEAD_OFFICE = ['SCOPE7INV', 'SCOPE7VEN'];
 
-        await t.test('a showroom rung sees its own showroomsâ€™ accounts, and only those', async () => {
+        await t.test('a showroom rung sees its own showrooms’ accounts, and only those', async () => {
             const seven = await listed(branchManager);
             assert.deepEqual(seven.codes, SEVEN);
             assert.equal(seven.total, SEVEN.length, 'the total counts the same rows and no others');
             for (const hidden of ['SCOPE8A', 'SCOPE8B', 'SCOPENONE', ...HEAD_OFFICE]) {
                 assert.equal(seven.codes.includes(hidden), false, `${hidden} is not theirs to see`);
             }
-            // An account holding [7, 8] IS visible â€” it overlaps â€” and seeing it
+            // An account holding [7, 8] IS visible — it overlaps — and seeing it
             // does not hand over showroom 8's other accounts.
             assert.equal(seven.codes.includes('SCOPE78'), true);
             // The same scoping for the other two rungs: the rule is the account's
@@ -319,15 +320,15 @@ test('isolated PostgreSQL proves generic routes preserve dedicated admin surviva
             // A role filter that can only be an admin returns nothing at all.
             assert.deepEqual((await listed(branchManager, { role: 'admin' })).codes, []);
             assert.equal((await listed(branchManager, { role: 'admin' })).total, 0);
-            // Fixed 15 a page, whatever the request asks for.
+            // One fixed page (PAGINATION_PAGE_SIZE), whatever the request asks for.
             const paged = await invoke('get', '/users', { user: branchManager, query: { perPage: '100000' } });
-            assert.equal(paged.body.pagination.perPage, 50);
+            assert.equal(paged.body.pagination.perPage, PAGINATION_PAGE_SIZE);
         });
 
         /* OWNER ANSWER (22-Sep-2026) to the third open question this work
            raised. The rule is positive: a showroom rung sees only accounts
            whose role is itself a showroom role, which is why no head-office
-           account reaches the list â€” not as a row, not in the total, and not
+           account reaches the list — not as a row, not in the total, and not
            through any filter. */
         await t.test('no head-office account appears for a showroom rung, whatever the query string asks for', async () => {
             // The rows really are there, in showroom 7, and really are head office.
@@ -375,8 +376,8 @@ test('isolated PostgreSQL proves generic routes preserve dedicated admin surviva
             }
         });
 
-        await t.test('admin and super_admin listings are exactly the serviceâ€™s own, unscoped and unchanged', async () => {
-            const direct = await listUsers({ limit: 50, offset: 0 });
+        await t.test('admin and super_admin listings are exactly the service’s own, unscoped and unchanged', async () => {
+            const direct = await listUsers({ limit: PAGINATION_PAGE_SIZE, offset: 0 });
             for (const actor of [admin, owner]) {
                 const result = await invoke('get', '/users', { user: actor });
                 assert.equal(result.status, 200);
@@ -412,7 +413,7 @@ test('isolated PostgreSQL proves generic routes preserve dedicated admin surviva
             const renamed = await edit(branchManager, id, editBody({ ...base, full_name: 'Renamed by the branch manager' }));
             assert.equal(renamed.status, 200);
             assert.equal(renamed.body.full_name, 'Renamed by the branch manager');
-            /* Within the rung, a role change is theirs to make â€” and it moves
+            /* Within the rung, a role change is theirs to make — and it moves
                the account out of a LOWER rung's reach at once, because the
                rule reads the account's role as it is now. */
             const promoted = await edit(manager, id, editBody({ ...base, full_name: 'Promoted by the manager', role: 'floor_manager' }));
@@ -436,15 +437,15 @@ test('isolated PostgreSQL proves generic routes preserve dedicated admin surviva
             assert.deepEqual([...new Set(audit.rows.map((row) => row.actor_type))], ['employee']);
         });
 
-        await t.test('nobody may change a peer, anyone above them, a reserved role, or another showroomâ€™s account', async () => {
+        await t.test('nobody may change a peer, anyone above them, a reserved role, or another showroom’s account', async () => {
             const refusals = [
                 [branchManager, 'SCOPE7BM', 'a branch manager may not change a branch manager'],
-                [branchManager, 'SCOPE7INV', 'an inventory account is on nobodyâ€™s rung'],
-                [branchManager, 'SCOPE7VEN', 'a vendor-role account is on nobodyâ€™s rung'],
-                [manager, 'SCOPE7INV', 'nor a managerâ€™s'],
-                [floorManager, 'SCOPE7VEN', 'nor a floor managerâ€™s'],
-                [branchManager, 'SCOPE8A', 'another showroomâ€™s account'],
-                [branchManager, 'SCOPE8B', 'another showroomâ€™s account'],
+                [branchManager, 'SCOPE7INV', 'an inventory account is on nobody’s rung'],
+                [branchManager, 'SCOPE7VEN', 'a vendor-role account is on nobody’s rung'],
+                [manager, 'SCOPE7INV', 'nor a manager’s'],
+                [floorManager, 'SCOPE7VEN', 'nor a floor manager’s'],
+                [branchManager, 'SCOPE8A', 'another showroom’s account'],
+                [branchManager, 'SCOPE8B', 'another showroom’s account'],
                 [branchManager, 'SCOPENONE', 'an account with no showroom at all'],
                 [branchManager, 'SCOPE78', 'an account that also reaches a showroom they cannot see'],
                 [manager, 'SCOPE7M', 'a manager may not change a manager'],
@@ -455,15 +456,15 @@ test('isolated PostgreSQL proves generic routes preserve dedicated admin surviva
             ];
             for (const [actor, code, label] of refusals) {
                 const before = await state(code);
-                /* The BODY is always one this editor may send â€” role 'user',
-                   showroom [7] â€” so every refusal below is about the TARGET
+                /* The BODY is always one this editor may send — role 'user',
+                   showroom [7] — so every refusal below is about the TARGET
                    account and nothing else. SCOPE78 is the sharp one: a
                    [7, 8] account saved as [7] would quietly remove that
                    person from a showroom the editor cannot see. */
                 const result = await edit(actor, await idOf(code), editBody({ emp_code: code, email: `${code.toLowerCase()}@example.invalid`, branch_ids: [7] }));
-                assert.equal(result.status, 404, `${actor.role} â†’ ${code}: ${label}`);
+                assert.equal(result.status, 404, `${actor.role} → ${code}: ${label}`);
                 assert.equal(result.body.message, 'User not found.', 'the answer never says whether it exists');
-                assert.deepEqual(await state(code), before, `${actor.role} â†’ ${code} changed a row`);
+                assert.deepEqual(await state(code), before, `${actor.role} → ${code} changed a row`);
             }
             // A target that really does not exist answers exactly the same.
             const missing = await edit(branchManager, 999999, editBody());
@@ -476,7 +477,7 @@ test('isolated PostgreSQL proves generic routes preserve dedicated admin surviva
             const common = { emp_code: code, email: 's7b@example.invalid', full_name: 'Seven floor manager' };
             const widenings = [
                 ['promotion above the editor', manager, editBody({ ...common, role: 'branch_manager' }), 403, /give an account this role/],
-                ['promotion to the editorâ€™s own role', manager, editBody({ ...common, role: 'manager' }), 403, /give an account this role/],
+                ['promotion to the editor’s own role', manager, editBody({ ...common, role: 'manager' }), 403, /give an account this role/],
                 ['promotion to a reserved role', branchManager, editBody({ ...common, role: 'inventory' }), 403, /give an account this role/],
                 ['a showroom they do not hold', branchManager, editBody({ ...common, role: 'floor_manager', branch_ids: [8] }), 403, /own showrooms/],
                 ['their own plus one they do not hold', branchManager, editBody({ ...common, role: 'floor_manager', branch_ids: [7, 8] }), 403, /own showrooms/],

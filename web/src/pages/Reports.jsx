@@ -9,7 +9,7 @@ import { getApiErrorMessage } from '../utils/errorText.js';
 import { toReportCsv, downloadCsv } from '../utils/csv.js';
 import {
     defaultReportParameters, normalizeReportParameters, reportParameterError, validateReportResponse,
-    reportExactValue, reportCellText, reportCsvColumns, reportCsvMeta, reportPeriodLabel, reportSourceLabel,
+    reportCell, reportCellText, reportCsvColumns, reportCsvMeta, reportPeriodLabel, reportSourceLabel,
 } from '../utils/reportConsole.js';
 import { PAGINATION_PAGE_SIZE } from '../constants/pagination.js';
 import { Surface, PageHeader, Tools } from '../anvatrix/Chrome.jsx';
@@ -194,7 +194,9 @@ function ReportWorkspace({ user }) {
         const columns = result?.columns || Object.keys(row);
         const titleKey = columns[0];
         const title = reportCellText(row[titleKey]);
-                    const facts = columns.slice(0, 12).map((key) => {
+        /* Every column the source returned (RPT-01): a wide report (tag-level
+           sales, stock snapshot, product orders) used to lose column 13 on. */
+        const facts = columns.map((key) => {
             const value = row[key];
             if (typeof value === 'string' && value.startsWith('data:image/')) {
                 return {
@@ -209,12 +211,22 @@ function ReportWorkspace({ user }) {
                     ),
                 };
             }
-            const text = reportCellText(value);
-            return {
-                k: key,
-                v: text === '' || text == null ? MISSING.noData : text,
-                title: reportExactValue(value),
-            };
+            /* RPT-02: a rounded or compact number carries its exact source
+               value - on hover, and (a phone has no hover) on its own line
+               under it in the opened record. */
+            const { text, exact } = reportCell(value);
+            if (exact) {
+                return {
+                    k: key,
+                    v: (
+                        <span title={exact}>
+                            {text}
+                            <span className="ax-muted" data-exact="" style={{ display: 'block' }}>{exact}</span>
+                        </span>
+                    ),
+                };
+            }
+            return { k: key, v: text === '' || text == null ? MISSING.noData : text };
         });
         return {
             id: String(number),
@@ -341,7 +353,7 @@ function ReportWorkspace({ user }) {
                     <h2 className="ax-section-title">Report results</h2>
                     <p className="ax-section-sub">
                         {result
-                            ? `${result.name} · ${result.rowCount.toLocaleString('en-IN')} returned records · Requested ${reportPeriodLabel(result.parameters)}${result.parameters.boid ? ` · showroom source ID ${result.parameters.boid}` : ''}`
+                            ? `${result.name} · ${result.rowCount.toLocaleString('en-IN')} returned records · ${result.columns.length.toLocaleString('en-IN')} ${result.columns.length === 1 ? 'column' : 'columns'} · Requested ${reportPeriodLabel(result.parameters)}${result.parameters.boid ? ` · showroom source ID ${result.parameters.boid}` : ''}`
                             : 'Source records open in the row. Closed row shows decision fields only.'}
                     </p>
                     {result?.warning ? <Banner title="Source note" body={result.warning} /> : null}

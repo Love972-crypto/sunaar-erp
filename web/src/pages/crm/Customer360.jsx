@@ -19,23 +19,34 @@ import {
   customerShortStamp, customerStatus } from
 './components/customerDisplay.js';
 
-/* Map a related-section column config onto Anvatrix RecordList items. */
+/* Map a related-section column config onto Anvatrix RecordList items. With
+   `config.openKey` (a list whose row expands), only the open row renders its
+   expansion: a collapsed card's body stays in the document, so rendering
+   every row's bill detail read one detail per bill on the page before any
+   was opened. */
 function relatedRecordItems(rows, config) {
+  const { openKey } = config;
   const cols = config.columns || [];
   return rows.map((row, index) => {
     const id = String(config.getId?.(row, index) ?? index);
     const head = cols[0];
-    const tail = cols.length > 1 ? cols[cols.length - 1] : null;
+    /* The card's headline figure: the named column, else the last one. */
+    const tail = (config.figureKey && cols.find((col) => col.key === config.figureKey))
+      || (cols.length > 1 ? cols[cols.length - 1] : null);
     const cell = (col) => typeof col?.render === 'function' ? col.render(row) : row[col?.key] ?? '—';
+    /* The card head is the row's disclosure button, so a link cannot sit in
+       it (it could not be focused or tapped on its own, web-12): a column
+       whose cell is a link gives the head its plain text, and the link stays
+       among the card's facts. */
     return {
       id,
-      title: head ? cell(head) : id,
+      title: head ? (typeof head.title === 'function' ? head.title(row) : cell(head)) : id,
       figure: tail && tail !== head ? cell(tail) : undefined,
       facts: cols.map((col) => ({
         k: col.label || col.key,
         v: cell(col)
       })),
-      actions: config.expand?.render ? config.expand.render(row) : undefined
+      actions: config.expand?.render && (openKey === undefined || openKey === id) ? config.expand.render(row) : undefined
     };
   });
 }
@@ -578,7 +589,7 @@ function RelatedRecords({ customerId, section, config: configFor, onResult, open
     setDetail(null);
     if (detailOpenerRef.current?.isConnected) detailOpenerRef.current.focus();
   };
-  const config = typeof configFor === 'function' ? configFor({
+  const sectionConfig = typeof configFor === 'function' ? configFor({
     panelId: detailPanelId,
     isOpen: (key) => detail?.key === key,
     toggle: (key, row, event) => {
@@ -587,6 +598,8 @@ function RelatedRecords({ customerId, section, config: configFor, onResult, open
       setDetail({ key, row });
     }
   }) : configFor;
+  /* A list whose rows expand renders only the open row's expansion. */
+  const config = sectionConfig.expand ? { ...sectionConfig, openKey: [...expanded][0] ?? null } : sectionConfig;
   const query = useApiQuery(['crm', 'customer-records', { customerId, section, page }],
   ({ signal }) => crmApi.customerRecords(customerId, section, page, { signal }), { staleTime: 0, refetchOnMount: 'always' });
   const result = query.data;
@@ -639,7 +652,12 @@ function RelatedRecords({ customerId, section, config: configFor, onResult, open
     null}
         {rows.length > 0 ?
     <>
-                <RecordList items={relatedRecordItems(rows, config)} />
+                {/* The open row is this section's own state, so the Overview's
+                    Recent bills can open a bill here. */}
+                <RecordList
+        items={relatedRecordItems(rows, config)}
+        openId={config.expand ? [...expanded][0] ?? null : undefined}
+        onOpenChange={config.expand ? (next) => setExpanded(next ? new Set([next]) : new Set()) : undefined} />
                 {!noRecords ?
       <Pager
         page={result?.page || page}
@@ -675,6 +693,7 @@ const RECORD_TABS = [
 
 const tabDomId = (key) => `customer360-tab-${key}`;
 const panelDomId = (key) => `customer360-panel-${key}`;
+const TAB_NO_SHRINK = { flex: '0 0 auto' };
 const initialsOf = (name) => String(name || '').trim().split(/\s+/).filter(Boolean).slice(0, 2).
 map((part) => part[0]).join('').toUpperCase();
 
@@ -691,6 +710,8 @@ function RecordTabs({ tabs, value, onChange, tabRefs }) {
     onChange(tabs[next].key);
     tabRefs.current[tabs[next].key]?.focus();
   };
+  /* A tab keeps its own width, so on a phone the strip scrolls sideways
+     (.customer360-tabs) instead of squeezing the labels over each other. */
   return (
     <div className="customer360-tabs" role="tablist" aria-label="Customer records" onKeyDown={onKeyDown}>
             {tabs.map((tab) => {
@@ -698,7 +719,7 @@ function RecordTabs({ tabs, value, onChange, tabRefs }) {
         return (
           <Button key={tab.key} ref={(node) => {tabRefs.current[tab.key] = node;}} role="tab" id={tabDomId(tab.key)}
           aria-controls={panelDomId(tab.key)} aria-selected={selected} tabIndex={selected ? 0 : -1}
-          variant="ghost" size="sm" className="customer360-tab" onClick={() => onChange(tab.key)}>
+          variant="ghost" size="sm" className="customer360-tab" style={TAB_NO_SHRINK} onClick={() => onChange(tab.key)}>
                         {tab.label}
                         {tab.counted && <>{' '}<span className="customer360-tab__count"
               title={present(tab.count) ? tab.countTitle : 'Count not known yet'}>{present(tab.count) ? customerCount(tab.count) : MISSING.noData}</span></>}
@@ -1241,9 +1262,11 @@ function Customer360Profile({ uniqueCustomerId }) {
       const text = `Bill ${link.invoice_no} · ${fyLabel(billParts(link.unique_bill_id)?.fy)}`;
       if (!detail || !link.unique_bill_id) return text;
       const open = detail.isOpen(row.event_id);
-      return <Button label="text" variant="ghost"
-      size="sm" className="customer360-link"
-      onClick={(event) => detail.toggle(row.event_id, row, event)} />;
+      return <Button variant="ghost"
+      size="sm" className="customer360-link" aria-expanded={open} aria-controls={open ? detail.panelId : undefined}
+      onClick={(event) => detail.toggle(row.event_id, row, event)}>
+                {text}<span className="sr-only"> · bill detail</span>
+            </Button>;
 
 
 
@@ -1335,7 +1358,8 @@ function Customer360Profile({ uniqueCustomerId }) {
       emptyMessage: 'No general follow-up task is recorded for this customer. Use Add follow-up to create one.',
       getId: (row) => String(row.id),
       columns: [
-      { key: 'reason', label: 'Follow-up', render: (row) => <div className="customer360-cell"><Link className="customer360-link" to="/crm/follow-ups" state={taskState(row.id)}>{row.reason || 'Follow-up task'}</Link><small>Task {row.id} · {customerStatus(row.workflow)}</small></div> },
+      { key: 'reason', label: 'Follow-up', render: (row) => <div className="customer360-cell"><Link className="customer360-link" to="/crm/follow-ups" state={taskState(row.id)}>{row.reason || 'Follow-up task'}</Link><small>Task {row.id} · {customerStatus(row.workflow)}</small></div>,
+        title: (row) => <div className="customer360-cell"><span>{row.reason || 'Follow-up task'}</span><small>Task {row.id} · {customerStatus(row.workflow)}</small></div> },
       { key: 'task_state', label: 'State', render: (row) => <div className="customer360-cell"><span>{customerStatus(row.task_state)}</span>{row.overdue && <StatusChip tone="is-bad">Overdue</StatusChip>}</div> },
       { key: 'due_at', label: 'Due · IST', render: (row) => istStamp(row.due_at) },
       { key: 'assignee_name', label: 'Assignee', render: (row) => row.assignee_name || 'Unassigned' },
@@ -1368,7 +1392,8 @@ function Customer360Profile({ uniqueCustomerId }) {
       emptyMessage: 'No other customer record you can open has the same last 10 mobile digits.',
       getId: (row) => row.unique_customer_id,
       columns: [
-      { key: 'customer_name', label: 'Customer', render: (row) => <div className="customer360-cell"><Link className="customer360-link" to={`/crm/customer/${row.unique_customer_id}`}>{row.customer_name || row.customer_id || row.unique_customer_id}</Link><small>Customer key {row.unique_customer_id}</small></div> },
+      { key: 'customer_name', label: 'Customer', render: (row) => <div className="customer360-cell"><Link className="customer360-link" to={`/crm/customer/${row.unique_customer_id}`}>{row.customer_name || row.customer_id || row.unique_customer_id}</Link><small>Customer key {row.unique_customer_id}</small></div>,
+        title: (row) => <div className="customer360-cell"><span>{row.customer_name || row.customer_id || row.unique_customer_id}</span><small>Customer key {row.unique_customer_id}</small></div> },
       { key: 'branch_code', label: 'Showroom', render: (row) => row.branch_code || 'Not set' },
       { key: 'rso_name', label: 'Source RSO', render: (row) => row.rso_name || 'Not assigned' },
       { key: 'created_date', label: 'Customer Created', render: (row) => calendarDate(row.created_date) }]
@@ -1596,6 +1621,8 @@ function Customer360Profile({ uniqueCustomerId }) {
       <RecordList
         items={relatedRecordItems(categoryMix, {
           getId: (row) => row.cat,
+          /* Gross is the category's headline; Returns stays a fact. */
+          figureKey: 'gross_value',
           columns: [
           { key: 'cat', label: 'Category', render: (row) => <CategoryLabel value={row.cat} /> },
           { key: 'pieces', label: 'Pieces', render: (row) => figureCount(row.pieces) },
@@ -1786,6 +1813,7 @@ function Customer360Profile({ uniqueCustomerId }) {
                   label="Refresh profile"
                   icon="rotate"
                   variant="outline"
+                  size="lg"
                   className="customer360-icon-button"
                   disabled={profile.isFetching}
                   onClick={() => profile.refetch()} />

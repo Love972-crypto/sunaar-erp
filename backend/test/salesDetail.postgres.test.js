@@ -1,5 +1,6 @@
-﻿import test, { before, after } from 'node:test';
+import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { PAGINATION_PAGE_SIZE } from '../src/utils/pagination.js';
 import fs from 'node:fs/promises';
 import pg from 'pg';
 import { pool } from '../src/config/db.js';
@@ -283,16 +284,16 @@ test('actual PG append-only source view preserves dependents and distinguishes t
     }finally{await pool.query("DELETE FROM sales.transactions WHERE tagid='fixture-identity'");}
 });
 
-test('actual PG entity lists retain canonical bills, fixed15, own-RSO scope and roster-based branch rows',{skip:disposable.skip},async()=>{
+test('actual PG entity lists retain canonical bills, the fixed page, own-RSO scope and roster-based branch rows',{skip:disposable.skip},async()=>{
     const args={...options,cat:'gold-plain',includeCategoryMix:true,includeCurrentBranch:true,perPage:200};
     const products=await productList(args),vendors=await vendorList(args),rsos=await rsoList(args);
-    assert.equal(products.perPage,50);assert.equal(products.rows[0].bills,4);assert.equal(products.rows[0].value,10149);
+    assert.equal(products.perPage,PAGINATION_PAGE_SIZE);assert.equal(products.rows[0].bills,4);assert.equal(products.rows[0].value,10149);
     assert.equal(vendors.rows[0].bills,4);assert.equal(vendors.rows[0].value,10149);
     const person=rsos.rows.find(row=>row.key==='E:42');assert.equal(person.bills,3);assert.equal(person.value,150);
     assert.equal(person.currentBranch.code,'AA');assert.equal(person.currentBranch.lastSaleDate,'2026-09-10');
     assert.match(person.currentBranch.basis,/latest_observed/);
     const own=await productList({...args,user:{role:'user',emp_code:'42',branch_ids:[1,3]}});assert.equal(own.rows[0].value,150);
-    const branches=await branchList({...args,branchCodes:[]});assert.equal(branches.total,7);assert.equal(branches.perPage,50);
+    const branches=await branchList({...args,branchCodes:[]});assert.equal(branches.total,7);assert.equal(branches.perPage,PAGINATION_PAGE_SIZE);
     assert.equal(branches.rows.find(row=>row.code==='DD').coverageState,'registered');
     assert.equal(branches.rows.find(row=>row.code==='HH').value,0);assert.equal(branches.rows.find(row=>row.code==='CC').value,null);
     const missing=await branchList({...args,branchCodes:[],q:'Missing'});assert.equal(missing.total,1);assert.equal(missing.grandValue,null);
@@ -318,12 +319,14 @@ test('actual PG entity amounts do not ignore an unknown source amount or fabrica
 });
 
 test('actual PG raw source list has stable full-key paging, exact decimals and the same selected scope for every export page',{skip:disposable.skip},async()=>{
-    for(let i=0;i<18;i++)await insert(1,'2026-09-20',`RAW-${i}`,`fixture-raw-${i}`,i%2?-1:1,i%2?-100.01:100.01);
+    /* One fixed page plus three, so page 2 is real at any shared page size (18 at 15). */
+    const RAW=PAGINATION_PAGE_SIZE+3;
+    for(let i=0;i<RAW;i++)await insert(1,'2026-09-20',`RAW-${i}`,`fixture-raw-${i}`,i%2?-1:1,i%2?-100.01:100.01);
     try{
         const args={...options,cat:'gold-plain',q:'fixture-raw-',perPage:200};
         const first=await transactionsList(args),second=await transactionsList({...args,page:2});
-        assert.equal(first.total,18);assert.equal(first.perPage,50);assert.equal(first.rows.length,18);assert.equal(second.rows.length,0);
-        const rows=[...first.rows,...second.rows];assert.equal(new Set(rows.map(row=>row.source_row_id)).size,18);
+        assert.equal(first.total,RAW);assert.equal(first.perPage,PAGINATION_PAGE_SIZE);assert.equal(first.rows.length,PAGINATION_PAGE_SIZE);assert.equal(second.rows.length,3);
+        const rows=[...first.rows,...second.rows];assert.equal(new Set(rows.map(row=>row.source_row_id)).size,RAW);
         assert.ok(rows.every(row=>row.branch_code==='AA'&&row.source_code==='OLD'&&row.sale_date==='2026-09-20'));
         assert.ok(rows.every(row=>['100.01','-100.01'].includes(row.finalsalepricewithtax)));
         assert.deepEqual(first.selection,second.selection);assert.equal(first.metadata.readConsistency,'repeatable_read_request');

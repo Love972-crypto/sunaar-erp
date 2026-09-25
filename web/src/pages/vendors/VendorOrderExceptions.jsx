@@ -73,6 +73,7 @@ import { getApiErrorMessage } from '../../utils/errorText.js';
 import { readBlobError } from '../../utils/workbookDownload.js';
 import { fullN } from '../../utils/numberFormat.js';
 import { canApproveVendorOrders, isShowroomOrderRole } from '../../utils/permissions.js';
+import { agedPiecesBadge, heatLevel, heatScaleMax } from './openPiecesHeat.js';
 
 /* ─── Copy ──────────────────────────────────────────────────────────── */
 
@@ -285,11 +286,11 @@ const slabWrap = { ...caption, display: 'block', whiteSpace: 'normal', maxInline
 const strong = { color: 'var(--ink)', fontWeight: 'var(--font-weight-label)' };
 const overdue = { color: 'var(--danger)', fontWeight: 'var(--font-weight-label)' };
 const actionRow = { display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' };
-/* Tab strip (the Capacity Review pattern): wraps on phones, 44px targets. A
+/* Tab strip (the Capacity Review pattern, .vnx-tabstrip in vendor-bridge.css):
+   a wrapping row, two equal cells a line on a phone, 44px targets. A
    long type name may wrap inside its tab rather than widen a 360px page. The
    active underline uses --color-text-strong, which the dark theme redefines
    (--ink stays near-black there and would vanish on the dark surface). */
-const tabStrip = { display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)', minWidth: 0 };
 const tabButton = { minHeight: 'var(--touch-target)', maxWidth: '100%', whiteSpace: 'normal', textAlign: 'start', lineHeight: 'var(--line-height-body)' };
 const tabActive = { ...tabButton, boxShadow: 'inset 0 -2px 0 var(--ink)' };
 const tabCount = {
@@ -320,11 +321,13 @@ const typeNote = {
 };
 const typeNoteIcon = { flex: '0 0 auto', marginBlockStart: 'var(--space-1)', color: 'var(--brand-ink)' };
 const provenanceLine = { margin: 0, color: 'var(--brand-ink)', fontSize: 'var(--fs-sm)', overflowWrap: 'anywhere' };
+/* A bucket fact's value: a shaded chip that hugs its number (the cells were
+   table cells before batch 18; they are card facts now). */
 const heatCell = {
-  display: 'block',
+  display: 'inline-block',
+  minInlineSize: '3ch',
   padding: 'var(--space-1) var(--space-2)',
   borderRadius: 'var(--radius-md)',
-  textAlign: 'right',
   fontVariantNumeric: 'tabular-nums',
   whiteSpace: 'nowrap'
 };
@@ -347,7 +350,8 @@ const ageReading = (row) => {
   `overdue past the ${fullN(row.sla.days)}-day ${step}deadline` :
   `within the ${fullN(row.sla.days)}-day ${step}deadline` :
   'no owner deadline';
-  return `${daysText(row.age_days)} · ${sla}`;
+  /* An unknown age stays the words 'Not known', never '0 days'. */
+  return `${ageText(row.age_days)} · ${sla}`;
 };
 
 /** Compact age meta ("32 d"); the full reading is its title and its
@@ -397,13 +401,15 @@ const tabPill = (tab, { loading, failed }) => {
 
 /* ─── Open pieces by vendor and age ─────────────────────────────────── */
 
-/* Warning-token shading in four steps. The top step stops at 34%: the cell
+/* Warning-token shading in four steps: each step sits further from the card
+   surface, darker on light and brighter on dark, so the key says "stronger",
+   never "darker" (verify, 25-Sep-2026). The top step stops at 34%: the cell
    text (--color-text) keeps at least 4.5:1 on every step in both themes
    (dark: about 4.7:1 on the raised surface at 34%; light: about 9:1). */
 const HEAT_MIX = [0, 8, 16, 25, 34];
 const heatStyle = (pcs, max) => {
-  if (!(Number(pcs) > 0) || !(max > 0)) return { level: 0, style: heatCell };
-  const level = Math.min(4, Math.max(1, Math.ceil(Number(pcs) / max * 4)));
+  const level = heatLevel(pcs, max);
+  if (!level) return { level: 0, style: heatCell };
   const mix = HEAT_MIX[level];
   return { level, style: { ...heatCell, background: `color-mix(in srgb, var(--warning) ${mix}%, var(--warning-soft))` } };
 };
@@ -429,15 +435,24 @@ const OpenPiecesByVendorAge = ({ query: ageingQ, filters, enabled }) => {
   useEffect(() => {if (page > pages) setPage(pages);}, [page, pages]);
   const pageRows = groups.slice((page - 1) * PAGINATION_PAGE_SIZE, page * PAGINATION_PAGE_SIZE);
 
-  const heat = (cell) => pcsCell(cell);
+  /* VOX-01 (restored 25-Sep-2026): one shading scale for every vendor, from
+     the largest day-bucket cell, and the oldest aged pieces as the closed
+     card's badge, so a vendor with pieces stuck past 15 days shows without
+     opening each card. */
+  const max = useMemo(() => heatScaleMax(groups, OPEN_BUCKETS.map((bucket) => bucket.key)), [groups]);
+  const heat = (cell, key) => {
+    const { level, style } = heatStyle(cell?.pcs, max);
+    return <span style={style} data-heat={level} data-bucket={key}>{pcsCell(cell)}</span>;
+  };
   const pageItems = pageRows.map((row, index) => ({
     id: `vendor:${row.id ?? `none-${index}`}`,
     title: row.name || 'Vendor not recorded',
     meta: `${pcsCell(row.total)} pcs · ${row.total?.lines == null ? 'Not recorded' : fullN(row.total.lines)} lines`,
     figure: pcsCell(row.total),
+    badge: agedPiecesBadge(row.buckets) || undefined,
     facts: [
-    ...OPEN_BUCKETS.map((bucket) => ({ k: bucket.label, v: heat(row.buckets?.[bucket.key]) })),
-    { k: 'No date recorded', v: pcsCell(row.buckets?.undated) },
+    ...OPEN_BUCKETS.map((bucket) => ({ k: bucket.label, v: heat(row.buckets?.[bucket.key], bucket.key) })),
+    { k: 'No date recorded', v: <span style={heatCell} data-bucket="undated">{pcsCell(row.buckets?.undated)}</span> },
     { k: 'Total pcs', v: pcsCell(row.total) },
     { k: 'Lines', v: row.total?.lines == null ? 'Not recorded' : fullN(row.total.lines) }]
 
@@ -446,8 +461,10 @@ const OpenPiecesByVendorAge = ({ query: ageingQ, filters, enabled }) => {
   const summaryItem = totals ? {
     id: '__all-vendors__',
     title: 'All vendors',
-    meta: `${pcsCell(totals.total)} pcs · ${totals.total?.lines == null ? 'Not recorded' : fullN(totals.total.lines)} lines`,
+    /* VOX-03: it covers every vendor in these filters, not only this page. */
+    meta: `Every vendor in these filters · ${pcsCell(totals.total)} pcs · ${totals.total?.lines == null ? 'Not recorded' : fullN(totals.total.lines)} lines`,
     figure: pcsCell(totals.total),
+    badge: agedPiecesBadge(totals.buckets) || undefined,
     facts: [
     ...OPEN_BUCKETS.map((bucket) => ({ k: bucket.label, v: pcsCell(totals.buckets?.[bucket.key]) })),
     { k: 'No date recorded', v: pcsCell(totals.buckets?.undated) },
@@ -486,7 +503,7 @@ const OpenPiecesByVendorAge = ({ query: ageingQ, filters, enabled }) => {
                     </> :
         null}
                 <p style={note}>
-                    Age is counted in days since the order was sent to the vendor
+                    Stronger shading means more pieces. Age is counted in days since the order was sent to the vendor
                     {data?.as_of ? `, as of ${istDateTime(data.as_of)}` : ''}; pieces with no sent date, including orders
                     still awaiting approval, are under No date recorded.
                     Committed order lines only: a line without a commitment has no known open pieces and is listed under
@@ -825,7 +842,7 @@ export const VendorOrderExceptions = () => {
     title: recordRef(row),
     meta: (
       <>
-        {ageReading(row)}
+        <AgeChip row={row} />
         {' · '}
         <span
           className="ax-list-meta"
@@ -892,7 +909,7 @@ export const VendorOrderExceptions = () => {
                     variant="secondary"
                     size="sm"
                     onClick={exportQueue}
-                    disabled={exporting}
+                    loading={exporting}
                   />
                   {approver ? (
                     <Button
@@ -900,7 +917,8 @@ export const VendorOrderExceptions = () => {
                       variant="secondary"
                       size="sm"
                       onClick={exportReceiptRegister}
-                      disabled={exportingReceipts}
+                      loading={exportingReceipts}
+                      title={`Receipts recorded against orders${oneBranchId ? ' for the selected showroom' : ' for every showroom in your reach'}${vendorId ? ' and the selected vendor' : ''}. Not the exception queue on screen.`}
                     />
                   ) : null}
                 </>
@@ -917,7 +935,7 @@ export const VendorOrderExceptions = () => {
           sub={queueSub}>
           
                     <div style={stack}>
-                        <div role="tablist" aria-label="Exception types" style={tabStrip}>
+                        <div role="tablist" aria-label="Exception types" className="vnx-tabstrip">
                             {tabs.map((tab) => {
                 const active = tab.key === selectedKey;
                 const disabled = tab.available === false;
@@ -1051,16 +1069,11 @@ export const VendorOrderExceptions = () => {
               <>
                                     <RecordList
                   items={queueItems}
-                  empty={overdueOnly ? 'Nothing past its owner deadline' : 'No exceptions in this view'} />
-                
-                                    {!rows.length ?
-                <EmptyState
-                  title={overdueOnly ? 'Nothing past its owner deadline' : 'No exceptions in this view'}
-                  body={overdueOnly ?
-                  'No order or receipt in these filters has passed its confirm, dispatch or verify deadline.' :
-                  'Nothing of this type is waiting between an order and stock for these filters.'} /> :
-
-                null}
+                  empty={<EmptyState
+                    title={overdueOnly ? 'Nothing past its owner deadline' : 'No exceptions in this view'}
+                    body={overdueOnly ?
+                    'No order or receipt in these filters has passed its confirm, dispatch or verify deadline.' :
+                    'Nothing of this type is waiting between an order and stock for these filters.'} />} />
                                     {queue ?
                 <Pager
                   page={queue.pagination?.page ?? page}

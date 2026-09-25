@@ -933,6 +933,174 @@ export const payoutReportCsv = ({ rows = [], headDefs = [], meta = {} } = {}) =>
     return { csv: toReportCsv(meta, rows, columns), hasScoring };
 };
 
+/* ─── card presentation (Set Targets card redesign, 24-Sep-2026) ─────────
+   The six Set Targets pages show one card per showroom / RSO / scheme / head.
+   Everything below only READS the draft for display: the save contract above
+   is unchanged. A figure that cannot be known is null — never 0 — and the
+   page words it ("Target not set", "No data"). */
+
+/** The same month one year earlier: 2026-09 → 2025-09. */
+export const sameMonthLastYear = (month) => {
+    const [year, number] = String(month).split('-').map(Number);
+    return `${year - 1}-${String(number).padStart(2, '0')}`;
+};
+
+const finiteOrNull = (value) => (isBlankValue(value) || !Number.isFinite(Number(value)) ? null : Number(value));
+/* Money computed on screen (salary × multiple, a sum of targets) to the paise,
+   so floating-point noise never shows as a figure. */
+const paise = (value) => (value == null ? null : Math.round(value * 100) / 100);
+
+/** A saved number exactly as stored, for read mode: Indian grouping on the
+ *  whole part, EVERY significant decimal kept and only trailing zeros
+ *  trimmed — a rate of 0.0001 never reads as 0, 0.015 never as 0.01
+ *  ("12.50000000" → "12.5", "140000000" → "14,00,00,000"). null when the
+ *  value is blank or not a number. */
+export const exactNumberText = (value) => {
+    if (isBlankValue(value)) return null;
+    let text = String(value).trim();
+    const number = Number(text);
+    if (!Number.isFinite(number)) return null;
+    if (!/^[+-]?\d+(\.\d+)?$/.test(text)) text = number.toLocaleString('en-US', { useGrouping: false, maximumFractionDigits: 20 });
+    const negative = text.startsWith('-');
+    const [rawWhole, rawFraction = ''] = text.replace(/^[+-]/, '').split('.');
+    const whole = rawWhole.replace(/^0+(?=\d)/, '');
+    const fraction = rawFraction.replace(/0+$/, '');
+    const grouped = whole.length <= 3 ? whole : `${whole.slice(0, -3).replace(/\B(?=(\d{2})+(?!\d))/g, ',')},${whole.slice(-3)}`;
+    const body = fraction ? `${grouped}.${fraction}` : grouped;
+    return negative && number !== 0 ? `−${body}` : body;
+};
+
+/** Slab rows in the order the payout engine applies them: ascending by
+ *  threshold (targets.service.js sorts every staff and RSO ladder this way
+ *  and pays the highest threshold met), blank thresholds last. Each row keeps
+ *  its entry `index`. Display only: the draft keeps the order it was typed. */
+export const slabsByThreshold = (rows, key = 'threshold_pct') => (rows || [])
+    .map((row, index) => ({ row, index }))
+    .sort((a, b) => {
+        const x = finiteOrNull(a.row?.[key]);
+        const y = finiteOrNull(b.row?.[key]);
+        if (x == null || y == null) return (x == null) - (y == null) || a.index - b.index;
+        return x - y || a.index - b.index;
+    });
+
+/** Scoring payout tiers in the engine's order: ascending "up to %", the blank
+ *  (∞, top band) last — the order targets.service.js reads them in. */
+export const payoutTiersInOrder = (slabs) => slabsByThreshold(slabs, 'up_to_pct');
+
+/* Owner decision (24-Sep-2026, "Sort slabs by threshold on save"): the save
+   stores every ladder in threshold order (backend sortLadder), so the editor
+   puts its draft in that order when Save is pressed. The review, the payload
+   and a server error's row number then all name the rung the screen shows.
+   Equal thresholds keep their entry order, as on the server. */
+
+/** Every head's slab list in threshold order: { head: [slab, …] }. */
+export const slabLaddersForSave = (slabs) => Object.fromEntries(Object.entries(slabs || {})
+    .map(([head, rows]) => [head, slabsByThreshold(rows).map(({ row }) => row)]));
+
+/** Scoring payout tiers in "up to %" order, the top band last. */
+export const payoutTiersForSave = (slabs) => payoutTiersInOrder(slabs).map(({ row }) => row);
+
+/** Whether a showroom traded in `month`, from its active_since (YYYY-MM-DD).
+ *  Mirrors storeEligibleForMonth in backend targetDashboard.rules.js: it
+ *  counts once it opened before the month ends. undefined → 'unknown' (the
+ *  roster did not say), null → 'registered' (no opening date yet). */
+export const tradingState = (activeSince, month) => {
+    if (activeSince === undefined) return 'unknown';
+    if (activeSince === null || activeSince === '') return 'registered';
+    const [year, number] = String(month).split('-').map(Number);
+    const nextMonth = number === 12 ? `${year + 1}-01-01` : `${year}-${String(number + 1).padStart(2, '0')}-01`;
+    return String(activeSince).slice(0, 10) < nextMonth ? 'trading' : 'not_open';
+};
+
+/** Per-showroom actuals from a GET /targets/dashboard reply, keyed by branch
+ *  id: { sale, diamond, antique, kitty, state, activeSince }. A head the
+ *  dashboard did not observe stays null, never 0; `state` is the reply's own
+ *  coverage_state. An unreadable reply gives an empty map. */
+export const storeActualsFrom = (dashboard) => {
+    const map = new Map();
+    for (const store of Array.isArray(dashboard?.stores) ? dashboard.stores : []) {
+        const id = Number(store?.branch_id);
+        if (!Number.isFinite(id)) continue;
+        const head = (slug) => finiteOrNull(store?.heads?.[slug]?.actual);
+        map.set(id, {
+            sale: head('sale'), diamond: head('diamond'), antique: head('antique'), kitty: head('kitty'),
+            state: store.coverage_state || null,
+            activeSince: store.active_since === undefined ? undefined : store.active_since,
+        });
+    }
+    return map;
+};
+
+/** Per-RSO actuals from a GET /targets/dashboard reply, keyed by rso_key. The
+ *  dashboard carries an actual only for a head that had a target that month,
+ *  so any other head is null ("No data"), never 0. */
+export const rsoActualsFrom = (dashboard) => {
+    const map = new Map();
+    for (const row of Array.isArray(dashboard?.rsos) ? dashboard.rsos : []) {
+        if (!row?.rso_key) continue;
+        map.set(row.rso_key, Object.fromEntries(['sale', 'diamond', 'antique', 'kitty', 'collection']
+            .map((slug) => [slug, finiteOrNull(row.heads?.[slug]?.actual)])));
+    }
+    return map;
+};
+
+/** One showroom tier in ₹: an absolute tier is its value; a % of total sale
+ *  tier is ROUND(sale target × % ÷ 100), the value the save stores as
+ *  resolved_value. null when the tier is blank or the sale target is. */
+export const storeTierRupees = (entry, tier) => {
+    const param = finiteOrNull(tier?.param);
+    if (param == null) return null;
+    if (tier.method !== 'ratio_of_total_sale') return param;
+    const sale = finiteOrNull(entry?.sale);
+    return sale == null ? null : Math.round(sale * param / 100);
+};
+
+/** The headline ₹ of a showroom head: its first filled tier (the base tier,
+ *  owner decision OQ-13), resolved as above. Sale is the sale target. */
+export const storeHeadRupees = (entry, slug) => {
+    if (slug === 'sale') return finiteOrNull(entry?.sale);
+    const tier = (entry?.[slug] || []).find((item) => !isBlankValue(item?.param));
+    return tier ? storeTierRupees(entry, tier) : null;
+};
+
+/** Summary strip totals over the listed showrooms: for sale and each head,
+ *  { sum, count, of }. sum is the plain sum of the figures shown; it is null
+ *  (not ₹0) when no showroom has a figure for that head. */
+export const storeTotals = (branches, state) => {
+    const list = branches || [];
+    return Object.fromEntries(['sale', ...STORE_CAT_HEADS.map((head) => head.slug)].map((slug) => {
+        const values = list.map((branch) => storeHeadRupees(state?.[branch.id], slug)).filter((value) => value != null);
+        return [slug, { sum: values.length ? paise(values.reduce((total, value) => total + value, 0)) : null, count: values.length, of: list.length }];
+    }));
+};
+
+/** True when this showroom's draft differs from the loaded copy. */
+export const storeEntryChanged = (draft, baseline, id) =>
+    storeFingerprint({ [id]: draft?.[id] || blankStoreBranch() }) !== storeFingerprint({ [id]: baseline?.[id] || blankStoreBranch() });
+
+/** An RSO head target in ₹: salary × multiple for the × heads, the ₹ value
+ *  for Collection. null when either part is blank. */
+export const rsoHeadRupees = (row, slug) => {
+    if (slug === 'collection') return finiteOrNull(row?.collection);
+    const salary = finiteOrNull(row?.salary);
+    const multiple = finiteOrNull(row?.[slug]);
+    return salary == null || multiple == null ? null : paise(salary * multiple);
+};
+
+/** Summary strip totals over the RSO rows on screen: salary, each × head in
+ *  ₹ and Collection, as { sum, count, of }; sum null when none is set. */
+export const rsoTotals = (rows) => {
+    const list = rows || [];
+    const total = (read) => {
+        const values = list.map(read).filter((value) => value != null);
+        return { sum: values.length ? paise(values.reduce((sum, value) => sum + value, 0)) : null, count: values.length, of: list.length };
+    };
+    return {
+        salary: total((row) => finiteOrNull(row?.salary)),
+        ...Object.fromEntries(RSO_TARGET_HEADS.map((head) => [head.slug, total((row) => rsoHeadRupees(row, head.slug))])),
+    };
+};
+
 /* ─── shared view pieces (no JSX: this module is also loaded by node --test) ── */
 
 const h = React.createElement;

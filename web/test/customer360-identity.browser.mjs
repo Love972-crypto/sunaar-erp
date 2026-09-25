@@ -43,13 +43,14 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { evidenceDir } from './helpers/evidenceDir.mjs';
 import { answerLiveEvents } from './helpers/liveEvents.mjs';
+import { DIALOG_CHECKS, sweepPhoneAll } from './helpers/phone-sweep-all.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.SUNAAR_QA_NODE_MODULES ? path.join(process.env.SUNAAR_QA_NODE_MODULES, 'playwright') : 'playwright');
 const base = process.env.SUNAAR_QA_BASE || 'http://127.0.0.1:5174';
 const output = evidenceDir();
-const report = { fixtureOnly: true, checks: [], pageErrors: [], unexpectedWrites: [], unlinkWrites: [], whatsappWrites: [] };
+const report = { fixtureOnly: true, checks: [], pageErrors: [], unexpectedWrites: [], unlinkWrites: [], whatsappWrites: [], phoneLayout: [] };
 
 const KEY = '999/00012';
 const JUNK_KEY = '999/00900';
@@ -336,6 +337,33 @@ try {
     }
     assert.equal(report.whatsappWrites.length, 2, 'one consent PATCH per width');
     assert.deepEqual(report.whatsappWrites[0], { customerId: KEY, next: 'no', reason: 'Asked on a call not to be messaged' });
+
+    /* Phone layout (owner, 24-Sep-2026): the linked showroom IDs with their
+       Unlink control and the WhatsApp consent fact, and the unlink reason
+       dialog, at 360 / 390 / 430 on a touch screen (helpers/mobile-probe.mjs).
+       Opening the dialog writes nothing; each width reloads the page. */
+    for (const [label, ready, checks] of [
+        ['linked ids', async () => {}],
+        ['unlink dialog', async () => {
+            await page.getByRole('region', { name: 'Linked showroom customer IDs', exact: true }).getByRole('button', { name: 'Unlink this showroom ID', exact: true }).click();
+            await page.getByRole('alertdialog').getByRole('button', { name: 'Unlink', exact: true }).waitFor();
+        }, DIALOG_CHECKS],
+    ]) {
+        await sweepPhoneAll(page, `customer360-identity ${label}`, {
+            results: report.phoneLayout,
+            shots: output,
+            ...(checks ? { checks } : {}),
+            open: async () => {
+                unlinked = false; whatsappOptedOut = false;
+                await page.goto(`${base}/crm/customer/${KEY}`);
+                await page.getByRole('region', { name: 'Linked showroom customer IDs', exact: true }).waitFor();
+                await page.locator('.customer360-facts--identity [data-whatsapp-consent]').waitFor();
+                await ready();
+            },
+        });
+    }
+    assert.equal(report.unlinkWrites.length, 2, 'the phone probe wrote nothing');
+    report.checks.push({ phoneLayoutProbe: 'pass', widths: [360, 390, 430] });
     await adminContext.close();
 
     /* ── 3. A branch manager is offered no unlink at all ── */

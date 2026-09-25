@@ -129,16 +129,34 @@ test('D-Calling-workspace-deskto-8: the reason row reads workflow · source · d
     assert.match(src, /title="My queue"/);
 });
 
-test('D-Calling-workspace-mobile-3: selected options and tabs are ink, never gold', () => {
+/* FU-01 / FU-02 (owner decision 25-Sep-2026): the selected tab and the
+   chosen answer are visibly selected in the new design's own selected style
+   (the anvatrix tab underline and pressed chip, brand tokens), never the old
+   ink fill and never gold. The rules are written for the anvatrix Button
+   (.ax-btn) the page renders, at every width (outside any @media block). */
+test('D-Calling-workspace-mobile-3: selected options and tabs are visibly selected in brand, never ink-filled or gold', () => {
     const src = jsx(followUps);
     assert.match(src, /className="customer360-choice"/);
     assert.match(src, /className="customer360-filled-tab"/);
-    const checked = rules(c360Css, '.customer360-choice.app-button[aria-checked="true"],\n.customer360-choice.app-button[aria-checked="true"]:not(:disabled):hover');
-    assert.match(checked, /border-color:\s*var\(--ink\)/);
-    assert.match(checked, /box-shadow:\s*inset 0 0 0 var\(--app-border-width\) var\(--ink\)/);
-    const tab = rules(c360Css, '.customer360-filled-tab.app-button[aria-selected="true"],\n.customer360-filled-tab.app-button[aria-selected="true"]:not(:disabled):hover');
-    assert.match(tab, /background:\s*var\(--ink\)/);
-    assert.doesNotMatch(tab, /--accent|--gold/);
+    /* The unselected look differs from the selected one in the markup too. */
+    assert.match(src, /variant=\{checked \? 'secondary' : 'outline'\} className="customer360-choice"/);
+    assert.match(src, /variant=\{selected \? 'secondary' : 'ghost'\} className="customer360-filled-tab"/);
+    const topLevel = code(c360Css).replace(/@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, '');
+    const checked = rules(topLevel, '.customer360-choice.ax-btn[aria-checked="true"]');
+    assert.match(checked, /border-color:\s*var\(--brand\)/);
+    assert.match(checked, /box-shadow:\s*inset 0 0 0 var\(--app-border-width\) var\(--brand\)/);
+    assert.match(checked, /color:\s*var\(--brand-ink\)/);
+    assert.match(rules(topLevel, '.customer360-choice.ax-btn[aria-checked="true"]::before'), /border:\s*var\(--space-1\) solid var\(--brand\)/, 'a filled brand dot');
+    assert.match(rules(topLevel, '.customer360-choice.ax-btn::before'), /border:\s*var\(--app-border-width\) solid var\(--border-strong\)/, 'an empty dot on every option');
+    const tab = rules(topLevel, '.customer360-filled-tab.ax-btn[aria-selected="true"]');
+    assert.match(tab, /box-shadow:\s*inset 0 calc\(var\(--app-border-width\) \* -2\) 0 var\(--brand\)/, 'the tab underline');
+    assert.match(tab, /color:\s*var\(--brand-ink\)/);
+    for (const css of [checked, tab]) {
+        assert.doesNotMatch(css, /--accent|--gold/, 'never gold');
+        assert.doesNotMatch(css, /var\(--ink\)/, 'never the old ink fill or border');
+    }
+    /* No phone-only ink rule overrides these on a phone or tablet. */
+    assert.doesNotMatch(code(c360Css), /\.customer360-(?:filled-tab|choice)\.ax-btn\[aria-(?:selected|checked)="true"\]\s*\{[^}]*var\(--ink\)/);
 });
 
 test('D-Calling-workspace-mobile-6: Dial on phone is the dial card primary, on its own line', () => {
@@ -181,9 +199,13 @@ test('D-tokens-6: selected tabs, segments and option chips are ink, not gold', (
     assert.match(chip, /box-shadow:\s*inset 0 0 0 var\(--app-border-width\) var\(--ink\)/);
     assert.match(chip, /color:\s*var\(--ink\)/);
     assert.doesNotMatch(chip, /--accent/);
-    const c360Tab = rules(c360Css, '.customer360-tab.app-button[aria-selected="true"],\n.customer360-tab.app-button[aria-selected="true"]:not(:disabled):hover');
-    assert.match(c360Tab, /border-bottom-color:\s*var\(--ink\)/);
-    assert.doesNotMatch(c360Tab, /--accent|--gold/);
+    /* C360-02 (owner decision 25-Sep-2026): the open Customer 360 record tab
+       is the anvatrix .ax-tab selected state (brand underline) at every width. */
+    const c360Tab = rules(c360Css, '.customer360-tabs > .customer360-tab.ax-btn[aria-selected="true"]');
+    assert.match(c360Tab, /border-bottom-color:\s*var\(--brand\)/);
+    assert.match(c360Tab, /color:\s*var\(--brand-ink\)/);
+    assert.doesNotMatch(c360Tab, /--accent|--gold|var\(--ink\)/);
+    assert.match(rules(c360Css, '.customer360-tabs > .customer360-tab.ax-btn'), /border-bottom:\s*calc\(var\(--app-border-width\) \* 2\) solid transparent/);
 });
 
 test('D-Customer-360-profile-web-15: a card sub drops under a single-line title at 390px', () => {

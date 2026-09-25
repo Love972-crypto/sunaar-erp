@@ -427,6 +427,7 @@ export const SalesBranchDetail = () => {
                                 </p>
                                 {billsQuery.error ? (
                                     <Banner
+                                        tone="danger"
                                         title="Bills could not load"
                                         body={getApiErrorMessage(billsQuery.error, 'Try again.')}
                                         action={<Button label="Retry" variant="ghost" onClick={billsQuery.refetch} />}

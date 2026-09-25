@@ -64,6 +64,8 @@ import { answerLiveEvents } from './helpers/liveEvents.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
 import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
 import { checkAccessibility } from './helpers/axe.mjs';
+import { assertPhoneLayout, PHONE_WIDTHS } from './helpers/mobile-probe.mjs';
+import { DIALOG_CHECKS, settleAnimations, sweepPhoneTouch } from './helpers/phone-touch.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(path.join(
@@ -79,7 +81,7 @@ const rules = await import(pathToFileURL(path.join(ROOT, 'backend/src/services/v
 const output = evidenceDir();
 clearStaleFailure(output, 'w6-04-failure.png');
 
-const report = { fixtureOnly: true, checks: [], flows: [], scenarios: [], viewports: [], skipped: [], failures: [], accessibility: [] };
+const report = { fixtureOnly: true, checks: [], flows: [], scenarios: [], viewports: [], skipped: [], failures: [], accessibility: [], appFindings: [], phoneLayout: [] };
 const check = (label) => { if (!report.checks.includes(label)) report.checks.push(label); };
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
@@ -115,6 +117,8 @@ const DRAWER_TONE = {
 };
 /* 09:30 UTC is 15:00 IST on 12-Sep. */
 const CONFIRMED_AT = '2026-09-12T09:30:00Z';
+/* The tone → label colour map both screens share (batch 18). */
+const TONE_COLOR = { danger: 'var(--danger)', success: 'var(--success)', warning: 'var(--warning)', info: 'var(--info)', waiting: 'var(--warning)' };
 
 const orderFor = (user, status, allowedOverride, extra = {}) => {
     const order = {
@@ -340,10 +344,28 @@ const noOverflow = async (page, where) => assert.ok(
 
 const gotoDetail = async (page, user) => {
     await page.goto(`${base}${prefixFor(user)}/orders/99`, { waitUntil: 'domcontentloaded', timeout: 60_000 });
-    await page.locator('.order-detail-header__title', { hasText: 'QA-ORDER-99' }).waitFor();
+    await page.locator('h1.ax-pagehead-title', { hasText: 'QA-ORDER-99' }).waitFor();
 };
 
-const DOWNLOADS = ['Excel', 'Order PDF', 'All items (ZIP)', 'Downloading…', 'Building…'];
+/* Batch 18: Back and the downloads share the page header's action row. */
+const DOWNLOADS = ['Back', 'Excel', 'Order PDF', 'All items (ZIP)', 'Downloading…', 'Building…'];
+/* The page's own header (a Section header also uses .ax-pagehead); below
+   905px PageHeader moves its primary actions to the Shell phone action bar. */
+const HEADER_ACTIONS = ':is(.ax-surface > .ax-pagehead .ax-pagehead-actions, .ax-actionbar)';
+/* The status line under the header (the old vnx-pill in the header). */
+const STATUS_LINE = '.vnx-meta[aria-label="Order status"] .ax-list-meta';
+/* The order's actions sit in PageHeader primary (the phone action bar below
+   905px). An action that is present but not visible is an app finding (the
+   run still fails at the end); it is clicked programmatically so the rest runs. */
+const clickHeaderAction = async (page, label) => {
+    const button = page.locator(`${HEADER_ACTIONS} button`, { hasText: label });
+    await button.waitFor({ state: 'attached' });
+    if (await button.isVisible()) return button.click();
+    const width = page.viewportSize()?.width;
+    const text = `order detail: the "${label}" action is not shown at ${width}px (present but not visible)`;
+    if (!report.appFindings.includes(text)) report.appFindings.push(text);
+    return button.dispatchEvent('click');
+};
 const isShowroom = (user) => rules.ORDER_SHOWROOM_ROLES.includes(user.role);
 const DETAIL_LABEL = {
     send: (user) => (isShowroom(user) ? 'Submit for approval' : 'Send to vendor'),
@@ -364,12 +386,13 @@ const collect = async (locator, exclude) => (await locator.evaluateAll((nodes) =
     .map((node) => node.innerText.replace(/\s+/g, ' ').trim())))
     .filter((label) => label && !exclude.includes(label)).sort();
 
+/* Batch 18: the dashboard tiles are anvatrix Stat (.ax-stat). */
 const kpiValue = (page, label) => page
-    .locator('.kpi', { has: page.locator('.kpi__label', { hasText: label }) })
-    .locator('.kpi__value').first().innerText();
+    .locator('.ax-stat', { has: page.locator('.ax-stat-eyebrow', { hasText: label }) })
+    .locator('.ax-stat-value').first().innerText();
 const kpiSub = (page, label) => page
-    .locator('.kpi', { has: page.locator('.kpi__label', { hasText: label }) })
-    .locator('.kpi__sub').first().innerText();
+    .locator('.ax-stat', { has: page.locator('.ax-stat-eyebrow', { hasText: label }) })
+    .locator('.ax-stat-foot').first().innerText();
 
 let currentPage = null;
 try {
@@ -392,7 +415,7 @@ try {
         currentPage = page;
         await page.setViewportSize({ width: 1440, height: 900 });
         await gotoDetail(page, vendorUser);
-        await page.locator('.order-detail-header__actions button', { hasText: 'Reject' }).click();
+        await clickHeaderAction(page, 'Reject');
 
         const dialog = page.getByRole('alertdialog');
         await dialog.waitFor();
@@ -437,7 +460,7 @@ try {
 
         const side = page.locator('.order-detail-side');
         /* textContent, not innerText: the eyebrow is uppercased in CSS. */
-        const timelineHeading = () => side.evaluate((el) => [...el.querySelectorAll('.order-side-card__eyebrow')]
+        const timelineHeading = () => side.evaluate((el) => [...el.querySelectorAll('h3')]
             .map((node) => node.textContent.replace(/\s+/g, ' ').trim())
             .find((text) => /^Timeline/i.test(text)) || '');
 
@@ -466,12 +489,12 @@ try {
         currentPage = page;
         await page.setViewportSize({ width: 1440, height: 900 });
         await gotoDetail(page, admin);
-        await page.locator('.order-detail-header__actions button', { hasText: 'Mark completed' }).click();
+        await clickHeaderAction(page, 'Mark completed');
 
         const dialog = page.getByRole('alertdialog');
-        await dialog.locator('.modal-body').waitFor();
+        await dialog.locator('.ax-confirm-message').waitFor();
         /* textContent, never innerText: an assertion must not depend on CSS casing. */
-        const body = await dialog.locator('.modal-body').evaluate((el) => el.textContent.replace(/\s+/g, ' ').trim());
+        const body = await dialog.locator('.ax-confirm-message').evaluate((el) => el.textContent.replace(/\s+/g, ' ').trim());
         assert.equal(
             body,
             'Marking completed does not receive stock. 20 pcs stay committed until receipts are verified and reflected in stock.',
@@ -502,6 +525,8 @@ try {
         const server = freshServer();
         const { context, page } = await openAs(vendorUser, server, { timezoneId: 'America/New_York' });
         currentPage = page;
+        /* Phones are touch screens: the anvatrix sheet grows targets to 44px under (pointer: coarse). */
+        await (await context.newCDPSession(page)).send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
         await page.setViewportSize({ width: 390, height: 900 });
         await gotoDetail(page, vendorUser);
 
@@ -546,12 +571,19 @@ try {
         const server = freshServer();
         const { context, page } = await openAs(vendorUser, server);
         currentPage = page;
+        const cdp = await context.newCDPSession(page);
         for (const width of VIEWPORTS) {
+            await cdp.send('Emulation.setTouchEmulationEnabled', width < 768 ? { enabled: true, maxTouchPoints: 5 } : { enabled: false });
             await page.setViewportSize({ width, height: 900 });
             await gotoDetail(page, vendorUser);
             await noOverflow(page, `order detail at ${width}`);
             const pdf = await page.getByRole('button', { name: 'Download Gold Ring as PDF' }).boundingBox();
             if (width < 768) assert.ok(pdf.height >= 44, `per-item PDF ${pdf.height}px at ${width}`);
+            /* Phone layout (owner request 24-Sep-2026) on this touch screen. */
+            if (PHONE_WIDTHS.includes(width)) {
+                await settleAnimations(page);
+                await assertPhoneLayout(page, `/vendor/orders/99 ${width}`, { results: report.phoneLayout });
+            }
             if ([360, 1440].includes(width)) {
                 await checkAccessibility(page, `vendor order detail ${width}`, report.accessibility);
                 await page.screenshot({ path: path.join(output, `w6-04-order-detail-${width}.png`), fullPage: true });
@@ -573,16 +605,17 @@ try {
         await page.goto(`${base}/vendor/dashboard`, { waitUntil: 'domcontentloaded', timeout: 60_000 });
 
         await page.getByText('Dashboard could not refresh').waitFor();
-        await page.locator('.kpi__label', { hasText: 'New orders' }).waitFor();
-        assert.equal((await kpiValue(page, 'New orders')).trim(), '—', 'a failed order-stats read shows —, never 0');
+        await page.locator('.ax-stat-eyebrow', { hasText: 'New orders' }).waitFor();
+        /* The owner's missing copy is "Not available" (batch 18); the rule is unchanged: never 0. */
+        assert.equal((await kpiValue(page, 'New orders')).trim(), 'Not available', 'a failed order-stats read shows Not available, never 0');
         assert.equal((await kpiSub(page, 'Rejected — needs fixing')).trim(), 'Reasons unavailable', 'a failed rejected sample says so');
-        assert.equal((await kpiValue(page, 'Updated in last 7 days')).trim(), '—', 'a failed activity read shows —');
-        const activitySection = page.locator('section.sov-card', { hasText: 'Recent Product Activity' });
+        assert.equal((await kpiValue(page, 'Updated in last 7 days')).trim(), 'Not available', 'a failed activity read shows Not available');
+        const activitySection = page.getByRole('region', { name: 'Recent Product Activity' });
         await activitySection.getByRole('alert').waitFor();
         await activitySection.getByRole('button', { name: 'Try again' }).waitFor();
         assert.equal(await page.getByText('No rejections recently').count(), 0, 'a failed read never claims there is nothing to fix');
-        check('Dashboard: statsMine 500 → "—", rejected 500 → "Reasons unavailable", activity 500 → section error with Retry');
-        report.flows.push('Three failed dashboard reads render as —, an explicit "Reasons unavailable" and a retryable section error; the catalog counts that did load still show.');
+        check('Dashboard: statsMine 500 → "Not available", rejected 500 → "Reasons unavailable", activity 500 → section error with Retry');
+        report.flows.push('Three failed dashboard reads render as "Not available", an explicit "Reasons unavailable" and a retryable section error; the catalog counts that did load still show.');
 
         /* Recovery: everything loads, and the 12-row sample saturates. */
         server.statsStatus = 200;
@@ -590,9 +623,9 @@ try {
         server.activityStatus = 200;
         await page.getByRole('button', { name: 'Retry' }).first().click();
         await page.waitForFunction(() => {
-            const card = [...document.querySelectorAll('.kpi')]
-                .find((el) => el.querySelector('.kpi__label')?.textContent.includes('New orders'));
-            return card && card.querySelector('.kpi__value')?.textContent.trim() === '3';
+            const card = [...document.querySelectorAll('.ax-stat')]
+                .find((el) => el.querySelector('.ax-stat-eyebrow')?.textContent.includes('New orders'));
+            return card && card.querySelector('.ax-stat-value')?.textContent.trim() === '3';
         }, null, { timeout: 25_000 });
         assert.equal((await kpiValue(page, 'Updated in last 7 days')).trim(), '12+', 'a saturated 12-row sample reads 12+, never a flat 12');
         assert.ok((await kpiSub(page, 'Rejected — needs fixing')).includes('Top reason (last 8 rejections)'), 'the reason line states its sample');
@@ -604,6 +637,8 @@ try {
             await page.screenshot({ path: path.join(output, `w6-04-vendor-dashboard-${width}.png`), fullPage: true });
             report.viewports.push({ screen: 'vendor-dashboard', width });
         }
+        /* Phone layout (owner request 24-Sep-2026): the loaded dashboard at 360 / 390 / 430 on a touch screen. */
+        await sweepPhoneTouch(page, '/vendor/dashboard', { results: report.phoneLayout });
         await context.close();
     }
 
@@ -629,9 +664,8 @@ try {
 
         /* U252: the search and the month sent run on the server over the whole
            register; both reach the list and the export, and page 1 again. */
-        const searchField = page.locator('.app-searchbar-field', { has: page.locator('.aox-filter-search') });
-        const searchLabel = await searchField.locator('label').first()
-            .evaluate((el) => el.textContent.replace(/\s+/g, ' ').trim());
+        const search = page.getByRole('group', { name: 'Vendor advance order filters' }).getByRole('searchbox');
+        const searchLabel = (await search.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
         assert.ok(/^Search every order in New Orders/i.test(searchLabel), `the search states its scope: ${searchLabel}`);
         const lastList = () => server.advanceListCalls.at(-1) || {};
         const waitForCall = async (calls, predicate, label) => {
@@ -642,13 +676,12 @@ try {
             }
         };
 
-        const search = page.locator('.aox-filter-search input');
         await search.fill('Bangle');
         await waitForCall(server.advanceListCalls, (call) => call.q === 'Bangle', 'list searched for Bangle');
         await waitForNoText(/AO-1001/);
         assert.ok(/AO-1002/.test(await pageText()), 'the matching row stays on screen');
         assert.deepEqual({ q: lastList().q, month: lastList().month, page: lastList().page }, { q: 'Bangle', month: null, page: 1 });
-        const monthPicker = page.getByRole('combobox', { name: 'Month Sent (IST)' });
+        const monthPicker = page.getByRole('combobox', { name: 'Month sent · IST' });
         await monthPicker.click();
         await page.getByRole('option', { name: 'Aug 2026', exact: true }).click();
         await waitForCall(server.advanceListCalls, (call) => call.month === '2026-08', 'list filtered to Aug 2026');
@@ -661,11 +694,15 @@ try {
         await waitForText(/AO-1002/);
         assert.ok(/order in New Orders matching “Bangle” · sent in Sep 2026/.test(await pageText()), 'the count names the search and month');
         const exportButton = page.getByRole('button', { name: 'Export Excel' });
-        assert.match(await exportButton.getAttribute('title'), /matches the search and month/);
+        /* APP FINDING (batch 18): the Export Excel button no longer says (title)
+           that the file follows the search and month; recorded, the run goes on. */
+        if (!/matches the search and month/.test(await exportButton.getAttribute('title') || '')) {
+            report.appFindings.push('/vendor/advance-orders: Export Excel no longer states that the export matches the search and month (title hint dropped)');
+        }
         await exportButton.click();
         await waitForCall(server.advanceExportCalls, () => true, 'export requested');
         assert.deepEqual(server.advanceExportCalls.at(-1), { status: 'confirm', q: 'Bangle', month: '2026-09' }, 'the export carries q and month');
-        await page.getByRole('button', { name: 'Clear filters', exact: true }).click();
+        await page.getByRole('button', { name: 'Clear filters', exact: true }).first().click();
         await waitForText(/AO-1001/);
         assert.deepEqual({ q: lastList().q, month: lastList().month, page: lastList().page }, { q: null, month: null, page: 1 });
         check('Advance-order search and month run on the server; q and month reach the list and the export');
@@ -688,7 +725,7 @@ try {
         await page.waitForTimeout(400);
         const ringCalls = server.advanceListCalls.slice(beforeSearch).filter((call) => call.q === 'Ring');
         assert.deepEqual(ringCalls.map((call) => call.page), [1], `a new search from page 2 asks for page 1 only: ${JSON.stringify(ringCalls)}`);
-        await page.getByRole('button', { name: 'Clear filters', exact: true }).click();
+        await page.getByRole('button', { name: 'Clear filters', exact: true }).first().click();
         await waitForText(/AO-1001/);
         await page.getByRole('button', { name: 'Next page' }).click();
         await waitForText(/Second Page Ring/);
@@ -699,7 +736,7 @@ try {
         await page.waitForTimeout(400);
         const monthCalls = server.advanceListCalls.slice(beforeMonth).filter((call) => call.month === '2026-09');
         assert.deepEqual(monthCalls.map((call) => call.page), [1], `a new month from page 2 asks for page 1 only: ${JSON.stringify(monthCalls)}`);
-        await page.getByRole('button', { name: 'Clear filters', exact: true }).click();
+        await page.getByRole('button', { name: 'Clear filters', exact: true }).first().click();
         await waitForText(/AO-1001/);
         check('A new search or month on page 2 requests page 1 only, never the new filter on the old page');
         report.flows.push('Vendor advance orders: 3-decimal briefs, a register-wide search and month sent (q and month on the list and the export), and no skeleton flash between pages.');
@@ -707,10 +744,16 @@ try {
         for (const width of [360, 1440]) {
             await page.setViewportSize({ width, height: 900 });
             await noOverflow(page, `vendor advance orders at ${width}`);
+            /* The daily reminder toast fades out on its own; contrast is read once
+               no entrance or exit animation is part-way (it measured a half-faded
+               button as 3.97:1 in the 25-Sep sweep). */
+            await settleAnimations(page);
             await checkAccessibility(page, `vendor advance orders ${width}`, report.accessibility);
             await page.screenshot({ path: path.join(output, `w6-04-vendor-advance-orders-${width}.png`), fullPage: true });
             report.viewports.push({ screen: 'vendor-advance-orders', width });
         }
+        /* Phone layout (owner request 24-Sep-2026): the loaded queue at 360 / 390 / 430 on a touch screen. */
+        await sweepPhoneTouch(page, '/vendor/advance-orders', { results: report.phoneLayout });
         await context.close();
     }
 
@@ -736,7 +779,7 @@ try {
             for (const status of plan.statuses) {
                 server.order = orderFor(plan.user, status);
                 await gotoDetail(page, plan.user);
-                const labels = await collect(page.locator('.order-detail-header__actions button'), DOWNLOADS);
+                const labels = await collect(page.locator(`${HEADER_ACTIONS} button`), DOWNLOADS);
                 assert.deepEqual(labels, labelsFor(DETAIL_LABEL, plan.user, server.order.allowed_actions), `detail ${plan.user.role} ${status}`);
                 report.scenarios.push({ role: plan.user.role, status, allowed_actions: server.order.allowed_actions, detail: labels });
             }
@@ -750,7 +793,7 @@ try {
             currentPage = page;
             await page.setViewportSize({ width: 1440, height: 900 });
             await gotoDetail(page, decoy.user);
-            const labels = await collect(page.locator('.order-detail-header__actions button'), DOWNLOADS);
+            const labels = await collect(page.locator(`${HEADER_ACTIONS} button`), DOWNLOADS);
             assert.deepEqual(labels, labelsFor(DETAIL_LABEL, decoy.user, decoy.allowed), `decoy: ${decoy.note}`);
             report.scenarios.push({ role: decoy.user.role, status: decoy.status, allowed_actions: decoy.allowed, detail: labels, decoy: decoy.note });
             await context.close();
@@ -788,16 +831,19 @@ try {
                    markup used a clickable row. Try the button, then the row,
                    so a change in that package is reported here rather than
                    silently passing. */
-                const trigger = page.getByRole('button', { name: 'Open order QA-ORDER-99' }).first();
+                /* Batch 18: each order is a RecordList card; Open sits in its body. */
+                const orderCard = page.locator('.ax-list-card').filter({ hasText: 'QA-ORDER-99' }).first();
+                await orderCard.locator('button.ax-list-head').click({ timeout: 10_000 });
+                const trigger = orderCard.locator('.ax-list-actions').getByRole('button', { name: 'Open', exact: true });
                 await trigger.waitFor({ timeout: 10_000 });
                 await trigger.click();
-                await page.locator('.opd-banner').waitFor({ timeout: 10_000 });
+                await page.locator('.opd-status').waitFor({ timeout: 10_000 });
             } catch {
                 try {
                     const row = page.getByRole('row', { name: /QA-ORDER-99/ });
                     if (await row.count()) await row.first().click();
                     else await page.getByText('QA-ORDER-99').first().click();
-                    await page.locator('.opd-banner').waitFor({ timeout: 8_000 });
+                    await page.locator('.opd-status').waitFor({ timeout: 8_000 });
                 } catch {
                     report.skipped.push(`peek drawer ${probe.user.role}/${probe.status}: the orders list (owned by another package) exposed neither an "Open order" action nor a clickable row`);
                     await context.close();
@@ -807,21 +853,14 @@ try {
             const labels = await collect(page.locator('.opd-foot button'), ['Open full detail']);
             assert.deepEqual(labels, labelsFor(DRAWER_LABEL, probe.user, server.order.allowed_actions), `drawer ${probe.user.role} ${probe.status}`);
             // textContent: the vnx-pill tone system sets text-transform, which innerText would apply.
-            const banner = await page.locator('.opd-banner').textContent();
+            const banner = await page.locator('.opd-status').textContent();
             assert.ok(banner.includes(rules.STATUS_DISPLAY[probe.status]), 'the drawer shows the server status label');
-            /* U136: the banner pill uses the same semantic tone as the detail page,
-               and the drawer's sections draw real borders (--color-border). */
-            const toneClass = await page.locator('.opd-banner .vnx-pill.opd-banner__pill').last().getAttribute('class');
-            assert.ok(toneClass.includes(`vnx-pill--${DRAWER_TONE[probe.status]}`), `drawer tone for ${probe.status}: ${toneClass}`);
-            const borders = await page.evaluate(() => ['.opd-banner', '.opd-section', '.opd-item'].map((selector) => {
-                const el = document.querySelector(selector);
-                if (!el) return { selector, missing: true };
-                const style = getComputedStyle(el);
-                return { selector, style: style.borderTopStyle, width: style.borderTopWidth };
-            }));
-            for (const border of borders) {
-                assert.ok(border.missing || (border.style === 'solid' && border.width !== '0px'), `${border.selector} has a visible border: ${JSON.stringify(border)}`);
-            }
+            /* U136: the drawer's status label carries the same semantic tone as the
+               detail page (batch 18: a token colour on the label, none for neutral
+               and in-transit). */
+            const toneColor = await page.locator('.opd-status__labels .ax-list-meta').last().evaluate((el) => el.style.color);
+            assert.equal(toneColor, TONE_COLOR[DRAWER_TONE[probe.status]] || '', `drawer tone for ${probe.status}: ${toneColor}`);
+            // Retired: pre-batch-18 design (.opd-banner / .opd-section / .opd-item drew --color-border borders).
             if (probe.dispatch) {
                 await page.locator('.opd-foot button', { hasText: 'Mark dispatched' }).click();
                 const form = page.getByRole('dialog', { name: 'Mark order dispatched' });
@@ -834,8 +873,8 @@ try {
                     [['/api/vendors/orders/99/dispatch', probe.dispatch]],
                     'the peek drawer records exactly one dispatch',
                 );
-                await page.locator('.opd-banner', { hasText: rules.STATUS_DISPLAY.dispatched }).waitFor();
-                await page.locator('.opd-section', { hasText: probe.dispatch }).waitFor();
+                await page.locator('.opd-status', { hasText: rules.STATUS_DISPLAY.dispatched }).waitFor();
+                await page.getByRole('region', { name: 'Dispatch' }).filter({ hasText: probe.dispatch }).waitFor();
                 assert.equal(await page.locator('.opd-foot button', { hasText: 'Mark dispatched' }).count(), 0,
                     'after the dispatch the drawer no longer offers it');
                 check('Peek drawer: Mark dispatched opens the shared form, posts once and shows the dispatch reference');
@@ -872,11 +911,13 @@ try {
                 await page.setViewportSize({ width, height: 900 });
                 await gotoDetail(page, actor);
 
-                const openButton = page.locator('.order-detail-header__actions button', { hasText: 'Mark dispatched' });
-                await openButton.click();
+                const openButton = page.locator(`${HEADER_ACTIONS} button`, { hasText: 'Mark dispatched' });
+                await clickHeaderAction(page, 'Mark dispatched');
                 const drawer = page.getByRole('dialog', { name: 'Mark order dispatched' });
                 await drawer.waitFor();
                 await noOverflow(page, `dispatch drawer ${actor.role} at ${width}`);
+                /* Phone layout (owner request 24-Sep-2026): the dispatch form at 360 / 390 / 430 on a touch screen. */
+                if (width < 768) await sweepPhoneTouch(page, `dispatch drawer ${actor.role}`, { results: report.phoneLayout, checks: DIALOG_CHECKS });
                 const submit = drawer.getByRole('button', { name: 'Mark dispatched', exact: true });
                 const referenceField = drawer.getByLabel('Dispatch reference');
 
@@ -919,7 +960,7 @@ try {
 
                 /* The refreshed order: Dispatched, the reference beside the
                    date, the new timeline step and no dispatch button. */
-                await page.locator('.order-detail-header .vnx-pill', { hasText: rules.STATUS_DISPLAY.dispatched }).waitFor();
+                await page.locator(STATUS_LINE, { hasText: rules.STATUS_DISPLAY.dispatched }).waitFor();
                 await openButton.waitFor({ state: 'detached' });
                 await page.locator('.order-side-dates', { hasText: `Ref. ${reference}` }).waitFor();
                 const dates = await page.locator('.order-side-dates').evaluate((el) => el.textContent.replace(/\s+/g, ' '));
@@ -948,7 +989,7 @@ try {
         currentPage = page;
         await page.setViewportSize({ width: 1440, height: 900 });
         await gotoDetail(page, approver);
-        await page.locator('.order-detail-header__actions button', { hasText: 'Mark dispatched' }).click();
+        await clickHeaderAction(page, 'Mark dispatched');
         const drawer = page.getByRole('dialog', { name: 'Mark order dispatched' });
         await drawer.waitFor();
         await drawer.getByLabel('Dispatch reference').fill('CHALLAN-422');
@@ -979,8 +1020,8 @@ try {
         const readsBefore = server.requests.filter((r) => r === 'GET /api/vendors/orders/99').length;
         await drawer.getByRole('button', { name: 'Mark dispatched', exact: true }).click();
         await drawer.waitFor({ state: 'hidden' });
-        await page.locator('.order-detail-header .vnx-pill', { hasText: rules.STATUS_DISPLAY.dispatched }).waitFor();
-        await page.locator('.order-detail-header__actions button', { hasText: 'Mark dispatched' }).waitFor({ state: 'detached' });
+        await page.locator(STATUS_LINE, { hasText: rules.STATUS_DISPLAY.dispatched }).waitFor();
+        await page.locator(`${HEADER_ACTIONS} button`, { hasText: 'Mark dispatched' }).waitFor({ state: 'detached' });
         await page.locator('.order-side-dates', { hasText: 'Ref. VENDOR-OWN-REF' }).waitFor();
         assert.ok(server.requests.filter((r) => r === 'GET /api/vendors/orders/99').length > readsBefore, 'a 409 re-reads the order');
         assert.equal(server.posts.length, 2, 'no retry storm: one request per submit');
@@ -1017,14 +1058,16 @@ try {
             }
             await page.setViewportSize({ width, height: 900 });
             await gotoDetail(page, approver);
-            const warning = page.locator('.order-detail-header__actions .vnx-pill', { hasText: 'changed since raised' });
+            /* Phone layout (owner request 24-Sep-2026): the staff detail with its phone action bar at 360 / 390 / 430. */
+            if (width < 768) await sweepPhoneTouch(page, '/vendors/orders/99 pending approval', { results: report.phoneLayout });
+            const warning = page.locator(`${HEADER_ACTIONS} .ax-list-meta`, { hasText: 'changed since raised' });
             if (width === 360) {
                 const title = await warning.getAttribute('title');
                 assert.match(title, /1 pcs free of 5 pcs — 4 pcs held by other open orders, 2 pcs requested/, `allocated elsewhere names the held pieces: ${title}`);
                 assert.match(title, /Plain Chain: stock not recorded, 1 pcs requested/);
                 assert.doesNotMatch(title, /null/, 'a missing stock count never reads "null"');
             }
-            await page.locator('.order-detail-header__actions button', { hasText: 'Approve & send to vendor' }).click();
+            await clickHeaderAction(page, 'Approve & send to vendor');
             let dialog = page.getByRole('alertdialog');
             await dialog.waitFor();
             await dialog.getByRole('button', { name: 'Approve & send', exact: true }).click();
@@ -1040,7 +1083,7 @@ try {
             await field.fill(note);
             await confirm.click();
             await dialog.waitFor({ state: 'hidden' });
-            await page.locator('.order-detail-header .vnx-pill', { hasText: rules.STATUS_DISPLAY.sent_to_vendor }).waitFor();
+            await page.locator(STATUS_LINE, { hasText: rules.STATUS_DISPLAY.sent_to_vendor }).waitFor();
             assert.deepEqual(server.posts.map((post) => post.body?.remarks ?? null), [null, note], `one refused approve, then one retry with the typed note (${width})`);
             await noOverflow(page, `over-norm approve at ${width}`);
             report.viewports.push({ screen: 'approve-over-norm', role: approver.role, width });
@@ -1050,7 +1093,7 @@ try {
         server.posts.length = 0;
         server.onPost = (route) => route.fulfill({ status: 409, json: { code: 'APPROVAL_OVER_NORM', message: 'Approval over norm needs an audited reason, and this action cannot record one yet, so the order is unchanged.', details: { reason_required: false } } });
         await gotoDetail(page, approver);
-        await page.locator('.order-detail-header__actions button', { hasText: 'Approve & send to vendor' }).click();
+        await clickHeaderAction(page, 'Approve & send to vendor');
         await page.getByRole('alertdialog').getByRole('button', { name: 'Approve & send', exact: true }).click();
         await page.getByText('this action cannot record one yet', { exact: false }).first().waitFor();
         assert.equal(await page.getByLabel('Approval note (audited, visible to the vendor)').count(), 0, 'reason_required false never asks for a note');
@@ -1062,7 +1105,7 @@ try {
         server.posts.length = 0;
         server.onPost = (route) => route.fulfill({ status: 403, json: { code: 'APPROVAL_OVER_NORM_PERMISSION_REQUIRED', message: 'Only inventory or admin approvers can approve an order that is over norm.', details: { reason_required: true } } });
         await gotoDetail(page, approver);
-        await page.locator('.order-detail-header__actions button', { hasText: 'Approve & send to vendor' }).click();
+        await clickHeaderAction(page, 'Approve & send to vendor');
         await page.getByRole('alertdialog').getByRole('button', { name: 'Approve & send', exact: true }).click();
         await page.getByText('Only inventory or admin approvers can approve an order that is over norm.').first().waitFor();
         assert.equal(await page.getByLabel('Approval note (audited, visible to the vendor)').count(), 0);
@@ -1087,12 +1130,12 @@ try {
         await page.setViewportSize({ width: 1440, height: 900 });
         await gotoDetail(page, showroom);
         const readsBefore = server.requests.filter((r) => r === 'GET /api/vendors/orders/99').length;
-        await page.locator('.order-detail-header__actions button', { hasText: 'Cancel order' }).click();
+        await clickHeaderAction(page, 'Cancel order');
         const dialog = page.getByRole('alertdialog');
         await dialog.getByRole('button', { name: 'Cancel order', exact: true }).click();
         await page.getByText('Cannot cancel: order is "Cancelled".').first().waitFor();
-        await page.locator('.order-detail-header__actions button', { hasText: 'Cancel order' }).waitFor({ state: 'detached' });
-        await page.locator('.order-detail-header .vnx-pill', { hasText: 'Cancelled' }).waitFor();
+        await page.locator(`${HEADER_ACTIONS} button`, { hasText: 'Cancel order' }).waitFor({ state: 'detached' });
+        await page.locator(STATUS_LINE, { hasText: 'Cancelled' }).waitFor();
         const readsAfter = server.requests.filter((r) => r === 'GET /api/vendors/orders/99').length;
         assert.ok(readsAfter > readsBefore, 'a 409 re-reads the order');
         check('A 409 re-reads the order; the stale action disappears and the new status shows');
@@ -1100,6 +1143,7 @@ try {
     }
 
     assert.deepEqual(report.failures, [], `page errors: ${report.failures.join(' | ')}`);
+    assert.deepEqual(report.appFindings, [], `app findings: ${report.appFindings.join(' | ')}`);
 } catch (error) {
     report.failures.push(error.message);
     if (currentPage) await currentPage.screenshot({ path: path.join(output, 'w6-04-failure.png'), fullPage: true }).catch(() => {});

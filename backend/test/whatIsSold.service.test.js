@@ -25,6 +25,7 @@ import {
 } from '../src/services/whatIsSold.service.js';
 import { beginOrderRequestTx, finishOrderBatchRequestTx, lockCapacityTx } from '../src/services/orderCapacity.service.js';
 import { capacityFailure } from '../src/services/orderCapacity.rules.js';
+import { PAGINATION_PAGE_SIZE } from '../src/utils/pagination.js';
 import {
     attachReplacementFailureItems,
     createAndSendReplacementOrderTx,
@@ -66,9 +67,9 @@ test('filters default to yesterday IST and Open while Pending remains an alias',
     assert.equal(filters.to, '2026-07-19');
     assert.equal(filters.status, 'open');
     assert.equal(normalizeWhatIsSoldFilters({ status: 'pending' }, fixedNow).status, 'open');
-    assert.equal(filters.perPage, 50);
-    assert.equal(normalizeWhatIsSoldFilters({ perPage: 500 }, fixedNow).perPage, 50);
-    assert.equal(normalizeWhatIsSoldFilters({ perPage: 10 }, fixedNow).perPage, 50);
+    assert.equal(filters.perPage, PAGINATION_PAGE_SIZE);
+    assert.equal(normalizeWhatIsSoldFilters({ perPage: 500 }, fixedNow).perPage, PAGINATION_PAGE_SIZE);
+    assert.equal(normalizeWhatIsSoldFilters({ perPage: 10 }, fixedNow).perPage, PAGINATION_PAGE_SIZE);
     assert.equal(filters.sortBy, 'vendor');
 });
 
@@ -257,7 +258,7 @@ test('a dispatched portal order maps to its own queue status, label, filter and 
 
     const query = buildWhatIsSoldRowsQuery({
         from: '2026-07-19', to: '2026-07-19', category: null, branch: null,
-        vendor: null, q: '', status: 'dispatched', sortBy: 'vendor', page: 1, perPage: 50,
+        vendor: null, q: '', status: 'dispatched', sortBy: 'vendor', page: 1, perPage: PAGINATION_PAGE_SIZE,
     });
     /* The dispatched arm must precede the 'ordered' fallback to 'blocked'. */
     const dispatchedArm = query.text.indexOf("r.portal_order_status = 'dispatched' THEN 'dispatched'");
@@ -275,7 +276,7 @@ test('a dispatched portal order maps to its own queue status, label, filter and 
 test('list query resolves explicit vendor mapping, live portal status, and open queue state', () => {
     const query = buildWhatIsSoldRowsQuery({
         from: '2026-07-19', to: '2026-07-19', category: null, branch: null,
-        vendor: null, q: '', status: 'open', sortBy: 'vendor', page: 1, perPage: 50,
+        vendor: null, q: '', status: 'open', sortBy: 'vendor', page: 1, perPage: PAGINATION_PAGE_SIZE,
     });
     assert.match(query.text, /vendors\.source_vendor_mappings/);
     assert.match(query.text, /LEFT JOIN vendors\.orders portal_order/);
@@ -752,7 +753,10 @@ const capacityReads = ({ mappedCodes, norm = 10, stock = 7, incoming = 1 }) => {
     };
     return (sql, params = []) => {
         const result = (rows) => ({ rows, rowCount: rows.length });
-        if (/FROM core\.v_active_branches WHERE/.test(sql)) return result([{ id: Number(params[0]), code: 'BR1', active_since: '2020-01-01' }]);
+        /* The order-branch roster read. It now also reads core.branches.sells
+           (a warehouse is uncapped); BR1 is a selling showroom, so sells: true
+           keeps every capacity check below in force. */
+        if (/FROM core\.v_active_branches\b[\s\S]*?\bWHERE\b/.test(sql)) return result([{ id: Number(params[0]), code: 'BR1', active_since: '2020-01-01', sells: true }]);
         if (/FROM inventory\.vendor_product_norm_mappings m/.test(sql)) {
             const [vendorIds, , codes] = params;
             return result(mappedCodes
@@ -1094,7 +1098,7 @@ test('replacement capacity preview maps a multi-scope group from one check, and 
 test('What Is Sold branch joins resolve recorded sales and snapshots, never the active roster', () => {
     const filters = {
         from: '2026-07-19', to: '2026-07-19', category: null, branch: null,
-        vendor: null, q: '', status: 'open', sortBy: 'vendor', page: 1, perPage: 50,
+        vendor: null, q: '', status: 'open', sortBy: 'vendor', page: 1, perPage: PAGINATION_PAGE_SIZE,
     };
     for (const text of [buildWhatIsSoldRowsQuery(filters).text, buildWhatIsSoldMetadataQuery(filters).text]) {
         const joins = text.match(/JOIN core\.branches\b/g) || [];

@@ -21,6 +21,7 @@
    ─────────────────────────────────────────────────────────────────── */
 
 import { stockReadDb as pool, stockContext, stockReport, stockTradingSql, stockRosterRows, stockEmptyBranch, stockBranchPage } from './stockReadContext.service.js';
+import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
 import { stockNumber, stockDecimal, stockDecimalSum, stockPercent, stockNumericSql, stockSumSql } from './stockReporting.rules.js';
 
 const BUCKET_TO_MAIN = {
@@ -624,7 +625,7 @@ const overviewInsightsRead = async ({ user, date }) => {
    ═══════════════════════════════════════════════════════════════════════ */
 const overviewBranchListRead = async ({
     user, date,
-    page = 1, perPage = 15,
+    page = 1, perPage = PAGINATION_PAGE_SIZE,
     q = '',
     sortBy = 'pieces',     // 'pieces' | 'age' | 'age_ho' | 'dead'
 } = {}) => {
@@ -743,7 +744,7 @@ const overviewBranchListRead = async ({
    ═══════════════════════════════════════════════════════════════════════ */
 const overviewVendorListRead = async ({
     user, date,
-    page = 1, perPage = 15,
+    page = 1, perPage = PAGINATION_PAGE_SIZE,
     q = '',
     sortBy = 'pieces',     // 'pieces' | 'age' | 'age_ho' | 'dead'
 } = {}) => {
@@ -914,7 +915,7 @@ const karatProfileRead = async ({ user, cat, date }) => {
    ═══════════════════════════════════════════════════════════════════════ */
 const productListRead = async ({
     user, cat, date,
-    page = 1, perPage = 15,
+    page = 1, perPage = PAGINATION_PAGE_SIZE,
     q = '',
     sortBy = 'weight',
 } = {}) => {
@@ -1034,7 +1035,7 @@ const productListRead = async ({
    ═══════════════════════════════════════════════════════════════════════ */
 const vendorListRead = async ({
     user, cat, date,
-    page = 1, perPage = 15,
+    page = 1, perPage = PAGINATION_PAGE_SIZE,
     q = '',
     sortBy = 'weight',       // 'weight' | 'age' | 'age_ho'
 } = {}) => {
@@ -1134,7 +1135,7 @@ const vendorListRead = async ({
    ═══════════════════════════════════════════════════════════════════════ */
 const showroomListRead = async ({
     user, cat, date,
-    page = 1, perPage = 15,
+    page = 1, perPage = PAGINATION_PAGE_SIZE,
     q = '',
     sortBy = 'weight',
 } = {}) => {
@@ -1246,7 +1247,7 @@ const showroomListRead = async ({
    ═══════════════════════════════════════════════════════════════════════ */
 const deadStockListRead = async ({
     user, cat, date,
-    page = 1, perPage = 15,
+    page = 1, perPage = PAGINATION_PAGE_SIZE,
     q = '',
     sortBy = 'age',          // 'age' or 'age_ho'
 } = {}) => {
