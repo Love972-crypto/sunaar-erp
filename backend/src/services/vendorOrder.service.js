@@ -438,16 +438,23 @@ export const validateCatalogProductsTx = async (client, vendorId, lines, { exclu
         const openPcs = open.get(line.product_id) ?? 0;
         const available = Math.max(0, stock - openPcs);
         if (line.quantity > available) {
+            /* Owner, 1-Oct-2026: "Only 0 of 1 pcs free" did not say where the piece
+               went. Name the open orders that hold it (and the vendor tag). */
+            const heldBy = openPcs > 0 ? await heldByOrdersTx(client, Number(product.id), { excludeOrderId }) : [];
+            const heldText = heldBy.map((held) => `${held.order_no}${held.branch_code ? ` (${held.branch_code})` : ''}`).join(', ');
+            const tag = product.vendor_tag_id ? ` (${product.vendor_tag_id})` : '';
             throw capacityFailure('VENDOR_AVAILABILITY_EXHAUSTED', openPcs > 0
-                ? `Product "${product.name}" has ${available} of ${stock} pcs free — ${openPcs} are already on other open orders. You asked for ${line.quantity}.`
-                : `Product "${product.name}" has only ${stock} pcs in stock — you asked for ${line.quantity}.`,
+                ? `Product "${product.name}"${tag} has ${available} of ${stock} pcs free — ${heldText ? `already on open order ${heldText}` : `${openPcs} are already on other open orders`}. You asked for ${line.quantity}.`
+                : `Product "${product.name}"${tag} has only ${stock} pcs in stock — you asked for ${line.quantity}.`,
             {
                 product_id: Number(product.id),
                 product_name: product.name ?? null,
+                vendor_tag_id: product.vendor_tag_id ?? null,
                 stock_pcs: stock,
                 open_pcs: openPcs,
                 available_pcs: available,
                 requested: line.quantity,
+                held_by: heldBy,
             });
         }
     }
@@ -469,6 +476,32 @@ const openVendorAllocationsTx = async (client, productIds, { excludeOrderId = nu
         [productIds, [...VENDOR_AVAILABILITY_CONSUMING_STATUSES], excludeOrderId],
     );
     return new Map(rows.map((row) => [Number(row.product_id), Math.max(0, Number(row.open_pcs) || 0)]));
+};
+
+/* The open orders that hold a product's pieces, for the refusal message: up to
+   three, oldest first, with their showroom code. Best-effort: the refusal
+   stands either way, so a failed read just names none. */
+const heldByOrdersTx = async (client, productId, { excludeOrderId = null } = {}) => {
+    try {
+        const { rows } = await client.query(
+            `SELECT o.order_no, b.code AS branch_code, o.status
+               FROM vendors.order_items oi
+               JOIN vendors.orders o ON o.id = oi.order_id
+               LEFT JOIN core.branches b ON b.id = o.branch_id
+              WHERE oi.product_id = $1
+                AND o.status = ANY($2::text[])
+                AND oi.quantity > oi.cancelled_qty
+                AND ($3::int IS NULL OR o.id <> $3::int)
+              GROUP BY o.id, o.order_no, b.code, o.status
+              ORDER BY MIN(o.created_at), o.id
+              LIMIT 3`,
+            [productId, [...VENDOR_AVAILABILITY_CONSUMING_STATUSES], excludeOrderId],
+        );
+        return rows.filter((row) => row?.order_no)
+            .map((row) => ({ order_no: String(row.order_no), branch_code: row.branch_code ?? null, status: row.status ?? null }));
+    } catch {
+        return [];
+    }
 };
 
 const revalidateCatalogOrderTx = async (client, order) => {

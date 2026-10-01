@@ -127,6 +127,8 @@ export const describeBlock = (code, approver) => {
   if (code === 'BRANCH_NOT_TRADING') return { title: 'Showroom not trading yet', action: 'Ordering opens on the showroom’s first trading day. If it is already open, ask head office to set its opening date.' };
   if (code === 'BRANCH_UNMAPPED') return { title: 'Showroom not in the active roster', action: 'An administrator must activate this showroom before it can order.' };
   if (code === 'BRANCH_PERMISSION_REQUIRED' || code === 'DENIED') return { title: 'Not permitted for this showroom', action: 'Your account is not assigned to this showroom. Ask an administrator to add it before ordering.' };
+  /* OQ-11: the vendor's pieces are already on another open order. Nothing to "resolve" or refresh. */
+  if (code === 'VENDOR_AVAILABILITY_EXHAUSTED') return { title: 'Vendor piece already ordered', action: 'Remove that item from the cart (or lower its pieces), then send the rest.' };
   return { title: 'Ordering is blocked', action: 'Resolve the reason below, then refresh the allowance.' };
 };
 

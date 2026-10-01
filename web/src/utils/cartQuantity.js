@@ -46,8 +46,16 @@ export const availabilityExhaustedMessage = error => {
     const available = wholePcs(body.details?.available_pcs);
     const requested = wholePcs(body.details?.requested);
     if (available === null || requested === null) return null;
-    const name = typeof body.details?.product_name === 'string' && body.details.product_name.trim() ? `${body.details.product_name.trim()}: ` : '';
-    return `${name}Only ${available.toLocaleString('en-IN')} of ${requested.toLocaleString('en-IN')} pcs free — others are on open orders.`;
+    const text = (value) => (typeof value === 'string' && value.trim() ? value.trim() : '');
+    const tag = text(body.details?.vendor_tag_id);
+    const name = text(body.details?.product_name) ? `${text(body.details.product_name)}${tag ? ` (${tag})` : ''}: ` : '';
+    /* The open orders holding the pieces, when the server names them (owner,
+       1-Oct-2026: say where the piece went). */
+    const heldBy = (Array.isArray(body.details?.held_by) ? body.details.held_by : [])
+        .filter((held) => text(held?.order_no))
+        .map((held) => `${text(held.order_no)}${text(held.branch_code) ? ` (${text(held.branch_code)})` : ''}`);
+    const where = heldBy.length ? `already on open order ${heldBy.join(', ')}` : 'others are on open orders';
+    return `${name}Only ${available.toLocaleString('en-IN')} of ${requested.toLocaleString('en-IN')} pcs free — ${where}.`;
 };
 
 export const sanitizeCart = value => {

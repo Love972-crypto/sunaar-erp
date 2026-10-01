@@ -49,6 +49,12 @@ test('a 409 VENDOR_AVAILABILITY_EXHAUSTED names the free pieces; any other error
         'Gold Ring: Only 2 of 4 pcs free \u2014 others are on open orders.');
     assert.equal(availabilityExhaustedMessage(exhausted({ stock_pcs: 5, open_pcs: 5, available_pcs: 0, requested: 1 })),
         'Only 0 of 1 pcs free \u2014 others are on open orders.');
+    // Owner, 1-Oct-2026: say WHERE the piece went, with the vendor tag.
+    assert.equal(availabilityExhaustedMessage(exhausted({ product_name: 'EARRING STUDD', vendor_tag_id: '41727EA', stock_pcs: 1, open_pcs: 1, available_pcs: 0, requested: 1,
+        held_by: [{ order_no: 'VO-202609-0263', branch_code: 'KHO', status: 'confirmed_by_vendor' }, { order_no: 'VO-202610-0004', branch_code: null }, { order_no: '' }] })),
+    'EARRING STUDD (41727EA): Only 0 of 1 pcs free — already on open order VO-202609-0263 (KHO), VO-202610-0004.');
+    assert.equal(availabilityExhaustedMessage(exhausted({ product_name: 'Ring', stock_pcs: 1, open_pcs: 1, available_pcs: 0, requested: 1, held_by: 'nonsense' })),
+        'Ring: Only 0 of 1 pcs free — others are on open orders.', 'a malformed list is ignored');
     assert.equal(availabilityExhaustedMessage(exhausted({ requested: 1 })), null, 'a missing figure is never invented');
     assert.equal(availabilityExhaustedMessage({ response: { status: 409, data: { code: 'NORM_CAPACITY_EXCEEDED' } } }), null);
     assert.equal(availabilityExhaustedMessage({ response: { status: 422, data: { code: 'VENDOR_AVAILABILITY_EXHAUSTED', details: { available_pcs: 1, requested: 2 } } } }), null);
