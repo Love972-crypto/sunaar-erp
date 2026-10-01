@@ -17,7 +17,7 @@ import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import { downloadCsv, fetchAllPages, toReportCsv } from '../../utils/csv.js';
 import { businessToday } from '../../utils/salesReporting.js';
 import { orgCount, orgFullCount } from './orgReportModel.js';
-import { USER_STATUS_OPTIONS, isEmployeeRole, allowsMultiBranch, userRole, userStatus, userKey, userRoleOptions, userBranchIds, userAssignments, userForm, userDraftForm, userDraftContext, userRecordFingerprint, userPayload, validateUserForm, userFilters, userFilterParams, emptyUserDirectoryDraft, sanitizeUserDirectoryDraft, safeAccountFailure, safeUserUploadResult, greeterShowroomOpen, branchIdsForRole, nextGreeterBranchIds } from './userModel.js';
+import { USER_STATUS_OPTIONS, isEmployeeRole, allowsMultiBranch, userRole, userStatus, userKey, userRoleOptions, userBranchIds, userAssignments, userForm, userDraftForm, userDraftContext, userRecordFingerprint, userPayload, validateUserForm, userFilters, userFilterParams, emptyUserDirectoryDraft, sanitizeUserDirectoryDraft, safeAccountFailure, safeUserUploadResult, greeterShowroomOpen, branchIdsForRole, nextGreeterBranchIds, NO_LOGIN_ROLE, takesOtherStaffToggle } from './userModel.js';
 import { useOrgDirectoryDraft } from './useOrgDirectoryDraft.js';
 import { EntityHistoryPanel } from './EntityHistoryPanel.jsx';
 import { canEditAccount, isShowroomAccountRole } from '../../utils/permissions.js';
@@ -409,7 +409,7 @@ function UserDirectory({ actor, actorKey }) {
                 {serverChanged && <div className="org-report-notice" role="status"><p>This user changed after editing began. Review the latest record before saving.</p><Button label="Load latest user" variant="secondary" onClick={() => requestLoadLatest(observed)} disabled={busy} /></div>}
                 {drawer.editing && listQ.refreshError && <div className="org-report-notice" role="status">Refresh the directory before saving these changes.<Button label="Refresh directory" variant="secondary" onClick={listQ.refetch} disabled={busy || listQ.isFetching} /></div>}
                 <TextField inputRef={nameRef} id="org-users-full_name" label="Name" required value={form.full_name} disabled={busy} onChange={(value) => updateField('full_name', value)} error={fieldError('full_name')} autoComplete="name" />
-                <TextField id="org-users-email" label="Email" required type="email" value={form.email} disabled={busy} onChange={(value) => updateField('email', value)} error={fieldError('email')} autoComplete="off" />
+                <TextField id="org-users-email" label="Email" required={form.role !== NO_LOGIN_ROLE} type="email" value={form.email} disabled={busy} onChange={(value) => updateField('email', value)} error={fieldError('email')} help={form.role === NO_LOGIN_ROLE ? 'Optional. With an email and a password they sign in to Training and their own incentive.' : undefined} autoComplete="off" />
                 <SelectField label="Role" value={form.role} disabled={busy || Boolean(drawer.editing && userKey(actor) === userKey(drawer.editing))} options={userRoleOptions(actor, drawer.editing)} onChange={changeRole} error={fieldError('role')} />
                 {isEmployeeRole(form.role) && <>
                     <TextField id="org-users-emp_code" label="Employee code" required value={form.emp_code} disabled={busy} onChange={(value) => updateField('emp_code', value)} error={fieldError('emp_code')} autoComplete="off" />
@@ -433,6 +433,17 @@ function UserDirectory({ actor, actorKey }) {
             error={fieldError('branch_ids')} />
 
           }
+                    {/* Owner 1-Oct-2026: an inventory or branch-manager login can also
+            be paid as Other Staff, for ONE of its own showrooms. */}
+                    {takesOtherStaffToggle(form.role) &&
+          <SelectField
+            label="Count in Other Staff incentive"
+            value={form.other_staff_branch_id || ''}
+            disabled={busy}
+            options={[{ value: '', label: 'No' }, ...form.branch_ids.map((id) => ({ value: String(id), label: `Yes · ${assignmentOptions.find((option) => option.value === String(id))?.label || `Showroom ${id}`}` }))]}
+            onChange={(value) => updateField('other_staff_branch_id', value ? String(value) : '')}
+            error={fieldError('other_staff_branch_id')} />
+          }
                     {!allowsMultiBranch(form.role) && form.branch_ids.length > 1 && <p className="org-report-note">This account has {form.branch_ids.length} recorded assignments. They remain unchanged unless you choose a different showroom or role.</p>}
                     {historicalAssignments.filter((assigned) => form.branch_ids.includes(assigned.id)).map((assigned) => <div className="org-users-historical" key={assigned.id}><p className="org-report-note">{assigned.label} · {rosterReady ? 'outside active roster, retained.' : 'current assignment; roster status unavailable.'}</p><Button label="Remove assignment" variant="secondary" onClick={() => updateField('branch_ids', form.branch_ids.filter((id) => id !== assigned.id))} disabled={busy} /></div>)}
                     {removedAssignments.length > 0 && <p className="org-report-notice" role="status">Saving will remove these recorded assignments: {removedAssignments.map((id) => userAssignments(drawer.editing).find((branch) => branch.id === id)?.label || id).join(', ')}.</p>}
@@ -443,8 +454,8 @@ function UserDirectory({ actor, actorKey }) {
           from these rungs on an existing account. Named, so nobody
           hunts for a field that is not there. */}
                 {!credentialsEditable && <p className="org-report-note">Setting this account&rsquo;s password stays with an administrator, so those fields are not shown here. Every other detail below is yours to change.</p>}
-                {credentialsEditable && <TextField id="org-users-password" label={drawer.editing ? 'New password (optional)' : 'Password'} required={!drawer.editing || passwordPrompt} type="password" value={form.password} disabled={busy} onChange={(value) => updateField('password', value)} error={fieldError('password')} help="At least 8 characters with uppercase, lowercase and a number." autoComplete="new-password" />}
-                {credentialsEditable && <TextField id="org-users-password2" label="Confirm password" required={!drawer.editing || Boolean(form.password) || passwordPrompt} type="password" value={form.password2} disabled={busy} onChange={(value) => updateField('password2', value)} error={fieldError('password2')} autoComplete="new-password" />}
+                {credentialsEditable && <TextField id="org-users-password" label={drawer.editing ? 'New password (optional)' : form.role === NO_LOGIN_ROLE ? 'Password (only with an email)' : 'Password'} required={!drawer.editing && (form.role !== NO_LOGIN_ROLE || Boolean(form.email.trim())) || passwordPrompt} type="password" value={form.password} disabled={busy} onChange={(value) => updateField('password', value)} error={fieldError('password')} help="At least 8 characters with uppercase, lowercase and a number." autoComplete="new-password" />}
+                {credentialsEditable && <TextField id="org-users-password2" label="Confirm password" required={!drawer.editing && (form.role !== NO_LOGIN_ROLE || Boolean(form.email.trim())) || Boolean(form.password) || passwordPrompt} type="password" value={form.password2} disabled={busy} onChange={(value) => updateField('password2', value)} error={fieldError('password2')} autoComplete="new-password" />}
                 {drawer.editing && <SelectField label="Status" value={form.is_active} disabled={busy || userKey(actor) === userKey(drawer.editing)} options={statusOptions} placeholder="Not recorded · unchanged" onChange={(value) => updateField('is_active', value)} />}
                 {drawer.editing && <p className="org-report-note">Inactive accounts cannot sign in. Unrecorded status stays unchanged unless you select a status.</p>}
                 {formFailure && <p ref={failureRef} tabIndex={-1} role="alert" className="org-report-error">{formFailure}</p>}

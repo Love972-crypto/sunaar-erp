@@ -21,7 +21,7 @@ const ADMIN_ROLES = new Set(['super_admin', 'admin']);
    the non-login hr.staff roster and became real login accounts with a
    manager's rights. Their incentive still pays under staff_class
    'floor_manager' — see computeStaffPayout's roster query. */
-const EMP_ROLES   = new Set(['branch_manager', 'manager', 'floor_manager', 'user', 'greeter', 'inventory']);
+const EMP_ROLES   = new Set(['branch_manager', 'manager', 'floor_manager', 'user', 'greeter', 'inventory', 'other_staff']);
 const ROLE_DISPLAY = {
     super_admin:    'Super Admin',
     admin:          'Admin',
@@ -31,7 +31,18 @@ const ROLE_DISPLAY = {
     inventory:      'Inventory',
     user:           'User',
     greeter:        'Greeter',
+    other_staff:    'Other Staff',
 };
+/* Owner 1-Oct-2026: Other Staff are Users too, paid the Other Staff incentive
+   by that role. Only this role may be an account with no login (no email, no
+   password), kept for the incentive alone; with an email it signs in. Every
+   other role must sign in (hr.employees employees_login_check). */
+const NO_LOGIN_ROLES = new Set(['other_staff']);
+/* Roles with no incentive of their own (head-office stock, branch managers
+   over several showrooms) that the "count in Other Staff incentive" toggle may
+   put on ONE showroom's Other Staff payout. Never an RSO or a manager: they
+   are paid already, and would be paid twice. */
+const OTHER_STAFF_TOGGLE_ROLES = new Set(['inventory', 'branch_manager']);
 
 const validRole = (r) => ADMIN_ROLES.has(r) || EMP_ROLES.has(r);
 
@@ -63,14 +74,16 @@ const validRole = (r) => ADMIN_ROLES.has(r) || EMP_ROLES.has(r);
    route. Listing it keeps that answer a validation answer, not a new refusal.
 
    Role strings are NEVER renamed — they feed staff incentive payout maths. */
+/* 'other_staff' (owner, 1-Oct-2026): created by admins and, for their own
+   showrooms, by branch managers and managers - not by floor managers. */
 export const ACCOUNT_ROLES = Object.freeze([
-    'super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user', 'greeter', 'inventory', 'vendor',
+    'super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user', 'greeter', 'other_staff', 'inventory', 'vendor',
 ]);
 export const ACCOUNT_CREATE_LADDER = Object.freeze({
-    super_admin:    Object.freeze(['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user', 'greeter', 'inventory', 'vendor']),
-    admin:          Object.freeze(['branch_manager', 'manager', 'floor_manager', 'user', 'greeter', 'inventory', 'vendor']),
-    branch_manager: Object.freeze(['manager', 'floor_manager', 'user', 'greeter']),
-    manager:        Object.freeze(['floor_manager', 'user', 'greeter']),
+    super_admin:    Object.freeze(['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user', 'greeter', 'other_staff', 'inventory', 'vendor']),
+    admin:          Object.freeze(['branch_manager', 'manager', 'floor_manager', 'user', 'greeter', 'other_staff', 'inventory', 'vendor']),
+    branch_manager: Object.freeze(['manager', 'floor_manager', 'user', 'greeter', 'other_staff']),
+    manager:        Object.freeze(['floor_manager', 'user', 'greeter', 'other_staff']),
     floor_manager:  Object.freeze(['user', 'greeter']),
 });
 /* The showroom rungs this decision added. DERIVED from the ladder, so the two
@@ -267,6 +280,7 @@ export const listUsers = async ({
                NULL::text     AS branch_code,
                NULL::text     AS branch_name,
                '[]'::json     AS branches,
+               NULL::int      AS other_staff_branch_id,
                'admin'        AS account_type
           FROM admins a
           ${aw}
@@ -286,6 +300,7 @@ export const listUsers = async ({
                      FROM unnest(e.branch_ids) WITH ORDINALITY AS assignment(branch_id, position)
                      LEFT JOIN core.branches b2 ON b2.id = assignment.branch_id
                ), '[]'::json) AS branches,
+               e.other_staff_branch_id,
                'employee'     AS account_type
           FROM employees e
      -- HISTORICAL: labels the recorded primary assignment, even a closed showroom.
@@ -326,12 +341,32 @@ export const employeeScopeRow = async (id, client = pool) => {
     return rows[0] || null;
 };
 
+/** Request fields as stored: a blank email is NO email (NULL), never '' -
+ *  two blank strings would collide on the unique index, NULLs do not. */
+const accountInput = (data) => ({
+    ...data,
+    email: typeof data?.email === 'string' && data.email.trim() ? data.email.trim() : null,
+});
+
+/** The "count in Other Staff incentive" toggle as given: undefined when the
+ *  request did not send it, null when it is off, else the showroom id. */
+const toggleInput = (data) => {
+    const value = data.other_staff_branch_id;
+    if (value === undefined) return undefined;
+    if (value === null || value === '') return null;
+    return Number(value);
+};
+
 const validateUserInput = (data, { isUpdate = false } = {}) => {
     const errors = [];
+    /* Only Other Staff may have no email; one given must be valid. On create a
+       password is required whenever the account signs in (has an email). */
+    const noLogin = NO_LOGIN_ROLES.has(data.role);
     if (!data.full_name || !String(data.full_name).trim()) errors.push('Name is required.');
-    if (!data.email   || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email)) errors.push('Valid email is required.');
+    if (data.email ? !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email) : !noLogin) errors.push('Valid email is required.');
     if (!validRole(data.role)) errors.push('Role is invalid.');
-    if ((!isUpdate && !data.password) || (data.password && data.password.length < 8))     errors.push('Password must be at least 8 characters.');
+    const needsPassword = !isUpdate && !(noLogin && !data.email);
+    if ((needsPassword && !data.password) || (data.password && data.password.length < 8)) errors.push('Password must be at least 8 characters.');
     if (data.password && !/[A-Z]/.test(data.password))                 errors.push('Password must include an uppercase letter.');
     if (data.password && !/[a-z]/.test(data.password))                 errors.push('Password must include a lowercase letter.');
     if (data.password && !/[0-9]/.test(data.password))                 errors.push('Password must include a number.');
@@ -341,6 +376,11 @@ const validateUserInput = (data, { isUpdate = false } = {}) => {
         const bs = normaliseBranchIds(data);
         if (!bs.length) errors.push('At least one branch is required for this role.');
         if (data.role === 'greeter' && bs.length !== 1) errors.push('A greeter belongs to one showroom.');
+        if (data.role === 'other_staff' && bs.length !== 1) errors.push('Other Staff belong to one showroom.');
+        const toggle = toggleInput(data);
+        if (toggle && OTHER_STAFF_TOGGLE_ROLES.has(data.role) && !bs.includes(toggle)) {
+            errors.push('To count this account in Other Staff incentive, choose one of its own showrooms.');
+        }
     }
     return errors;
 };
@@ -364,10 +404,11 @@ const empCodeInStaff = async (empCode, client = pool) => {
    changes move incentive payout attribution, so each one keeps its before
    and after state. Password hashes never enter a state; a set password is
    recorded as password_changed:true (SEC-M2). */
-const EMPLOYEE_STATE_SQL = 'id, emp_code, full_name, email, role, branch_id, branch_ids, is_active';
+const EMPLOYEE_STATE_SQL = 'id, emp_code, full_name, email, role, branch_id, branch_ids, is_active, other_staff_branch_id';
 
-export const createUser = async (data, actor, audit = {}) => {
+export const createUser = async (input, actor, audit = {}) => {
     requireEntityActor(actor);
+    const data = accountInput(input);
     const errs = validateUserInput(data);
     if (errs.length) throw Object.assign(new Error(errs.join(' ')), { status: 422, errors: errs });
 
@@ -377,7 +418,8 @@ export const createUser = async (data, actor, audit = {}) => {
     if (EMP_ROLES.has(data.role)) await validateNewAssignments(normaliseBranchIds(data));
     if (data.role === 'greeter') await assertGreeterShowroom(normaliseBranchIds(data));
 
-    const hash = await bcrypt.hash(data.password, 12);
+    /* Other Staff with no email have no login, so no password either. */
+    const hash = data.password ? await bcrypt.hash(data.password, 12) : null;
 
     if (ADMIN_ROLES.has(data.role)) {
         return withEntityChangeTx(async (client) => {
@@ -395,16 +437,17 @@ export const createUser = async (data, actor, audit = {}) => {
 
     const branchIds = normaliseBranchIds(data);
     const primary   = branchIds[0] || null;
+    const toggle    = OTHER_STAFF_TOGGLE_ROLES.has(data.role) ? (toggleInput(data) ?? null) : null;
     return withEntityChangeTx(async (client) => {
         const { rows } = await client.query(
-            `INSERT INTO employees (emp_code, full_name, email, password_hash, role, branch_id, branch_ids)
-             VALUES (UPPER($1), $2, LOWER($3), $4, $5, $6, $7::int[])
+            `INSERT INTO employees (emp_code, full_name, email, password_hash, role, branch_id, branch_ids, other_staff_branch_id)
+             VALUES (UPPER($1), $2, LOWER($3), $4, $5, $6, $7::int[], $8)
              RETURNING id, emp_code, full_name, email, role, branch_id, branch_ids,
-                       is_active, last_login_at, created_at`,
-            [data.emp_code, data.full_name, data.email, hash, data.role, primary, branchIds],
+                       is_active, other_staff_branch_id, last_login_at, created_at`,
+            [data.emp_code, data.full_name, data.email, hash, data.role, primary, branchIds, toggle],
         );
         await writeEntityChangeTx(client, { entityType: 'employee', entityId: rows[0].id, action: 'create',
-            actor, after: rows[0], passwordChanged: true, reason: audit.reason, sourceRef: audit.sourceRef });
+            actor, after: rows[0], passwordChanged: Boolean(hash), reason: audit.reason, sourceRef: audit.sourceRef });
         return { ...rows[0], account_type: 'employee', role_display: ROLE_DISPLAY[rows[0].role] };
     });
 };
@@ -446,11 +489,12 @@ const writeAdminUpdate = async (client, id, data, passwordHash) => {
    promoted or reassigned in between, the write is refused and rolled back.
    It is the SAME function the controller already ran, never a second copy of
    the rule. No caller that omits it is affected in any way. */
-export const updateUser = async (accountType, id, data, actor, audit = {}, { assertTarget } = {}) => {
+export const updateUser = async (accountType, id, input, actor, audit = {}, { assertTarget } = {}) => {
     /* Admin accounts always go through the Super Admin console's guards
        (current authority, own-account and last-Super-Admin checks). */
-    if (accountType === 'admin') return updateAdmin(actor, id, data, audit);
+    if (accountType === 'admin') return updateAdmin(actor, id, input, audit);
     requireEntityActor(actor);
+    const data = accountInput(input);
     const errs = validateUserInput(data, { isUpdate: true });
     if (errs.length) throw Object.assign(new Error(errs.join(' ')), { status: 422, errors: errs });
 
@@ -470,16 +514,34 @@ export const updateUser = async (accountType, id, data, actor, audit = {}, { ass
     const branchIds = normaliseBranchIds(data);
     return withEntityChangeTx(async (client) => {
         // Lock first: the before-state is exactly the row this change replaces.
-        const current = await client.query(`SELECT ${EMPLOYEE_STATE_SQL} FROM hr.employees WHERE id = $1 FOR UPDATE`, [employeeId]);
-        const before = current.rows[0];
-        if (!before) return null;
+        const current = await client.query(
+            `SELECT ${EMPLOYEE_STATE_SQL}, password_hash IS NOT NULL AS has_password FROM hr.employees WHERE id = $1 FOR UPDATE`, [employeeId]);
+        if (!current.rows[0]) return null;
+        const { has_password: hasPassword, ...before } = current.rows[0];
         // Authority, re-checked on the locked row (see assertTarget above).
         if (assertTarget) assertTarget(before);
+        /* Every role but Other Staff signs in: an account that never had a
+           password (Other Staff with no login) needs one before it can take
+           such a role. Only an administrator can set it. */
+        if (!NO_LOGIN_ROLES.has(data.role) && !passwordHash && hasPassword === false) {
+            throw Object.assign(new Error(`Set a password first: a ${ROLE_DISPLAY[data.role] || data.role} account signs in.`), { status: 422 });
+        }
+        // An email is a login: Other Staff given one need a password with it.
+        if (NO_LOGIN_ROLES.has(data.role) && data.email && !passwordHash && hasPassword === false) {
+            throw Object.assign(new Error('An email lets this person sign in: set a password too, or leave the email blank.'), { status: 422 });
+        }
         const currentIds = before.branch_ids?.length ? before.branch_ids
             : before.branch_id ? [before.branch_id] : [];
         await validateNewAssignments(branchIds, currentIds, client);
         if (data.role === 'greeter') await assertGreeterShowroom(branchIds, client);
         const primary   = branchIds[0] || null;
+        /* The Other Staff toggle: kept as it was when the request does not
+           send it, dropped for a role that may not carry it, and dropped when
+           its showroom is no longer one of the account's own. */
+        const given = toggleInput(data);
+        let toggle = !OTHER_STAFF_TOGGLE_ROLES.has(data.role) ? null
+            : given === undefined ? before.other_staff_branch_id ?? null : given;
+        if (toggle && !branchIds.includes(Number(toggle))) toggle = null;
         const { rows } = await client.query(
             `UPDATE employees SET
                  emp_code      = UPPER($1),
@@ -490,13 +552,14 @@ export const updateUser = async (accountType, id, data, actor, audit = {}, { ass
                  branch_ids    = $6::int[],
                  is_active     = COALESCE($7, is_active),
                  password_hash = COALESCE($8, password_hash),
+                 other_staff_branch_id = $10,
                  ${revokesSessions(data, passwordHash) ? REVOKE_SESSIONS : ''}
                  updated_at    = NOW()
               WHERE id = $9
            RETURNING id, emp_code, full_name, email, role, branch_id, branch_ids,
-                     is_active, last_login_at, created_at`,
+                     is_active, other_staff_branch_id, last_login_at, created_at`,
             [data.emp_code, data.full_name, data.email, data.role, primary, branchIds,
-             data.is_active, passwordHash, employeeId],
+             data.is_active, passwordHash, employeeId, toggle],
         );
         if (!rows.length) return null;
         await rememberFloorPointer(client, employeeId, rows[0].full_name, rows[0].emp_code);

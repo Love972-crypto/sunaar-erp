@@ -76,8 +76,9 @@ test('a stored refusal survives sanitizeUserDirectoryDraft; arbitrary stored tex
    allowUserCreate and by org.controller.assertAccountCreateAuthority). */
 test('the create-role choices are the signed-in account\u2019s own rung of the shared ladder', () => {
  const offered = (role) => userRoleOptions({ role }).map(option => option.value);
- assert.deepEqual(offered('branch_manager'), ['manager', 'floor_manager', 'user', 'greeter']);
- assert.deepEqual(offered('manager'), ['floor_manager', 'user', 'greeter']);
+ // Owner 1-Oct-2026: Branch Manager and Manager add Other Staff too; Floor Manager does not.
+ assert.deepEqual(offered('branch_manager'), ['manager', 'floor_manager', 'user', 'greeter', 'other_staff']);
+ assert.deepEqual(offered('manager'), ['floor_manager', 'user', 'greeter', 'other_staff']);
  assert.deepEqual(offered('floor_manager'), ['user', 'greeter']);
  // No creator is offered its own role or above, nor any reserved role.
  for (const role of ['branch_manager', 'manager', 'floor_manager']) {
@@ -87,10 +88,10 @@ test('the create-role choices are the signed-in account\u2019s own rung of the s
   }
  }
  // Roles with no rung are offered nothing at all.
- for (const role of ['user', 'greeter', 'inventory', 'vendor', undefined]) assert.deepEqual(offered(role), [], String(role));
+ for (const role of ['user', 'greeter', 'other_staff', 'inventory', 'vendor', undefined]) assert.deepEqual(offered(role), [], String(role));
  // Unchanged: super_admin every role, admin every employee role.
- assert.deepEqual(offered('super_admin'), ['super_admin', 'admin', 'inventory', 'branch_manager', 'manager', 'floor_manager', 'user', 'greeter']);
- assert.deepEqual(offered('admin'), ['inventory', 'branch_manager', 'manager', 'floor_manager', 'user', 'greeter']);
+ assert.deepEqual(offered('super_admin'), ['super_admin', 'admin', 'inventory', 'branch_manager', 'manager', 'floor_manager', 'user', 'greeter', 'other_staff']);
+ assert.deepEqual(offered('admin'), ['inventory', 'branch_manager', 'manager', 'floor_manager', 'user', 'greeter', 'other_staff']);
 });
 test('a create form asking for a role off the creator\u2019s rung is refused before it is sent', () => {
  const form = { ...userForm(), emp_code: 'FX90', full_name: 'Synthetic new account', email: 'new@example.invalid', branch_ids: ['7'], password: 'SyntheticPass123', password2: 'SyntheticPass123' };
@@ -115,8 +116,8 @@ test('a create form asking for a role off the creator\u2019s rung is refused bef
 const employee = (over = {}) => ({ id: 70, account_type: 'employee', role: 'user', branch_ids: [7], ...over });
 test('editing offers a showroom rung only the roles it could have created, and an administrator every one', () => {
  const editOptions = (role, current) => userRoleOptions({ role }, current).map(option => option.value);
- assert.deepEqual(editOptions('branch_manager', employee()), ['manager', 'floor_manager', 'user', 'greeter']);
- assert.deepEqual(editOptions('manager', employee()), ['floor_manager', 'user', 'greeter']);
+ assert.deepEqual(editOptions('branch_manager', employee()), ['manager', 'floor_manager', 'user', 'greeter', 'other_staff']);
+ assert.deepEqual(editOptions('manager', employee()), ['floor_manager', 'user', 'greeter', 'other_staff']);
  assert.deepEqual(editOptions('floor_manager', employee()), ['user', 'greeter']);
  // Never their own role or above, and never a reserved one — the promotion a
  // manager must never make is not even on the list.
@@ -127,8 +128,8 @@ test('editing offers a showroom rung only the roles it could have created, and a
  }
  // Unchanged for administrators: every employee role, and admin accounts stay
  // with the super admin exactly as before.
- assert.deepEqual(editOptions('admin', employee()), ['inventory', 'branch_manager', 'manager', 'floor_manager', 'user', 'greeter']);
- assert.deepEqual(editOptions('super_admin', employee()), ['inventory', 'branch_manager', 'manager', 'floor_manager', 'user', 'greeter']);
+ assert.deepEqual(editOptions('admin', employee()), ['inventory', 'branch_manager', 'manager', 'floor_manager', 'user', 'greeter', 'other_staff']);
+ assert.deepEqual(editOptions('super_admin', employee()), ['inventory', 'branch_manager', 'manager', 'floor_manager', 'user', 'greeter', 'other_staff']);
  assert.deepEqual(editOptions('super_admin', { account_type: 'admin' }), ['super_admin', 'admin']);
  assert.deepEqual(editOptions('branch_manager', { account_type: 'admin' }), []);
  // A form asking for a role off the rung is refused before it is sent.

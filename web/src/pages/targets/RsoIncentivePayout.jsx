@@ -570,11 +570,14 @@ export default function RsoIncentivePayout() {
 
   const { user } = useAuth();
   const isAdmin = ['super_admin', 'admin'].includes(user?.role);
-  /* RSO see only their own RSO incentive; staff tabs are for managers/admins. */
+  /* RSO see only their own RSO incentive; staff tabs are for managers/admins.
+     An Other Staff login (owner 1-Oct-2026) sees the Other Staff tab alone,
+     and the server sends only its own row. */
   const showStaffTabs = ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager'].includes(user?.role);
-  const tabs = showStaffTabs ? TABS : TABS.filter((t) => t.v === 'rso');
+  const ownTab = user?.role === 'other_staff' ? 'other_staff' : 'rso';
+  const tabs = showStaffTabs ? TABS : TABS.filter((t) => t.v === ownTab);
 
-  const [tab, setTab] = useState('rso');
+  const [tab, setTab] = useState(ownTab);
   const tabDef = TABS.find((t) => t.v === tab) || TABS[0];
   const isRso = tab === 'rso';
   const headDefs = isRso ? HEAD_DEFS_RSO : HEAD_DEFS_STAFF;
@@ -749,7 +752,7 @@ export default function RsoIncentivePayout() {
     if (!rowsAll.length) return;
     const snapshot = data?.finalized && !live;
     const scope = ['super_admin', 'admin'].includes(user?.role) ? 'All showrooms' :
-    user?.role === 'user' ? 'Your own payout' : 'Your assigned showrooms';
+    ['user', 'other_staff'].includes(user?.role) ? 'Your own payout' : 'Your assigned showrooms';
     const keptNegative = rowsAll.filter((r) => r.scoring?.payout_rate_applied === false).length;
     const manualNumbers = rowsAll.reduce((n, r) => n + (r.scoring?.params || []).filter((p) => p.manual_score).length, 0);
     const movers = rowsAll.filter((r) => r.showrooms?.length > 1);

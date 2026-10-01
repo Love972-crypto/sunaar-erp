@@ -26,7 +26,8 @@ import { pathToFileURL } from 'node:url';
 import { pool } from '../src/config/db.js';
 import { getScoring, saveStore, saveRso, saveIncentive, saveScoring, saveStaffIncentive } from '../src/controllers/targets.controller.js';
 import {
-    clearScoreOverride, computeIncentive, computeStaffPayout, getRsoGrid, getScoreOverrides, getScoringConfig, saveScoreOverride,
+    clearScoreOverride, computeIncentive, computeStaffPayout, copyScheme, finalizeIncentive, getRsoGrid, getScoreOverrides, getScoringConfig,
+    loadIncentivePayout, saveScoreOverride,
 } from '../src/services/targets.service.js';
 import { computePeriodWindows } from '../src/services/kitty.service.js';
 import { requireDisposableUrl } from './helpers/disposableDatabase.js';
@@ -780,54 +781,48 @@ test('PG: an admin\'s manual number replaces a parameter\'s calculated score - o
     assert.equal(events.n, 4);
 });
 
-/* ═════ 5. Owner 1-Oct-2026: incentive follows the role held when the month ended ═════
-   KEEP THIS TEST LAST: it writes backdated change history, which moves where
-   that history begins for every month after it. */
+/* ═════ 5. Owner 1-Oct-2026: paid by role until the month is finalized ═════ */
 
-test('PG: a role change moves the incentive by itself - an RSO made Floor Manager stops counting as an RSO from the month the change landed in, never earlier', { skip }, async () => {
+test('PG: a role change moves the incentive by itself until the month is finalized - an RSO made Floor Manager leaves the RSO side, target and all; a finalized month never moves', { skip }, async () => {
     const month = '2003-05';
-    /* Today 141 is an RSO and 142 and 143 are Floor Managers. The change
-       history says 143 was made Floor Manager on 20-May (inside May) and 142
-       on 10-Jun (after May ended): when May ended, 142 was still an RSO. */
-    const { rows: people } = await pool.query(`INSERT INTO hr.employees (emp_code, full_name, email, password_hash, role, branch_id) VALUES
+    /* Today 141 is an RSO and 142 has just been made a Floor Manager. */
+    await pool.query(`INSERT INTO hr.employees (emp_code, full_name, email, password_hash, role, branch_id) VALUES
         ('141','Synthetic RSO P','rso141@example.invalid','x','user',1),
-        ('142','Synthetic FM Q','fm142@example.invalid','x','floor_manager',1),
-        ('143','Synthetic FM R','fm143@example.invalid','x','floor_manager',1)
-        RETURNING id, emp_code, full_name, email, role, branch_id, branch_ids, is_active`);
-    const byCode = new Map(people.map((p) => [p.emp_code, p]));
-    const madeFloorManager = (code, at) => pool.query(`INSERT INTO audit.entity_change_events
-        (entity_type, entity_id, action, actor_type, actor_id, actor_name, source_ref, before_state, after_state, created_at)
-        VALUES ('employee', $1, 'update', 'admin', 1, 'Synthetic admin', 'PUT /api/org/users/:accountType/:id', $2::jsonb, $3::jsonb, $4::timestamptz)`,
-    [byCode.get(code).id, JSON.stringify({ ...byCode.get(code), role: 'user' }), JSON.stringify(byCode.get(code)), at]);
-    await madeFloorManager('143', '2003-05-20T10:00:00+05:30');
-    await madeFloorManager('142', '2003-06-10T10:00:00+05:30');
-
+        ('142','Synthetic FM Q','fm142@example.invalid','x','floor_manager',1)`);
     await ok(saveStore, { body: { month, rows: [{ branch_id: 1, head_slug: 'sale', method: 'absolute', param: 100000 }] } });
-    await ok(saveRso, { body: { month, rows: ['141', '142', '143'].map((code) => ({
-        emp_code: code, rso_name: byCode.get(code).full_name, branch_id: 1, salary: 10000,
+    await ok(saveRso, { body: { month, rows: ['141', '142'].map((code) => ({
+        emp_code: code, rso_name: `Synthetic ${code}`, branch_id: 1, salary: 10000,
         heads: [{ head_slug: 'diamond', method: 'salary_multiple', multiple: 10 }] })) } });
     await incentive(month, { slabs: { diamond: [{ threshold_pct: 0, rate: 1, rate_type: 'pct' }] } });
     await neutralScoring(month);
-    for (const [day, code] of [['05', '141'], ['06', '142'], ['07', '143']]) await sale(1, `2003-05-${day}`, `SYNTH-${code}`, 'diamond-jewellery', 50000);
+    for (const [day, code] of [['05', '141'], ['06', '142']]) await sale(1, `2003-05-${day}`, `SYNTH-${code}`, 'diamond-jewellery', 50000);
 
-    /* May's RSO payout: who was an RSO when May ended. 143's saved RSO target
-       is not counted, and the payout names why. 142 is paid in full for May:
-       50,000 of a 100,000 target = 50%, the 1% rung = 500. */
-    const rso = await withEngines(() => computeIncentive({ month, user: admin }));
-    assert.deepEqual(rso.rows.map((r) => r.rso_key).sort(), ['E:141', 'E:142']);
-    assert.deepEqual(rso.not_rso.map((r) => [r.rso_key, r.role]), [['E:143', 'floor_manager']]);
-    assert.equal(rso.rows.find((r) => r.rso_key === 'E:142').total, 500);
-    assert.equal(rso.grandTotal, 1000);
-
-    /* Set RSO Targets keeps 143's saved target on screen, flagged as not counted. */
-    const grid = await getRsoGrid({ month, user: admin, unpaged: true });
-    assert.deepEqual(grid.rows.filter((r) => r.not_rso_role).map((r) => [r.rso_key, r.not_rso_role]), [['E:143', 'floor_manager']]);
-
-    /* May's Floor Manager roster is who held that role when May ended. */
+    /* Not finalized: today's roles. 142's saved RSO target is not counted and
+       the payout names why. 141: 50,000 of a 100,000 target = 50%, the 1% rung = 500. */
+    const live = await withEngines(() => computeIncentive({ month, user: admin }));
+    assert.deepEqual(live.rows.map((r) => r.rso_key), ['E:141']);
+    assert.deepEqual(live.not_rso.map((r) => [r.rso_key, r.role]), [['E:142', 'floor_manager']]);
+    assert.equal(live.grandTotal, 500);
     const fm = await withEngines(() => computeStaffPayout({ month, staffClass: 'floor_manager', user: admin }));
-    assert.deepEqual(fm.rows.map((r) => r.emp_code).sort(), ['143']);
-    /* Both are Floor Managers today, so a running month pays both: the June
-       change moves the months from June on, never May. */
-    const running = await withEngines(() => computeStaffPayout({ month: '2099-01', staffClass: 'floor_manager', user: admin }));
-    assert.deepEqual(running.rows.map((r) => r.emp_code).sort(), ['142', '143']);
+    assert.deepEqual(fm.rows.map((r) => r.emp_code), ['142'], 'the Floor Manager payout picks him up by the role change alone');
+
+    /* Off the RSO list, target and all: Set RSO Targets drops him and Copy
+       last month leaves his RSO salary and targets behind. */
+    const grid = await getRsoGrid({ month, user: admin, unpaged: true });
+    assert.deepEqual(grid.rows.map((r) => r.rso_key), ['E:141']);
+    await copyScheme({ fromMonth: month, toMonth: '2003-06', user: admin, reason: 'Synthetic copy', sourceRef: 'test' });
+    const { rows: copied } = await pool.query(`SELECT s.rso_key FROM targets.rso_salary s JOIN targets.schemes m ON m.id = s.scheme_id
+        WHERE m.period_month = '2003-06-01'::date ORDER BY 1`);
+    assert.deepEqual(copied.map((r) => r.rso_key), ['E:141']);
+
+    /* Finalized, then 142 is made an RSO again: the saved May payout does not
+       move. Only the live view moves, and a deliberate Re-finalize would. */
+    await withEngines(() => finalizeIncentive({ month, user: admin, reason: 'Synthetic finalize', sourceRef: 'test' }));
+    await pool.query(`UPDATE hr.employees SET role = 'user' WHERE emp_code = '142'`);
+    const saved = await loadIncentivePayout({ month, user: admin });
+    assert.equal(saved.finalized, true);
+    assert.deepEqual(saved.rows.map((r) => r.rso_key), ['E:141']);
+    assert.equal(saved.grandTotal, 500);
+    const relive = await withEngines(() => computeIncentive({ month, user: admin }));
+    assert.deepEqual(relive.rows.map((r) => r.rso_key).sort(), ['E:141', 'E:142']);
 });

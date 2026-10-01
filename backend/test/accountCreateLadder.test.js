@@ -21,7 +21,7 @@ import {
     isAccountRole, rolesCreatableBy,
 } from '../src/services/user.service.js';
 
-const ROLE_STRINGS = ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user', 'greeter', 'inventory', 'vendor'];
+const ROLE_STRINGS = ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user', 'greeter', 'other_staff', 'inventory', 'vendor'];
 
 const creator = (role, branchIds = [7]) => ({ sub: 501, account_type: role === 'admin' || role === 'super_admin' ? 'admin' : 'employee', role, full_name: 'Synthetic creator', branch_ids: branchIds });
 const body = (overrides = {}) => ({
@@ -98,11 +98,12 @@ test('the create ladder is one lookup over the existing role strings, and nothin
 });
 
 test('the owner-approved ladder, exactly', () => {
-    assert.deepEqual([...rolesCreatableBy('branch_manager')].sort(), ['floor_manager', 'greeter', 'manager', 'user']);
-    assert.deepEqual([...rolesCreatableBy('manager')].sort(), ['floor_manager', 'greeter', 'user']);
+    // Owner 1-Oct-2026: Branch Manager and Manager may also add Other Staff; Floor Manager may not.
+    assert.deepEqual([...rolesCreatableBy('branch_manager')].sort(), ['floor_manager', 'greeter', 'manager', 'other_staff', 'user']);
+    assert.deepEqual([...rolesCreatableBy('manager')].sort(), ['floor_manager', 'greeter', 'other_staff', 'user']);
     assert.deepEqual([...rolesCreatableBy('floor_manager')].sort(), ['greeter', 'user']);
     // The rungs that create nobody at all.
-    for (const role of ['user', 'greeter', 'inventory', 'vendor', 'nobody', '', undefined, null]) {
+    for (const role of ['user', 'greeter', 'other_staff', 'inventory', 'vendor', 'nobody', '', undefined, null]) {
         assert.equal(rolesCreatableBy(role).size, 0, `${role} creates nobody`);
     }
     assert.deepEqual([...SHOWROOM_ACCOUNT_CREATOR_ROLES].sort(), ['branch_manager', 'floor_manager', 'manager']);
@@ -129,7 +130,7 @@ test('no showroom creator may create its own role or above, and none may reach a
 test('admin and super_admin keep exactly the authority they had', () => {
     assert.deepEqual([...rolesCreatableBy('super_admin')].sort(), [...ROLE_STRINGS].sort());
     assert.deepEqual([...rolesCreatableBy('admin')].sort(),
-        ['branch_manager', 'floor_manager', 'greeter', 'inventory', 'manager', 'user', 'vendor']);
+        ['branch_manager', 'floor_manager', 'greeter', 'inventory', 'manager', 'other_staff', 'user', 'vendor']);
     assert.equal(rolesCreatableBy('admin').has('admin'), false);
     assert.equal(rolesCreatableBy('admin').has('super_admin'), false);
 });
@@ -147,7 +148,7 @@ test('the route gate admits the ladder and refuses everything else, without a da
             }
         }
         // Roles with no rung at all are refused by the unchanged admin policy.
-        for (const role of ['user', 'greeter', 'inventory', 'vendor']) {
+        for (const role of ['user', 'greeter', 'other_staff', 'inventory', 'vendor']) {
             const result = routeGate({ user: creator(role), body: body({ role: 'user' }) });
             assert.equal(result.passed, false, `${role} creates nobody`);
             assert.equal(result.status, 403);
@@ -188,7 +189,8 @@ test('the controller refuses the ladder on its own, so the gate is not the only 
             ['branch_manager', 'inventory'], ['branch_manager', 'vendor'],
             ['manager', 'admin'], ['manager', 'super_admin'], ['manager', 'inventory'], ['manager', 'vendor'],
             ['floor_manager', 'admin'], ['floor_manager', 'super_admin'], ['floor_manager', 'inventory'], ['floor_manager', 'vendor'],
-            ['user', 'user'], ['inventory', 'user'], ['vendor', 'user'],
+            ['floor_manager', 'other_staff'],
+            ['user', 'user'], ['inventory', 'user'], ['vendor', 'user'], ['other_staff', 'user'], ['other_staff', 'other_staff'],
         ];
         for (const [role, requested] of refusals) {
             const result = await controllerCreate(creator(role), body({ role: requested }));
@@ -264,6 +266,9 @@ test('a permitted creation passes both controller guards and reaches the write p
             [creator('manager', [7]), body({ role: 'user', branch_ids: [7] })],
             [creator('floor_manager', [7]), body({ role: 'user', branch_ids: [7] })],
             [creator('floor_manager', [7]), body({ role: 'greeter', branch_ids: [7] })],
+            // Other Staff: no email and no password is a complete account.
+            [creator('manager', [7]), body({ role: 'other_staff', email: '', password: '', branch_ids: [7] })],
+            [creator('branch_manager', [7]), body({ role: 'other_staff', email: null, password: undefined, branch_ids: [7] })],
             // Legacy single field, inside the creator's own showrooms.
             [creator('manager', [7]), { ...body({ role: 'floor_manager' }), branch_ids: undefined, branch_id: 7 }],
         ];
@@ -393,7 +398,7 @@ test('the directory read admits the three rungs and refuses every other non-admi
             assert.equal(result.status, 500, 'the stubbed database, not a permission refusal');
         }
         // No rung at all: refused at the gate and, separately, in the controller.
-        for (const role of ['user', 'greeter', 'inventory', 'vendor']) {
+        for (const role of ['user', 'greeter', 'other_staff', 'inventory', 'vendor']) {
             const gated = await invokeRoute('get', '/users', { user: creator(role) });
             assert.equal(gated.status, 403, `${role} is refused at the gate`);
             const direct = await controllerList(creator(role));
@@ -431,7 +436,7 @@ const capturedStatements = async (run) => {
    beside it. It is DERIVED from the ladder so it cannot become a fourth list
    that drifts from the other three. */
 test('the roles a showroom rung may see are derived from the ladder, and are the showroom roles only', () => {
-    assert.deepEqual([...SHOWROOM_ACCOUNT_ROLES].sort(), ['branch_manager', 'floor_manager', 'greeter', 'manager', 'user']);
+    assert.deepEqual([...SHOWROOM_ACCOUNT_ROLES].sort(), ['branch_manager', 'floor_manager', 'greeter', 'manager', 'other_staff', 'user']);
     // Every rung that may create, and everything those rungs may create.
     const derived = new Set([...SHOWROOM_ACCOUNT_CREATOR_ROLES,
         ...[...SHOWROOM_ACCOUNT_CREATOR_ROLES].flatMap((role) => [...rolesCreatableBy(role)])]);
@@ -461,7 +466,7 @@ test('a scoped listing is ANDed with every filter, never selects an admin, and c
         assert.match(sql, /e\.role = ANY\(\$1\)/, 'showroom roles only');
         assert.match(sql, /e\.branch_ids && \$2::int\[\]/, 'the viewer’s own showrooms');
         assert.equal(/FROM admins/.test(sql), false, 'no admin account is selected, in rows or in the count');
-        assert.deepEqual([...params[0]].sort(), ['branch_manager', 'floor_manager', 'greeter', 'manager', 'user']);
+        assert.deepEqual([...params[0]].sort(), ['branch_manager', 'floor_manager', 'greeter', 'manager', 'other_staff', 'user']);
         assert.deepEqual(params[1], [7]);
     }
     // include_admins cannot re-admit them: a scoped read is never head office's.
@@ -470,7 +475,7 @@ test('a scoped listing is ANDed with every filter, never selects an admin, and c
     });
     for (const { sql, params } of seen) {
         assert.equal(/FROM admins/.test(sql), false, 'include_admins cannot widen a scoped read');
-        assert.deepEqual([...params[0]].sort(), ['branch_manager', 'floor_manager', 'greeter', 'manager', 'user']);
+        assert.deepEqual([...params[0]].sort(), ['branch_manager', 'floor_manager', 'greeter', 'manager', 'other_staff', 'user']);
     }
 
     // A branch_id filter NARROWS: every condition is present, ANDed.
@@ -568,7 +573,7 @@ test('an edit is refused before any database read when the request itself would 
         }
         // A rung with no showroom of its own, and a role with no rung at all.
         assert.equal((await controllerUpdate(creator('manager', []), { id: 900 }, editBody())).status, 403);
-        for (const role of ['user', 'greeter', 'inventory', 'vendor']) {
+        for (const role of ['user', 'greeter', 'other_staff', 'inventory', 'vendor']) {
             assert.equal((await controllerUpdate(creator(role, [7]), { id: 900 }, editBody())).status, 403, role);
         }
         assert.equal(counter.queries, 0, 'no refused edit reached a database, so nothing could be written');

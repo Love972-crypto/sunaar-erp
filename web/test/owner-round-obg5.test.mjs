@@ -500,7 +500,8 @@ test('Account ladder: nobody creates or edits their own role or above — greete
        owner's call; what this test pins is that adding it cannot break the
        ladder: it sits at the bottom next to `user`, creates nobody, and is
        never a showroom rung that may see or edit accounts. */
-    const RANK = { super_admin: 0, admin: 1, branch_manager: 2, manager: 3, floor_manager: 4, user: 5, greeter: 5, inventory: 5 };
+    // other_staff (owner 1-Oct-2026) sits at the bottom with user and greeter.
+    const RANK = { super_admin: 0, admin: 1, branch_manager: 2, manager: 3, floor_manager: 4, user: 5, greeter: 5, other_staff: 5, inventory: 5 };
     for (const [creator, creatable] of Object.entries(ACCOUNT_CREATE_LADDER)) {
         for (const role of creatable) {
             assert.ok(role in RANK, `${role} has a known place on the ladder`);
@@ -511,6 +512,7 @@ test('Account ladder: nobody creates or edits their own role or above — greete
     }
     assert.deepEqual(rolesCreatableBy({ role: 'greeter' }), [], 'a greeter creates nobody');
     assert.deepEqual(rolesCreatableBy({ role: 'user' }), [], 'nor does a user');
+    assert.deepEqual(rolesCreatableBy({ role: 'other_staff' }), [], 'nor does Other Staff');
     assert.equal(isShowroomAccountRole({ role: 'greeter' }), false, 'a greeter never sees the Users list');
     assert.deepEqual([...SHOWROOM_ACCOUNT_ROLES].sort(), ['branch_manager', 'floor_manager', 'manager']);
 
@@ -533,7 +535,10 @@ test('Account ladder: nobody creates or edits their own role or above — greete
     };
     for (const [role, actor] of Object.entries(actors)) {
         for (const target of Object.keys(RANK)) {
-            const expected = RANK[target] > RANK[role] && target !== 'inventory';
+            /* Owner 1-Oct-2026: Branch Manager and Manager add Other Staff; a
+               Floor Manager does not, so cannot edit one either. */
+            const expected = RANK[target] > RANK[role] && target !== 'inventory'
+                && !(role === 'floor_manager' && target === 'other_staff');
             assert.equal(canEditAccount(actor, employee(target)), expected, `${role} editing a ${target}: ${expected}`);
             assert.equal(canEditAccount(actor, employee(target, [101, 102])), false,
                 `${role} may not edit a ${target} who also works in a showroom it cannot see`);

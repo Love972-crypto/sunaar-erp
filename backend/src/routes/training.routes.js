@@ -18,6 +18,7 @@ router.use(requireRole(
     'floor_manager',
     'inventory',
     'user',
+    'other_staff',   // owner 1-Oct-2026: an Other Staff login sees Training + its own incentive
 ));
 
 const allowAdmin = requireRole('super_admin', 'admin');

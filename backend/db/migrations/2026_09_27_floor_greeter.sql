@@ -6,10 +6,13 @@
 -- crm.floor_visits     the handoff and its outcome
 -- crm.floor_gate_notes a customer who asked for an absent RSO and left
 
+-- KEEP IN STEP with schema.sql's employees_role_check: this file re-runs on
+-- every deploy, and a list missing a role in use fails it ('other_staff',
+-- owner 1-Oct-2026).
 ALTER TABLE hr.employees DROP CONSTRAINT IF EXISTS employees_role_check;
 ALTER TABLE hr.employees
     ADD CONSTRAINT employees_role_check
-    CHECK (role IN ('branch_manager', 'manager', 'floor_manager', 'user', 'greeter', 'inventory'));
+    CHECK (role IN ('branch_manager', 'manager', 'floor_manager', 'user', 'greeter', 'inventory', 'other_staff'));
 
 CREATE TABLE IF NOT EXISTS crm.floor_roster (
     branch_id   INTEGER     NOT NULL REFERENCES core.branches(id),

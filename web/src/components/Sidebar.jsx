@@ -84,7 +84,16 @@ const NAV = [
         to: '/training',
         label: 'Training & Resources',
         icon: IconPlay,
-        rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user'],
+        rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user', 'other_staff'],
+    },
+    {
+        /* Other Staff (owner 1-Oct-2026): their own incentive, outside the
+           Sales group they cannot otherwise open. */
+        type: 'item',
+        to: '/sales/incentive',
+        label: 'My Incentive (₹)',
+        icon: IconRupee,
+        rolesOnly: ['other_staff'],
     },
     {
         type: 'group',

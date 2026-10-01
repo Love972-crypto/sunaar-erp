@@ -16,6 +16,7 @@ const ROLE_DISPLAY = {
     inventory:      'Inventory',
     user:           'User',
     greeter:        'Greeter',
+    other_staff:    'Other Staff',
     vendor:         'Vendor',
 };
 

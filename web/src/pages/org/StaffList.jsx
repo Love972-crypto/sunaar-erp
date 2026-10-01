@@ -49,6 +49,9 @@ function StaffDirectory({ actorKey }) {
     const [rowAction, setRowAction] = useState(null);
     const [actionFailure, setActionFailure] = useState('');
     const [bulkOpen, setBulkOpen] = useState(false);
+    const [moveOpen, setMoveOpen] = useState(false);
+    const [moveFailure, setMoveFailure] = useState('');
+    const [moveResult, setMoveResult] = useState(null);
     const nameRef = useRef(null);
     const addRef = useRef(null);
     const failureRef = useRef(null);
@@ -132,6 +135,18 @@ function StaffDirectory({ actorKey }) {
         } catch (error) { setActionFailure(getApiErrorMessage(error, 'The change could not be saved. Try again.')); }
         finally { finish(); }
     };
+    /* Owner 1-Oct-2026: Other Staff live in Users now, as the role Other Staff. */
+    const onMoveToUsers = async () => {
+        if (!begin('move')) return;
+        setMoveFailure('');
+        try {
+            const result = await orgApi.staffMoveToUsers();
+            setMoveOpen(false); setMoveResult(result);
+            toast.success(`Moved ${orgCount(result.moved)} to Users${result.linked ? ` · ${orgCount(result.linked)} existing login${result.linked === 1 ? '' : 's'} switched on` : ''}.`);
+            for (const key of ['staff', 'users']) queryClient.invalidateQueries({ queryKey: ['org', key] });
+        } catch (error) { setMoveFailure(getApiErrorMessage(error, 'Nothing was moved. Try again.')); }
+        finally { finish(); }
+    };
     const onBulkUpload = async (file) => { const result = await orgApi.staffBulk(file); queryClient.invalidateQueries({ queryKey: ['org', 'staff'] }); return result; };
     const onExport = async () => {
         if (!begin('export')) return;
@@ -206,6 +221,7 @@ function StaffDirectory({ actorKey }) {
                         <Button label="Refresh" variant="ghost" disabled={busy} onClick={listQ.refetch} />
                         <Button label="Bulk upload" variant="ghost" disabled={busy} onClick={() => setBulkOpen(true)} />
                         <Button label="Export filtered" variant="ghost" disabled={busy} onClick={onExport} />
+                        <Button label="Move Other Staff to Users" variant="ghost" disabled={busy} onClick={() => { setMoveFailure(''); setMoveOpen(true); }} />
                     </>
                 )}
             />
@@ -328,6 +344,20 @@ function StaffDirectory({ actorKey }) {
                     {actionChanged && <span className="org-staff-action-error" role="status">This record changed. Review the latest row before continuing.</span>}
                     {actionFailure && <span className="org-staff-action-error" role="alert">{actionFailure}</span>}</>}
                 onCancel={() => { if (!pending.current) setRowAction(null); }} onConfirm={onRowAction} />
+            {moveResult ? (
+                <Banner
+                    tone={moveResult.skipped?.length ? 'warning' : 'success'}
+                    title={`Moved ${orgCount(moveResult.moved)} to Users as Other Staff${moveResult.linked ? `; ${orgCount(moveResult.linked)} existing login${moveResult.linked === 1 ? '' : 's'} now count${moveResult.linked === 1 ? 's' : ''} in Other Staff incentive` : ''}`}
+                    body={moveResult.skipped?.length
+                        ? `Left here (${moveResult.skipped.length}): ${moveResult.skipped.map((s) => `${s.full_name || 'Name not recorded'} (${s.emp_code}) · ${s.reason}`).join(' ')}`
+                        : 'Nothing was left behind. Add an email and password on Users for anyone who should sign in.'}
+                    action={<Button label="Dismiss" variant="ghost" onClick={() => setMoveResult(null)} />}
+                />
+            ) : null}
+            <ConfirmDialog open={moveOpen} busy={operation === 'move'} tone="primary" title="Move Other Staff to Users?" confirmLabel="Move to Users"
+                message={<>Every active Other Staff record becomes a Users account with the role Other Staff: same name, employee code and showroom, no email and no sign-in. Their incentive does not change. An employee code that already has a login is never duplicated: an Inventory or Branch Manager login whose showrooms include this one is switched on to count in Other Staff incentive there; any other stays here and is listed.
+                    {moveFailure && <span className="org-staff-action-error" role="alert">{moveFailure}</span>}</>}
+                onCancel={() => { if (!pending.current) setMoveOpen(false); }} onConfirm={onMoveToUsers} />
             <BulkUploadDialog open={bulkOpen} title="Bulk Upload - Staff" templateNote="Branch Code must match the active showroom roster. Role accepts Other Staff or legacy Floor Manager; blank uses Other Staff. Imported staff are Active. Login account employee codes cannot be added here."
                 acceptedColumns={['Employee Code', 'Branch Code', 'Name', 'Role']} maxFileBytes={8 * 1024 * 1024} onClose={() => setBulkOpen(false)} onDownloadTemplate={orgApi.staffTemplate} onUpload={onBulkUpload} />
         </Surface>

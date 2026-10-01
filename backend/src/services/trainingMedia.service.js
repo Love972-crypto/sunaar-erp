@@ -9,6 +9,7 @@ export const INTERNAL_TRAINING_ROLES = Object.freeze([
     'floor_manager',
     'inventory',
     'user',
+    'other_staff',   // keep in step with routes/training.routes.js
 ]);
 
 const INTERNAL_ROLE_SET = new Set(INTERNAL_TRAINING_ROLES);

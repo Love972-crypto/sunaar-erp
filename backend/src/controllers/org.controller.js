@@ -1058,6 +1058,17 @@ export const bulkStaff = async (req, res) => {
     } catch (err) { failOrg(res, err); }
 };
 
+// Owner 1-Oct-2026: every active Other Staff record becomes a Users account
+// with the role Other Staff. See staffSvc.moveStaffToUsers.
+export const moveStaffToUsers = async (req, res) => {
+    try {
+        const result = await staffSvc.moveStaffToUsers(requestActor(req),
+            changeContext(req, 'POST /api/org/staff/move-to-users'));
+        bustAnalyticsCaches();
+        ok(res, result);
+    } catch (err) { failOrg(res, err); }
+};
+
 export const staffTemplate = (_req, res) => {
     // Branch Code maps to an existing showroom (e.g. CHK, MMK). Role is
     // "Floor Manager" or "Other Staff" (blank → Other Staff). Imported ACTIVE.

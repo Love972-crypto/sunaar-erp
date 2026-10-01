@@ -105,7 +105,11 @@ const CORE_STAFF_ROLES = ['super_admin', 'admin', 'branch_manager', 'manager', '
 const INVENTORY_ROLE = 'inventory';
 const FLOOR_GATE_ROLES = ['greeter', 'floor_manager', 'manager', 'branch_manager', 'admin', 'super_admin'];
 const STAFF_ROLES  = [...CORE_STAFF_ROLES, INVENTORY_ROLE]; // vendors are explicitly OUT
-const SHELL_ROLES = [...STAFF_ROLES, 'greeter'];
+/* Owner 1-Oct-2026: an Other Staff login opens Training and its own incentive. */
+const OTHER_STAFF_ROLE = 'other_staff';
+const SHELL_ROLES = [...STAFF_ROLES, 'greeter', OTHER_STAFF_ROLE];
+const TRAINING_ROLES = [...STAFF_ROLES, OTHER_STAFF_ROLE];
+const INCENTIVE_VIEW_ROLES = [...CORE_STAFF_ROLES, OTHER_STAFF_ROLE];
 const STOCK_VIEW_ROLES = ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', INVENTORY_ROLE]; // not 'user'
 /* Norm coverage (design D-Norm-coverage-to-order-t-1). Must equal
    NORM_COVERAGE_ROLES in web/src/pages/stock/components/NormCoverageSection.jsx
@@ -202,10 +206,10 @@ export default function App() {
                     <ProtectedRoute roles={PRIV_ROLES}><TrainingReports /></ProtectedRoute>
                 } />
                 <Route path="/training/:resourceId" element={
-                    <ProtectedRoute roles={STAFF_ROLES}><TrainingViewer /></ProtectedRoute>
+                    <ProtectedRoute roles={TRAINING_ROLES}><TrainingViewer /></ProtectedRoute>
                 } />
                 <Route path="/training" element={
-                    <ProtectedRoute roles={STAFF_ROLES}><TrainingLibrary /></ProtectedRoute>
+                    <ProtectedRoute roles={TRAINING_ROLES}><TrainingLibrary /></ProtectedRoute>
                 } />
 
                 {/* Stock — everyone authenticated; data is filtered by user.branch_ids
@@ -277,7 +281,7 @@ export default function App() {
                     <ProtectedRoute roles={CORE_STAFF_ROLES}><TargetDashboard /></ProtectedRoute>
                 }/>
                 <Route path="/sales/incentive" element={
-                    <ProtectedRoute roles={CORE_STAFF_ROLES}><RsoIncentivePayout /></ProtectedRoute>
+                    <ProtectedRoute roles={INCENTIVE_VIEW_ROLES}><RsoIncentivePayout /></ProtectedRoute>
                 }/>
                 <Route path="/sales/:cat"      element={
                     <ProtectedRoute roles={CORE_STAFF_ROLES}><SalesCategory /></ProtectedRoute>

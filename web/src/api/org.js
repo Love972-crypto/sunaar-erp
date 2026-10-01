@@ -87,6 +87,8 @@ export const orgApi = {
     staffUpdate:      (id, body)               => api.put(`/org/staff/${id}`, body).then(r => r.data),
     staffDelete:      (id)                     => api.delete(`/org/staff/${id}`).then(r => r.data),
     staffBulk:        (file)                   => uploadFile('/org/staff/bulk', file),
+    /* Owner 1-Oct-2026: every active Other Staff record becomes a Users account (role Other Staff). */
+    staffMoveToUsers: ()                       => api.post('/org/staff/move-to-users', {}).then(r => r.data),
     staffExport:      ()                       => downloadCsv('/org/staff/export', `staff-${new Date().toISOString().slice(0,10)}.csv`),
     staffTemplate:    ()                       => downloadCsv('/org/staff/template', 'staff-template.csv'),
 

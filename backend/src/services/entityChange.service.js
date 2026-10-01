@@ -53,7 +53,8 @@ const SOURCE_REF_MAX = 300;
    save or sign-in and are not edits. Secrets are never listed. Entity types
    without a list (W9-01's) store their state as given, minus secrets. */
 export const ENTITY_STATE_FIELDS = Object.freeze({
-    employee: Object.freeze(['id', 'emp_code', 'full_name', 'email', 'role', 'branch_id', 'branch_ids', 'is_active']),
+    /* other_staff_branch_id: the "count in Other Staff incentive" toggle - it moves pay. */
+    employee: Object.freeze(['id', 'emp_code', 'full_name', 'email', 'role', 'branch_id', 'branch_ids', 'is_active', 'other_staff_branch_id']),
     admin:    Object.freeze(['id', 'full_name', 'email', 'role', 'is_active']),
     /* sells is audited: marking a showroom a warehouse removes its vendor-order cap and
        takes it out of every target and sales total, so who did it and when must be on record. */

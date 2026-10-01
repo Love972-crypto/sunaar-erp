@@ -78,7 +78,7 @@ test('isolated PostgreSQL proves generic routes preserve dedicated admin surviva
             -- session_version mirrors migrations/2026_09_15_session_version.sql.
             CREATE TABLE identity.admins(id SERIAL PRIMARY KEY,full_name TEXT,email TEXT UNIQUE,password_hash TEXT,role TEXT,is_active BOOLEAN DEFAULT TRUE,last_login_at TIMESTAMPTZ,created_at TIMESTAMPTZ DEFAULT NOW(),updated_at TIMESTAMPTZ DEFAULT NOW(),session_version INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE hr.staff(id SERIAL PRIMARY KEY,emp_code TEXT);
-            CREATE TABLE hr.employees(id SERIAL PRIMARY KEY,emp_code TEXT UNIQUE,full_name TEXT,email TEXT,password_hash TEXT,role TEXT,branch_id INTEGER,branch_ids INTEGER[],is_active BOOLEAN DEFAULT TRUE,last_login_at TIMESTAMPTZ,created_at TIMESTAMPTZ DEFAULT NOW(),updated_at TIMESTAMPTZ DEFAULT NOW(),session_version INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE hr.employees(id SERIAL PRIMARY KEY,emp_code TEXT UNIQUE,full_name TEXT,email TEXT,password_hash TEXT,role TEXT,branch_id INTEGER,branch_ids INTEGER[],is_active BOOLEAN DEFAULT TRUE,last_login_at TIMESTAMPTZ,created_at TIMESTAMPTZ DEFAULT NOW(),updated_at TIMESTAMPTZ DEFAULT NOW(),session_version INTEGER NOT NULL DEFAULT 0,other_staff_branch_id INTEGER);
             INSERT INTO identity.admins(full_name,email,password_hash,role) VALUES
                 ('Synthetic owner','owner@example.invalid','not-a-real-hash','super_admin'),
                 ('Synthetic admin','admin@example.invalid','not-a-real-hash','admin');`);

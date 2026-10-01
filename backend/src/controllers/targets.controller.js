@@ -263,6 +263,11 @@ export const getIncentivePayout = async (req, res) => {
         const month = monthOf(req);
         const live = req.query.live === '1';
         const staffClass = req.query.staff_class;
+        /* An Other Staff login sees its own Other Staff row and nothing else:
+           the RSO and manager payouts read "not an RSO" as a showroom manager. */
+        if (req.user?.role === 'other_staff' && staffClass !== 'other_staff') {
+            throw httpError(403, 'You can see only your own Other Staff incentive.', 'OTHER_STAFF_OWN_ONLY');
+        }
         /* Live freshness (current month): pull the recent sales window from
            MSSQL first (coalesced + only-if-stale). Skipped for a finalized
            month being shown from its saved snapshot. */

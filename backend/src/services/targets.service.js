@@ -549,91 +549,34 @@ export const saveStoreTargets = async ({ month, rows, user, reason = null, sourc
    RSO SALARY + TARGETS
    ═══════════════════════════════════════════════════════════════════════ */
 
-/* ─── Who held which role when a month ended ─────────────────────────────
-   Owner 1-Oct-2026 ("role ke hisab se chale"): a person is paid under the
+/* ─── Paid by the role held now, until the month is finalized ────────────
+   Owner 1-Oct-2026: "role ke hisab se chale" — a person is paid under the
    role they hold, and changing someone's role moves their incentive by
-   itself. An RSO made Floor Manager is paid as a Floor Manager and their
-   saved RSO target stops counting; a Floor Manager made RSO leaves the Floor
-   Manager payout. A month is paid by the role held at its END (today, for
-   the running month), so a role changed in October never moves September.
-   That state is today's hr.employees / hr.staff rows with every change made
-   after the month ended undone: each create, edit, deactivate and delete of
-   an account or staff record writes its before/after state to
-   audit.entity_change_events in the same transaction (entityChange.service).
-   A month that ended before that history began cannot be rebuilt, so it is
-   paid exactly as before: today's rows, and every saved RSO target counts. */
+   itself. An RSO made Other Staff or Floor Manager leaves the RSO side,
+   target and all, and joins that role's payout; a Floor Manager made RSO
+   leaves the Floor Manager payout. "Incentive finalize karne se pehle pehle
+   hona chahiye, finalize ke baad hua to change nahi hoga": until a month is
+   finalized its payout follows the roles as they are now, and a finalized
+   month is a frozen snapshot that a later role change never touches (only an
+   admin's Re-finalize recomputes it, with the roles of that moment). */
 const RSO_ROLE = 'user';   // the RSO login role; role strings are payout maths, never rename one
 
-/* Table presence is kept once both are found (they are never dropped); a
-   missing one, as in a test database, is asked again on the next read. */
-let _peopleTables = null;
-const peopleTables = async () => {
-    if (_peopleTables?.staff && _peopleTables?.history) return _peopleTables;
-    const { rows } = await pool.query(`SELECT to_regclass('hr.staff') IS NOT NULL AS staff,
-            to_regclass('audit.entity_change_events') IS NOT NULL AS history`);
-    _peopleTables = { staff: rows[0]?.staff === true, history: rows[0]?.history === true };
-    return _peopleTables;
+/* hr.staff is kept once found (it is never dropped); a test database may not have it. */
+let _staffTable = false;
+const hasStaffTable = async () => {
+    if (_staffTable) return true;
+    const { rows } = await pool.query(`SELECT to_regclass('hr.staff') IS NOT NULL AS present`);
+    _staffTable = rows[0]?.present === true;
+    return _staffTable;
 };
 
-/** How the people of month `pm` ('YYYY-MM-01') can be read. `running`: the
- *  month has not ended, so today's rows are its end state. `undoFrom`: a past
- *  month the change history reaches; every change from that instant (the
- *  month's end, IST) on is undone. Neither: `known` is false. */
-const monthEndRead = async (pm) => {
-    const tables = await peopleTables();
-    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
-    const running = pm.slice(0, 7) >= today.slice(0, 7);
-    let undoFrom = null;
-    if (!running && tables.history) {
-        const [y, m] = pm.split('-').map(Number);
-        const end = new Date(`${m === 12 ? y + 1 : y}-${String(m === 12 ? 1 : m + 1).padStart(2, '0')}-01T00:00:00+05:30`);
-        const { rows } = await pool.query('SELECT MIN(created_at) AS t FROM audit.entity_change_events');
-        const from = rows[0]?.t ? new Date(rows[0].t) : null;
-        if (from && from <= end) undoFrom = end;
-    }
-    return { staff: tables.staff, running, undoFrom, known: running || undoFrom !== null };
-};
-
-/** SQL `WITH` items emp_at and staff_at: hr.employees and hr.staff as they
- *  stood when the month ended (monthEndRead). Pushes its own parameter. */
-const peopleAtSql = (read, params) => {
-    let changed = 'SELECT NULL::text AS entity_type, NULL::bigint AS entity_id, NULL::jsonb AS before_state WHERE FALSE';
-    if (read.undoFrom) {
-        params.push(read.undoFrom);
-        changed = `SELECT DISTINCT ON (entity_type, entity_id) entity_type, entity_id, before_state
-                     FROM audit.entity_change_events
-                    WHERE entity_type IN ('employee', 'staff') AND created_at >= $${params.length}
-                    ORDER BY entity_type, entity_id, created_at, id`;
-    }
-    /* A record changed since the month ended reads as it was before the first
-       such change (not at all, if that change created it); any other record
-       reads as it is today. */
-    const asAt = (table, entityType, columns) => `
-        SELECT ${columns.map(([name]) => `r.${name}`).join(', ')} FROM ${table} r
-         WHERE NOT EXISTS (SELECT 1 FROM changed c WHERE c.entity_type = '${entityType}' AND c.entity_id = r.id)
-        UNION ALL
-        SELECT ${columns.map(([name]) => `b.${name}`).join(', ')}
-          FROM changed c, jsonb_to_record(c.before_state) AS b(${columns.map(([name, type]) => `${name} ${type}`).join(', ')})
-         WHERE c.entity_type = '${entityType}' AND c.before_state IS NOT NULL`;
-    const employee = [['emp_code', 'text'], ['full_name', 'text'], ['role', 'text'], ['branch_id', 'int'], ['is_active', 'boolean']];
-    const staff = [['emp_code', 'text'], ['full_name', 'text'], ['staff_role', 'text'], ['branch_id', 'int'], ['is_active', 'boolean']];
-    const noStaff = `SELECT ${staff.map(([name, type]) => `NULL::${type} AS ${name}`).join(', ')} WHERE FALSE`;
-    return `WITH changed AS (${changed}),
-         emp_at AS (${asAt('hr.employees', 'employee', employee)}),
-         staff_at AS (${read.staff ? asAt('hr.staff', 'staff', staff) : noStaff})`;
-};
-
-/** The role on record for each rso_key when month `pm` ended: an active login
- *  account's role, else an active staff record's, else an inactive login
- *  account's. `known` is false for a month before the change history. */
-const rolesAtMonthEnd = async (pm) => {
-    const read = await monthEndRead(pm);
-    if (!read.known) return { known: false, roleOf: new Map() };
-    const params = [];
-    const { rows } = await pool.query(`${peopleAtSql(read, params)}
-        SELECT emp_code, role, is_active, FALSE AS staff_record FROM emp_at
-        UNION ALL
-        SELECT emp_code, staff_role, is_active, TRUE FROM staff_at`, params);
+/** The role on record for each rso_key now: an active login account's role,
+ *  else an active staff record's, else an inactive login account's. A key
+ *  with none is an RSO imported by emp code who has no login yet. */
+const currentRoles = async () => {
+    const staff = await hasStaffTable();
+    const { rows } = await pool.query(`SELECT emp_code, role, is_active, FALSE AS staff_record FROM hr.employees
+        ${staff ? 'UNION ALL SELECT emp_code, staff_role, is_active, TRUE FROM hr.staff' : ''}`);
     const rank = (r) => (r.staff_record ? (r.is_active ? 2 : 0) : (r.is_active ? 3 : 1));
     const best = new Map();
     for (const r of rows) {
@@ -641,8 +584,10 @@ const rolesAtMonthEnd = async (pm) => {
         const held = key ? best.get(key) : null;
         if (key && rank(r) > (held ? rank(held) : 0)) best.set(key, r);
     }
-    return { known: true, roleOf: new Map([...best].map(([key, r]) => [key, r.role])) };
+    return new Map([...best].map(([key, r]) => [key, r.role]));
 };
+/** True when a role is on record for the key and it is not RSO. */
+const notAnRso = (roleOf, key) => { const role = roleOf.get(key); return Boolean(role) && role !== RSO_ROLE; };
 
 /* Live maps for emp-code → RSO employee (role 'user') and branch id → branch.
    Branch is resolved LIVE from hr.employees so that importing a target by emp
@@ -666,20 +611,21 @@ const liveBranchMaps = async () => {
 
 /** Saved RSO salaries + targets for the month (for the dashboard). Branch is
  *  resolved LIVE from the employee record (emp code); non-admins are scoped
- *  by that resolved branch. A saved target counts only for someone who was an
- *  RSO when the month ended (rolesAtMonthEnd); the others come back in
- *  `not_rso` with the role they held, so a page can say why they are absent. */
-export const getRsoSaved = async ({ month, user, scheme: schemeArg }) => {
+ *  by that resolved branch. A saved target counts only for someone who is an
+ *  RSO now (currentRoles); the others come back in `not_rso` with their role,
+ *  so a page can say why they are absent. byRole false skips that filter: a
+ *  finalized snapshot is scoped by showroom only, never re-judged by role. */
+export const getRsoSaved = async ({ month, user, scheme: schemeArg, byRole = true }) => {
     const scheme = schemeArg !== undefined ? schemeArg : await getScheme(month);
     if (!scheme) return { scheme: null, salaries: [], targets: [], not_rso: [] };
     const allow = allowedBranchIds(user);
     if (allow !== null && !allow.length) return { scheme, salaries: [], targets: [], not_rso: [] };
 
-    const [{ empByKey, branchById }, sal, tgt, roles] = await Promise.all([
+    const [{ empByKey, branchById }, sal, tgt, roleOf] = await Promise.all([
         liveBranchMaps(),
         pool.query(`SELECT rso_key, rso_name, emp_code, salary, branch_id FROM targets.rso_salary WHERE scheme_id = $1`, [scheme.id]),
         pool.query(`SELECT rso_key, head_slug, method, multiple, param, resolved_value FROM targets.rso_targets WHERE scheme_id = $1`, [scheme.id]),
-        rolesAtMonthEnd(normMonth(month)),
+        byRole ? currentRoles() : new Map(),
     ]);
 
     const salaries = [], notRso = [];
@@ -689,9 +635,8 @@ export const getRsoSaved = async ({ month, user, scheme: schemeArg }) => {
         if (allow !== null && (branchId == null || !allow.includes(Number(branchId)))) continue;
         /* Paid by role (owner 1-Oct-2026). A key with no role on record at all
            is an RSO imported by emp code who has no login yet: still counted. */
-        const role = roles.roleOf.get(r.rso_key);
-        if (roles.known && role && role !== RSO_ROLE) {
-            notRso.push({ rso_key: r.rso_key, emp_code: r.emp_code, rso_name: r.rso_name, role, branch_id: branchId });
+        if (notAnRso(roleOf, r.rso_key)) {
+            notRso.push({ rso_key: r.rso_key, emp_code: r.emp_code, rso_name: r.rso_name, role: roleOf.get(r.rso_key), branch_id: branchId });
             continue;
         }
         // DISPLAY showroom = only the created user's assigned branch (Org→Users); "—" otherwise
@@ -715,14 +660,14 @@ export const getRsoGrid = async ({ month, user, page = 1, perPage = PAGINATION_P
     const ownKey = user?.role === 'user' ? keyFromEmpCode(user.emp_code) : null;
     if (user?.role === 'user' && !ownKey) return { scheme, rows: [], page: 1, perPage, total: 0 };
 
-    const [{ empByKey, branchById }, roles] = await Promise.all([
+    const [{ empByKey, branchById }, roleOf] = await Promise.all([
         liveBranchMaps(),
-        /* Display only, the "not counted" badge: a failed read leaves the badge
-           off rather than the page empty. The payout's own read (getRsoSaved)
-           is never softened like this. */
-        rolesAtMonthEnd(normMonth(month)).catch((e) => {
-            console.warn('[targets] roles at month end unavailable for the RSO grid:', e.message);
-            return { known: false, roleOf: new Map() };
+        /* Display only (who is listed): a failed read lists everyone with a
+           saved target rather than leaving the page empty. The payout's own
+           read (getRsoSaved) is never softened like this. */
+        currentRoles().catch((e) => {
+            console.warn('[targets] roles unavailable for the RSO grid:', e.message);
+            return new Map();
         }),
     ]);
 
@@ -757,9 +702,10 @@ export const getRsoGrid = async ({ month, user, page = 1, perPage = PAGINATION_P
             const t = tgtMap.get(`${key}|${slug}`);
             heads[slug] = t ? { method: t.method, multiple: t.multiple, param: t.param } : {};
         }
-        /* Someone who was not an RSO when the month ended keeps their saved
-           target here, but the payout does not count it (getRsoSaved). */
-        const role = roles.known ? roles.roleOf.get(key) : null;
+        /* Paid by role (owner 1-Oct-2026): someone who is no longer an RSO
+           (made Other Staff, Floor Manager…) leaves the RSO list, target and
+           all; the payout does not count a target they kept. */
+        if (notAnRso(roleOf, key)) continue;
         all.push({
             emp_code: emp?.emp_code ?? sal?.emp_code ?? key.replace(/^E:/, ''),
             rso_key: key, no_emp_code: false, user_exists: !!emp,
@@ -767,7 +713,6 @@ export const getRsoGrid = async ({ month, user, page = 1, perPage = PAGINATION_P
             branch_id: branchId, branch_code: br?.code ?? null, branch_name: br?.name ?? null,
             salary: sal?.salary ?? '',
             heads,
-            ...(role && role !== RSO_ROLE ? { not_rso_role: role } : {}),
         });
     }
     all.sort((a, b) => String(a.rso_name || a.emp_code).localeCompare(String(b.rso_name || b.emp_code)));
@@ -1596,6 +1541,16 @@ export const saveIncentiveConfig = async ({ month, payload, user, reason = null,
    diamond & antique) is applied at compute time. See /docs/scoring.md §5b.
    ─────────────────────────────────────────────────────────────────── */
 export const STAFF_CLASSES = ['store_manager', 'floor_manager', 'other_staff'];
+/* Login roles each staff class pays (store_manager = role 'manager', in its own
+   roster query). Owner 1-Oct-2026: a greeter is paid as Other Staff. */
+const STAFF_CLASS_LOGIN_ROLES = { floor_manager: ['floor_manager'], other_staff: ['other_staff', 'greeter'] };
+/* An Other Staff login sees the Other Staff payout and, in it, only its own
+   row (owner 1-Oct-2026: "Training + apna incentive"). Every other scope rule
+   here reads "not an RSO" as a showroom manager, so this one is explicit. */
+const OWN_ROW_ROLE = 'other_staff';
+const isOwnRow = (user, row) =>
+    String(row?.emp_code ?? '').trim().toUpperCase() === String(user?.emp_code ?? '').trim().toUpperCase()
+    && String(user?.emp_code ?? '').trim() !== '';
 export const STAFF_HEADS   = ['sale', 'diamond', 'antique', 'kitty'];
 
 const sl = (threshold_pct, rate, rate_type) => ({ threshold_pct, rate, rate_type });
@@ -1740,15 +1695,17 @@ const pickStaffIdx = (ladder, val) => {
  *    · kitty   → by kitty achievement %; flat ₹ OR % of collection
  *  Gate: store total sale < 80% → one slab DOWN on diamond & antique.
  *  Roster: store_manager = hr.employees role 'manager'; floor_manager lives in
- *  hr.employees too since it became a login role (2026-09); other_staff is
- *  still hr.staff. See the roster query below for why it UNIONs both.
+ *  hr.employees too since it became a login role (2026-09); other_staff moved
+ *  there as a role on 1-Oct-2026. See the roster query below for why it UNIONs both.
  *  Role-scoped: admin = all · branch_manager/manager = own branch(es) ·
- *  user (RSO) = none. Always live (no snapshot — RSO finalize is separate). */
+ *  other_staff = own row of the Other Staff payout only · user (RSO) = none.
+ *  Always live (no snapshot — RSO finalize is separate). */
 export const computeStaffPayout = async ({ month, staffClass, user }) => {
     if (!STAFF_CLASSES.includes(staffClass)) throw Object.assign(new Error('Invalid staff class.'), { status: 400 });
     const cfg = await getStaffIncentiveConfig({ month, staffClass });
     const empty = () => ({ month: normMonth(month).slice(0, 7), scheme: cfg.scheme || null, locked: cfg.locked, staff_class: staffClass, grandTotal: 0, rows: [], finalized: false });
     if (user?.role === 'user') return empty();                 // RSOs have no staff payout
+    if (user?.role === OWN_ROW_ROLE && (staffClass !== 'other_staff' || !String(user.emp_code ?? '').trim())) return empty();
 
     /* OWNER_DECISIONS batch 19: every synced source is read through
        incentiveSources() - a failed read refuses the payout (409, source
@@ -1769,18 +1726,16 @@ export const computeStaffPayout = async ({ month, staffClass, user }) => {
     const ladders = {};
     for (const h of STAFF_HEADS) ladders[h] = [...(cfg.slabs[h] || [])].sort((a, b) => Number(a.threshold_pct) - Number(b.threshold_pct));
 
-    /* roster (branch-scoped for non-admins). Paid by the role held when the
-       month ended (owner 1-Oct-2026, see rolesAtMonthEnd): emp_at / staff_at
-       are hr.employees / hr.staff as they stood then, so an RSO made Floor
-       Manager joins this roster from that month and a role changed later
-       never moves a month already over. */
+    /* roster (branch-scoped for non-admins): who holds this role now. Paid by
+       role (owner 1-Oct-2026): an RSO made Floor Manager or Other Staff joins
+       this roster by that change alone; a finalized month is a snapshot and
+       does not move (see currentRoles). */
     const allow = allowedBranchIds(user);                      // null = all branches
     if (allow !== null && !allow.length) return empty();
     const params = [];
-    const people = peopleAtSql(await monthEndRead(normMonth(month)), params);
     let inner;
     if (staffClass === 'store_manager') {
-        inner = `SELECT emp_code, full_name, branch_id FROM emp_at
+        inner = `SELECT emp_code, full_name, branch_id FROM employees
                   WHERE role='manager' AND is_active=TRUE AND branch_id IS NOT NULL`;
     } else {
         /* floor_manager became a LOGIN role in 2026-09 and its people moved to
@@ -1789,18 +1744,29 @@ export const computeStaffPayout = async ({ month, staffClass, user }) => {
            sits on — a payout that silently returns an empty roster looks
            exactly like "nobody earned anything" and raises no error. UNION,
            not UNION ALL: a row present in both tables must be paid once. */
-        params.push(staffClass);
-        const role = `$${params.length}`;
-        inner = `SELECT emp_code, full_name, branch_id FROM emp_at
-                  WHERE role=${role} AND is_active=TRUE AND branch_id IS NOT NULL
+        params.push(STAFF_CLASS_LOGIN_ROLES[staffClass], staffClass);
+        inner = `SELECT emp_code, full_name, branch_id FROM employees
+                  WHERE role = ANY($1::text[]) AND is_active=TRUE AND branch_id IS NOT NULL
                  UNION
-                 SELECT emp_code, full_name, branch_id FROM staff_at
-                  WHERE staff_role=${role} AND is_active=TRUE`;
+                 SELECT emp_code, full_name, branch_id FROM staff
+                  WHERE staff_role=$2 AND is_active=TRUE`;
+        /* "Count in Other Staff incentive" (owner 1-Oct-2026): an inventory or
+           branch-manager login switched on for ONE of its showrooms is paid
+           here as that showroom's Other Staff, and nowhere else. */
+        if (staffClass === 'other_staff') {
+            inner += `
+                 UNION
+                 SELECT emp_code, full_name, other_staff_branch_id FROM employees
+                  WHERE other_staff_branch_id IS NOT NULL AND is_active=TRUE`;
+        }
     }
     /* The branch filter wraps the UNION — appended with AND it would bind to
        the last SELECT only, quietly leaking other branches into the roster. */
-    let sql = `${people} SELECT emp_code, full_name, branch_id FROM (${inner}) roster`;
-    if (allow !== null) { params.push(allow); sql += ` WHERE branch_id = ANY($${params.length}::int[])`; }
+    let sql = `SELECT emp_code, full_name, branch_id FROM (${inner}) roster`;
+    const where = [];
+    if (allow !== null) { params.push(allow); where.push(`branch_id = ANY($${params.length}::int[])`); }
+    if (user?.role === OWN_ROW_ROLE) { params.push(String(user.emp_code ?? '').trim()); where.push(`UPPER(TRIM(emp_code)) = UPPER($${params.length})`); }
+    if (where.length) sql += ` WHERE ${where.join(' AND ')}`;
     const { rows: roster } = await pool.query(sql + ' ORDER BY full_name', params);
 
     const headPay = (head, thresholdVal, baseValue, gate) => {
@@ -2015,6 +1981,7 @@ export const loadStaffPayout = async ({ month, staffClass, user, live = false })
             total: Number(r.total), ...unpackPayoutBreakdown(r.breakdown),
         }));
         if (user?.role === 'user') mapped = [];                       // RSOs have no staff payout
+        else if (user?.role === OWN_ROW_ROLE) mapped = staffClass === 'other_staff' ? mapped.filter((r) => isOwnRow(user, r)) : [];
         else if (!seesAllBranches(user)) {                            // BM/manager → own branch(es)
             const allow = allowedBranchIds(user);
             if (allow !== null) { const set = new Set(allow.map(Number)); mapped = mapped.filter((r) => set.has(Number(r.branch_id))); }
@@ -3445,6 +3412,8 @@ export const copyScheme = async ({ fromMonth, toMonth, user, reason = null, sour
     const why = requireChangeReason(reason, 'copy targets into another month');
     const allow = allowedBranchIds(user);
     const scopeVals = allow === null ? null : (allow.length ? allow : [-1]);
+    const roleOf = await currentRoles();
+    const notRso = [...roleOf.keys()].filter((key) => notAnRso(roleOf, key));
 
     let broken;
     const client = await pool.connect();
@@ -3463,6 +3432,11 @@ export const copyScheme = async ({ fromMonth, toMonth, user, reason = null, sour
 
         const branchClause = scopeVals ? `AND branch_id = ANY($3::int[])` : '';
         const p = scopeVals ? [dest.id, src.id, scopeVals] : [dest.id, src.id];
+        /* Paid by role (owner 1-Oct-2026): someone who is not an RSO now (an
+           RSO made Other Staff or Floor Manager) does not get last month's
+           RSO salary and targets copied in. */
+        const pr = [...p, notRso];
+        const notRsoKeys = `$${pr.length}::text[]`;
 
         await client.query(
             `INSERT INTO targets.store_targets (scheme_id, branch_id, head_slug, tier, method, param, resolved_value, note)
@@ -3472,15 +3446,15 @@ export const copyScheme = async ({ fromMonth, toMonth, user, reason = null, sour
         await client.query(
             `INSERT INTO targets.rso_salary (scheme_id, branch_id, rso_key, rso_name, emp_code, salary)
              SELECT $1, branch_id, rso_key, rso_name, emp_code, salary
-               FROM targets.rso_salary WHERE scheme_id = $2 ${branchClause}
-             ON CONFLICT (scheme_id, rso_key) DO NOTHING`, p);
+               FROM targets.rso_salary WHERE scheme_id = $2 ${branchClause} AND rso_key <> ALL(${notRsoKeys})
+             ON CONFLICT (scheme_id, rso_key) DO NOTHING`, pr);
         await client.query(
             `INSERT INTO targets.rso_targets (scheme_id, rso_key, head_slug, method, multiple, param, resolved_value, note)
              SELECT $1, rt.rso_key, rt.head_slug, rt.method, rt.multiple, rt.param, rt.resolved_value, rt.note
-               FROM targets.rso_targets rt WHERE rt.scheme_id = $2
+               FROM targets.rso_targets rt WHERE rt.scheme_id = $2 AND rt.rso_key <> ALL(${notRsoKeys})
                ${scopeVals ? `AND EXISTS (SELECT 1 FROM targets.rso_salary rs
                    WHERE rs.scheme_id = rt.scheme_id AND rs.rso_key = rt.rso_key AND rs.branch_id = ANY($3::int[]))` : ''}
-             ON CONFLICT (scheme_id, rso_key, head_slug) DO NOTHING`, p);
+             ON CONFLICT (scheme_id, rso_key, head_slug) DO NOTHING`, pr);
 
         await writeTargetsChange(client, {
             entityType: 'target_scheme', schemeId: dest.id, action: 'copy', user, before,
@@ -4394,7 +4368,8 @@ export const loadIncentivePayout = async ({ month, user, live = false }) => {
             const own = keyFromEmpCode(user?.emp_code);
             mapped = own ? mapped.filter((r) => r.rso_key === own) : [];
         } else if (!seesAllBranches(user)) {                           // BM/manager → their branch (same as live)
-            const { salaries } = await getRsoSaved({ month, user });
+            /* Showroom scope only: a frozen snapshot is never re-judged by today's roles. */
+            const { salaries } = await getRsoSaved({ month, user, byRole: false });
             const allowed = new Set(salaries.map((s) => s.rso_key));
             mapped = mapped.filter((r) => allowed.has(r.rso_key));
         }

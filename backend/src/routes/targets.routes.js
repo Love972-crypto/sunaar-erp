@@ -23,10 +23,14 @@ router.use(requireAuth);
 const allowView = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user');
 const allowSet  = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager');
 const allowAdmin = requireRole('super_admin', 'admin');
+/* An Other Staff login reaches the payout page for its OWN Other Staff row
+   (owner 1-Oct-2026) and nothing else here. The controller refuses any other
+   class and the service keeps only the caller's row. */
+const allowPayoutView = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user', 'other_staff');
 
 /* meta */
 router.get('/heads',    allowView, ctrl.getHeads);
-router.get('/branches', allowView, ctrl.getBranches);
+router.get('/branches', allowPayoutView, ctrl.getBranches);
 router.get('/schemes',  allowView, ctrl.getSchemes);
 
 /* dashboard (target vs achievement) */
@@ -64,7 +68,7 @@ router.put ('/scoring', allowAdmin, ctrl.saveScoring);
 router.get ('/score-overrides',       allowAdmin, ctrl.getScoreOverrides);
 router.put ('/score-overrides',       allowAdmin, ctrl.saveScoreOverride);
 router.post('/score-overrides/clear', allowAdmin, ctrl.clearScoreOverride);
-router.get ('/incentive-payout',  allowView,  ctrl.getIncentivePayout);
+router.get ('/incentive-payout',  allowPayoutView, ctrl.getIncentivePayout);
 router.post('/incentive-finalize', allowAdmin, ctrl.finalizeIncentive);   // snapshot the month's payout
 router.get ('/incentive/special-template', allowSet,  ctrl.incentiveSpecialTemplate);
 router.post('/incentive/special-import',   allowAdmin, upload.single('file'), ctrl.incentiveSpecialImport);

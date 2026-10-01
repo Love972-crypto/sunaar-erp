@@ -518,7 +518,8 @@ CREATE TABLE hr.employees (
     role VARCHAR(20) NOT NULL CHECK (role IN ('branch_manager','manager','floor_manager','user','inventory')),
     branch_id INTEGER NOT NULL REFERENCES core.branches(id), branch_ids INTEGER[] NOT NULL DEFAULT '{}',
     is_active BOOLEAN NOT NULL DEFAULT TRUE, last_login_at TIMESTAMPTZ,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), session_version INTEGER NOT NULL DEFAULT 0);
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), session_version INTEGER NOT NULL DEFAULT 0,
+    other_staff_branch_id INTEGER REFERENCES core.branches(id));
 CREATE TABLE hr.staff (
     id SERIAL PRIMARY KEY, emp_code VARCHAR(40) UNIQUE NOT NULL, full_name VARCHAR(120) NOT NULL,
     staff_role VARCHAR(20) NOT NULL CHECK (staff_role IN ('floor_manager','other_staff')),

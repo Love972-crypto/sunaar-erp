@@ -3,7 +3,16 @@ import { isShowroomAccountRole, rolesCreatableBy } from '../../utils/permissions
 export const EMPLOYEE_ROLE_OPTIONS = [
     { value: 'inventory', label: 'Inventory' }, { value: 'branch_manager', label: 'Branch Manager' },
     { value: 'manager', label: 'Manager' }, { value: 'floor_manager', label: 'Floor Manager' }, { value: 'user', label: 'User' }, { value: 'greeter', label: 'Greeter' },
+    { value: 'other_staff', label: 'Other Staff' },
 ];
+/* Other Staff (owner 1-Oct-2026): the one role that may have no email, and
+   then no login. With an email and a password they sign in to Training and
+   their own incentive. Mirrors NO_LOGIN_ROLES in backend user.service.js. */
+export const NO_LOGIN_ROLE = 'other_staff';
+/* "Count in Other Staff incentive" for one of the account's own showrooms.
+   Mirrors OTHER_STAFF_TOGGLE_ROLES in backend user.service.js. */
+export const OTHER_STAFF_TOGGLE_ROLES = ['inventory', 'branch_manager'];
+export const takesOtherStaffToggle = (role) => OTHER_STAFF_TOGGLE_ROLES.includes(role);
 export const ADMIN_ROLE_OPTIONS = [{ value: 'super_admin', label: 'Super Admin' }, { value: 'admin', label: 'Admin' }];
 export const USER_STATUS_OPTIONS = [{ value: 'true', label: 'Active' }, { value: 'false', label: 'Inactive' }];
 export const isEmployeeRole = (role) => EMPLOYEE_ROLE_OPTIONS.some((option) => option.value === role);
@@ -48,22 +57,25 @@ export const userAssignments = (row) => userBranchIds(row).map((id) => {
 export const userForm = (row) => ({
     full_name: row?.full_name || '', email: row?.email || '', emp_code: row?.emp_code || '', role: row ? row.role || '' : 'user',
     branch_ids: userBranchIds(row), is_active: row ? (row.is_active === true ? 'true' : row.is_active === false ? 'false' : '') : 'true',
+    other_staff_branch_id: row?.other_staff_branch_id ? String(row.other_staff_branch_id) : '',
     password: '', password2: '',
 });
 // Credentials are deliberately excluded from every persisted draft snapshot.
 export const userDraftForm = (form) => ({
     full_name: form.full_name, email: form.email, emp_code: form.emp_code, role: form.role,
-    branch_ids: [...form.branch_ids], is_active: form.is_active,
+    branch_ids: [...form.branch_ids], is_active: form.is_active, other_staff_branch_id: form.other_staff_branch_id || '',
 });
 export const userDraftContext = (row) => row ? { ...Object.fromEntries([
-    'id', 'account_type', 'full_name', 'email', 'emp_code', 'role', 'branch_id', 'branch_ids', 'branches', 'branch_code', 'branch_name', 'is_active', 'updated_at',
+    'id', 'account_type', 'full_name', 'email', 'emp_code', 'role', 'branch_id', 'branch_ids', 'branches', 'branch_code', 'branch_name', 'is_active', 'other_staff_branch_id', 'updated_at',
 ].map((key) => [key, row[key]])), branches: row.branches?.map(branch => ({ id: branch.id, code: branch.code, name: branch.name })), branch_ids: row.branch_ids ? [...row.branch_ids] : row.branch_ids } : null;
 export const userFingerprint = (form) => JSON.stringify([userDraftForm(form), form.password || '', form.password2 || '']);
 export const userRecordFingerprint = (row) => JSON.stringify([userDraftForm(userForm(row)), row?.updated_at ?? null]);
 export const userPayload = (form, current = null) => ({
-    full_name: form.full_name.trim(), email: form.email.trim(), role: form.role,
+    // A blank email is no email (Other Staff only; every other role requires one).
+    full_name: form.full_name.trim(), email: form.email.trim() || null, role: form.role,
     emp_code: isEmployeeRole(form.role) ? form.emp_code.trim().toUpperCase() : null,
     branch_ids: isEmployeeRole(form.role) ? form.branch_ids.map(Number) : [],
+    ...(takesOtherStaffToggle(form.role) ? { other_staff_branch_id: form.other_staff_branch_id ? Number(form.other_staff_branch_id) : null } : {}),
     ...(!current ? { is_active: true } : ['true', 'false'].includes(form.is_active) ? { is_active: form.is_active === 'true' } : {}),
     ...(form.password ? { password: form.password } : {}),
 });
@@ -106,14 +118,23 @@ export const nextGreeterBranchIds = (role, branchIds, branches) => {
 
 export const validateUserForm = (form, { actor, current = null, branches = [], rosterReady = false, passwordReentry = false } = {}) => {
     const errors = {};
+    const noLogin = form.role === NO_LOGIN_ROLE;
+    const email = form.email.trim();
+    /* An Other Staff account with no email (the only kind the database allows)
+       that is given one signs in for the first time, so it needs a password
+       with it - which only an administrator sets on an existing account. */
+    const firstSignIn = current?.role === NO_LOGIN_ROLE && !String(current.email || '').trim() && Boolean(email);
     if (!form.full_name.trim()) errors.full_name = 'Name is required.';
-    if (!form.email.trim()) errors.email = 'Email is required.';
-    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) errors.email = 'Enter a valid email.';
+    if (!email) { if (!noLogin) errors.email = 'Email is required.'; }
+    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.email = 'Enter a valid email.';
+    else if (firstSignIn && isShowroomAccountRole(actor)) errors.email = 'Only an administrator can give this person a sign-in. Leave the email blank.';
+    if (noLogin && !email && form.password) errors.email = 'Add the email this password signs in with, or clear the password.';
     if (!userRoleOptions(actor, current).some((option) => option.value === form.role)) errors.role = 'Choose an available account role.';
     if (isEmployeeRole(form.role)) {
         if (!form.emp_code.trim()) errors.emp_code = 'Employee code is required.';
         if (!form.branch_ids.length) errors.branch_ids = 'At least one showroom is required.';
         else if (form.role === 'greeter' && form.branch_ids.length !== 1) errors.branch_ids = 'A greeter belongs to one showroom.';
+        else if (noLogin && form.branch_ids.length !== 1) errors.branch_ids = 'Other Staff belong to one showroom.';
         else if (form.role === 'greeter' && branches.some((branch) => String(branch.id) === String(form.branch_ids[0]) && !greeterShowroomOpen(branch))) {
             errors.branch_ids = 'A greeter belongs to one showroom that is open for customers.';
         }
@@ -125,7 +146,14 @@ export const validateUserForm = (form, { actor, current = null, branches = [], r
             else if (added.some((id) => !branches.some((branch) => String(branch.id) === String(id)))) errors.branch_ids = 'Choose new assignments from the active showroom roster.';
         }
     }
-    if (!current || form.password || form.password2 || passwordReentry) {
+    if (takesOtherStaffToggle(form.role) && form.other_staff_branch_id
+        && !form.branch_ids.map(String).includes(String(form.other_staff_branch_id))) {
+        errors.other_staff_branch_id = 'Choose one of this account’s own showrooms.';
+    }
+    const needsPassword = current
+        ? Boolean(form.password || form.password2 || passwordReentry || (firstSignIn && !isShowroomAccountRole(actor)))
+        : !noLogin || Boolean(email) || Boolean(form.password || form.password2);
+    if (needsPassword) {
         if (!form.password) errors.password = 'Password is required.';
         else if (form.password.length < 8) errors.password = 'Use at least 8 characters.';
         else if (!/[A-Z]/.test(form.password)) errors.password = 'Include an uppercase letter.';
@@ -152,6 +180,9 @@ const SAFE_ACCOUNT_MESSAGES = new Set([
     'Employee Code is required for this role.', 'At least one branch is required for this role.',
     'A greeter belongs to one showroom.',
     'A greeter belongs to one showroom that is open for customers.',
+    'Other Staff belong to one showroom.',
+    'To count this account in Other Staff incentive, choose one of its own showrooms.',
+    'An email lets this person sign in: set a password too, or leave the email blank.',
     'Showroom assignments must contain valid showroom IDs.', 'Choose new showroom assignments from the active roster.',
     'This Employee Code already belongs to a Staff record. Remove it from Staff first.',
     'This is the last active Super Admin. Promote another admin to Super Admin first.',
@@ -190,6 +221,8 @@ export const safeAccountFailure = (error, fallback) => {
     const response = error?.response;
     const message = response?.data?.message || error?.message;
     if (SAFE_ACCOUNT_MESSAGES.has(message)) return message;
+    // updateUser: "Set a password first: a <Role> account signs in."
+    if (typeof message === 'string' && /^Set a password first: a [A-Za-z ]{1,40} account signs in\.$/.test(message)) return message;
     /* A live refusal must be the 409 with its own code; a message restored from
        a saved draft (sanitizeUserDirectoryDraft) has no status or code and is
        judged on the template alone, so it survives the restore. */

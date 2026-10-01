@@ -79,19 +79,22 @@ CREATE TABLE IF NOT EXISTS identity.admins (
 
 CREATE INDEX IF NOT EXISTS idx_admins_email_lc ON identity.admins (LOWER(email));
 
--- ─── EMPLOYEES  (branch_manager, manager, user) ─────────────────────────
+-- ─── EMPLOYEES  (branch_manager, manager, user, …) ──────────────────────
+-- email and password_hash may be NULL only for 'other_staff' (an Other Staff
+-- member with no login): employees_login_check below.
 CREATE TABLE IF NOT EXISTS hr.employees (
     id            SERIAL PRIMARY KEY,
     emp_code      VARCHAR(40)  UNIQUE NOT NULL,
     full_name     VARCHAR(120) NOT NULL,
-    email         VARCHAR(180) UNIQUE NOT NULL,
-    password_hash VARCHAR(255) NOT NULL,
+    email         VARCHAR(180) UNIQUE,
+    password_hash VARCHAR(255),
     role          VARCHAR(20)  NOT NULL
-                  CHECK (role IN ('branch_manager', 'manager', 'floor_manager', 'user', 'greeter', 'inventory')),
+                  CHECK (role IN ('branch_manager', 'manager', 'floor_manager', 'user', 'greeter', 'inventory', 'other_staff')),
     branch_id     INTEGER      NOT NULL REFERENCES core.branches(id),
     is_active     BOOLEAN      NOT NULL DEFAULT TRUE,
     last_login_at TIMESTAMPTZ,
     session_version INTEGER NOT NULL DEFAULT 0,
+    other_staff_branch_id INTEGER REFERENCES core.branches(id),
     created_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
     updated_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
@@ -101,10 +104,26 @@ CREATE INDEX IF NOT EXISTS idx_employees_emp_code_uc ON hr.employees (UPPER(emp_
 CREATE INDEX IF NOT EXISTS idx_employees_branch      ON hr.employees (branch_id);
 
 -- Keep existing deployments in sync with the current employee role set.
+-- KEEP IN STEP with migrations/2026_09_27_floor_greeter.sql, which re-adds
+-- this same CHECK on every run: a list missing a role in use fails the deploy.
 ALTER TABLE hr.employees DROP CONSTRAINT IF EXISTS employees_role_check;
 ALTER TABLE hr.employees
     ADD CONSTRAINT employees_role_check
-    CHECK (role IN ('branch_manager', 'manager', 'floor_manager', 'user', 'greeter', 'inventory'));
+    CHECK (role IN ('branch_manager', 'manager', 'floor_manager', 'user', 'greeter', 'inventory', 'other_staff'));
+
+-- Owner 1-Oct-2026: Other Staff are Users too, paid by that role. Only that
+-- role may have no login (no email, no password); every other role signs in.
+ALTER TABLE hr.employees ALTER COLUMN email DROP NOT NULL;
+ALTER TABLE hr.employees ALTER COLUMN password_hash DROP NOT NULL;
+ALTER TABLE hr.employees DROP CONSTRAINT IF EXISTS employees_login_check;
+ALTER TABLE hr.employees
+    ADD CONSTRAINT employees_login_check
+    CHECK (role = 'other_staff' OR (email IS NOT NULL AND password_hash IS NOT NULL));
+
+-- The "count in Other Staff incentive" toggle: a login account with no
+-- incentive of its own (inventory, branch manager) counted as Other Staff of
+-- this one showroom. NULL = not counted.
+ALTER TABLE hr.employees ADD COLUMN IF NOT EXISTS other_staff_branch_id INTEGER REFERENCES core.branches(id);
 
 -- Multi-branch access: every employee carries a normalized array of branches.
 -- For manager / user / single-branch staff it'll have one element.

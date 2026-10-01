@@ -314,3 +314,79 @@ export const bulkInsertStaff = async (rows, actor, audit = {}) => {
     }
     return result;
 };
+
+/* Owner 1-Oct-2026: Other Staff are Users too. One admin action moves every
+   active Other Staff record into Users with the role 'other_staff': same emp
+   code, name and showroom, no email and no password - no login until someone
+   gives the account an email and password on Users. Their pay does not move:
+   the Other Staff payout pays that role wherever the person is recorded.
+   An emp code that already has a login account is never duplicated. When that
+   account's role may carry it (inventory, branch manager) and this showroom is
+   one of its own, it gets the "count in Other Staff incentive" toggle for this
+   showroom; anything else stays in Staff and is reported back. Every record is
+   moved in its own savepoint and audited both ways (the account's 'create' or
+   'update', and the staff record's 'delete'), all in one transaction; a
+   missing audit table stops the whole move. */
+const EMPLOYEE_STATE_SQL = 'id, emp_code, full_name, email, role, branch_id, branch_ids, is_active, other_staff_branch_id';
+const TOGGLE_ROLES = new Set(['inventory', 'branch_manager']);   // user.service OTHER_STAFF_TOGGLE_ROLES
+
+export const moveStaffToUsers = async (actor, audit = {}) => {
+    requireEntityActor(actor);
+    const result = { moved: 0, linked: 0, skipped: [] };
+    const client = await pool.connect();
+    let discardError;
+    try {
+        await client.query('BEGIN');
+        const { rows: staff } = await client.query(
+            `SELECT ${STAFF_STATE_SQL} FROM hr.staff WHERE staff_role = 'other_staff' AND is_active = TRUE ORDER BY id FOR UPDATE`);
+        for (const s of staff) {
+            const sourceRef = auditRef(audit, ` staff ${s.emp_code}`) ?? `move to Users, staff ${s.emp_code}`;
+            const skip = (reason) => result.skipped.push({ emp_code: s.emp_code, full_name: s.full_name, reason });
+            await client.query('SAVEPOINT move_one');
+            try {
+                const { rows: [login] } = await client.query(
+                    `SELECT ${EMPLOYEE_STATE_SQL} FROM hr.employees WHERE UPPER(TRIM(emp_code)) = UPPER(TRIM($1)) FOR UPDATE`, [s.emp_code]);
+                if (login && !(TOGGLE_ROLES.has(login.role) && (login.branch_ids || []).map(Number).includes(Number(s.branch_id)))) {
+                    await client.query('ROLLBACK TO SAVEPOINT move_one');
+                    skip(TOGGLE_ROLES.has(login.role)
+                        ? `Already a ${login.role} login whose showrooms do not include this one - set its Other Staff toggle on Users.`
+                        : `Already a ${login.role} login - change that account on Users instead.`);
+                    continue;
+                }
+                if (login) {
+                    const { rows: [after] } = await client.query(
+                        `UPDATE hr.employees SET other_staff_branch_id = $2, updated_at = NOW() WHERE id = $1 RETURNING ${EMPLOYEE_STATE_SQL}`,
+                        [login.id, s.branch_id]);
+                    await writeEntityChangeTx(client, { entityType: 'employee', entityId: login.id, action: 'update', actor,
+                        before: login, after, reason: audit.reason, sourceRef });
+                    result.linked += 1;
+                } else {
+                    const { rows: [created] } = await client.query(
+                        `INSERT INTO hr.employees (emp_code, full_name, email, password_hash, role, branch_id, branch_ids, is_active)
+                         VALUES (UPPER(TRIM($1)), $2, NULL, NULL, 'other_staff', $3, ARRAY[$3]::int[], TRUE)
+                         RETURNING ${EMPLOYEE_STATE_SQL}`,
+                        [s.emp_code, s.full_name, s.branch_id]);
+                    await writeEntityChangeTx(client, { entityType: 'employee', entityId: created.id, action: 'create', actor,
+                        after: created, reason: audit.reason, sourceRef });
+                    result.moved += 1;
+                }
+                const { rows: [removed] } = await client.query(`DELETE FROM hr.staff WHERE id = $1 RETURNING ${STAFF_STATE_SQL}`, [s.id]);
+                await writeEntityChangeTx(client, { entityType: 'staff', entityId: s.id, action: 'delete', actor,
+                    before: removed ?? s, reason: audit.reason, sourceRef });
+                await client.query('RELEASE SAVEPOINT move_one');
+            } catch (err) {
+                await client.query('ROLLBACK TO SAVEPOINT move_one');
+                if (isEntityAuditUnavailable(err)) throw err;
+                console.warn(`[staff] move to Users failed for ${s.emp_code}:`, err.message);
+                skip(err.code === '23505' ? 'This Employee Code already exists in Users.' : 'Could not be moved. Try again, or move it by hand on Users.');
+            }
+        }
+        await client.query('COMMIT');
+    } catch (err) {
+        try { await client.query('ROLLBACK'); } catch (rollbackError) { discardError = rollbackError; }
+        throw err;
+    } finally {
+        client.release(discardError);
+    }
+    return result;
+};

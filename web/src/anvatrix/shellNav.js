@@ -59,7 +59,7 @@ export function buildMoreLinks(user) {
     add(['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager'], 'Targets', '/targets');
     add(['super_admin', 'admin'], 'Reports', '/reports');
     add(['super_admin'], 'Payments', '/payments/dashboard');
-    add(['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user'], 'Training', '/training');
+    add(['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user', 'other_staff'], 'Training', '/training');
     /* Vendor List is head office and inventory. Showroom staff open the catalog,
        the same page the desktop nav leaves them. The list route refuses them. */
     add(['super_admin', 'admin', 'inventory'], 'Vendors', '/vendors/list');

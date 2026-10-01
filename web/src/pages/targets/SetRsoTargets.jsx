@@ -19,7 +19,7 @@ import { getApiErrorMessage } from '../../utils/errorText.js';
 import {
   LEAVE_WHILE_SAVING, RSO_MULT_HEADS, TargetLoadFailure, TargetLoadingState, buildRsoPayload, currentMonthKey, fieldId, previousMonthKey,
   reasonRefusal, reviewDialogMessage, reviewDialogTitle, reviewRsoRows, rsoDraftKey, rsoFieldForServerError, rsoRowFingerprint,
-  notRsoRoleLabel, rsoHeadRupees, rsoTotals, savedRowNotes, seedRsoRow, useLeaveGuard, useReasonPrompt } from
+  rsoHeadRupees, rsoTotals, savedRowNotes, seedRsoRow, useLeaveGuard, useReasonPrompt } from
 './targetEditorModel.js';
 import {
   EditedBadge, MonthStatus, ReadValue, SummaryStrip, TargetCard, plainNumber, referenceNote, rupees, rupeesShort, totalCaption,
@@ -459,11 +459,7 @@ function RsoTargetsEditor({ month, onMonthChange }) {
         badges={
         <>
             <Badge label={r.branch_code || 'No showroom'} tone="neutral" />
-            {/* Paid by role (owner 1-Oct-2026): not an RSO this month, so this
-                saved target is kept but not counted in the RSO payout. */}
-            {r.not_rso_role ?
-            <Badge label={`${notRsoRoleLabel(r.not_rso_role)} · target not counted`} tone="warning" /> :
-            !r.user_exists ? <Badge label="User not added" tone="warning" /> : null}
+            {!r.user_exists ? <Badge label="User not added" tone="warning" /> : null}
             <EditedBadge edited={edited} />
           </>
         }>

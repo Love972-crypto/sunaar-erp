@@ -10,6 +10,7 @@ export const ROLES = {
     INVENTORY:      'inventory',
     USER:           'user',
     GREETER:        'greeter',
+    OTHER_STAFF:    'other_staff',
     VENDOR:         'vendor',
 };
 
@@ -28,13 +29,16 @@ export const homeForRole = (role) => {
     if (role === ROLES.VENDOR) return '/vendor/dashboard';
     if (role === ROLES.INVENTORY) return '/stock/dashboard';
     if (role === ROLES.GREETER) return '/floor';
+    /* Owner 1-Oct-2026: an Other Staff login sees its own incentive and
+       Training, nothing else. */
+    if (role === ROLES.OTHER_STAFF) return '/sales/incentive';
     if (DASHBOARD_HOME_ROLES.includes(role)) return '/dashboard';
     return null;
 };
 
 /** Sign-in opens this role's home and ignores a saved path. A greeter opens
- *  the floor. An inventory user opens stock. */
-export const prefersHomeOnSignIn = (role) => role === ROLES.INVENTORY || role === ROLES.GREETER;
+ *  the floor. An inventory user opens stock. Other Staff open their incentive. */
+export const prefersHomeOnSignIn = (role) => role === ROLES.INVENTORY || role === ROLES.GREETER || role === ROLES.OTHER_STAFF;
 
 /* Vendor orders raised from a showroom need head-office sign-off before the
    vendor is told. These two sets are disjoint on purpose — an approver's own
@@ -99,10 +103,11 @@ export const canExportSales = (user) =>
    only so that role keeps answering 422 'Role is invalid.', and vendor logins
    are never offered on this screen. */
 export const ACCOUNT_CREATE_LADDER = Object.freeze({
-    [ROLES.SUPER_ADMIN]:    Object.freeze([ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.BRANCH_MANAGER, ROLES.MANAGER, ROLES.FLOOR_MANAGER, ROLES.USER, ROLES.GREETER, ROLES.INVENTORY]),
-    [ROLES.ADMIN]:          Object.freeze([ROLES.BRANCH_MANAGER, ROLES.MANAGER, ROLES.FLOOR_MANAGER, ROLES.USER, ROLES.GREETER, ROLES.INVENTORY]),
-    [ROLES.BRANCH_MANAGER]: Object.freeze([ROLES.MANAGER, ROLES.FLOOR_MANAGER, ROLES.USER, ROLES.GREETER]),
-    [ROLES.MANAGER]:        Object.freeze([ROLES.FLOOR_MANAGER, ROLES.USER, ROLES.GREETER]),
+    [ROLES.SUPER_ADMIN]:    Object.freeze([ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.BRANCH_MANAGER, ROLES.MANAGER, ROLES.FLOOR_MANAGER, ROLES.USER, ROLES.GREETER, ROLES.OTHER_STAFF, ROLES.INVENTORY]),
+    [ROLES.ADMIN]:          Object.freeze([ROLES.BRANCH_MANAGER, ROLES.MANAGER, ROLES.FLOOR_MANAGER, ROLES.USER, ROLES.GREETER, ROLES.OTHER_STAFF, ROLES.INVENTORY]),
+    // Owner 1-Oct-2026: Branch Manager and Manager add Other Staff too; Floor Manager does not.
+    [ROLES.BRANCH_MANAGER]: Object.freeze([ROLES.MANAGER, ROLES.FLOOR_MANAGER, ROLES.USER, ROLES.GREETER, ROLES.OTHER_STAFF]),
+    [ROLES.MANAGER]:        Object.freeze([ROLES.FLOOR_MANAGER, ROLES.USER, ROLES.GREETER, ROLES.OTHER_STAFF]),
     [ROLES.FLOOR_MANAGER]:  Object.freeze([ROLES.USER, ROLES.GREETER]),
 });
 
