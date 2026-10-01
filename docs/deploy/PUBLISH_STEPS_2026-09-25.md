@@ -76,22 +76,28 @@ cd /opt/sunaar-erp && grep -oE "'[^']+\.sql'" backend/db/migrate.js | wc -l
 ## Step 5: database update (migration)
 
 ```
-cd /opt/sunaar-erp/backend && npm ci --omit=dev && npm run migrate
+cd /opt/sunaar-erp/backend && npm run migrate
 ```
 **Theek hai agar:** koi laal `ERROR` na ho, aur aakhir me migration poori hone ka message aaye.
+(`npm ci` tabhi chalana hai jab `package.json`/`package-lock.json` badle hon. 25-Sep ke commit me ye nahi badle, isliye chalta hua app ke `node_modules` ko haath nahi lagaya.)
 
 ## Step 6: naya web app banana (build)
 
 ```
-cd /opt/sunaar-erp/web && npm ci --include=dev && npm run build
+cd /opt/sunaar-erp/web && npx vite build --outDir dist-new --emptyOutDir && ls dist-new/index.html
 ```
-**Theek hai agar:** aakhir me `✓ built in ...` aaye.
+**Theek hai agar:** `✓ built in ...` aaye, aur aakhir me `dist-new/index.html` likha aaye.
+Naya app `dist-new` me banta hai. Chalta hua `dist` tab tak nahi chhua jata, isliye users pe asar nahi padta.
 
 ## Step 7: restart (5–10 second)
 
+Naya web aur naya backend ek hi pal me badalte hain. Purana web `dist-old` me rakh diya jata hai,
+taaki zaroorat pade to turant wapas aa sake.
 ```
-cd /opt/sunaar-erp && pm2 restart sunaar-erp-api --update-env && sleep 5 && pm2 list && pm2 logs sunaar-erp-api --lines 40 --nostream
+cd /opt/sunaar-erp/web && EXTRA=$(comm -23 <(ls dist | sort) <(ls dist-new | sort)) && echo "Sirf purane dist me: ${EXTRA:-kuch nahi}" && [ -z "$EXTRA" ] && rm -rf dist-old && mv dist dist-old && mv dist-new dist && cd .. && pm2 restart sunaar-erp-api --update-env && sleep 8 && pm2 list && pm2 logs sunaar-erp-api --lines 40 --nostream
 ```
+Pehle ye check hota hai ki purane `dist` me koi aisi file to nahi jo naye build me nahi hai. Aisi file ho to
+command wahin ruk jati hai aur kuch nahi badalta.
 **Theek hai agar:** pm2 me `online` dikhe aur logs me baar-baar koi error na ho.
 
 ## Step 8: app check karna (phone aur computer dono pe)
@@ -111,8 +117,9 @@ cd /opt/sunaar-erp && pm2 restart sunaar-erp-api --update-env && sleep 5 && pm2 
 1. Kitty ka roz ka sync band karna: `backend/.env` me `KITTY_DAY_WINDOWS=off` likho, phir restart.
 2. Purana code wapas lana:
    ```
-   cd /opt/sunaar-erp && git checkout $(cat ~/erp-prev-commit.txt) && cd web && npm run build && cd .. && pm2 restart sunaar-erp-api --update-env
+   cd /opt/sunaar-erp && git checkout $(cat ~/erp-prev-commit.txt) && cd web && rm -rf dist-bad && mv dist dist-bad && mv dist-old dist && cd .. && pm2 restart sunaar-erp-api --update-env
    ```
+   (Purana web `dist-old` me pehle se bana rakha hai, isliye dobara build nahi karna padta.)
    Purane code se pehle Kitty ke din wale record hatane hain:
    `DELETE FROM kitty.period_performance WHERE window_kind = 'day';`
    Warna RSO Kitty incentive galat raste se banega.
@@ -127,11 +134,11 @@ cd /opt/sunaar-erp && pm2 restart sunaar-erp-api --update-env && sleep 5 && pm2 
 |---|---|---|---|
 | 0 | 25-Sep | Server `ace62a3` pe tha (main), koi file haath se nahi badli. pm2 me 3 app online: anvatrix-backend (id 3), sunaar-api (id 2), sunaar-erp-api (id 1). `.env` me DB_HOST/PORT/NAME/USER/PASSWORD/SSL maujood hain. | owner |
 | 0b | 25-Sep | Pakka hua: `sunaar-erp-api` (id 1) = `/opt/sunaar-erp/backend/server.js`. Baaki do alag app hain: `sunaar-api` = `/opt/sunaar/backend` aur `anvatrix-backend` = `/var/www/anvatrix/backend`. Unhe kabhi restart nahi karna. Restart sirf `sunaar-erp-api` ka. | owner |
-| 1 | | abhi baaki | |
-| 2 | | abhi baaki | |
-| 3 | | abhi baaki | |
-| 4 | | abhi baaki | |
-| 5 | | abhi baaki | |
-| 6 | | abhi baaki | |
-| 7 | | abhi baaki | |
+| 1 | 25-Sep | Laptop se `git push origin HEAD:main` kiya: `ace62a3..de8aa2b HEAD -> main`. Main ab commit `de8aa2b` pe hai. | owner |
+| 2 | 25-Sep (server 12:31 UTC = 18:01 IST) | Backup bana: `/root/erp-backup-2026-09-25.dump`, 3.0G, koi error nahi. | owner |
+| 3 | 25-Sep | Backup ki jaanch pass hui (pg_restore -l), phir `git pull --ff-only`. Server ab `de8aa2b` pe hai. Purana commit `~/erp-prev-commit.txt` me save hai (ace62a3). | owner |
+| 4 | 25-Sep | `Migration files: 43`, isliye command aage badhi. | owner |
+| 5 | 25-Sep ~18:03 IST | `npm run migrate`: har file `applied`. Nayi files: 2026_09_29_floor_no_walking, 2026_09_30_floor_not_purchased_reason, 2026_10_01_kitty_day_windows. Aakhri file 2026_08_19_branch_roster, koi ERROR nahi. `npm ci` nahi chalaya, kyunki packages nahi badle. | owner |
+| 6 | 25-Sep | `npx vite build --outDir dist-new`: `✓ built in 10.65s`, `dist-new/index.html` bana. Chalta hua `dist` nahi chhua gaya. | owner |
+| 7 | 25-Sep 18:05 IST | `Sirf purane dist me: kuch nahi`, phir web ka swap (purana web `dist-old` me) aur `pm2 restart sunaar-erp-api`: online, restart count 175 se 176. Logs saaf: API port 5000 pe chal raha hai, saare cron scheduled, payments/crm schema ready, kitty-sync shuru. Koi error nahi. | owner |
 | 8 | | abhi baaki | |
