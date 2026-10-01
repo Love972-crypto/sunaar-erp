@@ -1558,7 +1558,7 @@ test('disposable PostgreSQL: two celebration updates keep both remarks, scoring 
     invalidateRoster();
     try {
         await db.query(`CREATE SCHEMA core; CREATE SCHEMA hr;
-            CREATE TABLE core.branches (id INTEGER PRIMARY KEY, code TEXT NOT NULL, name TEXT, city TEXT, is_active BOOLEAN NOT NULL DEFAULT TRUE, opened_on DATE);
+            CREATE TABLE core.branches (id INTEGER PRIMARY KEY, code TEXT NOT NULL, name TEXT, city TEXT, is_active BOOLEAN NOT NULL DEFAULT TRUE, opened_on DATE, sells BOOLEAN NOT NULL DEFAULT TRUE);
             /* Production shape: the view exposes is_active but does not filter on it. */
             CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.city, b.is_active, b.opened_on AS active_since, TRUE AS sells FROM core.branches b;
             CREATE TABLE hr.employees (id INTEGER PRIMARY KEY, full_name TEXT, emp_code TEXT, is_active BOOLEAN, role TEXT, branch_id INTEGER, branch_ids INTEGER[]);

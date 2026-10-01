@@ -30,7 +30,8 @@ import { prettyDate } from '../../utils/numberFormat.js';
 import { useNormMfgEditor, retainedNormMfgContext } from './useNormMfgEditor.js';
 import { mfgCellKey, mfgDraftPayload } from './normMfgEditorModel.js';
 import { normSourceLabel } from './categoryNormModel.js';
-import { NORM_COVERAGE_ROLES, blockReason } from './components/NormCoverageSection.jsx';
+import { NORM_COVERAGE_ROLES, WAREHOUSE_CAPACITY_ROWS, blockReason } from './components/NormCoverageSection.jsx';
+import { isUncappedWarehouse } from '../../components/vendor/CapacityReadinessNotice.jsx';
 
 
 /* Per-main-category metadata: heading, blurb, icon, weight unit.
@@ -818,6 +819,9 @@ export const StockNorms = () => {
       const cell = data.capacity?.[slab.id]?.[branch.id];
       if (!cell) {
         rows = same(unknownValue('not evaluated', 'This showroom slab was not evaluated. Reload the norms.'));
+      } else if (isUncappedWarehouse(cell)) {
+        /* Owner rule (1-Oct-2026): a warehouse cell is never blocked or capped. */
+        rows = WAREHOUSE_CAPACITY_ROWS;
       } else {
         const reason = blockReason(cell.blocked_code);
         const incoming = cell.commitments == null ?

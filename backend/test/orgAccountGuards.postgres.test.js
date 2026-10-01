@@ -67,7 +67,7 @@ test('isolated PostgreSQL proves generic routes preserve dedicated admin surviva
                three showroom rungs could read the directory at all, no test in
                this file had ever called it and the column was never needed.
                Nothing else about the fixture changed. */
-            CREATE TABLE core.branches(id INTEGER PRIMARY KEY,code TEXT,name TEXT,is_active BOOLEAN);
+            CREATE TABLE core.branches(id INTEGER PRIMARY KEY,code TEXT,name TEXT,is_active BOOLEAN,sells BOOLEAN NOT NULL DEFAULT TRUE);
             CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active, TRUE AS sells FROM core.branches b; -- production shape: no WHERE, is_active exposed
             /* 7 is this fixture's original showroom. 8 and 9 were added on
                22-Sep-2026 for the account-create ladder below: 8 is ACTIVE, so

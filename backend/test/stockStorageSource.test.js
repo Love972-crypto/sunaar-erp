@@ -442,7 +442,7 @@ test('W8-03 PostgreSQL: the latest same-day fetch stores exactly its rows per sh
     const queue=async id=>(await db.query('SELECT status,last_error,healed_rows FROM inventory.branch_heal_queue WHERE snapshot_date=$1 AND _branch_id=$2',[today,id])).rows[0];
     try{
         await db.query(`CREATE SCHEMA core;CREATE SCHEMA inventory;CREATE SCHEMA audit;
-            CREATE TABLE core.branches(id integer PRIMARY KEY,code text,name text,is_active boolean,active_since date);
+            CREATE TABLE core.branches(id integer PRIMARY KEY,code text,name text,is_active boolean,active_since date,sells BOOLEAN NOT NULL DEFAULT TRUE);
             CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no is_active filter
             CREATE TABLE core.categories(category_name text,main_category text,is_active boolean);
             INSERT INTO core.categories VALUES('GOLD','gold-plain',TRUE);
@@ -573,7 +573,7 @@ test('W8-03 PostgreSQL: a showroom fetched today orders on interim completeness,
     };
     try{
         await db.query(`CREATE SCHEMA core;CREATE SCHEMA inventory;CREATE SCHEMA vendors;CREATE SCHEMA audit;
-            CREATE TABLE core.branches(id INTEGER PRIMARY KEY,code TEXT NOT NULL,name TEXT,is_active BOOLEAN NOT NULL,active_since DATE);
+            CREATE TABLE core.branches(id INTEGER PRIMARY KEY,code TEXT NOT NULL,name TEXT,is_active BOOLEAN NOT NULL,active_since DATE,sells BOOLEAN NOT NULL DEFAULT TRUE);
             CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no is_active filter
             CREATE TABLE core.categories(category_name TEXT NOT NULL,main_category TEXT NOT NULL,is_active BOOLEAN NOT NULL DEFAULT TRUE);
             CREATE TABLE inventory.stock_norm_products(id INTEGER PRIMARY KEY,name TEXT NOT NULL,main_category TEXT,norm_type TEXT,is_active BOOLEAN NOT NULL);

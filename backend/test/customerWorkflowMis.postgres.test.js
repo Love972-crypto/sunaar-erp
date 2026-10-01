@@ -28,7 +28,7 @@ after(() => disposable.close());
    must add the filter itself. */
 const FIXTURE = `CREATE SCHEMA core; CREATE SCHEMA hr; CREATE SCHEMA crm;
     CREATE TABLE core.branches(id INTEGER PRIMARY KEY, code TEXT, name TEXT, city TEXT,
-        is_active BOOLEAN NOT NULL DEFAULT TRUE, opened_on DATE);
+        is_active BOOLEAN NOT NULL DEFAULT TRUE, opened_on DATE, sells BOOLEAN NOT NULL DEFAULT TRUE);
     CREATE VIEW core.v_active_branches AS
         SELECT b.id, b.code, b.name, b.city, b.is_active, b.opened_on AS active_since, TRUE AS sells FROM core.branches b;
     CREATE TABLE hr.employees(id INTEGER PRIMARY KEY, full_name TEXT, emp_code TEXT, is_active BOOLEAN,

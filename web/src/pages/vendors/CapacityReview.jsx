@@ -47,6 +47,7 @@ import { queryClient, invalidateOrderCapacityViews } from '../../api/queryClient
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { canApproveVendorOrders } from '../../utils/permissions.js';
 import { catLabel } from '../../constants/categories.js';
+import { WAREHOUSE_NO_LIMIT } from '../../components/vendor/CapacityReadinessNotice.jsx';
 /* The unscoped .vnx-pill tone system (Legacy and closed-showroom marks, U200). */
 
 
@@ -848,13 +849,14 @@ const ReadinessSection = ({ query }) => {
                       items={pager.pageRows.map((branch) => ({
                         id: String(branch.branch_id),
                         title: `${branch.code} · ${branch.name}`,
-                        meta: branch.ordering_enabled ? 'Can order' : `Blocked · ${branch.blocking[0]?.code || ''}`,
-                        figure: `${count(branch.fresh_complete_scopes)} / ${count(branch.active_scopes)} scopes`,
+                        /* Owner rule (1-Oct-2026): a warehouse orders any quantity; scopes never apply to it. */
+                        meta: branch.ordering_enabled ? (branch.warehouse === true ? `Can order · ${WAREHOUSE_NO_LIMIT}` : 'Can order') : `Blocked · ${branch.blocking[0]?.code || ''}`,
+                        figure: branch.warehouse === true ? WAREHOUSE_NO_LIMIT : `${count(branch.fresh_complete_scopes)} / ${count(branch.active_scopes)} scopes`,
                         facts: [
                           { k: 'Stock proof', v: PROOF_STATES[branch.proof.state] || branch.proof.state },
-                          { k: 'Fresh / active scopes', v: `${count(branch.fresh_complete_scopes)} / ${count(branch.active_scopes)}` },
+                          { k: 'Fresh / active scopes', v: branch.warehouse === true ? 'Not used · warehouse' : `${count(branch.fresh_complete_scopes)} / ${count(branch.active_scopes)}` },
                           { k: 'Legacy orders', v: count(branch.legacy_unreconciled_orders) },
-                          { k: 'Ordering', v: branch.ordering_enabled ? 'Can order' : (branch.blocking[0]?.message || 'Blocked') },
+                          { k: 'Ordering', v: branch.ordering_enabled ? (branch.warehouse === true ? `Can order · ${WAREHOUSE_NO_LIMIT}` : 'Can order') : (branch.blocking[0]?.message || 'Blocked') },
                         ],
                         detail: (
                           <ul style={detailList}>

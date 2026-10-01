@@ -43,9 +43,9 @@ export const assertReceiptTransition = (from, to, code = 'RECEIPT_TRANSITION_INV
    of them moves the pieces to cancelled, not back to outstanding. */
 const CLOSED_ORDER_STATUSES = new Set(['cancelled_by_manager', 'rejected_by_approver', 'rejected_by_vendor']);
 
-/* The central warehouse's branch code (it never sells). Vendor deliveries can
-   land there first (U200 a); it is looked up in the roster by this code. */
-export const KHO_BRANCH_CODE = 'KHO';
+/* Vendor deliveries can land first at a warehouse (U200 a). A warehouse is any
+   active branch whose Sells flag is Warehouse (sells = FALSE; owner, 1-Oct-2026:
+   never a fixed branch code), read from the roster at the time of the receipt. */
 
 /* Advance-order HO receiving (fulfilment.service.js) takes the same per-tag
    locks, so one tag cannot be attached to a customer order and reflected here
@@ -194,7 +194,7 @@ export const RECEIPT_REASON_LABELS = Object.freeze({
     RECEIPT_TAG_ALREADY_CLAIMED: 'A stock tag already belongs to another verified or reflected receipt.',
     RECEIPT_TAG_PREVIOUSLY_REVERSED: 'These tags were reflected by a receipt that was later reversed. An approver must confirm reusing them.',
     RECEIPT_RECONCILIATION_PENDING: 'Waiting for the received tags to appear in authoritative stock.',
-    RECEIPT_TAG_PREEXISTING: 'This tag moved in from another showroom, or was already in stock (KHO included) before the order was sent, so it is not a new vendor delivery.',
+    RECEIPT_TAG_PREEXISTING: 'This tag moved in from another showroom, or was already in stock (a warehouse included) before the order was sent, so it is not a new vendor delivery.',
     RECEIPT_TAG_CUSTOMER_ORDER: 'This tag belongs to an active customer advance order.',
     RECEIPT_TRANSFER_EVIDENCE_UNAVAILABLE: 'Stock transfer history is unavailable, so this tag cannot yet be confirmed as a new delivery.',
     RECEIPT_STOCK_PROOF_PENDING: 'Waiting for fresh stock recorded after this receipt.',
@@ -202,7 +202,7 @@ export const RECEIPT_REASON_LABELS = Object.freeze({
     RECEIPT_TAG_AMBIGUOUS: 'The stock tag appears more than once.',
     RECEIPT_STOCK_SCOPE_MISMATCH: 'The stock tag belongs to a different branch, product or slab.',
     RECEIPT_BASELINE_UNAVAILABLE: 'This older order needs independent receipt evidence; its starting stock identities are unknown.',
-    RECEIPT_ARRIVAL_EVIDENCE_PENDING: 'Starting stock for this order was lost in a reviewed scope change, so the tag needs a recorded new arrival after the order date: at this showroom, or its first arrival at the KHO warehouse after the order was sent.',
+    RECEIPT_ARRIVAL_EVIDENCE_PENDING: 'Starting stock for this order was lost in a reviewed scope change, so the tag needs a recorded new arrival after the order date: at this showroom, or its first arrival at a warehouse after the order was sent.',
     RECEIPT_TAG_ALREADY_IN_BASELINE: 'This tag was already in stock when the order was placed.',
     RECEIPT_TAG_NOT_ELIGIBLE: 'The received tag is in stock but outside the scope’s reviewed norm-eligible stock basis, so it does not count as delivered yet.',
     STOCK_SOURCE_MAPPING_INVALID: 'The stock source mapping needs review.',
@@ -389,18 +389,19 @@ export const verifyReceipt = (orderId,receiptId,input,actor) => {
    and records nothing for it before the order date.
 
    Owner decision U200 (a), OWNER_DECISIONS batch 8, 19-Sep-2026: a vendor
-   piece delivered to the KHO warehouse and then transferred to the ordering
+   piece delivered to a warehouse and then transferred to the ordering
    showroom is that showroom's delivery. It counts only when the tag's first
-   ledger event anywhere is an 'arrival' AT KHO, on or after the order's sent
-   day and by the proof date, and the ledger records nothing for it before the
-   sent day. Every transfer that moved it by the proof date must also go
-   straight from KHO to the ordering showroom (from_branch_id = KHO, to_branch_id
-   = the scope's branch). routeOf names that KHO arrival for the reconciliation
-   evidence. A piece transferred in from any other showroom, a piece that went
-   KHO → another showroom → here (that showroom's delivery), a transfer with no
-   recorded source, and a tag KHO held before the order was sent are existing
-   stock moved in: RECEIPT_TAG_PREEXISTING, as before (fail closed). KHO is
-   found through the roster by its branch code, never by id. */
+   ledger event anywhere is an 'arrival' AT a warehouse, on or after the order's
+   sent day and by the proof date, and the ledger records nothing for it before
+   the sent day. Every transfer that moved it by the proof date must also go
+   straight from that warehouse to the ordering showroom (from_branch_id = the
+   warehouse, to_branch_id = the scope's branch). routeOf names that warehouse
+   arrival for the reconciliation evidence. A piece transferred in from any
+   other showroom, a piece that went warehouse → another showroom → here (that
+   showroom's delivery), a transfer with no recorded source, and a tag a
+   warehouse held before the order was sent are existing stock moved in:
+   RECEIPT_TAG_PREEXISTING, as before (fail closed). A warehouse is any active
+   branch with sells = FALSE (owner, 1-Oct-2026), never a fixed code or id. */
 const receiptTagGuardsTx = async (client,candidates,{orderDate=null,sentDate=null}={}) => {
     const pairs=candidates.flatMap(({scope,tags})=>tags.map(tag=>({tag,proofDate:calendarDay(scope.stock_snapshot_date)})));
     if(!pairs.length) return {blockedBy:()=>null,arrivalOf:()=>null};
@@ -419,7 +420,7 @@ const receiptTagGuardsTx = async (client,candidates,{orderDate=null,sentDate=nul
         for(const row of found.rows) customerOrder.add(row.tag);
     }
     /* tag + proof day → every transfer hop {from, to} recorded for it by the
-       proof date. U200 (a) reads the hops: only KHO → ordering showroom counts. */
+       proof date. U200 (a) reads the hops: only warehouse → ordering showroom counts. */
     const transferred=new Map();
     // The ledger stores tags UPPER/TRIM-normalised; transfer_in means the tag
     // was already at another branch the day before it appeared here.
@@ -435,14 +436,15 @@ const receiptTagGuardsTx = async (client,candidates,{orderDate=null,sentDate=nul
         }
     }
     /* U200 (a): a transferred tag whose first appearance anywhere is an arrival
-       at KHO after the order was sent is a new vendor piece, not existing stock.
-       ROSTER read (is_active=TRUE): KHO by its code. No KHO, no such route. */
+       at a warehouse after the order was sent is a new vendor piece, not existing
+       stock. ROSTER read (is_active=TRUE): every warehouse by its Sells flag (only
+       an explicit FALSE). No warehouse, no such route. */
     const firstArrivals=new Map();
-    const kho=sources.movement_ledger&&sentDate&&transferred.size
-        ? (await client.query(`SELECT id FROM core.v_active_branches WHERE is_active=TRUE AND UPPER(BTRIM(code::text))=$1 ORDER BY id LIMIT 1`,[KHO_BRANCH_CODE])).rows[0]
-        : null;
-    const khoId=kho?.id==null?null:Number(kho.id);
-    if(khoId!=null) {
+    const warehouseRows=sources.movement_ledger&&sentDate&&transferred.size
+        ? (await client.query(`SELECT id,code FROM core.v_active_branches WHERE is_active=TRUE AND sells=FALSE ORDER BY id`)).rows
+        : [];
+    const warehouses=new Map(warehouseRows.filter(row=>row.id!=null).map(row=>[Number(row.id),String(row.code??'').trim()]));
+    if(warehouses.size) {
         const moved=[...new Set([...transferred.keys()].map(key=>key.split('\x00')[0]))];
         const found=await client.query(`SELECT input.tag,
                 to_char(MIN(e.event_date),'YYYY-MM-DD') AS first_seen,
@@ -454,21 +456,23 @@ const receiptTagGuardsTx = async (client,candidates,{orderDate=null,sentDate=nul
             GROUP BY input.tag`,[moved,sentDate]);
         for(const row of found.rows) {
             if(row.seen_before_sent===true||!row.first_arrival||row.first_seen!==row.first_arrival||row.first_arrival<sentDate) continue;
-            // Only a first arrival at KHO: a piece that first arrived at another showroom is that showroom's stock.
-            if(row.first_arrival_branch_id==null||Number(row.first_arrival_branch_id)!==khoId) continue;
-            firstArrivals.set(row.tag,{first_arrival_date:row.first_arrival,first_arrival_branch_id:khoId,first_arrival_branch_code:KHO_BRANCH_CODE});
+            // Only a first arrival at a warehouse: a piece that first arrived at a showroom is that showroom's stock.
+            const arrivedAt=row.first_arrival_branch_id==null?null:Number(row.first_arrival_branch_id);
+            if(arrivedAt==null||!warehouses.has(arrivedAt)) continue;
+            firstArrivals.set(row.tag,{first_arrival_date:row.first_arrival,first_arrival_branch_id:arrivedAt,first_arrival_branch_code:warehouses.get(arrivedAt)});
         }
     }
     /* The first arrival counts only when it happened by the proof date, and only
-       when every transfer by then went straight from KHO to this scope's
-       showroom. A hop through another showroom (that showroom's delivery), a
-       hop back to KHO, or a transfer with no recorded source fails closed. */
+       when every transfer by then went straight from the warehouse it first
+       arrived at to this scope's showroom. A hop through another showroom (that
+       showroom's delivery), a hop back to a warehouse, or a transfer with no
+       recorded source fails closed. */
     const routeKey=(tag,scope)=>{
         const first=firstArrivals.get(tag);
         const proofDay=calendarDay(scope.stock_snapshot_date);
         if(!first||first.first_arrival_date>proofDay) return null;
         const hops=transferred.get(`${tag}\u0000${proofDay}`)||[];
-        const direct=hops.length>0&&hops.every(hop=>hop.from!=null&&hop.from===khoId&&hop.to===Number(scope.branch_id));
+        const direct=hops.length>0&&hops.every(hop=>hop.from!=null&&hop.from===first.first_arrival_branch_id&&hop.to===Number(scope.branch_id));
         return direct?first:null;
     };
     // Only commitments whose starting stock was lost need arrival evidence; nothing is read otherwise.
@@ -492,7 +496,7 @@ const receiptTagGuardsTx = async (client,candidates,{orderDate=null,sentDate=nul
             return null;
         },
         arrivalOf:(tag,scope)=>arrivals.get(`${tag}\u0000${calendarDay(scope.stock_snapshot_date)}`)??null,
-        /* The KHO first arrival of a piece that reached this showroom by transfer (U200 a), or null. */
+        /* The warehouse first arrival of a piece that reached this showroom by transfer (U200 a), or null. */
         routeOf:(tag,scope)=>(transferred.has(`${tag}\x00${calendarDay(scope.stock_snapshot_date)}`)?routeKey(tag,scope):null),
     };
 };
@@ -604,17 +608,17 @@ export const reconcileReceiptTx = async (client,{order,receipt,actor}) => {
             }
             // An ineligible piece would reduce incoming C without raising S, so it stays pending.
             if(eligibility&&row.eligible!==true) { pending.push({line_id:line.id,tag,code:'RECEIPT_TAG_NOT_ELIGIBLE'}); continue; }
-            // U200 (a): a piece delivered to KHO after the order was sent, then transferred here, names its KHO arrival.
+            // U200 (a): a piece delivered to a warehouse after the order was sent, then transferred here, names its warehouse arrival.
             const route=routeOf(tag,scope);
             // Lost starting stock: only a recorded new arrival after the order date is independent evidence
-            // (at this showroom, or, by U200 (a), the piece's first arrival at KHO after the order was sent).
+            // (at this showroom, or, by U200 (a), the piece's first arrival at a warehouse after the order was sent).
             const arrival=baseline.evidence?(arrivalOf(tag,scope)??route?.first_arrival_date??null):null;
             if(baseline.evidence&&!arrival) { pending.push({line_id:line.id,tag,code:'RECEIPT_ARRIVAL_EVIDENCE_PENDING'}); continue; }
             if(count>=remainingCommitment(line)) throw capacityFailure('RECEIPT_EXCESS','The remaining order obligation cannot cover this receipt.');
             await client.query(`INSERT INTO inventory.stock_receipt_reconciliations (receipt_line_id,commitment_id,stock_tag_id,snapshot_date,source_reference,snapshot_fingerprint,reconciled_by_type,reconciled_by_id,stock_evidence)
                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb)`,[line.id,line.commitment_id,tag,scope.stock_snapshot_date,scope.stock_source_reference,scope.stock_snapshot_fingerprint,actor.account_type,actor.sub,JSON.stringify({tag,branch_id:row._branch_id,source_product:row.product,category:row.category,measurement:row.measurement,basis:scope.measurement_basis,norm_product_id:scope.norm_product_id,min_weight:scope.min_weight,max_weight:scope.max_weight,upper_inclusive:scope.upper_inclusive,source_as_of:scope.stock_as_of,baseline_source_reference:baseline.source_reference,
                 stock_basis:eligibility?'eligible_tags':'on_hand_all_tags',...(eligibility?{eligibility_column:eligibility.column,eligibility_value:row.eligibility}:{}),
-                ...(route?{delivery_route:{kind:'first_arrival_at_kho',rule:'OWNER_DECISIONS batch 8 U200 (a)',order_sent_date:orderSentDayOf(order),...route}}:{}),
+                ...(route?{delivery_route:{kind:'first_arrival_at_warehouse',rule:'OWNER_DECISIONS batch 8 U200 (a)',order_sent_date:orderSentDayOf(order),...route}}:{}),
                 ...(baseline.evidence?{baseline_evidence:{kind:'lost_baseline_audit_event',audit_event_id:baseline.evidence.audit_event_id,event_type:baseline.evidence.event_type,
                     baseline_source_reference:baseline.evidence.baseline_source_reference,baseline_snapshot_fingerprint:baseline.evidence.baseline_snapshot_fingerprint,arrival_date:arrival}}:{})})]);
             count++;

@@ -59,7 +59,8 @@ CREATE TABLE core.branches (
     city       VARCHAR(80),
     is_active  BOOLEAN      NOT NULL DEFAULT TRUE,
     location   VARCHAR(200),
-    created_at TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+    created_at TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    sells      BOOLEAN      NOT NULL DEFAULT TRUE
 );
 CREATE TABLE hr.employees (
     id            SERIAL PRIMARY KEY,

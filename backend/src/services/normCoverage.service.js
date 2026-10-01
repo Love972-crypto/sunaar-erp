@@ -212,7 +212,7 @@ export const readNormGridCapacityTx = async (client, { branchIds = [], slabIds =
 /* ─── Coverage statement ─────────────────────────────────────────────── */
 
 /* ROSTER read: production core.v_active_branches has no is_active filter. */
-const ROSTER_SQL = `SELECT id, code, name, active_since
+const ROSTER_SQL = `SELECT id, code, name, active_since, sells
    FROM core.v_active_branches
   WHERE is_active = TRUE AND ($1::boolean OR id = ANY($2::int[]))
   ORDER BY code, id`;
@@ -294,12 +294,16 @@ const buildRow = ({ branch, slab, fact, cell, basis, now }) => {
     const normPcs = numberOrNull(fact?.norm_pcs);
     const stock = stockFacts(fact || {}, cell, now);
     const hasScope = fact?.scope_id != null;
-    const incoming = hasScope ? Number(fact.active_pcs) : null;
-    const completedUnverified = hasScope ? Number(fact.completed_unverified_pcs) : null;
+    /* Owner rule (1-Oct-2026): a warehouse orders any quantity. Its norm and stock stay as
+       information; no gap, allowance or over-norm is derived from them, and its orders
+       hold no commitments, so incoming and completed-unverified are not counted (null). */
+    const warehouse = cell?.warehouse === true;
+    const incoming = hasScope && !warehouse ? Number(fact.active_pcs) : null;
+    const completedUnverified = hasScope && !warehouse ? Number(fact.completed_unverified_pcs) : null;
     // Null without a scope; false while an obligation check fails (W4-03 integration note).
     const commitmentsComplete = cell ? cell.commitments_complete : null;
     const blockingCode = cell?.blocked_code ?? null;
-    const knownExposure = normPcs != null && stock.pcs != null && incoming != null && commitmentsComplete === true;
+    const knownExposure = !warehouse && normPcs != null && stock.pcs != null && incoming != null && commitmentsComplete === true;
     return {
         _key: `${branch.id}:${slab.slab_id}`,
         branch_id: branch.id,
@@ -323,7 +327,7 @@ const buildRow = ({ branch, slab, fact, cell, basis, now }) => {
         active_commitment_pcs: incoming,
         completed_unverified_pcs: completedUnverified,
         commitments_complete: commitmentsComplete,
-        physical_gap_pcs: normPcs != null && stock.pcs != null ? Math.max(0, normPcs - stock.pcs) : null,
+        physical_gap_pcs: !warehouse && normPcs != null && stock.pcs != null ? Math.max(0, normPcs - stock.pcs) : null,
         orderable_allowance_pcs: cell?.allowance ?? null,
         blocking_code: blockingCode,
         blocking_message: cell?.blocked_message ?? null,
@@ -335,6 +339,7 @@ const buildRow = ({ branch, slab, fact, cell, basis, now }) => {
         source_health: cell?.health?.state ?? null,
         source_coverage_state: cell?.health?.coverage_state ?? null,
         last_successful_sync: cell?.health?.last_successful_sync ?? null,
+        ...(warehouse ? { warehouse: true, uncapped: true } : {}),
     };
 };
 
@@ -347,16 +352,20 @@ const knownSum = (rows, key) => rows.reduce((total, row) => (row[key] == null
 export const normCoverageTotals = (rows) => {
     const byHealth = Object.fromEntries(NORM_COVERAGE_HEALTH.map((health) => [health, 0]));
     const byCode = {};
-    let open = 0, noVendor = 0, exhausted = 0, overNorm = 0;
+    let open = 0, noVendor = 0, exhausted = 0, overNorm = 0, warehouses = 0;
     for (const row of rows) {
         byHealth[row.data_health] += 1;
         if (row.blocking_code) byCode[row.blocking_code] = (byCode[row.blocking_code] || 0) + 1;
-        if (row.data_health === 'ready' && row.orderable_allowance_pcs > 0) {
+        if (row.warehouse === true) warehouses += 1;
+        // A warehouse row has no allowance: it is open for any quantity (owner rule, 1-Oct-2026).
+        if (row.data_health === 'ready' && (row.warehouse === true || row.orderable_allowance_pcs > 0)) {
             if (row.matching_vendor_items > 0) open += 1; else noVendor += 1;
         }
         if (row.decision_state === 'exhausted') exhausted += 1;
         if (row.over_norm_pcs > 0) overNorm += 1;
     }
+    // A warehouse has no gap, allowance or over-norm: it is left out of those sums, never counted as unknown.
+    const capped = rows.filter((row) => row.warehouse !== true);
     return {
         rows: rows.length,
         open_for_ordering: open,
@@ -364,15 +373,18 @@ export const normCoverageTotals = (rows) => {
         exhausted,
         over_norm_rows: overNorm,
         blocked_rows: rows.length - byHealth.ready,
+        // Rows of a warehouse, which orders without a norm limit (also counted in open_for_ordering or no_vendor_items).
+        warehouse_rows: warehouses,
         by_health: byHealth,
         by_blocking_code: byCode,
         norm_pcs: knownSum(rows, 'norm_pcs'),
         stock_pcs: knownSum(rows, 'stock_pcs'),
-        active_commitment_pcs: knownSum(rows, 'active_commitment_pcs'),
-        completed_unverified_pcs: knownSum(rows, 'completed_unverified_pcs'),
-        physical_gap_pcs: knownSum(rows, 'physical_gap_pcs'),
-        orderable_allowance_pcs: knownSum(rows, 'orderable_allowance_pcs'),
-        over_norm_pcs: knownSum(rows, 'over_norm_pcs'),
+        // A warehouse's orders hold no commitments: never counted, and never as unknown.
+        active_commitment_pcs: knownSum(capped, 'active_commitment_pcs'),
+        completed_unverified_pcs: knownSum(capped, 'completed_unverified_pcs'),
+        physical_gap_pcs: knownSum(capped, 'physical_gap_pcs'),
+        orderable_allowance_pcs: knownSum(capped, 'orderable_allowance_pcs'),
+        over_norm_pcs: knownSum(capped, 'over_norm_pcs'),
     };
 };
 
@@ -393,7 +405,8 @@ const coverageWarnings = ({ notTrading, unknownBranchIds, trading, rows, slabCou
         warnings.push({ code: 'NO_ACTIVE_SLABS', message: 'No active product norm in this selection has weight slabs.' });
     }
     const sourceState = new Map();
-    for (const row of rows) if (!sourceState.has(row.branch_id)) sourceState.set(row.branch_id, row.source_coverage_state);
+    // A warehouse's stock source never limits its ordering (owner rule, 1-Oct-2026): it is never listed as unverified or interim.
+    for (const row of rows) if (!row.warehouse && !sourceState.has(row.branch_id)) sourceState.set(row.branch_id, row.source_coverage_state);
     // OQ-08: interim completeness lets a showroom order; it is labelled below, never counted as unverified.
     const unverified = trading.filter((branch) => sourceState.has(branch.id) && !['complete', 'interim'].includes(sourceState.get(branch.id)));
     if (unverified.length) {
@@ -438,7 +451,9 @@ export const getNormCoverage = async (input = {}, user, { allRows = false, now =
         const roster = rosterRows.map((branch) => {
             const activeSince = branch.active_since == null ? null : stockCalendarDay(branch.active_since);
             return { id: Number(branch.id), code: branch.code, name: branch.name, active_since: activeSince,
-                trading: Boolean(activeSince && activeSince <= today) };
+                trading: Boolean(activeSince && activeSince <= today),
+                // Owner rule (1-Oct-2026): only an explicit FALSE is a warehouse, which orders without a norm limit.
+                ...(branch.sells === false ? { warehouse: true } : {}) };
         });
         const rosterIds = new Set(roster.map((branch) => branch.id));
         const unknownBranchIds = filters.branchIds.filter((id) => !rosterIds.has(id));
@@ -485,7 +500,8 @@ export const getNormCoverage = async (input = {}, user, { allRows = false, now =
                 data_health: filters.dataHealth,
                 over_norm_only: filters.overNormOnly,
             },
-            branches: roster.map(({ id, code, name, active_since, trading: isTrading }) => ({ id, code, name, active_since, trading: isTrading })),
+            branches: roster.map(({ id, code, name, active_since, trading: isTrading, warehouse }) => ({ id, code, name, active_since, trading: isTrading,
+                ...(warehouse ? { warehouse: true, uncapped: true } : {}) })),
             products: productRows.map((product) => ({ id: Number(product.id), name: product.name })),
             stock_as_of: stockAsOf,
             coverage_warnings: warnings,
@@ -509,6 +525,10 @@ const safeExcelText = (value) => {
 const cellNumber = (value) => (value === null || value === undefined || value === ''
     || !Number.isFinite(Number(value)) ? null : Number(value));
 const yesNoBlank = (value) => (value === true ? 'Yes' : value === false ? 'No' : null);
+/* A warehouse orders any quantity (owner rule, 1-Oct-2026): its allowance and over norm are no limit, not unknown. */
+const WAREHOUSE_LIMIT_TEXT = 'No limit · warehouse';
+/* Its orders hold no commitments, so incoming pieces are not counted, not unknown. */
+const WAREHOUSE_NOT_COUNTED_TEXT = 'Not counted · warehouse';
 
 const layout = (sheet, widths, rowCount, columnCount) => {
     sheet['!cols'] = widths.map((wch) => ({ wch }));
@@ -572,6 +592,9 @@ const normCoverageReportInfo = (data, user) => {
             ['Physical gap meaning', 'Norm − verified stock. Not an orderable quantity.'],
             ['Orderable allowance meaning', 'Norm − verified stock − incoming, never below zero. Unknown blocks ordering.'],
             ['Unknown values', 'A blank cell is unknown, never zero.'],
+            ...(data.rows.some((row) => row.warehouse === true)
+                ? [['Warehouse rows', 'A warehouse orders any quantity: its allowance and over norm read "No limit · warehouse", its incoming and completed unverified pieces read "Not counted · warehouse" (its orders hold no commitments), no physical gap is derived from its norm, and it is left out of those totals.']]
+                : []),
         ],
     };
 };
@@ -598,6 +621,7 @@ export const buildNormCoverageXlsx = async (input = {}, user, options = {}) => {
         ['No Vendor Items', totals.no_vendor_items, null],
         ['Over Norm Rows', totals.over_norm_rows, null],
         ['Blocked Rows', totals.blocked_rows, null],
+        ...(totals.warehouse_rows ? [['Warehouse Rows (No Limit)', totals.warehouse_rows, null]] : []),
         ...NORM_COVERAGE_HEALTH.map((health) => [`Health: ${health}`, totals.by_health[health], null]),
         knownRow('Norm PCS', totals.norm_pcs),
         knownRow('Verified Stock PCS', totals.stock_pcs),
@@ -618,10 +642,11 @@ export const buildNormCoverageXlsx = async (input = {}, user, options = {}) => {
         cellNumber(row.slab.min), cellNumber(row.slab.max), row.slab.upper_inclusive ? 'Yes' : 'No', safeExcelText(row.slab.basis),
         cellNumber(row.norm_pcs), safeExcelText(row.norm_state), cellNumber(row.stock_pcs), safeExcelText(row.stock_state),
         row.stock_as_of ? safeExcelText(row.stock_as_of) : null,
-        cellNumber(row.active_commitment_pcs), cellNumber(row.completed_unverified_pcs), yesNoBlank(row.commitments_complete),
-        cellNumber(row.physical_gap_pcs), cellNumber(row.orderable_allowance_pcs),
+        row.warehouse === true ? WAREHOUSE_NOT_COUNTED_TEXT : cellNumber(row.active_commitment_pcs),
+        row.warehouse === true ? WAREHOUSE_NOT_COUNTED_TEXT : cellNumber(row.completed_unverified_pcs), yesNoBlank(row.commitments_complete),
+        cellNumber(row.physical_gap_pcs), row.warehouse === true ? WAREHOUSE_LIMIT_TEXT : cellNumber(row.orderable_allowance_pcs),
         row.blocking_code ? safeExcelText(row.blocking_code) : null, row.blocking_message ? safeExcelText(row.blocking_message) : null,
-        cellNumber(row.over_norm_pcs), cellNumber(row.matching_vendor_items), safeExcelText(row.data_health),
+        row.warehouse === true ? WAREHOUSE_LIMIT_TEXT : cellNumber(row.over_norm_pcs), cellNumber(row.matching_vendor_items), safeExcelText(row.data_health),
     ]);
     const detailAoa = [[...NORM_COVERAGE_DETAIL_HEADERS], ...detailRows];
     const detailSheet = XLSX.utils.aoa_to_sheet(detailAoa);

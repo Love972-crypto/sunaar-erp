@@ -44,7 +44,7 @@ const MIGRATION = new URL('../db/migrations/2026_09_16_norm_schema_consolidation
    case-duplicated MFG types, and schema.sql's expression unique index. */
 const FIXTURE_DDL = `CREATE SCHEMA core; CREATE SCHEMA inventory; CREATE SCHEMA vendors; CREATE SCHEMA audit; CREATE SCHEMA sales;
     CREATE TABLE core.branches(id integer PRIMARY KEY, code text NOT NULL, name text, city text, is_active boolean NOT NULL DEFAULT TRUE,
-        opened_on date, active_since date);
+        opened_on date, active_since date, sells BOOLEAN NOT NULL DEFAULT TRUE);
     CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.city, b.is_active, b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE
     CREATE TABLE inventory.stock_snapshots(id bigserial PRIMARY KEY, snapshot_date date NOT NULL, source text, created_at timestamptz NOT NULL DEFAULT NOW(),
         _tag_id text, _branch_code text, _branch_id integer, _category text, _main_category text, "Product" text, "MFG_Type" text, "NW" text, "Carat" text);

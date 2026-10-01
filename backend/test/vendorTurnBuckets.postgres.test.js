@@ -51,7 +51,7 @@ let window = null;
 const seed = async (db) => {
     await db.query(`CREATE SCHEMA core; CREATE SCHEMA sales; CREATE SCHEMA inventory;
         CREATE TABLE core.branches(id INTEGER PRIMARY KEY, code TEXT NOT NULL, name TEXT NOT NULL,
-            is_active BOOLEAN NOT NULL DEFAULT TRUE, active_since DATE);
+            is_active BOOLEAN NOT NULL DEFAULT TRUE, active_since DATE, sells BOOLEAN NOT NULL DEFAULT TRUE);
         CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.is_active, b.active_since, TRUE AS sells FROM core.branches b;
         CREATE TABLE sales.branch_day_sync(sale_date DATE NOT NULL, branch_code TEXT NOT NULL,
             last_sync_at TIMESTAMPTZ NOT NULL, PRIMARY KEY (sale_date, branch_code));

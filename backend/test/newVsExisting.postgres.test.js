@@ -86,7 +86,7 @@ before(async () => {
     /* The history window every "new" claim is made inside. */
     process.env.SALES_HISTORY_START = '2024-01-01';
     await pool.query(`CREATE SCHEMA IF NOT EXISTS core;
-        CREATE TABLE IF NOT EXISTS core.branches(id int PRIMARY KEY,code text NOT NULL UNIQUE,name text,is_active boolean NOT NULL,active_since date);
+        CREATE TABLE IF NOT EXISTS core.branches(id int PRIMARY KEY,code text NOT NULL UNIQUE,name text,is_active boolean NOT NULL,active_since date,sells BOOLEAN NOT NULL DEFAULT TRUE);
         CREATE OR REPLACE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE`);
     for (const file of ['sales-schema.sql', 'payments-schema.sql', 'payments-views.sql', 'crm-schema.sql', 'kitty-schema.sql'])
         await pool.query(await fs.readFile(new URL(`../db/${file}`, import.meta.url), 'utf8'));

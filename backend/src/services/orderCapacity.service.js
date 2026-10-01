@@ -152,6 +152,21 @@ export const legacyLineDisposedSql = (orderId, lineId) => `EXISTS (SELECT 1 FROM
         WHERE disposed.event_type='${LEGACY_LINE_DISPOSED_EVENT}' AND disposed.order_id=${orderId}
           AND disposed.after_state->'order_line_ids' @> to_jsonb(${lineId}))`;
 
+/** SQL, TRUE when `branchExpr` (an SQL expression for a branch id) names a
+ * warehouse: core.branches.sells = FALSE. Owner rule, 1-Oct-2026: a warehouse
+ * orders any quantity, so enforceOrderCapacityTx never gives its lines a
+ * commitment, and no reader of "lines without a commitment" may treat its
+ * orders as unreconciled or legacy. Only an explicit FALSE is a warehouse: a
+ * NULL branch, a missing row or a NULL flag keeps every check. For an order
+ * pass the showroom it counts for, e.g. COALESCE(o.branch_id,attr.branch_id). */
+export const warehouseBranchSql = (branchExpr) => `EXISTS (SELECT 1 FROM core.branches wb WHERE wb.id = ${branchExpr} AND wb.sells = FALSE)`;
+
+/** SQL scalar: the showroom an order counts for, without a join: its own
+ * branch, else the one a reviewer attributed (the value attributionJoinSql
+ * exposes as attr.branch_id). `order` is the vendors.orders alias. */
+export const orderCountsForBranchSql = (order) => `COALESCE(${order}.branch_id,(SELECT MAX((wattr.after_state->>'attributed_branch_id')::int)
+            FROM audit.stock_order_events wattr WHERE wattr.event_type='${LEGACY_BRANCH_ATTRIBUTED_EVENT}' AND wattr.order_id=${order}.id))`;
+
 /** LEFT JOIN exposing attr.branch_id: the showroom a reviewer attributed to an
  * order recorded without one (`order` is the vendors.orders alias). An
  * attribution never changes, so MAX is its value. COALESCE(o.branch_id,
@@ -166,6 +181,18 @@ const attributedBranchTx = async (client, orderId) => {
         WHERE event_type='${LEGACY_BRANCH_ATTRIBUTED_EVENT}' AND order_id=$1 ORDER BY id DESC LIMIT 1`, [orderId]);
     return rows[0]?.branch_id == null ? null : Number(rows[0].branch_id);
 };
+
+/* ─── Warehouse (owner rule, 1-Oct-2026) ──────────────────────────────────
+ * A branch whose Sells flag is "Warehouse" (core.branches.sells = FALSE; any
+ * such branch, never a fixed code) may order any quantity. Its norm (low, high, zero or missing), stock
+ * scope, allowance, over-norm and reconciliation state make no difference to
+ * any capacity read: each returns WAREHOUSE_CAPACITY where a showroom would get
+ * an allowance or a block, and keeps norm and stock figures only as
+ * information. Only an explicit FALSE is a warehouse: NULL, a missing column or
+ * an unread flag keeps every cap, never the reverse. */
+export const WAREHOUSE_CAPACITY = Object.freeze({ warehouse: true, uncapped: true, blocked: null, allowance: null, over_norm: null });
+/** JS twin of warehouseBranchSql for a roster row that selected `sells`. */
+export const isWarehouseBranch = (branch) => branch?.sells === false;
 
 export const lockCapacityTx = (client) => client.query('SELECT pg_advisory_xact_lock(19860913, 1)');
 
@@ -315,12 +342,15 @@ const scopeMatchesSlab = (scope, slab, basis) => scope.state === 'active'
    no reviewer disposition (OQ-07). An order recorded without a showroom counts
    for the showroom a reviewer attributed; until then it may belong to any
    showroom. A line without a recognisable category stays in: it may belong to
-   any scope. */
+   any scope. An order of a warehouse (core.branches.sells = FALSE, owner rule
+   1-Oct-2026) never holds an obligation: its lines get no commitment by design,
+   so it is left out (warehouseBranchSql). */
 const LEGACY_LINE_SOURCE = `FROM vendors.orders o JOIN vendors.order_items oi ON oi.order_id=o.id
             LEFT JOIN inventory.order_commitments c ON c.order_line_id=oi.id
             ${attributionJoinSql('o')}
             WHERE (COALESCE(o.branch_id,attr.branch_id)=ANY($1::int[]) OR COALESCE(o.branch_id,attr.branch_id) IS NULL) AND o.id<>$2
               AND o.status<>ALL($3::text[]) AND c.id IS NULL AND NOT ${legacyLineDisposedSql('o.id', 'oi.id')}
+              AND NOT ${warehouseBranchSql('COALESCE(o.branch_id,attr.branch_id)')}
               AND (${categorySql('oi.snapshot_master_category')} IS NULL OR ${categorySql('oi.snapshot_master_category')}=ANY($4::text[]))`;
 
 /** Obligations that make a requested scope's incoming quantity unknown.
@@ -955,8 +985,16 @@ export const getNormVendorOptionsTx = async (client, { slabId, branchId, page = 
         WHERE s.branch_id=$1 AND s.norm_slab_id=$2${lock ? ' FOR UPDATE OF s' : ''}`, [branch.id, id]);
     const scope = found.rows[0] || null;
     const scopeId = scope ? Number(scope.id) : null;
-    let capacity = null, blocked = null;
-    try {
+    const warehouse = isWarehouseBranch(branch);
+    let capacity = null, blocked = null, warehouseNorm = null;
+    if (warehouse) {
+        /* Owner rule (1-Oct-2026): a warehouse orders any quantity. No norm (missing, zero
+           or any value), scope, stock proof or obligation check runs for it, so nothing
+           blocks it and no allowance caps it. The saved norm is information only. */
+        const normValue = await client.query('SELECT norm_pcs FROM inventory.stock_norm_values WHERE slab_id=$1 AND branch_id=$2', [id, branch.id]);
+        const saved = normValue.rows[0]?.norm_pcs;
+        warehouseNorm = saved == null ? null : Number(saved);
+    } else try {
         // The norm decides first: a slab without a norm is NORM_MISSING even when no scope was reviewed.
         const normValue = await client.query('SELECT norm_pcs FROM inventory.stock_norm_values WHERE slab_id=$1 AND branch_id=$2', [id, branch.id]);
         const normPcs = normValue.rows[0]?.norm_pcs;
@@ -1038,7 +1076,10 @@ export const getNormVendorOptionsTx = async (client, { slabId, branchId, page = 
     const excluded = { unmapped: 0, mapping_retired: 0, vendor_inactive: 0, not_approved: 0, zero_vendor_stock: 0, vendor_pieces_on_open_orders: 0,
         measurement_invalid: 0, slab_ambiguous: 0 };
     for (const row of excludedRows.rows) if (Object.hasOwn(excluded, row.reason)) excluded[row.reason] = Number(row.products);
-    return { ready: !blocked, state: capacityDecisionState(capacity, blocked), blocked, capacity, health, excluded, stock_basis: stockBasis,
+    return { ready: !blocked, state: warehouse ? 'ready' : capacityDecisionState(capacity, blocked), blocked, capacity, health, excluded, stock_basis: stockBasis,
+        /* A warehouse: no limit (WAREHOUSE_CAPACITY). capacity stays null because no allowance
+           exists; norm_pcs is its saved norm, information only. */
+        ...(warehouse ? { ...WAREHOUSE_CAPACITY, norm_pcs: warehouseNorm } : {}),
         // upper_inclusive: the top slab also owns its maximum ('4.000 to 6.000 g'); every other slab is 'under' its maximum.
         norm: { slab_id: id, product_id: slab.product_id, product_name: slab.product_name, min_weight: slab.min_weight, max_weight: slab.max_weight, upper_inclusive: isTop, measurement_basis: basis },
         branch: { id: branch.id, code: branch.code },
@@ -1233,6 +1274,12 @@ const retirementLinePlan = (line, { disposition }) => {
    stay refused by branchForOrderTx (active roster only). */
 export const LEGACY_CLOSED_BRANCH_CODE = 'LEGACY_BRANCH_CLOSED_HISTORY_ONLY';
 
+/* Owner rule 1-Oct-2026: a warehouse order holds no obligation, so a legacy
+   review of one is refused with this code. An order recorded without a
+   showroom may still be attributed to the warehouse, which records the
+   attribution only. */
+export const LEGACY_WAREHOUSE_ORDER_CODE = 'LEGACY_WAREHOUSE_ORDER_UNCAPPED';
+
 /** The showroom a legacy review works against: the order's own, or the one
  *  being attributed, from the active roster (branchForOrderTx) as before.
  *  Only when an attribution names a showroom the active roster does not hold
@@ -1244,9 +1291,11 @@ export const legacyReviewBranchRowTx = async (client, order, branchId, actor) =>
     } catch (error) {
         if (error?.code !== 'BRANCH_UNMAPPED' || order?.branch_id != null) throw error;
         // HISTORICAL lookup: the attributed showroom may have closed since, so no is_active filter here.
-        const { rows } = await client.query('SELECT id,code,is_active,active_since::text FROM core.v_active_branches WHERE id=$1', [numericId(branchId, 'Order branch')]);
+        const { rows } = await client.query('SELECT id,code,is_active,active_since::text,sells FROM core.v_active_branches WHERE id=$1', [numericId(branchId, 'Order branch')]);
         if (!rows[0] || rows[0].is_active === true) throw error;
-        return { id: Number(rows[0].id), code: rows[0].code ?? null, active_since: rows[0].active_since ?? null, closed: true };
+        // Only an explicit FALSE marks a (closed) warehouse; otherwise the key is absent.
+        return { id: Number(rows[0].id), code: rows[0].code ?? null, active_since: rows[0].active_since ?? null, closed: true,
+            ...(rows[0].sells === false ? { sells: false } : {}) };
     }
 };
 
@@ -1280,7 +1329,12 @@ export const closedShowroomLegacyPlan = (plan) => plan.map((line) => {
  * received unless the reviewer declares it represented. The preview lists every
  * line with the dispositions it allows and never throws for a line; apply needs
  * every line applicable and the unchanged fingerprint, which covers the
- * dispositions, the showroom, the evidence date and each held commitment. */
+ * dispositions, the showroom, the evidence date and each held commitment.
+ * A warehouse (sells = FALSE, owner rule 1-Oct-2026) holds no obligation: its
+ * own or already-attributed order is refused LEGACY_WAREHOUSE_ORDER_UNCAPPED
+ * (409); an order recorded without a showroom may be attributed to it, which
+ * previews { warehouse: true, uncapped: true, lines: [] } and applies the
+ * attribution only (no commitment row, no disposition). */
 export const reviewLegacyOrderCommitments = async (orderId, input = {}, actor) => {
     assertReviewer(actor);
     const orderKey = numericId(orderId, 'Order ID');
@@ -1303,6 +1357,39 @@ export const reviewLegacyOrderCommitments = async (orderId, input = {}, actor) =
                 ${legacyLineDisposedSql('oi.order_id', 'oi.id')} AS capacity_disposed
             FROM vendors.order_items oi LEFT JOIN inventory.order_commitments c ON c.order_line_id=oi.id WHERE oi.order_id=$1 ORDER BY oi.id`, [order.id]);
         if (!lines.length) throw capacityFailure('ORDER_EMPTY','This order has no source lines to reconcile.');
+        /* Owner rule 1-Oct-2026: a warehouse (core.branches.sells = FALSE) orders any
+           quantity. enforceOrderCapacityTx gives its lines no commitment and no legacy
+           reader lists its orders, so a review never commits, disposes or retires a
+           warehouse line, and never creates a commitment row for one. The only thing
+           left to record is a reviewer's first attribution of an order recorded
+           without a showroom to the warehouse; after it every legacy reader leaves the
+           order out. Dispositions and the evidence date do not apply and are ignored. */
+        if (branch.sells === false) {
+            if (attributedBranchId == null || target.earlier != null) {
+                throw capacityFailure(LEGACY_WAREHOUSE_ORDER_CODE, 'This order belongs to the warehouse, which orders without a norm limit, so it has nothing to reconcile.',
+                    { order_id: Number(order.id), branch_id: Number(branch.id), warehouse: true, uncapped: true });
+            }
+            const lineIds = lines.map((line) => Number(line.id));
+            const fingerprint = createHash('sha256').update(JSON.stringify({ order_id: Number(order.id), status: order.status, branch_id: Number(branch.id),
+                attributed_branch_id: attributedBranchId, warehouse: true, line_ids: lineIds })).digest('hex');
+            const review = {
+                order_id: Number(order.id), order_no: order.order_no ?? null, status: order.status,
+                branch: { id: Number(branch.id), code: branch.code ?? null, attributed: true, warehouse: true, ...(historyOnly ? { closed: true, history_only: true } : {}) },
+                attributed_branch_id: attributedBranchId, evidence_date: null, warehouse: true, uncapped: true,
+                ready: true, blocked: [], summary: Object.fromEntries(LEGACY_DISPOSITIONS.map((value) => [value, { lines: 0, pcs: 0 }])),
+                reconciled_lines: 0, retirable_lines: 0, fingerprint, lines: [],
+            };
+            if (!request.apply) { await client.query('COMMIT'); return { dry_run: true, ...review }; }
+            if (request.expectedFingerprint !== fingerprint) throw capacityFailure('LEGACY_PREVIEW_CHANGED','Run the legacy review preview again; the source or mapping changed.');
+            const eventState = { branch_id: Number(branch.id), attributed_branch_id: attributedBranchId, fingerprint, warehouse: true, uncapped: true };
+            await writeStockOrderEventTx(client, { event: LEGACY_BRANCH_ATTRIBUTED_EVENT, actor, orderId: order.id, reason, before: { branch_id: null },
+                after: { ...eventState, branch_code: branch.code ?? null, order_line_ids: lineIds,
+                    ...(historyOnly ? { history_only: true, rule: 'OWNER_DECISIONS batch 8 U200 (b)' } : {}) } });
+            await writeStockOrderEventTx(client, { event: 'legacy_order_commitments_reviewed', actor, orderId: order.id, reason,
+                after: { ...eventState, evidence_date: null, summary: review.summary, lines: [] } });
+            await client.query('COMMIT');
+            return { dry_run: false, ...review };
+        }
         const completed = order.status === 'completed';
         const open = lines.filter((line) => !line.commitment_id && line.capacity_disposed !== true);
         const retirable = lines.filter((line) => retirableCommitment(line, completed));
@@ -1916,7 +2003,8 @@ const readinessSnapshot = (actor, { now, reviewer }) => {
                 LEFT JOIN inventory.order_commitments c ON c.order_line_id=oi.id
                 ${attributionJoinSql('o')}
               WHERE COALESCE(o.branch_id,attr.branch_id)=b.id AND o.status<>ALL($3::text[]) AND c.id IS NULL
-                AND NOT ${legacyLineDisposedSql('o.id', 'oi.id')}) AS legacy_unreconciled_orders,
+                AND NOT ${legacyLineDisposedSql('o.id', 'oi.id')}
+                AND NOT ${warehouseBranchSql('COALESCE(o.branch_id,attr.branch_id)')}) AS legacy_unreconciled_orders,
             (SELECT COALESCE(SUM(c.committed_pcs-c.cancelled_pcs-c.reflected_pcs),0)::int FROM inventory.order_commitments c
                 JOIN inventory.order_capacity_scopes s ON s.id=c.scope_id WHERE s.branch_id=b.id) AS outstanding_commitment_pcs
             FROM unnest($1::int[]) AS b(id)`, [ids, now, TERMINAL]) : { rows: [] };
@@ -1954,21 +2042,25 @@ const readinessSnapshot = (actor, { now, reviewer }) => {
             else if (!warehouse && !proof.complete) blocking.push(readinessEntry(READINESS_BLOCKING, 'STOCK_COVERAGE_UNVERIFIED', { proof_state: proof.state }));
             if (!warehouse && !figures.active_scopes) blocking.push(readinessEntry(READINESS_BLOCKING, 'CAPACITY_SCOPE_NOT_REVIEWED'));
             else if (!warehouse && !figures.fresh_complete_scopes) blocking.push(readinessEntry(READINESS_BLOCKING, 'CAPACITY_SCOPE_STOCK_UNPUBLISHED', { active_scopes: figures.active_scopes }));
-            if (!activeMappings) blocking.push(readinessEntry(READINESS_BLOCKING, 'PRODUCT_MAPPING_MISSING'));
+            /* Owner rule (1-Oct-2026): a warehouse orders any quantity and the gate reads no
+               mapping for it, so it has no PRODUCT_MAPPING_MISSING block and no scope, norm or
+               legacy-order warning; its proof and figures stay as information. */
+            if (!warehouse && !activeMappings) blocking.push(readinessEntry(READINESS_BLOCKING, 'PRODUCT_MAPPING_MISSING'));
             const warnings = [];
-            if (figures.review_required_scopes) warnings.push(readinessEntry(READINESS_WARNINGS, 'SCOPE_REVIEW_REQUIRED', { scopes: figures.review_required_scopes }));
-            if (figures.missing_norm_scopes) warnings.push(readinessEntry(READINESS_WARNINGS, 'NORM_MISSING', { scopes: figures.missing_norm_scopes }));
-            if (figures.unreviewed_norm_slabs) warnings.push(readinessEntry(READINESS_WARNINGS, 'NORM_SLABS_WITHOUT_SCOPE', { slabs: figures.unreviewed_norm_slabs }));
-            if (figures.legacy_unreconciled_orders) warnings.push(readinessEntry(READINESS_WARNINGS, 'LEGACY_COMMITMENTS_UNRECONCILED', { orders: figures.legacy_unreconciled_orders }));
-            if (unattributed) warnings.push(readinessEntry(READINESS_WARNINGS, 'LEGACY_ORDER_BRANCH_UNATTRIBUTED', { orders: unattributed }));
+            if (!warehouse && figures.review_required_scopes) warnings.push(readinessEntry(READINESS_WARNINGS, 'SCOPE_REVIEW_REQUIRED', { scopes: figures.review_required_scopes }));
+            if (!warehouse && figures.missing_norm_scopes) warnings.push(readinessEntry(READINESS_WARNINGS, 'NORM_MISSING', { scopes: figures.missing_norm_scopes }));
+            if (!warehouse && figures.unreviewed_norm_slabs) warnings.push(readinessEntry(READINESS_WARNINGS, 'NORM_SLABS_WITHOUT_SCOPE', { slabs: figures.unreviewed_norm_slabs }));
+            if (!warehouse && figures.legacy_unreconciled_orders) warnings.push(readinessEntry(READINESS_WARNINGS, 'LEGACY_COMMITMENTS_UNRECONCILED', { orders: figures.legacy_unreconciled_orders }));
+            if (!warehouse && unattributed) warnings.push(readinessEntry(READINESS_WARNINGS, 'LEGACY_ORDER_BRANCH_UNATTRIBUTED', { orders: unattributed }));
             return {
                 branch_id: branch.id, code: branch.code, name: branch.name, active_since: branch.activeSince,
                 proof: { state: proof.state, complete: proof.complete, certification: proof.certification, pieces: proof.pieces, as_of: proof.asOf, valid_until: proof.validUntil },
                 ...figures,
-                // False when unreconciled orders make incoming commitments a lower bound.
-                commitments_complete: figures.legacy_unreconciled_orders === 0 && unattributed === 0,
+                // False when unreconciled orders make incoming commitments a lower bound; a warehouse has no bound.
+                commitments_complete: warehouse || (figures.legacy_unreconciled_orders === 0 && unattributed === 0),
                 ordering_enabled: blocking.length === 0,
                 blocking, warnings,
+                ...(warehouse ? WAREHOUSE_CAPACITY : {}),
             };
         });
         return {
@@ -2059,8 +2151,11 @@ export const SCOPE_REVIEW_REASONS = Object.freeze(['SCOPE_SLAB_CHANGED', 'SCOPE_
 const SCOPE_REVIEW_SOURCE = `WITH roster AS (
         -- ROSTER read: production core.v_active_branches has no is_active filter;
         -- only active showrooms trading on the business date get scope work.
+        -- A warehouse (sells=FALSE, owner rule 1-Oct-2026) needs no scope: its norm never
+        -- limits its ordering. Only an explicit FALSE is left out; NULL keeps the work.
         SELECT id,code,name FROM core.v_active_branches
         WHERE is_active=TRUE AND active_since IS NOT NULL AND active_since<=$1::date AND ($2::int IS NULL OR id=$2::int)
+          AND sells IS NOT FALSE
     ), slabs AS (
         SELECT n.id AS slab_id,n.product_id,n.min_weight,n.max_weight,p.name AS product_name,p.main_category,
             (p.is_active=TRUE AND COALESCE(p.norm_type,'product')='product' AND ${categorySql('p.main_category')} IS NOT NULL) AS product_eligible,
@@ -2152,7 +2247,13 @@ const scopeQueueTx = async (client, { page, branchId, now }) => {
    (BUGB-06: no receipt can reflect them, so a reviewer marks them represented).
    An order recorded without a showroom counts for the showroom a reviewer
    attributed; an unattributed one may belong to any showroom, so a showroom
-   filter still lists it, flagged LEGACY_ORDER_BRANCH_UNATTRIBUTED. */
+   filter still lists it, flagged LEGACY_ORDER_BRANCH_UNATTRIBUTED. An order of
+   a warehouse (core.branches.sells = FALSE, owner rule 1-Oct-2026), its own or
+   attributed, is never listed: a warehouse orders without a norm limit and its
+   lines never hold a commitment, so there is nothing to reconcile. Turning a
+   selling showroom into a warehouse while it still holds baseline-less
+   commitments would hide them from the retire arm too: retire them first
+   (on 1-Oct-2026 no warehouse held any). */
 const LEGACY_REVIEW_SOURCE = `WITH legacy AS (
         SELECT o.id AS order_id,COUNT(l.id)::int AS line_count,
             COUNT(l.id) FILTER (WHERE l.uncommitted AND NOT l.disposed)::int AS unreconciled_lines,
@@ -2169,6 +2270,7 @@ const LEGACY_REVIEW_SOURCE = `WITH legacy AS (
         ${attributionJoinSql('o')}
         WHERE o.status<>ALL($1::text[])
           AND ($2::int IS NULL OR COALESCE(o.branch_id,attr.branch_id)=$2::int OR COALESCE(o.branch_id,attr.branch_id) IS NULL)
+          AND NOT ${warehouseBranchSql('COALESCE(o.branch_id,attr.branch_id)')}
         GROUP BY o.id HAVING COUNT(l.id) FILTER (WHERE l.uncommitted AND NOT l.disposed)>0
             OR (o.status='completed' AND COUNT(l.id) FILTER (WHERE l.baseline_less_pcs>0)>0)
     )`;
@@ -2714,7 +2816,8 @@ export const readScopeCapacityMap = async (client, { branchIds = [], slabIds = [
     const { rows: cells } = await client.query(`SELECT b.id AS branch_id,n.id AS slab_id,n.product_id,n.min_weight,n.max_weight,
             p.main_category,p.is_active AS product_active,COALESCE(p.norm_type,'product') AS norm_type,
             (SELECT MAX(t.max_weight) FROM inventory.stock_norm_slabs t WHERE t.product_id=n.product_id) AS top_weight,
-            v.norm_pcs,s.id AS scope_id,oc.pcs AS commitments
+            v.norm_pcs,s.id AS scope_id,oc.pcs AS commitments,
+            ${warehouseBranchSql('b.id')} AS warehouse
         FROM unnest($1::int[]) AS b(id) CROSS JOIN inventory.stock_norm_slabs n
         JOIN inventory.stock_norm_products p ON p.id=n.product_id
         LEFT JOIN inventory.stock_norm_values v ON v.slab_id=n.id AND v.branch_id=b.id
@@ -2726,13 +2829,21 @@ export const readScopeCapacityMap = async (client, { branchIds = [], slabIds = [
     const { rows: scopeRows } = await client.query(`SELECT * FROM inventory.order_capacity_scopes
         WHERE branch_id=ANY($1::int[]) AND norm_slab_id=ANY($2::int[]) ORDER BY id`, [branches, slabs]);
     const scopes = new Map(scopeRows.map((scope) => [Number(scope.id), scope]));
+    const today = businessDay(now);
+    /* Owner rule (1-Oct-2026): an active, trading warehouse orders any quantity, so its
+       cells are never judged against norm, scope, stock or obligations, and its scopes
+       are left out of the obligation batch. An inactive or not-yet-trading warehouse
+       keeps the roster refusals below. */
+    const tradingWarehouses = new Set(cells.filter((row) => row.warehouse === true).map((row) => Number(row.branch_id))
+        .filter((id) => rosterById.has(id) && rosterById.get(id).active_since && day(rosterById.get(id).active_since) <= today));
     // Obligations are evaluated for every existing scope, independent of the other
     // checks, in one batch for all showrooms (each scope judged for its own), so
     // commitments_complete is always measured and a page click costs two queries.
+    const evaluated = scopeRows.filter((scope) => !tradingWarehouses.has(Number(scope.branch_id)));
     const obligations = new Map();
-    if (scopeRows.length) {
-        const { broken, legacy } = await scopeObligationFailuresTx(client, { scopes: scopeRows });
-        for (const scope of scopeRows) obligations.set(Number(scope.id), broken.get(Number(scope.id)) || legacy.get(Number(scope.id)) || null);
+    if (evaluated.length) {
+        const { broken, legacy } = await scopeObligationFailuresTx(client, { scopes: evaluated });
+        for (const scope of evaluated) obligations.set(Number(scope.id), broken.get(Number(scope.id)) || legacy.get(Number(scope.id)) || null);
     }
     const { rows: peerRows } = await client.query(`SELECT s.* FROM inventory.order_capacity_scopes s WHERE s.branch_id=ANY($1::int[])
         AND (s.state='active' OR EXISTS (SELECT 1 FROM inventory.order_commitments c WHERE c.scope_id=s.id AND c.committed_pcs>c.cancelled_pcs+c.reflected_pcs))
@@ -2752,13 +2863,36 @@ export const readScopeCapacityMap = async (client, { branchIds = [], slabIds = [
         GROUP BY n.id`, [slabs]);
     const vendorItems = new Map(vendorRows.map((row) => [Number(row.slab_id), Number(row.items)]));
     const sources = await readBranchesSourceHealthTx(client, branches.filter((id) => rosterById.has(id)), now);
-    const today = businessDay(now);
     const map = {};
     for (const row of cells) {
         const branchId = Number(row.branch_id), slabId = Number(row.slab_id);
         const branch = rosterById.get(branchId) || null;
         const scope = row.scope_id == null ? null : scopes.get(Number(row.scope_id)) || null;
         const obligation = scope ? obligations.get(Number(scope.id)) ?? null : null;
+        /* Product eligibility is not a norm limit: an inactive or non-PCS norm product stays
+           NORM_PRODUCT_INELIGIBLE for a warehouse too (below), exactly as the drawer refuses it. */
+        const eligible = row.product_active && row.norm_type === 'product' && Boolean(category(row.main_category));
+        if (tradingWarehouses.has(branchId) && eligible) {
+            /* Owner rule (1-Oct-2026): a trading warehouse's cell is never blocked and has no
+               allowance or over-norm. Its norm, fresh verified stock and commitments stay as
+               information; reconciliation makes no difference, so commitments_complete is true. */
+            const health = scopeHealth(scope, branch, sources.get(branchId) || null, now, null);
+            map[slabId] ??= {};
+            map[slabId][branchId] = {
+                scope_id: scope ? Number(scope.id) : null,
+                health,
+                state: 'ready',
+                norm: numberOrNull(row.norm_pcs),
+                stock: ['ready', 'confirmed_zero', 'interim'].includes(health.state) ? Number(scope.stock_pcs) : null,
+                commitments: scope ? Number(row.commitments ?? 0) : null,
+                commitments_complete: true,
+                blocked_code: null,
+                blocked_message: null,
+                matching_vendor_items: vendorItems.get(slabId) ?? 0,
+                ...WAREHOUSE_CAPACITY,
+            };
+            continue;
+        }
         let capacity = null, blocked = null;
         try {
             if (!branch) throw capacityFailure('BRANCH_UNMAPPED', 'The branch is not in the active branch roster.', { branch_id: branchId });

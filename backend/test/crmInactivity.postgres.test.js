@@ -61,7 +61,7 @@ const OCTOBER = '2026-10-20';
 
 const FIXTURE = `
     CREATE SCHEMA core; CREATE SCHEMA hr; CREATE SCHEMA crm; CREATE SCHEMA sales; CREATE SCHEMA payments;
-    CREATE TABLE core.branches (id INTEGER PRIMARY KEY, code TEXT, name TEXT, is_active BOOLEAN NOT NULL DEFAULT TRUE, active_since DATE);
+    CREATE TABLE core.branches (id INTEGER PRIMARY KEY, code TEXT, name TEXT, is_active BOOLEAN NOT NULL DEFAULT TRUE, active_since DATE, sells BOOLEAN NOT NULL DEFAULT TRUE);
     -- Production shape: no WHERE, is_active exposed (2026_08_19_branch_roster.sql).
     CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.is_active, b.active_since, TRUE AS sells FROM core.branches b;
     CREATE TABLE hr.employees (id INTEGER PRIMARY KEY, full_name TEXT, emp_code TEXT, is_active BOOLEAN,

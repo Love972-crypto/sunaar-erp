@@ -1277,7 +1277,7 @@ const prepareSchema = async (db) => {
         await db.query(`CREATE SCHEMA core; CREATE SCHEMA inventory; CREATE SCHEMA vendors; CREATE SCHEMA audit; CREATE SCHEMA identity; CREATE SCHEMA hr; CREATE SCHEMA analytics; CREATE SCHEMA orders;
             CREATE TABLE identity.admins(id INTEGER PRIMARY KEY,full_name TEXT,role TEXT);
             CREATE TABLE hr.employees(id INTEGER PRIMARY KEY,full_name TEXT,role TEXT);
-            CREATE TABLE core.branches(id INTEGER PRIMARY KEY,code TEXT,name TEXT,is_active BOOLEAN,active_since DATE,opened_on DATE);
+            CREATE TABLE core.branches(id INTEGER PRIMARY KEY,code TEXT,name TEXT,is_active BOOLEAN,active_since DATE,opened_on DATE,sells BOOLEAN NOT NULL DEFAULT TRUE);
             CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE, is_active exposed
             CREATE TABLE inventory.stock_norm_products(id INTEGER PRIMARY KEY,name TEXT,main_category TEXT,norm_type TEXT,is_active BOOLEAN);
             CREATE TABLE inventory.stock_norm_slabs(id INTEGER PRIMARY KEY,product_id INTEGER,min_weight NUMERIC(12,3),max_weight NUMERIC(12,3));

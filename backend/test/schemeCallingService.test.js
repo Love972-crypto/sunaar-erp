@@ -1092,7 +1092,7 @@ const isEmptyDatabase = async (db) => {
 const createSchemeFixture = async (db, { migrate = true } = {}) => {
     await db.query(`
         CREATE SCHEMA core; CREATE SCHEMA crm; CREATE SCHEMA kitty; CREATE SCHEMA payments;
-        CREATE TABLE core.branches (id INTEGER PRIMARY KEY, code TEXT NOT NULL, name TEXT);
+        CREATE TABLE core.branches (id INTEGER PRIMARY KEY, code TEXT NOT NULL, name TEXT, sells BOOLEAN NOT NULL DEFAULT TRUE);
         CREATE TABLE crm.customers (
             id BIGSERIAL PRIMARY KEY, branch_id INTEGER NOT NULL REFERENCES core.branches(id),
             cust_id TEXT NOT NULL, unique_customer_id TEXT NOT NULL, name TEXT, address TEXT,

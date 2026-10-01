@@ -50,7 +50,7 @@ test('the stock import reflects verified receipts itself, keeps every proof guar
     const today = stockToday();
     try {
         await db.query(`CREATE SCHEMA core; CREATE SCHEMA inventory; CREATE SCHEMA vendors; CREATE SCHEMA audit; CREATE SCHEMA analytics;
-            CREATE TABLE core.branches (id INTEGER PRIMARY KEY, code TEXT NOT NULL, name TEXT, is_active BOOLEAN NOT NULL, active_since DATE, opened_on DATE);
+            CREATE TABLE core.branches (id INTEGER PRIMARY KEY, code TEXT NOT NULL, name TEXT, is_active BOOLEAN NOT NULL, active_since DATE, opened_on DATE, sells BOOLEAN NOT NULL DEFAULT TRUE);
             -- Production shape (db/migrations/2026_08_19_branch_roster.sql): no WHERE clause, is_active exposed.
             CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.is_active, b.active_since, TRUE AS sells FROM core.branches b;
             CREATE TABLE core.categories (category_name TEXT NOT NULL, main_category TEXT NOT NULL, is_active BOOLEAN NOT NULL DEFAULT TRUE);

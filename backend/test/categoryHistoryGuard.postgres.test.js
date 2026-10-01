@@ -37,7 +37,7 @@ test('a category that labels stock history cannot be deleted or renamed away, an
     const db = disposable.pool;
     try {
         await db.query(`CREATE SCHEMA core; CREATE SCHEMA inventory; CREATE SCHEMA audit;
-            CREATE TABLE core.branches (id INTEGER PRIMARY KEY, code TEXT NOT NULL, name TEXT, is_active BOOLEAN NOT NULL, active_since DATE);
+            CREATE TABLE core.branches (id INTEGER PRIMARY KEY, code TEXT NOT NULL, name TEXT, is_active BOOLEAN NOT NULL, active_since DATE, sells BOOLEAN NOT NULL DEFAULT TRUE);
             CREATE TABLE core.categories (id SERIAL PRIMARY KEY, main_category TEXT NOT NULL, category_name TEXT NOT NULL,
                 is_active BOOLEAN NOT NULL DEFAULT TRUE, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                 UNIQUE (main_category, category_name));

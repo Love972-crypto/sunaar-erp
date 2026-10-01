@@ -21,7 +21,7 @@ test('stock report isolated PostgreSQL: roster, exact measures, unknown values, 
     };
     try {
         await client.query(`CREATE SCHEMA core;CREATE SCHEMA inventory;CREATE SCHEMA audit;
-            CREATE TABLE core.branches(id integer PRIMARY KEY,code text,name text,is_active boolean,active_since date);
+            CREATE TABLE core.branches(id integer PRIMARY KEY,code text,name text,is_active boolean,active_since date,sells BOOLEAN NOT NULL DEFAULT TRUE);
             CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE, is_active exposed
             INSERT INTO core.branches SELECT n,'B'||LPAD(n::text,2,'0'),'Showroom '||n,TRUE,'2026-01-01'::date FROM generate_series(1,20)n;
             UPDATE core.branches SET active_since=NULL WHERE id=3;UPDATE core.branches SET active_since='2026-10-01' WHERE id=4;

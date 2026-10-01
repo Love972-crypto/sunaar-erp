@@ -606,7 +606,7 @@ test('the CRM sync never writes the CRM-owned columns, and the schema adds them 
 
 const FIXTURE = `CREATE SCHEMA core; CREATE SCHEMA hr; CREATE SCHEMA kitty; CREATE SCHEMA payments;
     CREATE TABLE core.branches (id INTEGER PRIMARY KEY, code VARCHAR(20) UNIQUE NOT NULL, name VARCHAR(120) NOT NULL,
-        city TEXT, location TEXT, is_active BOOLEAN NOT NULL DEFAULT TRUE, opened_on DATE);
+        city TEXT, location TEXT, is_active BOOLEAN NOT NULL DEFAULT TRUE, opened_on DATE, sells BOOLEAN NOT NULL DEFAULT TRUE);
     /* Production shape: the view exposes is_active but does not filter on it. */
     CREATE VIEW core.v_active_branches AS
         SELECT b.id, b.code, b.name, b.city, b.is_active, b.opened_on AS active_since, TRUE AS sells FROM core.branches b;

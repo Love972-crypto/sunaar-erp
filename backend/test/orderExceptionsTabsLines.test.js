@@ -237,7 +237,7 @@ after(async () => {
 
 const buildFixture = async (db) => {
     await db.query(`CREATE SCHEMA core; CREATE SCHEMA vendors; CREATE SCHEMA inventory; CREATE SCHEMA audit;
-        CREATE TABLE core.branches(id INTEGER PRIMARY KEY, code TEXT NOT NULL, name TEXT NOT NULL, is_active BOOLEAN NOT NULL DEFAULT TRUE, active_since DATE);
+        CREATE TABLE core.branches(id INTEGER PRIMARY KEY, code TEXT NOT NULL, name TEXT NOT NULL, is_active BOOLEAN NOT NULL DEFAULT TRUE, active_since DATE, sells BOOLEAN NOT NULL DEFAULT TRUE);
         CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.is_active, b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE
         CREATE TABLE vendors.accounts(id INTEGER PRIMARY KEY, vendor_name TEXT NOT NULL);
         CREATE TABLE vendors.orders(id INTEGER PRIMARY KEY, order_no TEXT NOT NULL, vendor_id INTEGER NOT NULL, branch_id INTEGER, order_type TEXT NOT NULL DEFAULT 'catalog',

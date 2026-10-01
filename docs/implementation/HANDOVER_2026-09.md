@@ -163,6 +163,21 @@ SLA (OQ-17, whole IST days): confirm within 2 of send, deliver within 15 of conf
 
 **Capacity:** `allowance = max(0, norm − stock − commitments)`; `over_norm = max(0, stock + commitments − norm)`. Commitment is summed from commitment rows and **never filtered by order status**, so a new status can never silently release capacity. Refusals are distinct codes: `NORM_MISSING`, `NORM_ZERO`, `NORM_CAP_EXCEEDED`, `INVALID_QUANTITY`, `INVALID_ID`.
 
+**Warehouse (owner rule, 1-Oct-2026):** any branch whose Sells flag is Warehouse (`core.branches.sells = FALSE`, set on the Branch page; never a hard-coded branch code: "kho hard code mt kro") orders **any quantity**. None of the capacity rules above applies to it. Its norm, whether low, high, zero or missing, makes no difference anywhere, and neither do its stock scope, allowance, over-norm or reconciliation state.
+
+| Surface | What a warehouse sees |
+|---|---|
+| Order gate | No commitment rows are written for its lines. |
+| Norm drawer, norm grid capacity rows, norm coverage, readiness | The marker `{ warehouse: true, uncapped: true }` and the text "No limit · warehouse". |
+| Capacity Review legacy and scopes queues, Order Exceptions ("old orders to review", scope drift), vendor-product removal guard | Its orders are left out. |
+
+What still applies to a warehouse:
+- Each item is limited to the pieces its vendor has free (OQ-11).
+- The branch must be active and trading.
+- The norm product must be an active PCS product.
+
+Only an explicit `FALSE` is a warehouse; `NULL` keeps every cap. Receiving a warehouse order and cancelling its lines after vendor confirmation still assume commitments. That is phase 2, not built yet. No stock receipt had been recorded for any branch as of 1-Oct-2026. Shared helpers: `WAREHOUSE_CAPACITY`, `isWarehouseBranch` and `warehouseBranchSql` in `orderCapacity.service.js`. The receipt rule U200 (a) also finds every warehouse by its flag, where it used to look one up by the code 'KHO'. A piece counts as the ordering showroom's delivery when it first arrived at any warehouse after the order was sent and then came straight from that warehouse.
+
 ### 4b. Receipt
 
 Eight states: `recorded`, `exception`, `verified`, `reconciled`, `rejected`, `reversed`, `resolved`, `represented_in_stock`.

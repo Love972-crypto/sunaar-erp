@@ -23,7 +23,7 @@ import { canApproveVendorOrders, isShowroomOrderRole } from '../../utils/permiss
 import { availabilityExhaustedMessage, orderablePcs, validateCartLine } from '../../utils/cartQuantity.js';
 import { useApiQueries, useApiQuery } from '../../hooks/useApiQuery.js';
 import { describeBlock, normSlabLabel } from '../stock/NormOrderDrawer.jsx';
-import { groupNormScopes, normScopeSlab, orderCommitted } from './normCartScopes.js';
+import { groupNormScopes, normScopeAllowance, normScopeSlab, orderCommitted } from './normCartScopes.js';
 import { Drawer, Section } from '../../anvatrix/Chrome.jsx';
 import {
   CapacityReadinessNotice, capacityReviewPath, readinessDisablesOrdering, readinessForBranch } from
@@ -95,7 +95,9 @@ export const VendorCartDrawer = ({ open, onClose, onSent, initialBranchId }) => 
      cart opens. Pieces selected above it disable Send for every vendor
      group holding that scope's lines, before anything is placed; the server
      still refuses on send. A scope whose slab or allowance is not known gets
-     no client-side block. */
+     no client-side block. Neither does a warehouse (owner rule, 1-Oct-2026):
+     the norm drawer gives its lines no norm scope, so they are never grouped
+     here, and options that carry the warehouse marker are never a cap. */
   const normScopes = useMemo(() => groupNormScopes(byVendor)
   /* The line's own slab first (DESIGN-R1-G5-FU5); normScopeSlab's stored
      entry is only the fallback for a cart saved before that. A scope with
@@ -109,9 +111,9 @@ export const VendorCartDrawer = ({ open, onClose, onSent, initialBranchId }) => 
   })));
   const normCaps = normScopes.map((scope, index) => {
     const result = normCapQueries.results[index];
-    const capacity = result?.capacity;
-    const allowance = capacity && Number(capacity.scope_id) === scope.scopeId &&
-    capacity.allowance != null && Number.isFinite(Number(capacity.allowance)) ? Number(capacity.allowance) : null;
+    /* Null (no client block) when the allowance is not known, and for a
+       warehouse, which is never capped (owner rule, 1-Oct-2026). */
+    const allowance = normScopeAllowance(result, scope.scopeId);
     return { ...scope, allowance, label: normSlabLabel(result?.norm) || 'this norm slab' };
   });
   const overCap = (scope) => scope.allowance != null && scope.pcs > scope.allowance;

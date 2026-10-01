@@ -20,7 +20,7 @@ before(async () => {
     const identity = await pool.query('SELECT current_database() AS db');
     assert.equal(identity.rows[0].db, disposable.database);
     await pool.query(`CREATE SCHEMA IF NOT EXISTS core;
-        CREATE TABLE IF NOT EXISTS core.branches(id int PRIMARY KEY, code text NOT NULL UNIQUE, name text, is_active boolean NOT NULL, active_since date);
+        CREATE TABLE IF NOT EXISTS core.branches(id int PRIMARY KEY, code text NOT NULL UNIQUE, name text, is_active boolean NOT NULL, active_since date, sells BOOLEAN NOT NULL DEFAULT TRUE);
         CREATE OR REPLACE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE, is_active exposed
         CREATE SCHEMA IF NOT EXISTS collections;
         CREATE TABLE IF NOT EXISTS collections.daily_performance(_branch_id int, store_code text);`);

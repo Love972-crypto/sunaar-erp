@@ -21,7 +21,7 @@ test('isolated PostgreSQL preserves canonical user assignments and enforces curr
     const originalQuery = pool.query; const originalConnect = pool.connect;
     try {
         await db.query(`CREATE SCHEMA identity; CREATE SCHEMA hr; CREATE SCHEMA core; CREATE SCHEMA audit;
-            CREATE TABLE core.branches(id INTEGER PRIMARY KEY,code TEXT,name TEXT,city TEXT,is_active BOOLEAN,active_since DATE);
+            CREATE TABLE core.branches(id INTEGER PRIMARY KEY,code TEXT,name TEXT,city TEXT,is_active BOOLEAN,active_since DATE,sells BOOLEAN NOT NULL DEFAULT TRUE);
             CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.city,b.is_active,b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE, is_active exposed
             CREATE TABLE identity.admins(id SERIAL PRIMARY KEY,full_name TEXT,email TEXT UNIQUE,password_hash TEXT,role TEXT,is_active BOOLEAN DEFAULT TRUE,last_login_at TIMESTAMPTZ,created_at TIMESTAMPTZ DEFAULT NOW(),updated_at TIMESTAMPTZ DEFAULT NOW(),session_version INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE hr.staff(id SERIAL PRIMARY KEY,emp_code TEXT);

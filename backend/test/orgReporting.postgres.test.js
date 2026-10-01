@@ -37,7 +37,7 @@ test('disposable PostgreSQL proves India-midnight activity and active registered
     const originalQuery = pool.query;
     try {
         await db.query(`CREATE SCHEMA hr; CREATE SCHEMA identity; CREATE SCHEMA core;
-            CREATE TABLE core.branches(id INTEGER PRIMARY KEY,code TEXT,name TEXT,is_active BOOLEAN,active_since DATE);
+            CREATE TABLE core.branches(id INTEGER PRIMARY KEY,code TEXT,name TEXT,is_active BOOLEAN,active_since DATE,sells BOOLEAN NOT NULL DEFAULT TRUE);
             CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE, is_active exposed
             CREATE TABLE core.categories(id INTEGER PRIMARY KEY,main_category TEXT);
             CREATE TABLE hr.employees(id INTEGER PRIMARY KEY,full_name TEXT,email TEXT,role TEXT,emp_code TEXT,branch_id INTEGER,is_active BOOLEAN,created_at TIMESTAMPTZ,last_login_at TIMESTAMPTZ);

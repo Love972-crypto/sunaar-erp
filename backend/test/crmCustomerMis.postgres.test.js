@@ -115,7 +115,7 @@ test('disposable PostgreSQL reconciles duplicate receipts, returns, unknown buye
         assert.equal(calendarProbe.rows[0].calendar.toISOString().slice(0, 10), '2023-12-31');
         assert.equal(JSON.parse(JSON.stringify(calendarProbe.rows[0])).instant, '2024-01-01T06:30:00.000Z');
         await db.query(`CREATE SCHEMA core; CREATE SCHEMA crm; CREATE SCHEMA sales; CREATE SCHEMA payments;
-            CREATE TABLE core.branches(id INTEGER PRIMARY KEY,code TEXT,name TEXT,is_active BOOLEAN,active_since DATE);
+            CREATE TABLE core.branches(id INTEGER PRIMARY KEY,code TEXT,name TEXT,is_active BOOLEAN,active_since DATE,sells BOOLEAN NOT NULL DEFAULT TRUE);
             CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE, is_active exposed
             -- created_date, the occasion columns and the W9-02 contact_restriction columns are appended after the
             -- first five, so the positional inserts below still fill id, branch, code, key and name.

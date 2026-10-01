@@ -37,7 +37,7 @@ test('owned localhost PostgreSQL MFG revisions and atomic concurrency', { skip: 
     const auditCount = async () => Number((await db.query("SELECT COUNT(*) FROM audit.stock_order_events WHERE event_type='mfg_norm_value_changed'")).rows[0].count);
     try {
         await db.query(`CREATE SCHEMA core; CREATE SCHEMA inventory; CREATE SCHEMA audit;
-            CREATE TABLE core.branches(id integer PRIMARY KEY,is_active boolean NOT NULL);
+            CREATE TABLE core.branches(id integer PRIMARY KEY,is_active boolean NOT NULL,sells BOOLEAN NOT NULL DEFAULT TRUE);
             CREATE VIEW core.v_active_branches AS SELECT b.id,b.is_active, TRUE AS sells FROM core.branches b; -- production shape: no WHERE, is_active exposed
             CREATE TABLE inventory.stock_norm_products(id integer PRIMARY KEY,main_category text,norm_type text,parent_product_id integer,is_active boolean NOT NULL);
             CREATE TABLE inventory.stock_norm_slabs(id integer PRIMARY KEY,product_id integer REFERENCES inventory.stock_norm_products(id));

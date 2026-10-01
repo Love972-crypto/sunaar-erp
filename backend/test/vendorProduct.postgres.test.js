@@ -17,7 +17,7 @@ after(()=>vendorDb.close());
 const FIXTURE_SCHEMAS='vendors,inventory,audit,sales,hr,core';
 const createFixtureSchema=async db=>{
     await db.query(`CREATE SCHEMA core;CREATE SCHEMA hr;CREATE SCHEMA inventory;CREATE SCHEMA sales;CREATE SCHEMA vendors;CREATE SCHEMA audit;
-        CREATE TABLE core.branches(id INTEGER PRIMARY KEY,code TEXT,is_active BOOLEAN,active_since DATE);
+        CREATE TABLE core.branches(id INTEGER PRIMARY KEY,code TEXT,is_active BOOLEAN,active_since DATE,sells BOOLEAN NOT NULL DEFAULT TRUE);
         CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.is_active,b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE, is_active exposed
         CREATE TABLE hr.employees(id INTEGER PRIMARY KEY,branch_id INTEGER);
         CREATE TABLE sales.transactions(cat TEXT,_main_category TEXT);

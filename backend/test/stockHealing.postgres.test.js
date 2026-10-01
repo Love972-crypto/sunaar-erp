@@ -33,7 +33,7 @@ test('isolated PostgreSQL stock source healing, retention, roster and concurrenc
  };
  try{
   await client.query(`CREATE SCHEMA core;CREATE SCHEMA inventory;CREATE SCHEMA audit;
-   CREATE TABLE core.branches(id integer PRIMARY KEY,code text,name text,is_active boolean,active_since date);
+   CREATE TABLE core.branches(id integer PRIMARY KEY,code text,name text,is_active boolean,active_since date,sells BOOLEAN NOT NULL DEFAULT TRUE);
    CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE, is_active exposed
    CREATE TABLE core.categories(category_name text,main_category text,is_active boolean);
    INSERT INTO core.categories VALUES('GOLD','gold-plain',TRUE);

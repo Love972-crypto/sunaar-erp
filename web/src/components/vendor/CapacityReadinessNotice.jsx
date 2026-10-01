@@ -35,6 +35,19 @@ export const capacityReviewPath = (tab, branchId) => {
   return `/vendors/capacity-review?${params}`;
 };
 
+/* ─── Warehouse: no limit (owner rule, 1-Oct-2026) ────────────────────── */
+
+/* A branch whose Sells flag is Warehouse (core.branches.sells = FALSE; any
+   such branch) may order any quantity. The server marks its norm vendor options,
+   capacity cells and readiness rows { warehouse: true, uncapped: true } with
+   no block, allowance or over norm, so norm, stock scope, allowance, over norm
+   and reconciliation never disable a field or cap Send. Only an explicit true
+   counts: a missing marker keeps every cap. A block the server still reports
+   on the same value (not trading, not in the roster) is kept. */
+export const WAREHOUSE_NO_LIMIT = 'No limit · warehouse';
+export const isUncappedWarehouse = (value) => value?.warehouse === true &&
+!value.blocked && !value.blocked_code && !value.blocking_code;
+
 /* ─── Ordering readiness (GET capacity/readiness/mine, W5-03) ─────────── */
 
 /** Readiness of one showroom from the readiness response. Returns null when
@@ -46,8 +59,10 @@ export const readinessForBranch = (readiness, branchId) => {
   const row = readiness.branches.find((branch) => Number(branch.branch_id) === id);
   if (row) {
     const kind = row.ordering_enabled === true ? 'enabled' : row.ordering_enabled === false ? 'disabled' : 'unreported';
+    /* A warehouse's incoming pieces never gate it, so they are never "a lower bound". */
+    const warehouse = row.warehouse === true;
     return { kind, code: row.code, blocking: Array.isArray(row.blocking) ? row.blocking : [],
-      commitmentsComplete: row.commitments_complete !== false };
+      commitmentsComplete: warehouse || row.commitments_complete !== false, warehouse };
   }
   const waiting = (Array.isArray(readiness.not_trading_branches) ? readiness.not_trading_branches : []).find((branch) => Number(branch.branch_id) === id);
   if (waiting) {
@@ -82,6 +97,12 @@ export const CapacityReadinessNotice = ({ query, view, onResolve, actionLabel = 
       title="Ordering readiness is not reported for this showroom. The order is still checked again when it is sent." />;
   }
   if (view.kind === 'enabled') {
+    if (view.warehouse) {
+      return <Banner
+        tone="info"
+        title={WAREHOUSE_NO_LIMIT}
+        body={`${view.code || 'This branch'} is a warehouse, so it may order any quantity. Norm, stock and incoming orders never limit it.`} />;
+    }
     return view.commitmentsComplete ? null :
     <Banner
       tone="warning"

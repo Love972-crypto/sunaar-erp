@@ -559,7 +559,7 @@ test('real PostgreSQL: late cancel disposition, receipt-referenced mark-done, cy
         'SELECT event_type, from_stage, to_stage, reason, metadata_json FROM orders.fulfilment_history WHERE fulfilment_id=$1 ORDER BY id DESC LIMIT 1', [id])).rows[0];
     try {
         await db.query(`CREATE SCHEMA core; CREATE SCHEMA vendors; CREATE SCHEMA inventory;
-            CREATE TABLE core.branches(id INTEGER PRIMARY KEY, code TEXT NOT NULL, name TEXT NOT NULL, is_active BOOLEAN NOT NULL DEFAULT TRUE);
+            CREATE TABLE core.branches(id INTEGER PRIMARY KEY, code TEXT NOT NULL, name TEXT NOT NULL, is_active BOOLEAN NOT NULL DEFAULT TRUE, sells BOOLEAN NOT NULL DEFAULT TRUE);
             CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.is_active, TRUE AS sells FROM core.branches b; -- production shape: no is_active filter
             CREATE TABLE vendors.accounts(id INTEGER PRIMARY KEY, vendor_name TEXT, email TEXT, is_active BOOLEAN, main_categories TEXT[]);
             CREATE TABLE inventory.stock_snapshots(id BIGSERIAL PRIMARY KEY, snapshot_date DATE, _tag_id TEXT, _branch_id INTEGER, "AGE_HO" TEXT);`);

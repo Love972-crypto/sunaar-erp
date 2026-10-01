@@ -350,7 +350,7 @@ test('every roster read of core.v_active_branches in the norm files filters is_a
 });
 
 const FIXTURE_DDL = `CREATE SCHEMA core; CREATE SCHEMA inventory; CREATE SCHEMA vendors; CREATE SCHEMA audit;
-    CREATE TABLE core.branches(id integer PRIMARY KEY, code text, name text, city text, is_active boolean NOT NULL DEFAULT TRUE, active_since date);
+    CREATE TABLE core.branches(id integer PRIMARY KEY, code text, name text, city text, is_active boolean NOT NULL DEFAULT TRUE, active_since date, sells BOOLEAN NOT NULL DEFAULT TRUE);
     CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.city, b.is_active, b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE
     CREATE TABLE inventory.stock_norm_products(id serial PRIMARY KEY, main_category varchar(40) NOT NULL, name varchar(120) NOT NULL,
         is_active boolean NOT NULL DEFAULT TRUE, sort_order integer NOT NULL DEFAULT 0, created_at timestamptz NOT NULL DEFAULT NOW(),

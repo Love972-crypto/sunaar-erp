@@ -78,7 +78,7 @@
    ─────────────────────────────────────────────────────────────────────── */
 import { pool } from '../config/db.js';
 import { capacityFailure, NON_COMMITTING_ORDER_STATUSES } from './orderCapacity.rules.js';
-import { attributionJoinSql, legacyLineDisposedSql } from './orderCapacity.service.js';
+import { attributionJoinSql, legacyLineDisposedSql, warehouseBranchSql } from './orderCapacity.service.js';
 import { ORDER_AGEING_SLA_DAYS, ORDER_APPROVER_ROLES, ORDER_SHOWROOM_ROLES } from './vendorOrder.rules.js';
 import { RECEIPT_REASON_LABELS } from './stockReceipt.service.js';
 import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
@@ -413,6 +413,8 @@ const TYPE_SQL = Object.freeze({
        LEGACY_REVIEW_SOURCE): an obligation-holding order with uncommitted lines
        that no reviewer has disposed of (OQ-07 reviewer cutover). An order
        recorded without a showroom counts for the one a reviewer attributed.
+       A warehouse order (core.branches.sells = FALSE, owner rule 1-Oct-2026)
+       is never listed: its lines get no commitment by design.
        The disposal check runs only for uncommitted lines, in one derived
        table, and uses the legacy-review index on the audit events. */
     /* details.line (VO-8): the first open line's number, the open lines, and
@@ -444,6 +446,7 @@ const TYPE_SQL = Object.freeze({
                   LEFT JOIN inventory.order_commitments c ON c.order_line_id = oi.id) l ON l.order_id = o.id
           ${attributionJoinSql('o')}
          WHERE o.status <> ALL(${sqlTextList(NON_COMMITTING_ORDER_STATUSES)})
+           AND NOT ${warehouseBranchSql('COALESCE(o.branch_id, attr.branch_id)')}
          GROUP BY o.id, attr.branch_id
         HAVING COUNT(l.id) FILTER (WHERE l.uncommitted AND NOT l.disposed) > 0`,
     /* Same drift predicate as orderCapacity.service.js scopeObligationFailuresTx,
@@ -475,6 +478,8 @@ const TYPE_SQL = Object.freeze({
          WHERE c.committed_pcs > c.cancelled_pcs + c.reflected_pcs
            AND (s.state <> 'active' OR s.norm_product_id <> n.product_id OR s.min_weight <> n.min_weight OR s.max_weight <> n.max_weight
                 OR s.upper_inclusive <> (n.max_weight = t.top_weight))
+           -- A warehouse's scopes never limit it (owner rule, 1-Oct-2026) and are not in the remap queue.
+           AND NOT ${warehouseBranchSql('s.branch_id')}
          GROUP BY o.id`,
     /* Repeated refusals of one order (or one actor's cart request) for one
        reason are one row with an attempt count; age is the latest refusal.

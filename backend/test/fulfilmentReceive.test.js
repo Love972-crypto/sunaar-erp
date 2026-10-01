@@ -229,7 +229,7 @@ test('real PostgreSQL: HO receiving counts and claims only the current send cycl
           WHERE t.fulfilment_id=$1 ORDER BY t.tag_id`, [id])).rows;
     try {
         await db.query(`CREATE SCHEMA core; CREATE SCHEMA vendors; CREATE SCHEMA inventory;
-            CREATE TABLE core.branches(id INTEGER PRIMARY KEY, code TEXT NOT NULL, name TEXT NOT NULL);
+            CREATE TABLE core.branches(id INTEGER PRIMARY KEY, code TEXT NOT NULL, name TEXT NOT NULL, sells BOOLEAN NOT NULL DEFAULT TRUE);
             CREATE VIEW public.branches AS SELECT id, code, name FROM core.branches;
             CREATE TABLE vendors.accounts(id INTEGER PRIMARY KEY, vendor_name TEXT, email TEXT, is_active BOOLEAN);
             CREATE TABLE inventory.stock_snapshots(id BIGSERIAL PRIMARY KEY, snapshot_date DATE, _tag_id TEXT, _branch_id INTEGER, "AGE_HO" TEXT);

@@ -177,7 +177,7 @@ test('disposable PostgreSQL: IST day buckets from sent_at, undated pieces (pendi
     };
     try {
         await client.query(`CREATE SCHEMA core; CREATE SCHEMA inventory; CREATE SCHEMA vendors;
-            CREATE TABLE core.branches(id INTEGER PRIMARY KEY, code TEXT, name TEXT, is_active BOOLEAN);
+            CREATE TABLE core.branches(id INTEGER PRIMARY KEY, code TEXT, name TEXT, is_active BOOLEAN, sells BOOLEAN NOT NULL DEFAULT TRUE);
             CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.is_active, TRUE AS sells FROM core.branches b; -- production shape: no WHERE
             CREATE TABLE vendors.accounts(id INTEGER PRIMARY KEY, vendor_name TEXT);
             CREATE TABLE vendors.orders(id INTEGER PRIMARY KEY, order_no TEXT, vendor_id INTEGER, branch_id INTEGER, order_type TEXT NOT NULL DEFAULT 'catalog',

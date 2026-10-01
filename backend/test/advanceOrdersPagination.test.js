@@ -315,7 +315,7 @@ test('real PostgreSQL: the Pending Send export returns exactly the Pending Send 
     };
     try {
         await db.query(`CREATE SCHEMA core; CREATE SCHEMA vendors;
-            CREATE TABLE core.branches(id INTEGER PRIMARY KEY, code TEXT NOT NULL, name TEXT NOT NULL);
+            CREATE TABLE core.branches(id INTEGER PRIMARY KEY, code TEXT NOT NULL, name TEXT NOT NULL, sells BOOLEAN NOT NULL DEFAULT TRUE);
             CREATE TABLE vendors.accounts(id INTEGER PRIMARY KEY, vendor_name TEXT, email TEXT, is_active BOOLEAN);`);
         // The real advance-order schema, exactly as the application applies it.
         await db.query(await readFile(new URL('../db/orders-schema.sql', import.meta.url), 'utf8'));

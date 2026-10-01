@@ -1223,7 +1223,7 @@ const SHOWROOM_4 = Object.freeze({ sub: 31, account_type: 'employee', role: 'bra
 
 const buildFixture = async (db) => {
     await db.query(`CREATE SCHEMA core; CREATE SCHEMA vendors; CREATE SCHEMA inventory; CREATE SCHEMA audit; CREATE SCHEMA orders;
-        CREATE TABLE core.branches(id INTEGER PRIMARY KEY, code TEXT NOT NULL, name TEXT NOT NULL, is_active BOOLEAN NOT NULL DEFAULT TRUE, active_since DATE);
+        CREATE TABLE core.branches(id INTEGER PRIMARY KEY, code TEXT NOT NULL, name TEXT NOT NULL, is_active BOOLEAN NOT NULL DEFAULT TRUE, active_since DATE, sells BOOLEAN NOT NULL DEFAULT TRUE);
         CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.is_active, b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE
         CREATE TABLE vendors.accounts(id INTEGER PRIMARY KEY, vendor_name TEXT NOT NULL, is_active BOOLEAN NOT NULL DEFAULT TRUE);
         CREATE TABLE vendors.orders(id INTEGER PRIMARY KEY, order_no TEXT NOT NULL, vendor_id INTEGER NOT NULL, branch_id INTEGER, order_type TEXT NOT NULL DEFAULT 'catalog',
@@ -1355,7 +1355,7 @@ pgTest('deactivation review lists a dispatched order as open work; it is never t
 const STOCK_DATE = '2026-09-12';
 const buildStockFixture = async (db) => {
     await db.query(`CREATE SCHEMA core; CREATE SCHEMA inventory; CREATE SCHEMA audit;
-        CREATE TABLE core.branches(id INTEGER PRIMARY KEY, code TEXT, name TEXT, is_active BOOLEAN, active_since DATE);
+        CREATE TABLE core.branches(id INTEGER PRIMARY KEY, code TEXT, name TEXT, is_active BOOLEAN, active_since DATE, sells BOOLEAN NOT NULL DEFAULT TRUE);
         CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.is_active, b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE
         INSERT INTO core.branches VALUES (1, 'B01', 'Showroom 1', TRUE, '2026-01-01'), (2, 'B02', 'Showroom 2', TRUE, '2026-01-01'),
             (3, 'B03', 'Closed showroom', FALSE, '2026-01-01'), (5, 'B05', 'Unassigned showroom', TRUE, '2026-01-01');

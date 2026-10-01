@@ -53,7 +53,7 @@ const SMALL_EXPORT_PAGE = Math.ceil(CUSTOMERS / 2) + 5;
    customer key) is fully determined by the bill dates below. */
 const FIXTURE_SQL = `
     CREATE SCHEMA core; CREATE SCHEMA crm; CREATE SCHEMA sales; CREATE SCHEMA payments;
-    CREATE TABLE core.branches(id INTEGER PRIMARY KEY, code TEXT, name TEXT, is_active BOOLEAN, active_since DATE);
+    CREATE TABLE core.branches(id INTEGER PRIMARY KEY, code TEXT, name TEXT, is_active BOOLEAN, active_since DATE, sells BOOLEAN NOT NULL DEFAULT TRUE);
     -- Production shape: no WHERE, is_active exposed.
     CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.is_active, b.active_since, TRUE AS sells FROM core.branches b;
     CREATE TABLE crm.customers(id BIGINT PRIMARY KEY, branch_id INTEGER, cust_id TEXT, unique_customer_id TEXT, name TEXT,

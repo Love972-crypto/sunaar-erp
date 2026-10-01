@@ -15,7 +15,8 @@ import { canApproveVendorOrders } from '../../utils/permissions.js';
 /* U177: the readiness notice and its helpers live in their own module, shared
    with the cart and What Is Sold; describeBlock stays here. */
 import {
-  CapacityReadinessNotice, capacityReviewPath, readinessDisablesOrdering, readinessForBranch, reviewTabFor } from
+  CapacityReadinessNotice, capacityReviewPath, isUncappedWarehouse, readinessDisablesOrdering, readinessForBranch, reviewTabFor,
+  WAREHOUSE_NO_LIMIT } from
 '../vendor/CapacityReadinessNotice.jsx';
 import { rememberNormScope } from '../vendor/normCartScopes.js';
 
@@ -186,13 +187,23 @@ export const NormOrderDrawer = ({ selection, onClose, onOpenCart }) => {
 
   const result = query.data,capacity = result?.capacity || null;
   const refused = result?.refused || null;
-  const blocked = result?.blocked || refused;
+  /* Owner rule (1-Oct-2026): a warehouse (any branch with Sells = Warehouse) may
+     order any quantity. Its options carry { warehouse: true, uncapped: true }
+     with no block and no allowance: norm and stock are shown for information
+     only, nothing is disabled and no line is capped by a norm. */
+  const warehouse = !refused && (isUncappedWarehouse(result) || (!result?.blocked && isUncappedWarehouse(capacity)));
+  const blocked = warehouse ? null : result?.blocked || refused;
   const listed = Boolean(result) && !refused;
-  const state = refused ? 'blocked' : result?.state || (blocked || !capacity ? 'blocked' : Number(capacity.allowance) === 0 ? 'exhausted' : 'ready');
-  const health = listed ? result.health || null : null;
-  const ready = Boolean(result?.ready) && !refused && !query.isFetching && !query.error && !query.backgroundError && !readinessBlocks;
-  const canAdd = ready && Boolean(capacity) && capacity.allowance >= 1;
-  const plannedItems = capacity ? cart.items.filter((item) => Number(item.product.norm_scope_id) === Number(capacity.scope_id)) : [];
+  const state = refused ? 'blocked' : warehouse ? 'ready' : result?.state || (blocked || !capacity ? 'blocked' : Number(capacity.allowance) === 0 ? 'exhausted' : 'ready');
+  const health = listed && !warehouse ? result.health || null : null;
+  const ready = (warehouse || Boolean(result?.ready)) && !refused && !query.isFetching && !query.error && !query.backgroundError && !readinessBlocks;
+  const canAdd = ready && (warehouse || (Boolean(capacity) && capacity.allowance >= 1));
+  /* A warehouse line carries no norm scope (nothing caps it, so the cart never
+     reads an allowance for it); its slab and showroom identify it. */
+  const plannedItems = warehouse ?
+  cart.items.filter((item) => !item.product.norm_scope_id && Number(item.product.norm_slab_id) === Number(selection.slab.id) &&
+  Number(item.product.order_branch_id) === Number(selection.branch.id)) :
+  capacity ? cart.items.filter((item) => Number(item.product.norm_scope_id) === Number(capacity.scope_id)) : [];
   const planned = plannedItems.reduce((sum, item) => sum + item.qty, 0);
   /* D-Norm-coverage-to-order-t-11 (owner answer 19-Sep): the footer adds how
      many vendors the selection for this slab spans (distinct vendor_id). */
@@ -200,7 +211,7 @@ export const NormOrderDrawer = ({ selection, onClose, onOpenCart }) => {
   const resolve = (tab) => {onClose();navigate(capacityReviewPath(tab, selection.branch.id));};
   /* D-Norm-coverage-to-order-t-7: the cart reads this scope's allowance
      again by its slab, so record which slab and showroom the scope is. */
-  const scopeId = capacity?.scope_id ?? null;
+  const scopeId = warehouse ? null : capacity?.scope_id ?? null;
   useEffect(() => {
     if (scopeId != null) rememberNormScope(user, { scopeId, slabId: selection.slab.id, branchId: selection.branch.id });
   }, [user, scopeId, selection.slab.id, selection.branch.id]);
@@ -214,13 +225,14 @@ export const NormOrderDrawer = ({ selection, onClose, onOpenCart }) => {
     /* OQ-11 (U198): free pieces = the vendor's count less pieces other open orders hold. */
     const vendorPieces = row.available_pcs ?? row.stock_pcs;
     if (!message && totalQuantity > Number(vendorPieces)) message = `Only ${pcs(vendorPieces)} vendor pieces are available, including this cart.`;
-    if (!message && planned + validation.qty > capacity.allowance) message = `Current allowance is ${pcs(capacity.allowance)} pcs; ${pcs(planned)} pcs are already selected for this norm.`;
+    if (!message && !warehouse && planned + validation.qty > capacity.allowance) message = `Current allowance is ${pcs(capacity.allowance)} pcs; ${pcs(planned)} pcs are already selected for this norm.`;
     if (!message && cart.items.some((item) => item.product.order_branch_id && Number(item.product.order_branch_id) !== Number(selection.branch.id))) {
       message = 'The cart contains another branch’s norm selections. Review that cart before adding this branch.';
     }
-    if (!message && existing && !existing.product.norm_scope_id) message = 'This product is already in the catalog cart. Review that selection before adding it from a norm.';
+    /* A warehouse norm line has no scope; its slab marks it as a norm line. */
+    if (!message && existing && !existing.product.norm_scope_id && !(warehouse && existing.product.norm_slab_id)) message = 'This product is already in the catalog cart. Review that selection before adding it from a norm.';
     if (message) {setErrors((current) => ({ ...current, [row.id]: message }));field?.focus();return;}
-    const added = cart.addItem({ ...row, order_branch_id: selection.branch.id, norm_scope_id: capacity.scope_id, norm_slab_id: selection.slab.id }, totalQuantity);
+    const added = cart.addItem({ ...row, order_branch_id: selection.branch.id, norm_scope_id: warehouse ? null : capacity.scope_id, norm_slab_id: selection.slab.id }, totalQuantity);
     if (!added.ok) {setErrors((current) => ({ ...current, [row.id]: added.message }));return;}
     setErrors((current) => ({ ...current, [row.id]: null }));
     toast.success(`${pcs(validation.qty)} pcs added for ${selection.branch.code}.`);
@@ -247,7 +259,8 @@ export const NormOrderDrawer = ({ selection, onClose, onOpenCart }) => {
   }));
 
   /* The norm is known even when capacity is not: zero from NORM_ZERO. */
-  const normValue = capacity?.norm ?? (blocked?.code === 'NORM_ZERO' ? 0 : null);
+  /* A warehouse has no capacity object; its saved norm comes back as norm_pcs (information only). */
+  const normValue = capacity?.norm ?? (warehouse ? result?.norm_pcs ?? null : null) ?? (blocked?.code === 'NORM_ZERO' ? 0 : null);
   const stockAsOf = istDateTime(capacity?.stock_as_of || health?.as_of);
   /* OQ-09: S counts every on-hand tag (or a reviewed filter). Reserved and
      in-transit pieces are shown apart but still counted, never subtracted;
@@ -258,7 +271,12 @@ export const NormOrderDrawer = ({ selection, onClose, onOpenCart }) => {
   const basisText = stockBasisText(basis);
   const reservedText = capacity && basis ? basis.reserved_pcs == null ? 'reserved pieces not known' : `${pcs(basis.reserved_pcs)} reserved for customer orders` : null;
   const transitText = capacity && basis && basis.in_transit_pcs != null ? `${pcs(basis.in_transit_pcs)} dispatched by vendors, in transit` : null;
-  const figures = [
+  /* A warehouse: its norm for information only, no stock limit, nothing counted, no limit. */
+  const figures = warehouse ? [
+  ['Norm', normValue == null ? 'Not used' : withPcs(normValue), 'For information only · a warehouse has no norm limit'],
+  ['Stock', 'Not used', 'A warehouse has no stock limit'],
+  ['Incoming', 'Not counted', 'Warehouse orders hold no norm commitments'],
+  ['Orderable', WAREHOUSE_NO_LIMIT, 'Any quantity, for every vendor']] : [
   ['Norm', normValue == null ? blocked?.code === 'NORM_MISSING' ? 'Not set' : 'Not known' : withPcs(normValue), 'For this showroom and slab'],
   [basisText ? `Stock (basis: ${basisText})` : 'Stock', withPcs(capacity?.stock),
   [capacity && stockAsOf ? `Verified ${stockAsOf}` : 'Verified stock only', reservedText].filter(Boolean).join(' · ')],
@@ -275,7 +293,7 @@ export const NormOrderDrawer = ({ selection, onClose, onOpenCart }) => {
 
   return <FormDrawer open onClose={onClose} title={heading.title} sub={heading.sub}
   width="var(--drawer-w-responsive)" footer={<div className="norm-order__footer">
-            <span className="norm-order__selected">{capacity ? `Selected ${pcs(planned)} pcs for this slab · ${pcs(plannedVendors)} vendor${plannedVendors === 1 ? '' : 's'}` : ''}</span>
+            <span className="norm-order__selected">{capacity || warehouse ? `Selected ${pcs(planned)} pcs for this slab · ${pcs(plannedVendors)} vendor${plannedVendors === 1 ? '' : 's'}` : ''}</span>
             <Button label="Close" variant="ghost" onClick={onClose} />
             <Button variant="primary" onClick={() => onOpenCart(selection.branch.id)} disabled={!cart.itemCount}>Review cart · {cart.totalPcs} pcs</Button></div>}>
         <div className="norm-order">
@@ -283,13 +301,15 @@ export const NormOrderDrawer = ({ selection, onClose, onOpenCart }) => {
                 {figures.map(([label, value, sub]) =>
         <div key={label}><dt>{label}</dt><dd>{value}</dd><dd className="norm-order__capacity-sub">{sub}</dd></div>)}
             </dl>
-            {capacity && <p className="norm-order__formula">{pcs(capacity.norm)} − {pcs(capacity.stock)} − {pcs(capacity.commitments)} = {pcs(capacity.allowance)} pcs · shared by every vendor and line in this slab{capacity.over_norm > 0 ? ` · ${pcs(capacity.over_norm)} pcs over norm` : ''}</p>}
+            {capacity && !warehouse && <p className="norm-order__formula">{pcs(capacity.norm)} − {pcs(capacity.stock)} − {pcs(capacity.commitments)} = {pcs(capacity.allowance)} pcs · shared by every vendor and line in this slab{capacity.over_norm > 0 ? ` · ${pcs(capacity.over_norm)} pcs over norm` : ''}</p>}
             {health && <p className="norm-order__health" aria-label="Stock health">
                 <span className="norm-order__health-state">{HEALTH_LABELS[health.state] || 'Stock health not known'}</span>
                 {` · As of ${istDateTime(health.as_of) || 'not recorded'} · valid until ${istDateTime(health.valid_until) || 'not recorded'} · last successful sync ${istDateTime(health.last_successful_sync) || 'not recorded'}`}
                 {health.coverage_state ? ` · Source proof ${COVERAGE_LABELS[health.coverage_state] || health.coverage_state}` : ''}
             </p>}
-            <p className="norm-order__note">Allowance is checked again when the order is sent. Historical stock in the grid does not set it. Customer advance orders are not counted in incoming commitments; their pieces count in stock only after they arrive. Reserved pieces still count in stock, and pieces dispatched by vendors in incoming; they are shown only so you can see them.</p>
+            <p className="norm-order__note">{warehouse ?
+        `${selection.branch.code} is a warehouse, so it may order any quantity. Its norm is shown for information only and never limits an order; each item is still limited to the pieces its vendor has free.` :
+        'Allowance is checked again when the order is sent. Historical stock in the grid does not set it. Customer advance orders are not counted in incoming commitments; their pieces count in stock only after they arrive. Reserved pieces still count in stock, and pieces dispatched by vendors in incoming; they are shown only so you can see them.'}</p>
 
             <CapacityReadinessNotice query={readinessQuery} view={readiness} onResolve={approver ? resolve : undefined} />
 
@@ -315,7 +335,7 @@ export const NormOrderDrawer = ({ selection, onClose, onOpenCart }) => {
               </>
         } />
       }
-            {capacity && planned > capacity.allowance && <Banner
+            {capacity && !warehouse && planned > capacity.allowance && <Banner
         tone="danger"
         title={`${pcs(planned)} pcs selected, but only ${pcs(capacity.allowance)} pcs can be ordered for this slab.`}
         body={`Remove ${pcs(planned - capacity.allowance)} pcs in the cart. Nothing has been placed.`} />

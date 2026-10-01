@@ -69,8 +69,8 @@ const fixture=(options={})=>{
         // recordOrderLineCancellationTx writes from=to with 6 parameters; insertHistory (vendorOrder.service.js) writes 7.
         if(sql.includes('INSERT INTO vendors.order_status_history')){history.push(params.length===7?{from:params[1],to:params[2],remarks:params[6]}:{from:params[1],to:params[1],remarks:params[5]});return rs([]);}
         if(sql.includes('UPDATE vendors.order_items')){orderItems.push({line:params[0],pcs:params[2],reason:params[3],reference:params[6]});return rs([{open_qty:0}]);}
-        // U200 (a): the KHO warehouse, found in the roster by its code (options.khoId null: no KHO).
-        if(sql.includes('FROM core.v_active_branches')&&params[0]==='KHO')return rs(options.khoId===null?[]:[{id:options.khoId??7}]);
+        // U200 (a): the warehouses, found in the roster by their Sells flag (options.khoId null: no warehouse).
+        if(sql.includes('FROM core.v_active_branches')&&sql.includes('sells=FALSE'))return rs(options.khoId===null?[]:(options.warehouses??[{id:options.khoId??7,code:'KHO'}]));
         if(sql.includes('FROM core.v_active_branches'))return rs([{id:4,code:'TEST',name:'Test showroom',active_since:'2020-01-01'}]);
         if(sql.includes('json_agg'))return rs([{...line,receipt_reflected_pcs:ownReflected().length,reconciliations:links.filter(x=>x.line===41).map((x,index)=>({id:index+1,stock_tag_id:x.tag,state:x.state}))}]);
         if(sql.includes('SELECT * FROM inventory.stock_receipts WHERE id='))return rs([receipt]);
@@ -360,12 +360,15 @@ test('OA-U200 (a): a piece first seen at KHO after the order was sent, then move
         assert.deepEqual(result.exception_details.items,[{line_id:41,tag:'TAG-B',code:'RECEIPT_TAG_PREEXISTING'}],'existing stock moved in is still not a delivery');
     });
     const reflected=db.links.find(link=>link.tag==='TAG-A');
-    assert.deepEqual(reflected.evidence.delivery_route,{kind:'first_arrival_at_kho',rule:'OWNER_DECISIONS batch 8 U200 (a)',order_sent_date:'2026-09-10',
-        first_arrival_date:'2026-09-11',first_arrival_branch_id:7,first_arrival_branch_code:'KHO'},'the reconciliation names the KHO arrival');
-    const kho=db.calls.find(call=>call.sql.includes('FROM core.v_active_branches')&&call.params[0]==='KHO');
-    assert.ok(kho,'KHO is looked up in the roster by its branch code');
+    assert.deepEqual(reflected.evidence.delivery_route,{kind:'first_arrival_at_warehouse',rule:'OWNER_DECISIONS batch 8 U200 (a)',order_sent_date:'2026-09-10',
+        first_arrival_date:'2026-09-11',first_arrival_branch_id:7,first_arrival_branch_code:'KHO'},'the reconciliation names the warehouse arrival, with its own code');
+    // Owner, 1-Oct-2026: any branch whose Sells flag is Warehouse, never a fixed code or id.
+    const kho=db.calls.find(call=>call.sql.includes('FROM core.v_active_branches')&&call.sql.includes('sells=FALSE'));
+    assert.ok(kho,'warehouses are looked up in the roster by their Sells flag');
     assert.match(kho.sql,/is_active=TRUE/,'a roster read filters active branches itself');
     assert.doesNotMatch(kho.sql,/id\s*=\s*\d/,'never by a hard-coded id');
+    assert.doesNotMatch(kho.sql,/KHO|code\s*=/i,'never by a branch code');
+    assert.deepEqual(kho.params ?? [],[],'no code is passed in');
     const route=db.calls.find(call=>call.sql.includes('AS seen_before_sent'));
     assert.deepEqual(route.params,[['TAG-A','TAG-B'],'2026-09-10'],'the first-appearance read covers only transferred tags, from the sent day');
     assert.match(route.sql,/JOIN analytics\.tag_movement_events e ON e\._tag_id=UPPER\(BTRIM\(input\.tag\)\)/);
@@ -422,6 +425,29 @@ test("OA-U200 (a): only a transfer straight from KHO to the ordering showroom co
         assert.equal(db.reflected,0);
         assert.equal(db.links.length,0,'nothing is reconciled against this order');
     }
+});
+
+// Owner, 1-Oct-2026: "kho hard code mt kro" - any branch whose Sells flag is Warehouse counts, not one fixed code.
+test('OA-U200 (a): any warehouse counts (found by its Sells flag); the piece must leave the warehouse it first arrived at',async()=>{
+    const sent={sent_at:'2026-09-10T05:00:00Z'};
+    const warehouses=[{id:7,code:'KHO'},{id:8,code:'WH2'}];
+    const run=async(firstArrivalAt,hops)=>{
+        const db=fixture({order:sent,warehouses,transferredTags:[{tag:'TAG-A',hops}],
+            firstSeen:[{tag:'TAG-A',first_seen:'2026-09-11',first_arrival:'2026-09-11',first_arrival_branch_id:firstArrivalAt}],
+            stock:[{_tag_id:'TAG-A',_branch_id:4,product:'Ring',category:'gold-plain',measurement:'5'}],line:{quantity:1,stock_tag_ids:['TAG-A']}});
+        return {db,result:await withDb(db,()=>reconcileReceipt(99,31,actor))};
+    };
+    // A second warehouse (8, code WH2) is a delivery route exactly like KHO, named by its own code.
+    const second=await run(8,[{from:8,to:4}]);
+    assert.equal(second.result.newly_reflected_pcs,1);
+    assert.deepEqual([second.db.links[0].evidence.delivery_route.kind,second.db.links[0].evidence.delivery_route.first_arrival_branch_id,
+        second.db.links[0].evidence.delivery_route.first_arrival_branch_code],['first_arrival_at_warehouse',8,'WH2']);
+    // Arrived at warehouse 8 but transferred from warehouse 7: not a straight route from where it arrived.
+    const crossed=await run(8,[{from:7,to:4}]);
+    assert.deepEqual(crossed.result.exception_details.items.map(item=>item.code),['RECEIPT_TAG_PREEXISTING']);
+    // First arrived at a selling showroom (9): that showroom's stock, whatever the warehouses are.
+    const showroom=await run(9,[{from:9,to:4}]);
+    assert.deepEqual(showroom.result.exception_details.items.map(item=>item.code),['RECEIPT_TAG_PREEXISTING']);
 });
 
 test('a unique violation while reflecting a tag is a 409 RECEIPT_TAG_ALREADY_CLAIMED, not a 500',async()=>{
@@ -1123,8 +1149,8 @@ test('disposable PostgreSQL: dispositions, returns with and without replacement,
     try{
         owned=true;
         await db.query(`CREATE SCHEMA core; CREATE SCHEMA inventory; CREATE SCHEMA vendors; CREATE SCHEMA audit; CREATE SCHEMA analytics; CREATE SCHEMA orders;
-            CREATE TABLE core.branches(id INTEGER PRIMARY KEY,code TEXT,name TEXT,is_active BOOLEAN,active_since DATE,opened_on DATE);
-            CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE, is_active exposed
+            CREATE TABLE core.branches(id INTEGER PRIMARY KEY,code TEXT,name TEXT,is_active BOOLEAN,active_since DATE,opened_on DATE,sells BOOLEAN NOT NULL DEFAULT TRUE);
+            CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since,b.sells FROM core.branches b; -- production shape: no WHERE, is_active and sells exposed
             CREATE TABLE inventory.stock_norm_products(id INTEGER PRIMARY KEY,name TEXT,main_category TEXT,norm_type TEXT,is_active BOOLEAN);
             CREATE TABLE inventory.stock_norm_slabs(id INTEGER PRIMARY KEY,product_id INTEGER,min_weight NUMERIC(12,3),max_weight NUMERIC(12,3));
             CREATE TABLE inventory.stock_norm_values(id SERIAL PRIMARY KEY,slab_id INTEGER,branch_id INTEGER,norm_pcs INTEGER,UNIQUE(slab_id,branch_id));
@@ -1348,9 +1374,10 @@ test('disposable PostgreSQL: dispositions, returns with and without replacement,
         assert.equal(representedPanel.receipt_marks.legacy,null,'order 1 kept its starting stock list');
         assert.deepEqual(representedPanel.commitments.map(row=>[row.order_line_id,row.represented_in_stock,row.legacy_baseline]),[[11,true,false]]);
 
-        // 10. OA-U200 (a) on the real ledger: K-1 reached KHO after the send and came straight to showroom 4, so it is order 5's delivery;
-        //     K-2 went KHO → showroom 9 → showroom 4, so it is showroom 9's piece moved in (RECEIPT_TAG_PREEXISTING).
-        await db.query(`INSERT INTO core.branches VALUES(70,'KHO','Fixture Warehouse',TRUE,'2020-01-01'),(9,'N9','Fixture Other Showroom',TRUE,'2020-01-01')`);
+        // 10. OA-U200 (a) on the real ledger: K-1 reached the warehouse (Sells = Warehouse, sells FALSE) after the send and came
+        //     straight to showroom 4, so it is order 5's delivery; K-2 went warehouse → showroom 9 → showroom 4, so it is showroom 9's
+        //     piece moved in (RECEIPT_TAG_PREEXISTING). The warehouse is found by its flag, never its code.
+        await db.query(`INSERT INTO core.branches(id,code,name,is_active,active_since,sells) VALUES(70,'KHO','Fixture Warehouse',TRUE,'2020-01-01',FALSE),(9,'N9','Fixture Other Showroom',TRUE,'2020-01-01',TRUE)`);
         await db.query(`INSERT INTO vendors.orders(id,order_no,vendor_id,branch_id,order_type,status,submitted_at,sent_at) VALUES(5,'VO-U200-5',2,4,'catalog','confirmed_by_vendor',NOW()-INTERVAL '3 days',NOW()-INTERVAL '2 days');
             INSERT INTO vendors.order_items(id,order_id,product_id,quantity,snapshot_net_weight,snapshot_master_category,snapshot_vendor_tag_id) VALUES(51,5,3,2,5,'gold-plain','A');
             INSERT INTO inventory.order_commitments(order_id,order_line_id,scope_id,mapping_id,committed_pcs,baseline_stock_tag_ids,baseline_source_reference,baseline_snapshot_fingerprint)
@@ -1366,7 +1393,7 @@ test('disposable PostgreSQL: dispositions, returns with and without replacement,
         assert.equal(routed.newly_reflected_pcs,1,JSON.stringify(routed.exception_details));
         assert.deepEqual(routed.exception_details.items.map(item=>[item.tag,item.code]),[['K-2','RECEIPT_TAG_PREEXISTING']],"a hop through showroom 9 is never showroom 4's delivery");
         const route=(await db.query(`SELECT stock_evidence FROM inventory.stock_receipt_reconciliations WHERE stock_tag_id='K-1'`)).rows[0].stock_evidence.delivery_route;
-        assert.deepEqual([route.kind,route.first_arrival_branch_id,route.first_arrival_branch_code],['first_arrival_at_kho',70,'KHO']);
+        assert.deepEqual([route.kind,route.first_arrival_branch_id,route.first_arrival_branch_code],['first_arrival_at_warehouse',70,'KHO']);
         assert.deepEqual(await commitment(51),{committed_pcs:2,cancelled_pcs:0,reflected_pcs:1,remaining:1});
 
         // 11. CLEANUP-R3-G1-FU1 (U196) on the real schema: the register's own

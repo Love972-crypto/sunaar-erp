@@ -89,6 +89,19 @@ export const normScopeSlab = (user, scopeId, branchId) => {
 export const COMMITTED_ORDER_STATUSES = Object.freeze(['pending_approval', 'sent_to_vendor', 'confirmed_by_vendor', 'dispatched', 'completed']);
 export const orderCommitted = (status) => COMMITTED_ORDER_STATUSES.includes(status);
 
+/** The allowance the cart checks a norm scope's selected pieces against, from
+ *  the refreshed norm-options response of that scope's slab (`result`), or
+ *  null when it is not known. Null means no client-side block; the server
+ *  checks again on send. Owner rule (1-Oct-2026): a warehouse (any branch
+ *  whose Sells flag is Warehouse) may order any quantity, so a response carrying the
+ *  warehouse marker, on itself or on its capacity, is never a cap. */
+export const normScopeAllowance = (result, scopeId) => {
+    const capacity = result?.capacity;
+    if (result?.warehouse === true || capacity?.warehouse === true) return null;
+    return capacity && Number(capacity.scope_id) === scopeId &&
+        capacity.allowance != null && Number.isFinite(Number(capacity.allowance)) ? Number(capacity.allowance) : null;
+};
+
 /** Norm lines grouped by scope: [{ scopeId, branchId, slabId, pcs, vendorIds }].
  *  `slabId` is the slab the line carries (first non-null wins); it is null for
  *  a line saved before DESIGN-R1-G5-FU5, and the drawer then falls back to

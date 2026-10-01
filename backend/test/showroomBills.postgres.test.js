@@ -62,7 +62,7 @@ before(async () => {
     if (!disposable.enabled) return;
     assert.equal((await pool.query('SELECT current_database() AS db')).rows[0].db, disposable.database);
     await pool.query(`CREATE SCHEMA IF NOT EXISTS core;
-        CREATE TABLE IF NOT EXISTS core.branches(id int PRIMARY KEY,code text NOT NULL UNIQUE,name text,is_active boolean NOT NULL,active_since date);
+        CREATE TABLE IF NOT EXISTS core.branches(id int PRIMARY KEY,code text NOT NULL UNIQUE,name text,is_active boolean NOT NULL,active_since date,sells BOOLEAN NOT NULL DEFAULT TRUE);
         CREATE OR REPLACE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE`);
     for (const file of ['sales-schema.sql', 'payments-schema.sql', 'payments-views.sql'])
         await pool.query(await fs.readFile(new URL(`../db/${file}`, import.meta.url), 'utf8'));

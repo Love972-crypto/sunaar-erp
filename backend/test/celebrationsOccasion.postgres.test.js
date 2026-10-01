@@ -122,7 +122,7 @@ test('PostgreSQL: occurrence functions and the register key real days across yea
     const originalConnectForPg = pool.connect;
     try {
         await db.query(`CREATE SCHEMA core;
-            CREATE TABLE core.branches (id INTEGER PRIMARY KEY, code TEXT NOT NULL, name TEXT);
+            CREATE TABLE core.branches (id INTEGER PRIMARY KEY, code TEXT NOT NULL, name TEXT, sells BOOLEAN NOT NULL DEFAULT TRUE);
             INSERT INTO core.branches (id, code, name) VALUES (7, 'TST', 'Synthetic showroom'), (9, 'OTH', 'Other synthetic showroom');`);
         const schema = await readFile(schemaUrl, 'utf8');
         await db.query(schema);

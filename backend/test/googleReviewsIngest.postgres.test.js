@@ -29,7 +29,7 @@ before(async () => {
     await db.query(`
         CREATE SCHEMA core;
         CREATE SCHEMA hr;
-        CREATE TABLE core.branches (id INTEGER PRIMARY KEY, code TEXT NOT NULL, name TEXT, is_active BOOLEAN NOT NULL DEFAULT TRUE);
+        CREATE TABLE core.branches (id INTEGER PRIMARY KEY, code TEXT NOT NULL, name TEXT, is_active BOOLEAN NOT NULL DEFAULT TRUE, sells BOOLEAN NOT NULL DEFAULT TRUE);
         CREATE TABLE hr.employees (id INTEGER PRIMARY KEY, emp_code TEXT NOT NULL, full_name TEXT, branch_id INTEGER);
         INSERT INTO core.branches VALUES (7, 'TST', 'Synthetic showroom', TRUE);
         INSERT INTO hr.employees VALUES

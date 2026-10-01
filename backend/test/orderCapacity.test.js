@@ -1246,9 +1246,11 @@ test("readiness enables a showroom only with today's certified proof, a fresh re
 
 /* Added 2026-09-24. A warehouse is uncapped at the order gate (see the sells = FALSE tests above),
    so readiness must not claim that stock proof or a reviewed scope blocks it: that would contradict
-   what the gate enforces. It still reports the proof it has, and a missing product mapping still
-   blocks. Only an explicit FALSE drops those blocks; a branch whose flag is not read keeps them. */
-test('readiness: a warehouse has no stock-proof or scope block; its proof is still shown; an unread flag keeps every block', async () => {
+   what the gate enforces. It still reports the proof it has. OPENLY CHANGED 1-Oct-2026 (owner: a
+   warehouse orders any quantity, its norm makes no difference anywhere): a missing product mapping
+   no longer blocks it either, because the gate never reads a mapping for a warehouse. Only an
+   explicit FALSE drops those blocks; a branch whose flag is not read keeps them. */
+test('readiness: a warehouse has no stock-proof, scope or mapping block; its proof is still shown; an unread flag keeps every block', async () => {
     const db = readinessFixture({ mappings: 1, warehouses: [18] });
     const readiness = await withPool(db.client, () => getCapacityReadiness(inventoryActor));
     const byCode = Object.fromEntries(readiness.branches.map((branch) => [branch.code, branch]));
@@ -1263,7 +1265,15 @@ test('readiness: a warehouse has no stock-proof or scope block; its proof is sti
 
     const unmapped = readinessFixture({ mappings: 0, warehouses: [18] });
     const noMappings = await withPool(unmapped.client, () => getCapacityReadiness(inventoryActor));
-    assert.deepEqual(noMappings.branches.find((branch) => branch.code === 'N18').blocking.map((entry) => entry.code), ['PRODUCT_MAPPING_MISSING']);
+    const warehouseRow = noMappings.branches.find((branch) => branch.code === 'N18');
+    assert.deepEqual(warehouseRow.blocking, [], 'no mapping never blocks a warehouse');
+    assert.equal(warehouseRow.ordering_enabled, true);
+    assert.deepEqual(warehouseRow.warnings, [], 'and it carries no scope, norm or legacy warning');
+    assert.equal(warehouseRow.commitments_complete, true);
+    assert.equal(warehouseRow.warehouse, true);
+    assert.equal(warehouseRow.uncapped, true);
+    assert.deepEqual(noMappings.branches.find((branch) => branch.code === 'TEST').blocking.map((entry) => entry.code),
+        ['STOCK_COVERAGE_UNVERIFIED', 'CAPACITY_SCOPE_NOT_REVIEWED', 'PRODUCT_MAPPING_MISSING'], 'a showroom is still blocked by a missing mapping');
 
     for (const sellsRows of [[], [{ id: 18, sells: null }], [{ id: 18 }]]) {
         const unread = readinessFixture({ mappings: 1, sellsRows });

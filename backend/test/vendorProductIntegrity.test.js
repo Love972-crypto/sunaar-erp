@@ -512,7 +512,7 @@ test('PostgreSQL: oldest page 1 is the 15 oldest submissions, the summary spans 
     try {
         owned = true; // requireDisposableUrl verified the database was empty
         await db.query(`CREATE SCHEMA core; CREATE SCHEMA hr; CREATE SCHEMA vendors;
-            CREATE TABLE core.branches(id INTEGER PRIMARY KEY, code TEXT, is_active BOOLEAN, active_since DATE);
+            CREATE TABLE core.branches(id INTEGER PRIMARY KEY, code TEXT, is_active BOOLEAN, active_since DATE, sells BOOLEAN NOT NULL DEFAULT TRUE);
             CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.is_active, b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no is_active filter
             CREATE TABLE hr.employees(id INTEGER PRIMARY KEY, branch_id INTEGER);`);
         const schema = await readFile(new URL('../db/vendors-schema.sql', import.meta.url), 'utf8');

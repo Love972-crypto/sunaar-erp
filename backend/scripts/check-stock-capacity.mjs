@@ -67,6 +67,11 @@ const DISPOSED_LINE_SQL = `EXISTS (SELECT 1 FROM audit.stock_order_events d
           AND d.after_state->'order_line_ids' @> to_jsonb(oi.id))`;
 const ORDER_BRANCH_SQL = `COALESCE(o.branch_id, (SELECT MAX((a.after_state->>'attributed_branch_id')::int) FROM audit.stock_order_events a
         WHERE a.event_type = 'legacy_order_branch_attributed' AND a.order_id = o.id))`;
+/* Owner rule 1-Oct-2026, the predicate of orderCapacity.service.js warehouseBranchSql:
+   a warehouse (core.branches.sells = FALSE) orders without a norm limit, so its order
+   lines never hold a commitment and its orders never need legacy review. Only an
+   explicit FALSE counts; an order with no showroom is never a warehouse. Needs o. */
+const WAREHOUSE_ORDER_SQL = `EXISTS (SELECT 1 FROM core.branches wb WHERE wb.id = ${ORDER_BRANCH_SQL} AND wb.sells = FALSE)`;
 const LEGACY_DISPOSITION_KINDS = Object.freeze(['represented_before_cutover', 'not_capacity_relevant']);
 /* Outstanding commitments of completed orders with no starting stock (aliases c
    and o): no receipt can reflect them, so only a reviewer's legacy review
@@ -225,7 +230,8 @@ export const readStockCapacityDiagnosticTx = async (client, { branchCode = null,
                      JOIN vendors.order_items oi ON oi.order_id = o.id
                      LEFT JOIN inventory.order_commitments c ON c.order_line_id = oi.id
                     WHERE c.id IS NULL AND NOT ${DISPOSED_LINE_SQL} AND o.status <> ALL($2::text[])
-                      AND (o.branch_id = ANY($1::int[]) OR o.branch_id IS NULL)) l ON l.branch_id = b.id
+                      AND (o.branch_id = ANY($1::int[]) OR o.branch_id IS NULL)
+                      AND NOT ${WAREHOUSE_ORDER_SQL}) l ON l.branch_id = b.id
         GROUP BY b.id`, [ids, NO_OBLIGATION_STATUSES]));
     const norms = byBranch(await perBranch(`SELECT b.id AS branch_id, COUNT(v.id)::int AS cells,
             COUNT(v.id) FILTER (WHERE v.norm_pcs > 0)::int AS positive_cells,
@@ -269,7 +275,8 @@ export const readStockCapacityDiagnosticTx = async (client, { branchCode = null,
     const legacyOrders = (await rows(`SELECT COUNT(DISTINCT o.id)::int AS orders FROM vendors.orders o
         JOIN vendors.order_items oi ON oi.order_id = o.id
         LEFT JOIN inventory.order_commitments c ON c.order_line_id = oi.id
-        WHERE c.id IS NULL AND NOT ${DISPOSED_LINE_SQL} AND o.status <> ALL($1::text[])`, [NO_OBLIGATION_STATUSES]))[0];
+        WHERE c.id IS NULL AND NOT ${DISPOSED_LINE_SQL} AND o.status <> ALL($1::text[])
+          AND NOT ${WAREHOUSE_ORDER_SQL}`, [NO_OBLIGATION_STATUSES]))[0];
     // Disposed legacy lines by the showroom they count for and their disposition (OQ-07).
     const dispositions = await rows(`SELECT x.branch_id, x.disposition, array_agg(DISTINCT x.order_id) AS order_ids,
             COUNT(*)::int AS lines, COALESCE(SUM(x.quantity), 0)::bigint AS pcs

@@ -29,7 +29,7 @@
    ─────────────────────────────────────────────────────────────────── */
 
 import { pool } from '../config/db.js';
-import { legacyLineDisposedSql, lockCapacityTx } from './orderCapacity.service.js';
+import { legacyLineDisposedSql, lockCapacityTx, orderCountsForBranchSql, warehouseBranchSql } from './orderCapacity.service.js';
 import {
     PHOTO_URL_MIN_LIFETIME_SECONDS, PHOTO_URL_SCOPES, parsePhotoId, photoUrlForRow, signPrivatePhotoQuery, verifyPrivatePhotoSignature,
 } from './productPhotoLinks.js';
@@ -1687,7 +1687,11 @@ export const unpublishVendorProduct = async (id, { vendorId, actor } = {}) => {
    the order is still open, or a commitment still expects pieces, or a
    completed order has no commitment proving its pieces arrived — unless a
    reviewer disposed that line outside capacity or as represented in stock
-   (OQ-07, W8-01: legacyLineDisposedSql), which closes its obligation. Both the
+   (OQ-07, W8-01: legacyLineDisposedSql), which closes its obligation. A
+   completed order of a warehouse (core.branches.sells = FALSE, its own or
+   attributed showroom) never gets a commitment by design (owner rule
+   1-Oct-2026), so its completion closes the line here; an open warehouse
+   order still blocks. Both the
    single-product guard and the grouped selection query use this text, so
    the preview and the delete can never disagree. Needs `oi` and `o`. */
 const ACTIVE_ORDER_LINE_PREDICATE = `(o.status NOT IN ('cancelled_by_manager','rejected_by_vendor','rejected_by_approver','completed')
@@ -1695,7 +1699,8 @@ const ACTIVE_ORDER_LINE_PREDICATE = `(o.status NOT IN ('cancelled_by_manager','r
                             AND c.committed_pcs>c.cancelled_pcs+c.reflected_pcs)
                  OR (o.status='completed' AND NOT EXISTS
                      (SELECT 1 FROM inventory.order_commitments c WHERE c.order_line_id=oi.id)
-                     AND NOT ${legacyLineDisposedSql('o.id', 'oi.id')}))`;
+                     AND NOT ${legacyLineDisposedSql('o.id', 'oi.id')}
+                     AND NOT ${warehouseBranchSql(orderCountsForBranchSql('o'))}))`;
 
 /** Completed headers still block removal until their incoming obligation is proven closed. */
 const assertNotInActiveOrder = async (client, productId) => {

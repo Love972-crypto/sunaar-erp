@@ -77,7 +77,7 @@ const FIXTURE_SQL = `
 CREATE SCHEMA core; CREATE SCHEMA hr; CREATE SCHEMA audit;
 CREATE TABLE core.branches (
     id SERIAL PRIMARY KEY, code VARCHAR(20) UNIQUE NOT NULL, name VARCHAR(120) NOT NULL,
-    is_active BOOLEAN NOT NULL DEFAULT TRUE, active_since DATE);
+    is_active BOOLEAN NOT NULL DEFAULT TRUE, active_since DATE, sells BOOLEAN NOT NULL DEFAULT TRUE);
 -- production shape: no WHERE, is_active exposed
 CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.is_active, b.active_since, TRUE AS sells FROM core.branches b;
 CREATE TABLE hr.employees (

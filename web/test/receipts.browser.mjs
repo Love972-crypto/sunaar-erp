@@ -41,7 +41,7 @@ try{
                 return route.fulfill({json:{receipt_marks,data:mode==='empty'?[]:[receiptState,reuseState],commitments:[commitment],receiving_branches:[{id:4,code:'TEST',name:'Fixture Showroom',active_since:'2020-01-01'}],scope_options:[{id:8,branch_id:4,product_label:'Ring',min_weight:0,max_weight:10,measurement_basis:'net_weight_g'}]}});
             }
             if(url.pathname.endsWith('/receipts/31/reconcile')){receiptState={...receiptState,state:'reconciled',exception_code:null,exception_details:null,newly_reflected_pcs:2,lines:receiptState.lines.map(line=>({...line,receipt_reflected_pcs:2,/* U200 (a): the KHO first-arrival route the server records on the reconciliation (stockReceipt.service.js:616). */
-                reconciliations:[{id:71,stock_tag_id:'TAG-A',state:'reflected',reconciled_at:'2026-09-14T06:30:00Z',source_reference:'QA-SNAP-1',stock_evidence:{measurement:5,basis:'net_weight_g',delivery_route:{kind:'first_arrival_at_kho',rule:'OWNER_DECISIONS batch 8 U200 (a)',order_sent_date:'2026-09-10',first_arrival_date:'2026-09-11',first_arrival_branch_id:7,first_arrival_branch_code:'KHO'}}},{id:72,stock_tag_id:'TAG-B',state:'reflected',reconciled_at:'2026-09-14T06:30:00Z',source_reference:'QA-SNAP-1',stock_evidence:{measurement:5,basis:'net_weight_g'}}]}))};return route.fulfill({json:{data:receiptState}});}
+                reconciliations:[{id:71,stock_tag_id:'TAG-A',state:'reflected',reconciled_at:'2026-09-14T06:30:00Z',source_reference:'QA-SNAP-1',stock_evidence:{measurement:5,basis:'net_weight_g',delivery_route:{kind:'first_arrival_at_warehouse',rule:'OWNER_DECISIONS batch 8 U200 (a)',order_sent_date:'2026-09-10',first_arrival_date:'2026-09-11',first_arrival_branch_id:7,first_arrival_branch_code:'KHO'}}},{id:72,stock_tag_id:'TAG-B',state:'reflected',reconciled_at:'2026-09-14T06:30:00Z',source_reference:'QA-SNAP-1',stock_evidence:{measurement:5,basis:'net_weight_g'}}]}))};return route.fulfill({json:{data:receiptState}});}
             if(url.pathname.endsWith('/receipts/33/verify')){
                 verifyBodies.push(route.request().postDataJSON());
                 reuseState={...reuseState,state:'verified',exception_code:null,exception_details:null};
@@ -61,7 +61,7 @@ try{
         await section.getByRole('button',{name:'Record receipt',exact:true}).waitFor({state:'visible'});
         await openReceipt(section,'QA-INWARD-1');
         await section.getByText('TAG-B: The received tag has not appeared in stock.').waitFor();
-        await section.getByText('TAG-A: This tag moved in from another showroom, or was already in stock (KHO included) before the order was sent, so it is not a new vendor delivery.').waitFor();
+        await section.getByText('TAG-A: This tag moved in from another showroom, or was already in stock (a warehouse included) before the order was sent, so it is not a new vendor delivery.').waitFor();
         /* U200 (d, e): the represented-in-stock mark and a Legacy chip on the receipt line of a commitment without its baseline. */
         await section.getByText('1 order line was recorded by a reviewer as already in stock.').waitFor();
         await section.getByText('1 order line has no starting-stock baseline.').waitFor();

@@ -10,6 +10,7 @@ import { useApiQuery } from '../../../hooks/useApiQuery.js';
 import { stockApi } from '../../../api/stock.js';
 import { orgApi } from '../../../api/org.js';
 import { getApiErrorMessage } from '../../../utils/errorText.js';
+import { WAREHOUSE_NO_LIMIT, isUncappedWarehouse } from '../../../components/vendor/CapacityReadinessNotice.jsx';
 
 export const NORM_COVERAGE_ROLES = new Set(['super_admin', 'admin', 'inventory', 'manager', 'branch_manager', 'floor_manager']);
 
@@ -101,7 +102,24 @@ const threeDp = (value) => Number(value).toLocaleString('en-IN', { minimumFracti
 export const coverageSlabText = (slab, unit) => (slab.upper_inclusive
     ? `${threeDp(slab.min)} to ${threeDp(slab.max)} ${unit} (includes ${threeDp(slab.max)})`
     : `${threeDp(slab.min)} to under ${threeDp(slab.max)} ${unit}`);
+/* Owner rule (1-Oct-2026): a warehouse (any branch with Sells = Warehouse) may
+   order any quantity. A coverage row or norm-grid cell the server marks
+   { warehouse: true, uncapped: true } shows its norm and stock for
+   information only; allowance and over norm read "No limit · warehouse",
+   incoming is not counted (its orders hold no norm commitments) and it always
+   offers Order. A block the server still reports for it (not trading, not in
+   the roster) is kept: isUncappedWarehouse is false for a blocked value. */
+const WAREHOUSE_NOT_USED = 'Not used · warehouse';
+const WAREHOUSE_NOT_COUNTED = 'Not counted · warehouse';
+export const WAREHOUSE_CAPACITY_ROWS = Object.freeze([
+    ['INCOMING', { text: WAREHOUSE_NOT_COUNTED, title: 'Warehouse orders hold no norm commitments, so incoming pieces are not counted.', tone: 'is-zero' }],
+    ['ALLOWANCE', { text: WAREHOUSE_NO_LIMIT, title: 'A warehouse may order any quantity. Norm, stock and incoming orders never limit it.', tone: 'is-pos' }],
+    ['OVER NORM', { text: WAREHOUSE_NO_LIMIT, title: 'A warehouse has no norm limit, so it is never over norm.', tone: 'is-zero' }],
+]);
 export const coverageStatus = (row) => {
+    if (isUncappedWarehouse(row)) {
+        return row.matching_vendor_items === 0 ? { tone: 'danger', text: 'No vendor items' } : { tone: 'success', text: 'Can order' };
+    }
     if (row.data_health === 'ready') {
         if (row.over_norm_pcs > 0) return { tone: 'warning', text: `Over norm by ${fmtN(row.over_norm_pcs)}` };
         if (row.orderable_allowance_pcs === 0) return { tone: 'warning', text: 'Allowance used' };
@@ -112,6 +130,14 @@ export const coverageStatus = (row) => {
     if (row.blocking_code === 'NORM_ZERO') return { tone: 'neutral', text: 'Norm set to zero' };
     return { tone: 'danger', text: `Blocked · ${blockReason(row.blocking_code)}` };
 };
+/* The row's figure: its orderable allowance, a zero norm's 0, else No data. */
+export const coverageFigure = (row) => {
+    if (isUncappedWarehouse(row)) return WAREHOUSE_NO_LIMIT;
+    if (row.orderable_allowance_pcs != null) return `${fmtN(row.orderable_allowance_pcs)} orderable`;
+    return row.blocking_code === 'NORM_ZERO' ? '0 orderable' : MISSING.noData;
+};
+/* Order opens the vendor items; Details only explains why nothing can be ordered. */
+export const coverageCanOrder = (row) => isUncappedWarehouse(row) || (row.data_health === 'ready' && row.orderable_allowance_pcs > 0);
 export const knownTotal = (entry, rows) => {
     if (!entry) return null;
     if (rows > 0 && entry.unknown_rows === rows) return null;
@@ -132,7 +158,8 @@ export const downloadBlob = (blob, filename) => {
 export const coverageInterim = (report) => {
     if (!report) return { interim: false, codes: [], message: '' };
     const warning = (report.coverage_warnings || []).find((entry) => entry.code === 'STOCK_SOURCE_INTERIM');
-    const interimRows = (report.rows || []).filter((row) => row.source_coverage_state === 'interim');
+    // A warehouse's stock source never limits it (owner rule, 1-Oct-2026), so its rows never raise this banner.
+    const interimRows = (report.rows || []).filter((row) => row.source_coverage_state === 'interim' && !isUncappedWarehouse(row));
     if (!warning && !interimRows.length) return { interim: false, codes: [], message: '' };
     const byId = new Map((report.branches || []).map((branch) => [String(branch.id), branch.code]));
     const fromWarning = (warning?.branch_ids || []).map((id) => byId.get(String(id))).filter(Boolean);
@@ -264,7 +291,8 @@ export const NormCoverageSection = ({ main, meta, user, onOrder, categoryFilter 
             || status.tone === 'warning' || status.tone === 'info'
             ? { color: `var(--${status.tone})` }
             : undefined;
-        const canOrder = row.data_health === 'ready' && row.orderable_allowance_pcs > 0;
+        const canOrder = coverageCanOrder(row);
+        const warehouse = isUncappedWarehouse(row);
         return {
             id: row._key,
             title: row.product_name,
@@ -275,21 +303,19 @@ export const NormCoverageSection = ({ main, meta, user, onOrder, categoryFilter 
                     <span style={statusStyle}>{status.text}</span>
                 </>
             ),
-            figure: row.orderable_allowance_pcs != null
-                ? `${fmtN(row.orderable_allowance_pcs)} orderable`
-                : (row.blocking_code === 'NORM_ZERO' ? '0 orderable' : MISSING.noData),
+            figure: coverageFigure(row),
             facts: [
                 { k: 'Showroom', v: `${row.branch_code} · ${row.branch_name}` },
                 { k: 'Slab', v: coverageSlabText(row.slab, unit) },
-                { k: 'Norm', v: row.norm_pcs == null ? 'Not set' : fmtN(row.norm_pcs) },
-                { k: 'Stock', v: pcsOrUnknown(row.stock_pcs, stockUnknownReason(row)) },
-                { k: 'Incoming', v: row.active_commitment_pcs == null
+                { k: 'Norm', v: row.norm_pcs == null ? (warehouse ? WAREHOUSE_NOT_USED : 'Not set') : fmtN(row.norm_pcs) },
+                { k: 'Stock', v: warehouse && row.stock_pcs == null ? WAREHOUSE_NOT_USED : pcsOrUnknown(row.stock_pcs, stockUnknownReason(row)) },
+                { k: 'Incoming', v: warehouse ? WAREHOUSE_NOT_COUNTED : row.active_commitment_pcs == null
                     ? unknownText('stock scope not reviewed')
                     : row.commitments_complete === false
                         ? unknownText('orders unreconciled')
                         : `${fmtN(row.active_commitment_pcs)}${row.completed_unverified_pcs > 0 ? ` (${fmtN(row.completed_unverified_pcs)} unverified)` : ''}` },
-                { k: 'Physical gap', v: pcsOrUnknown(row.physical_gap_pcs, row.norm_pcs == null ? 'norm not set' : stockUnknownReason(row)) },
-                { k: 'Over norm', v: pcsOrUnknown(row.over_norm_pcs, overNormUnknownReason(row)) },
+                { k: 'Physical gap', v: warehouse && row.physical_gap_pcs == null ? WAREHOUSE_NOT_USED : pcsOrUnknown(row.physical_gap_pcs, row.norm_pcs == null ? 'norm not set' : stockUnknownReason(row)) },
+                { k: 'Over norm', v: warehouse ? WAREHOUSE_NO_LIMIT : pcsOrUnknown(row.over_norm_pcs, overNormUnknownReason(row)) },
                 { k: 'Vendor items', v: fmtN(row.matching_vendor_items) ?? MISSING.noData },
                 { k: 'Status', v: row.blocking_message || status.text },
             ],

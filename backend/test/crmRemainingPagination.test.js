@@ -437,7 +437,7 @@ const DASHBOARD_FIXTURE_SQL = `
     CREATE SCHEMA payments;
     CREATE TABLE core.branches (
         id int PRIMARY KEY, code varchar(20) NOT NULL, name varchar(120) NOT NULL,
-        is_active boolean NOT NULL DEFAULT TRUE, opened_on date
+        is_active boolean NOT NULL DEFAULT TRUE, opened_on date, sells BOOLEAN NOT NULL DEFAULT TRUE
     );
     -- Production shape (db/migrations/2026_08_19_branch_roster.sql): no is_active filter.
     CREATE VIEW core.v_active_branches AS

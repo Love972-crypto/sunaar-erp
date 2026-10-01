@@ -643,7 +643,7 @@ test('PostgreSQL: 3 arrivals with 2 reflected receipts give verified inward 2 an
         await pg.pool.query(`
             CREATE SCHEMA core;
             CREATE TABLE core.branches (id integer PRIMARY KEY, code text NOT NULL, name text NOT NULL, is_active boolean NOT NULL DEFAULT TRUE,
-                city text, opened_on date);
+                city text, opened_on date, sells BOOLEAN NOT NULL DEFAULT TRUE);
             -- Production shape: the view carries is_active and applies no filter.
             CREATE VIEW core.v_active_branches AS
                 SELECT b.id, b.code, b.name, b.city, b.is_active, b.opened_on AS active_since, TRUE AS sells FROM core.branches b;
