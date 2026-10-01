@@ -58,6 +58,27 @@ export const availabilityExhaustedMessage = error => {
     return `${name}Only ${available.toLocaleString('en-IN')} of ${requested.toLocaleString('en-IN')} pcs free — ${where}.`;
 };
 
+/* Every short line of a 409 VENDOR_AVAILABILITY_EXHAUSTED (owner, 1-Oct-2026:
+   all duplicates at once, not one per click): [{ productId, name, tag,
+   requested, available, heldBy: ['VO-1 (KHO)'] }]. The server lists them in
+   details.items; an older server sends one item flat. Empty for anything else. */
+export const availabilityShortItems = error => {
+    const body = error?.response?.data;
+    if (error?.response?.status !== 409 || body?.code !== 'VENDOR_AVAILABILITY_EXHAUSTED') return [];
+    const details = body.details && typeof body.details === 'object' ? body.details : {};
+    const raw = Array.isArray(details.items) && details.items.length ? details.items : [details];
+    const text = (value) => (typeof value === 'string' && value.trim() ? value.trim() : '');
+    return raw.map((item) => {
+        const productId = Number(item?.product_id);
+        const requested = wholePcs(item?.requested);
+        const available = wholePcs(item?.available_pcs);
+        if (!Number.isSafeInteger(productId) || productId <= 0 || requested === null || available === null) return null;
+        const heldBy = (Array.isArray(item.held_by) ? item.held_by : []).filter((held) => text(held?.order_no))
+            .map((held) => `${text(held.order_no)}${text(held.branch_code) ? ` (${text(held.branch_code)})` : ''}`);
+        return { productId, name: text(item.product_name) || 'Item', tag: text(item.vendor_tag_id), requested, available, heldBy };
+    }).filter(Boolean);
+};
+
 export const sanitizeCart = value => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
     const cart = {};

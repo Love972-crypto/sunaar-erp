@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import {
-    availabilityExhaustedMessage, cartStorageKey, orderablePcs, sanitizeCart, validateCartLine,
+    availabilityExhaustedMessage, availabilityShortItems, cartStorageKey, orderablePcs, sanitizeCart, validateCartLine,
 } from '../src/utils/cartQuantity.js';
 
 const product = { id: 1, vendor_id: 2, stock_pcs: 5 };
@@ -60,6 +61,36 @@ test('a 409 VENDOR_AVAILABILITY_EXHAUSTED names the free pieces; any other error
     assert.equal(availabilityExhaustedMessage({ response: { status: 422, data: { code: 'VENDOR_AVAILABILITY_EXHAUSTED', details: { available_pcs: 1, requested: 2 } } } }), null);
     assert.equal(availabilityExhaustedMessage(new Error('offline')), null);
 });
+// Owner, 1-Oct-2026: every duplicate at once ("50 duplicate hain to one by one dikhata hai").
+test('availabilityShortItems lists every short line of one refusal; an older flat refusal is one item; anything else is none', () => {
+    const exhausted = (details) => ({ response: { status: 409, data: { code: 'VENDOR_AVAILABILITY_EXHAUSTED', details } } });
+    const items = [
+        { product_id: 3, product_name: 'EARRING STUDD', vendor_tag_id: '41727EA', requested: 1, available_pcs: 0, held_by: [{ order_no: 'VO-1', branch_code: 'KHO' }] },
+        { product_id: 4, product_name: 'Chain', vendor_tag_id: null, requested: 3, available_pcs: 2, held_by: [{ order_no: 'VO-2', branch_code: null }, { order_no: '' }] },
+        { product_id: 'x', requested: 1, available_pcs: 0 },
+    ];
+    assert.deepEqual(availabilityShortItems(exhausted({ ...items[0], items })), [
+        { productId: 3, name: 'EARRING STUDD', tag: '41727EA', requested: 1, available: 0, heldBy: ['VO-1 (KHO)'] },
+        { productId: 4, name: 'Chain', tag: '', requested: 3, available: 2, heldBy: ['VO-2'] },
+    ], 'a malformed entry is dropped, never guessed');
+    assert.deepEqual(availabilityShortItems(exhausted({ product_id: 9, product_name: 'Ring', requested: 2, available_pcs: 1 })),
+        [{ productId: 9, name: 'Ring', tag: '', requested: 2, available: 1, heldBy: [] }], 'an older server sends one flat item');
+    assert.deepEqual(availabilityShortItems({ response: { status: 409, data: { code: 'NORM_CAP_EXCEEDED', details: { items } } } }), []);
+    assert.deepEqual(availabilityShortItems(new Error('offline')), []);
+});
+
+test('the cart shows every duplicate in one modal and removes them before sending the rest', () => {
+    const cart = fs.readFileSync(new URL('../src/components/vendor/VendorCartDrawer.jsx', import.meta.url), 'utf8');
+    assert.match(cart, /const shortItems = availabilityShortItems\(err\);\s*if \(shortItems\.length\) \{\s*setDuplicates\(\{ vendorId: group\.vendor_id, items: shortItems \}\);/,
+        'a refusal listing short lines opens the modal instead of a toast');
+    assert.match(cart, /<ConfirmDialog[\s\S]{0,200}open=\{Boolean\(duplicates\)\}/);
+    assert.match(cart, /onConfirm=\{removeDuplicatesAndSend\}/);
+    assert.match(cart, /else if \(hit\.available > 0 && hit\.available < item\.qty\) \{kept\.push\(\{ \.\.\.item, qty: hit\.available \}\);lowered\.push\(item\);\}/,
+        'a line with some free pieces is lowered to them');
+    assert.match(cart, /await onSend\(\{ \.\.\.group, items: kept \}\);/, 'the rest is sent at once');
+    assert.match(cart, /retireVendorDrafts\(\[group\.vendor_id\], REMOVED_REMARK\)/, 'nothing left: the unsent draft is cancelled');
+});
+
 test('untrusted saved and cross-tab carts retain only valid matching product entries', () => {
     assert.deepEqual(sanitizeCart([]), {});
     assert.deepEqual(sanitizeCart({ 1: { product, qty: 2 }, 3: { product, qty: 1 }, 4: null,

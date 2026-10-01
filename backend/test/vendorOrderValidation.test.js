@@ -44,14 +44,17 @@ const withDatabase = async (options, run) => {
             const held = Object.entries(options.open || {}).map(([productId, pcs]) => ({ product_id: Number(productId), open_pcs: pcs }));
             return { rows: held, rowCount: held.length };
         }
-        /* The open orders that hold the pieces, named in the refusal: options.heldBy rows. */
-        if (/SELECT o\.order_no, b\.code AS branch_code, o\.status/.test(sql)) {
+        /* The open orders that hold the pieces, named in the refusal: options.heldBy rows ({product_id, order_no, ...}). */
+        if (/AS held_rank/.test(sql)) {
             if (options.heldByFails) throw new Error('relation is gone');
             return { rows: options.heldBy || [], rowCount: (options.heldBy || []).length };
         }
         if (/SELECT \* FROM vendors\.orders.*FOR UPDATE/.test(sql)) return { rows: [order], rowCount: 1 };
         if (/FROM vendors\.accounts.*FOR SHARE/.test(sql)) return { rows: [{ id: 2, is_active: options.active !== false }], rowCount: 1 };
-        if (/FROM vendors\.products p/.test(sql)) return options.missingProduct ? empty : { rows: [product], rowCount: 1 };
+        if (/FROM vendors\.products p/.test(sql)) {
+            const rows = [product, ...(options.extraProducts || [])];
+            return options.missingProduct ? empty : { rows, rowCount: rows.length };
+        }
         if (/SELECT product_id, quantity,/.test(sql)) return { rows: options.lines || [{ product_id: 3, quantity: 2,snapshot_name:'Ring',snapshot_master_category:'gold-plain',snapshot_net_weight:20,snapshot_gross_weight:20,snapshot_diamond_carat:null }], rowCount: 1 };
         if (/MAX\(\(SUBSTRING/.test(sql)) return { rows: [{ c: 0 }], rowCount: 1 };
         if (/INSERT INTO vendors\.orders/.test(sql)) return { rows: [order], rowCount: 1 };
@@ -555,8 +558,10 @@ test('ACCEPTANCE: stock 5 held by order A (5 pending) refuses order B of 1; once
         await assert.rejects(createCartForVendor(single), (err) => err.status === 409
             && err.code === 'VENDOR_AVAILABILITY_EXHAUSTED'
             && /0 of 5 pcs free/.test(err.message)
-            && JSON.stringify(err.details) === JSON.stringify({ product_id: 3, product_name: 'Ring', vendor_tag_id: null, stock_pcs: 5, open_pcs: 5,
-                available_pcs: 0, requested: 1, held_by: [] }));
+            && JSON.stringify(err.details) === JSON.stringify((() => {
+                const item = { product_id: 3, product_name: 'Ring', vendor_tag_id: null, stock_pcs: 5, open_pcs: 5, available_pcs: 0, requested: 1, held_by: [] };
+                return { ...item, items: [item] };
+            })()));
         assert.ok(!calls.some(({ sql }) => /INSERT INTO vendors\.orders/.test(sql)), 'no order is created');
         assert.ok(calls.some(({ sql }) => sql === 'ROLLBACK'));
         const lock = calls.findIndex(({ sql }) => sql.includes('pg_advisory_xact_lock(19860913'));
@@ -586,7 +591,7 @@ test('ACCEPTANCE: stock 5 held by order A (5 pending) refuses order B of 1; once
    The refusal names the open orders that hold it (up to three) and the tag. */
 test('the refusal names the open orders holding the pieces, with the vendor tag; a failed lookup still refuses', async () => {
     const single = { ...request, items: [{ product_id: 3, quantity: 1 }] };
-    const heldBy = [{ order_no: 'VO-202609-0263', branch_code: 'KHO', status: 'confirmed_by_vendor' }, { order_no: 'VO-202610-0004', branch_code: null, status: 'sent_to_vendor' }];
+    const heldBy = [{ product_id: 3, order_no: 'VO-202609-0263', branch_code: 'KHO', status: 'confirmed_by_vendor' }, { product_id: 3, order_no: 'VO-202610-0004', branch_code: null, status: 'sent_to_vendor' }];
     await withDatabase({ product: { stock_pcs: 1, vendor_tag_id: '41727EA' }, open: { 3: 1 }, heldBy }, async (calls) => {
         await assert.rejects(createCartForVendor(single), (err) => {
             assert.equal(err.code, 'VENDOR_AVAILABILITY_EXHAUSTED');
@@ -596,14 +601,38 @@ test('the refusal names the open orders holding the pieces, with the vendor tag;
             assert.equal(err.details.vendor_tag_id, '41727EA');
             return true;
         });
-        const lookup = calls.find(({ sql }) => /AS branch_code/.test(sql));
-        assert.deepEqual(lookup.params, [3, ['pending_approval', 'sent_to_vendor', 'confirmed_by_vendor'], null], 'the same consuming statuses; a new cart excludes nothing');
-        assert.match(lookup.sql, /LIMIT 3/);
+        const lookup = calls.find(({ sql }) => /AS held_rank/.test(sql));
+        assert.deepEqual(lookup.params, [[3], ['pending_approval', 'sent_to_vendor', 'confirmed_by_vendor'], null], 'the same consuming statuses; a new cart excludes nothing');
+        assert.match(lookup.sql, /held_rank <= 3/, 'at most three orders per item');
         assert.ok(!calls.some(({ sql }) => /INSERT INTO vendors\.orders/.test(sql)), 'no order is created');
     });
     await withDatabase({ product: { stock_pcs: 1 }, open: { 3: 1 }, heldByFails: true }, async () => {
         await assert.rejects(createCartForVendor(single), (err) => err.code === 'VENDOR_AVAILABILITY_EXHAUSTED'
             && /1 are already on other open orders/.test(err.message) && Array.isArray(err.details.held_by) && err.details.held_by.length === 0);
+    });
+});
+
+/* Owner, 1-Oct-2026: "300 mein se 50 duplicate hain to one by one dikhata hai" -
+   one refusal lists every short line, so the cart can show them all at once. */
+test('one refusal lists EVERY short line with its holders; lines with free pieces are not listed', async () => {
+    const lines = { ...request, items: [{ product_id: 3, quantity: 1 }, { product_id: 4, quantity: 3 }, { product_id: 5, quantity: 1 }] };
+    const extraProducts = [
+        { id: 4, vendor_id: 2, name: 'Chain', vendor_tag_id: 'C-4', master_category: 'gold-plain', net_weight: 10, gross_weight: 10, diamond_carat: null, status: 'approved', stock_pcs: 5 },
+        { id: 5, vendor_id: 2, name: 'Bangle', vendor_tag_id: 'B-5', master_category: 'gold-plain', net_weight: 10, gross_weight: 10, diamond_carat: null, status: 'approved', stock_pcs: 4 },
+    ];
+    const heldBy = [{ product_id: 3, order_no: 'VO-1', branch_code: 'KHO' }, { product_id: 4, order_no: 'VO-2', branch_code: 'DLK' }, { product_id: 4, order_no: 'VO-3', branch_code: 'KHO' }];
+    await withDatabase({ product: { stock_pcs: 1, vendor_tag_id: 'R-3' }, extraProducts, open: { 3: 1, 4: 3, 5: 1 }, heldBy }, async (calls) => {
+        await assert.rejects(createCartForVendor(lines), (err) => {
+            assert.equal(err.code, 'VENDOR_AVAILABILITY_EXHAUSTED');
+            assert.deepEqual(err.details.items.map((item) => [item.product_id, item.vendor_tag_id, item.requested, item.available_pcs, item.held_by.map((h) => h.order_no)]),
+                [[3, 'R-3', 1, 0, ['VO-1']], [4, 'C-4', 3, 2, ['VO-2', 'VO-3']]], 'Bangle (3 of 4 free, 1 asked) is fine and not listed');
+            assert.equal(err.details.product_id, 3, 'the first short line stays at the top level');
+            assert.match(err.message, /^2 items are already on other open orders/);
+            return true;
+        });
+        const lookups = calls.filter(({ sql }) => /AS held_rank/.test(sql));
+        assert.equal(lookups.length, 1, 'one statement for every short line');
+        assert.deepEqual(lookups[0].params[0], [3, 4]);
     });
 });
 

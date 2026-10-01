@@ -20,7 +20,8 @@ import { useCart } from '../../context/CartContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { canApproveVendorOrders, isShowroomOrderRole } from '../../utils/permissions.js';
-import { availabilityExhaustedMessage, orderablePcs, validateCartLine } from '../../utils/cartQuantity.js';
+import { availabilityExhaustedMessage, availabilityShortItems, orderablePcs, validateCartLine } from '../../utils/cartQuantity.js';
+import { ConfirmDialog } from '../ui/ConfirmDialog.jsx';
 import { useApiQueries, useApiQuery } from '../../hooks/useApiQuery.js';
 import { describeBlock, normSlabLabel } from '../stock/NormOrderDrawer.jsx';
 import { groupNormScopes, normScopeAllowance, normScopeSlab, orderCommitted } from './normCartScopes.js';
@@ -58,6 +59,9 @@ export const VendorCartDrawer = ({ open, onClose, onSent, initialBranchId }) => 
   const navigate = useNavigate();
   const [sendingId, setSendingId] = useState(null);
   const [createdOrders, setCreatedOrders] = useState([]);
+  /* Owner, 1-Oct-2026: every line whose vendor pieces are already on other open
+     orders, shown at once in one modal: { vendorId, items } (availabilityShortItems). */
+  const [duplicates, setDuplicates] = useState(null);
   const [branches, setBranches] = useState([]);
   const [branchId, setBranchId] = useState('');
   const sending = useRef(false);
@@ -289,11 +293,58 @@ export const VendorCartDrawer = ({ open, onClose, onSent, initialBranchId }) => 
           stale = ` ${order.order_no ? `Draft ${order.order_no}` : 'The earlier draft'} is no longer open; sending again creates a new order.`;
         }
       }
+      /* Pieces already on other open orders: list every such line at once,
+         with a one-click remove-and-send, instead of one toast per click. */
+      const shortItems = availabilityShortItems(err);
+      if (shortItems.length) {
+        setDuplicates({ vendorId: group.vendor_id, items: shortItems });
+        if (stale) toast(stale.trim());
+        return;
+      }
       const code = err?.response?.data?.code;
       const block = httpStatus(err) === 409 && code ? describeBlock(code, canReviewCapacity) : null;
       const hint = block?.action && !message.includes(block.action) ? ` ${block.action}` : '';
       toast.error(`${message}${quantities}${stale}${hint}`);
     } finally {finish();}
+  };
+
+  /* The modal's confirm: a line with no free piece leaves the cart, a line with
+     some free pieces is lowered to them, and the rest of the order is sent at
+     once. Nothing left: the unsent draft is cancelled, as when a vendor's last
+     line is removed by hand. */
+  const removeDuplicatesAndSend = async () => {
+    const pending = duplicates;
+    if (!pending || sending.current) return;
+    const group = byVendor.find((entry) => Number(entry.vendor_id) === Number(pending.vendorId));
+    if (!group) {setDuplicates(null);return;}
+    const short = new Map(pending.items.map((item) => [Number(item.productId), item]));
+    const kept = [], lowered = [], dropped = [];
+    for (const item of group.items) {
+      const hit = short.get(Number(item.product.id));
+      if (!hit) kept.push(item);
+      else if (hit.available > 0 && hit.available < item.qty) {kept.push({ ...item, qty: hit.available });lowered.push(item);}
+      else dropped.push(item);
+    }
+    if (!kept.length) {
+      if (!begin(group.vendor_id)) return;
+      try {
+        const { submitted } = await retireVendorDrafts([group.vendor_id], REMOVED_REMARK);
+        for (const item of dropped) removeItem(item.product.id);
+        setDuplicates(null);
+        toast(`Every item for ${group.vendor_name} was already on an open order, so nothing was sent.${submitted.length ? ` ${submitted.map(submittedNotice).join(' ')}` : ''}`);
+      } catch (error) {
+        toast.error(`${getApiErrorMessage(error, 'Could not cancel the unsent draft order.')} The items were kept so you can try again.`);
+      } finally {finish();}
+      return;
+    }
+    for (const item of lowered) {
+      const result = updateQty(item.product.id, short.get(Number(item.product.id)).available);
+      if (!result.ok) {toast.error(result.message);return;}
+    }
+    for (const item of dropped) removeItem(item.product.id);
+    setDuplicates(null);
+    toast(`${dropped.length ? `Removed ${dropped.length} item${dropped.length === 1 ? '' : 's'}` : ''}${dropped.length && lowered.length ? ', ' : ''}${lowered.length ? `lowered ${lowered.length} to the free pieces` : ''}. Sending the rest.`);
+    await onSend({ ...group, items: kept });
   };
 
   /* Clear all and removing a vendor's last line discard that cart, so any
@@ -345,7 +396,36 @@ export const VendorCartDrawer = ({ open, onClose, onSent, initialBranchId }) => 
     navigate(`/vendors/orders/${order.id}`);
   };
 
+  const duplicateGroup = duplicates ? byVendor.find((entry) => Number(entry.vendor_id) === Number(duplicates.vendorId)) : null;
+  const duplicateIds = new Set((duplicates?.items || []).map((item) => Number(item.productId)));
+  const sendableAfter = duplicateGroup ? duplicateGroup.items.filter((item) => {
+    const hit = duplicates.items.find((entry) => Number(entry.productId) === Number(item.product.id));
+    return !duplicateIds.has(Number(item.product.id)) || (hit && hit.available > 0);
+  }).length : 0;
+
   return (
+    <>
+    <ConfirmDialog
+      open={Boolean(duplicates)}
+      tone="primary"
+      busy={sendingId !== null}
+      title={`${duplicates?.items.length || 0} item${duplicates?.items.length === 1 ? ' is' : 's are'} already on other open orders`}
+      cancelLabel="Keep editing"
+      confirmLabel={sendableAfter ? `Remove duplicates & ${needsApproval ? 'submit' : 'send'} the rest` : 'Remove duplicates'}
+      onCancel={() => setDuplicates(null)}
+      onConfirm={removeDuplicatesAndSend}
+      message={duplicates && <>
+          <p>{sendableAfter ?
+          `These vendor pieces are already ordered, so they cannot be ordered again. Remove them (a line with some free pieces is lowered to them) and ${needsApproval ? 'submit' : 'send'} the other ${sendableAfter} item${sendableAfter === 1 ? '' : 's'}.` :
+          'Every item in this order is already on another open order. Remove them; nothing is sent.'}</p>
+          <ul aria-label="Items already on other open orders" style={{ maxHeight: '50vh', overflowY: 'auto', margin: 0, paddingLeft: 'var(--space-4)' }}>
+              {duplicates.items.map((item) =>
+          <li key={item.productId}>
+                      {`${item.name}${item.tag ? ` (${item.tag})` : ''} · asked ${pcsText(item.requested)} · free ${pcsText(item.available)}${item.heldBy.length ? ` · already on ${item.heldBy.join(', ')}` : ''}`}
+                  </li>
+          )}
+          </ul>
+      </>} />
     <Drawer
       open={open}
       onClose={onClose}
@@ -478,7 +558,8 @@ export const VendorCartDrawer = ({ open, onClose, onSent, initialBranchId }) => 
         )}
                 </div>
       }
-        </Drawer>);
+        </Drawer>
+    </>);
 
 };
 
