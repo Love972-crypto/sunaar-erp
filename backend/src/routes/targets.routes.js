@@ -60,6 +60,10 @@ router.put ('/staff-incentive', allowAdmin, ctrl.saveStaffIncentive);
 /* scoring config (Phase 3) — RSO / SM / FM scorecard params + payout slabs */
 router.get ('/scoring', allowView,  ctrl.getScoring);
 router.put ('/scoring', allowAdmin, ctrl.saveScoring);
+/* manual scoring numbers — one person / showroom or everyone; admins only */
+router.get ('/score-overrides',       allowAdmin, ctrl.getScoreOverrides);
+router.put ('/score-overrides',       allowAdmin, ctrl.saveScoreOverride);
+router.post('/score-overrides/clear', allowAdmin, ctrl.clearScoreOverride);
 router.get ('/incentive-payout',  allowView,  ctrl.getIncentivePayout);
 router.post('/incentive-finalize', allowAdmin, ctrl.finalizeIncentive);   // snapshot the month's payout
 router.get ('/incentive/special-template', allowSet,  ctrl.incentiveSpecialTemplate);

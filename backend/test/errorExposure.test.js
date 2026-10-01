@@ -372,7 +372,8 @@ mockModule('../src/services/targets.service.js', [
     'listHeads', 'listBranches', 'listSchemes', 'getDashboard', 'getStoreTargets', 'saveStoreTargets',
     'getRsoGrid', 'saveRsoTargets', 'listRsosMissingEmpCode', 'listRsosSalesNoTarget', 'setRsoStatus',
     'getIncentiveConfig', 'saveIncentiveConfig', 'getStaffIncentiveConfig', 'saveStaffIncentiveConfig',
-    'getScoringConfig', 'saveScoringConfig', 'loadStaffPayout', 'loadIncentivePayout', 'finalizeStaffPayout',
+    'getScoringConfig', 'saveScoringConfig', 'getScoreOverrides', 'saveScoreOverride', 'clearScoreOverride',
+    'loadStaffPayout', 'loadIncentivePayout', 'finalizeStaffPayout',
     'finalizeIncentive', 'specialTagsTemplateCsv', 'parseSpecialTags', 'buildStoreTemplate', 'buildRsoTemplate',
     'importStoreTemplate', 'importRsoTemplate', 'copyScheme', 'setLock', 'clearTargets',
 ]);
@@ -490,6 +491,9 @@ const CASES = [
     ['targets', 'saveStaffIncentive', TARGETS_FALLBACK, { body: { month: '2026-08', staff_class: 'store_manager', config: {} } }],
     ['targets', 'getScoring', TARGETS_FALLBACK, { query: { month: '2026-08', staff_class: 'rso' } }],
     ['targets', 'saveScoring', TARGETS_FALLBACK, { body: { month: '2026-08', staff_class: 'rso', config: {} } }],
+    ['targets', 'getScoreOverrides', TARGETS_FALLBACK, { query: { month: '2026-08', staff_class: 'rso' } }],
+    ['targets', 'saveScoreOverride', TARGETS_FALLBACK, { body: { month: '2026-08', staff_class: 'rso', param_key: 'google_review', subject: '*', score: 7 } }],
+    ['targets', 'clearScoreOverride', TARGETS_FALLBACK, { body: { month: '2026-08', staff_class: 'rso', param_key: 'google_review', subject: '*' } }],
     ['targets', 'getIncentivePayout', TARGETS_FALLBACK, { query: { month: '2026-08' } }],
     ['targets', 'finalizeIncentive', TARGETS_FALLBACK, { body: { month: '2026-08' } }],
     ['targets', 'incentiveSpecialImport', TARGETS_FALLBACK, { file: { buffer: Buffer.from('synthetic') } }],
@@ -531,10 +535,10 @@ test('every catch-bearing handler in the SEC-10, targets and Kitty controllers i
             assert.ok(covered.has(key), `${key} has no error-exposure case`);
         }
     }
-    /* The second group is complete too: 30 targets exports, 10 Kitty exports. */
-    assert.equal(Object.keys(detailControllers.targets).length, 30);
+    /* The second group is complete too: 33 targets exports, 10 Kitty exports. */
+    assert.equal(Object.keys(detailControllers.targets).length, 33);
     assert.equal(Object.keys(detailControllers.kitty).length, 10);
-    assert.equal(CASES.filter(([controller]) => controller === 'targets').length, 29, 'every targets handler but the template');
+    assert.equal(CASES.filter(([controller]) => controller === 'targets').length, 32, 'every targets handler but the template');
     assert.equal(CASES.filter(([controller]) => controller === 'kitty').length, 9, 'every Kitty handler');
 });
 

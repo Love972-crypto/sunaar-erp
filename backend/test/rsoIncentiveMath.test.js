@@ -25,7 +25,9 @@ import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { pool } from '../src/config/db.js';
 import { getScoring, saveStore, saveRso, saveIncentive, saveScoring, saveStaffIncentive } from '../src/controllers/targets.controller.js';
-import { computeIncentive, computeStaffPayout, getScoringConfig } from '../src/services/targets.service.js';
+import {
+    clearScoreOverride, computeIncentive, computeStaffPayout, getRsoGrid, getScoreOverrides, getScoringConfig, saveScoreOverride,
+} from '../src/services/targets.service.js';
 import { computePeriodWindows } from '../src/services/kitty.service.js';
 import { requireDisposableUrl } from './helpers/disposableDatabase.js';
 
@@ -34,8 +36,8 @@ const serviceUrl = new URL('../src/services/targets.service.js', import.meta.url
 const require = createRequire(serviceUrl);
 const source = (await fs.readFile(serviceUrl, 'utf8')).replace(/^(import[^\n]+from )'([^']+)'/gm,
     (_, prefix, specifier) => `${prefix}'${specifier.startsWith('.') ? new URL(specifier, serviceUrl).href : pathToFileURL(require.resolve(specifier)).href}'`);
-const service = await import(`data:text/javascript;base64,${Buffer.from(`${source}\nexport { kittyPeriodWindows };`).toString('base64')}`);
-const { kittyPeriodWindows } = service;
+const service = await import(`data:text/javascript;base64,${Buffer.from(`${source}\nexport { kittyPeriodWindows, pooledShowrooms, showroomMean, scoredTotal };`).toString('base64')}`);
+const { kittyPeriodWindows, pooledShowrooms, showroomMean, scoredTotal } = service;
 
 /* ═════════════════ 1. The Kitty period splitter, both copies ═════════════════
    targets.service.js and kitty.service.js each hold one, and their own comments
@@ -82,6 +84,44 @@ test('every split is contiguous, covers the whole month once, and BOTH copies of
         assert.deepEqual(windows, computePeriodWindows(yyyyMM, k),
             `${yyyyMM} K=${k}: targets.service.js and kitty.service.js must split the month identically`);
     }
+});
+
+/* ═════ 1b. Owner 1-Oct-2026: an RSO who moved showroom, a negative incentive ═════
+   An RSO's own sales, Kitty and collection already add up on the emp code. An
+   RSO who SOLD in two or more showrooms in the month is also measured on all of
+   them for the showroom-level checks (store gates, the scorecard's store target
+   and manual scores). And the scorecard's payout % never scales a negative
+   incentive: "jo actual value hai negative me wo hi aaye". */
+
+test('one showroom reads exactly as before; two showrooms are pooled, and a showroom with no target is left out of both sides', () => {
+    const sale = { 1: 90000, 2: 50000, 3: 7000 };
+    const target = { 1: 100000, 2: 100000, 3: 0 };
+    const pooled = (ids) => pooledShowrooms(ids, (id) => sale[id], (id) => target[id]);
+    assert.deepEqual(pooled([1]), { actual: 90000, target: 100000 });
+    assert.deepEqual(pooled([3]), { actual: 7000, target: 0 }, 'one showroom with no target reads its sale against 0, as before');
+    assert.deepEqual(pooled([1, 2]), { actual: 140000, target: 200000 });
+    assert.deepEqual(pooled([1, 2, 3]), { actual: 140000, target: 200000 }, 'a showroom with no target does not inflate the pooled sale');
+    assert.deepEqual(pooled([]), { actual: 0, target: 0 });
+    assert.deepEqual(pooledShowrooms([1], () => undefined, () => undefined), { actual: 0, target: 0 });
+});
+
+test('a manual score (Mystery Audit) is averaged over the showrooms that have one; with none entered it reads 0, as before', () => {
+    const typed = { 1: 70, 2: 61, 3: null };
+    const mean = (ids) => showroomMean(ids, (id) => typed[id]);
+    assert.equal(mean([1]), 70);
+    assert.equal(mean([1, 2]), 65.5);
+    assert.equal(mean([1, 3]), 70, 'a showroom with nothing entered is skipped, not counted as 0');
+    assert.equal(mean([3]), 0);
+    assert.equal(mean([4]), 0);
+});
+
+test('the payout % scales a positive incentive only: a negative one is recovered in full', () => {
+    assert.equal(scoredTotal(1000, 90), 900);
+    assert.equal(scoredTotal(1000, 110), 1100);
+    assert.equal(scoredTotal(0, 90), 0);
+    assert.equal(scoredTotal(-46.6, 90), -46.6, 'September 2026, emp code 5: -46.6 stays -46.6, not -41.94');
+    assert.equal(scoredTotal(-500, 110), -500, 'a payout above 100% must not deepen a claw-back either');
+    assert.equal(scoredTotal(-1915.523, 90), -1915.52);
 });
 
 /* ═══════════════════ 2. The payout maths, on real rows ═══════════════════ */
@@ -593,4 +633,201 @@ test('PG: a shuffled staff ladder is stored in threshold order and pays exactly 
     const { rows } = await pool.query(`SELECT s.tier, s.up_to_pct::float AS up_to, s.payout_pct::float AS payout FROM targets.score_payout_slabs s
         JOIN targets.schemes m ON m.id = s.scheme_id WHERE m.period_month = $1::date AND s.staff_class = 'rso' ORDER BY s.tier`, [`${month}-01`]);
     assert.deepEqual(rows.map((r) => [r.tier, r.up_to, r.payout]), [[1, 90, 90], [2, 100.99, 100], [3, 124.99, 110], [4, null, 120]]);
+});
+
+/* ═════ 4. Owner 1-Oct-2026 (see 1b): the same two rules on real rows ═════ */
+
+test('PG: an RSO who sold in two showrooms is gated and scored on both pooled, and a negative incentive is not scaled by the payout %', { skip }, async () => {
+    const month = '2002-03';
+    await ok(saveStore, { body: { month, rows: [
+        { branch_id: 1, head_slug: 'sale', method: 'absolute', param: 100000 },
+        { branch_id: 2, head_slug: 'sale', method: 'absolute', param: 100000 },
+    ] } });
+    await ok(saveRso, { body: { month, rows: [
+        { emp_code: '121', rso_name: 'Synthetic RSO M', branch_id: 2, salary: 10000, heads: [{ head_slug: 'diamond', method: 'salary_multiple', multiple: 10 }] },
+        { emp_code: '123', rso_name: 'Synthetic RSO N', branch_id: 1, salary: 10000, heads: [{ head_slug: 'kitty', method: 'absolute', param: 10000 }] },
+    ] } });
+    await incentive(month, {
+        settings: { kitty_negative_deduct_pct: 10 },
+        slabs: {
+            diamond: [{ threshold_pct: 0, rate: 1, rate_type: 'pct' }, { threshold_pct: 50, rate: 2, rate_type: 'pct' }, { threshold_pct: 100, rate: 3, rate_type: 'pct' }],
+            kitty: [{ threshold_pct: 0, rate: 1, rate_type: 'pct' }],
+        },
+        gates: [{ head_slug: 'diamond', gate_metric: 'store_total_sale', threshold_pct: 80, slabs_down: 1, direction: 'down' }],
+    });
+    /* One pooled store parameter and one manual one; the payout ladder pays
+       90% up to a score of 100 and 110% above it. */
+    const { rows: [scheme] } = await pool.query('SELECT id FROM targets.schemes WHERE period_month=$1::date', [`${month}-01`]);
+    await pool.query(`INSERT INTO targets.score_cards
+        (scheme_id, staff_class, param_key, label, section, measure, source, source_key, target_value, target_method, weightage, is_active, sort_order) VALUES
+        ($1,'rso','store_target','Store Target',1,'percent','auto','store_sale',100,'pct',50,TRUE,1),
+        ($1,'rso','mystery_audit','Mystery Audit',1,'percent','manual',NULL,100,'pct',50,TRUE,2)`, [scheme.id]);
+    await pool.query(`INSERT INTO targets.score_payout_slabs (scheme_id, staff_class, tier, up_to_pct, payout_pct)
+        VALUES ($1,'rso',1,100,90),($1,'rso',2,NULL,110)`, [scheme.id]);
+    await pool.query(`INSERT INTO targets.score_manual (scheme_id, staff_class, param_key, branch_id, value)
+        VALUES ($1,'rso','mystery_audit',1,90),($1,'rso','mystery_audit',2,70)`, [scheme.id]);
+
+    /* Showroom one sells 150,000 of its 100,000 target (150%); showroom two
+       50,000 of 100,000 (50%). RSO 121 sold in BOTH: 40,000 in one on the 5th,
+       then 50,000 in two on the 20th, so two is where they sold most. RSO 123
+       sold nothing and has only a negative Kitty month in showroom one. */
+    await sale(1, '2002-03-05', 'SYNTH-122', 'gold-plain', 110000);
+    await sale(1, '2002-03-05', 'SYNTH-121', 'diamond-jewellery', 40000);
+    await sale(2, '2002-03-20', 'SYNTH-121', 'diamond-jewellery', 50000);
+    await kittyMonth(month, 123, 1, 0, -5000);
+
+    const payout = await withEngines(() => computeIncentive({ month, user: admin }));
+    const by = new Map(payout.rows.map((r) => [r.rso_key, r]));
+    const param = (row, key) => row.scoring.params.find((p) => p.param_key === key);
+
+    const moved = by.get('E:121');
+    assert.deepEqual(moved.showrooms, [{ code: 'A', from: '2002-03-05', to: '2002-03-05' }, { code: 'B', from: '2002-03-20', to: '2002-03-20' }]);
+    /* Diamond adds up on the emp code: 90,000 of a 100,000 target = 90%, the 2%
+       rung. The store gate pools both showrooms, 200,000 of 200,000 = 100%, so
+       no rung is lost. On showroom two alone (50%) it would have paid 1%. */
+    assert.equal(moved.heads.diamond.actual, 90000);
+    assert.equal(moved.heads.diamond.slab_down, 0);
+    assert.deepEqual(moved.heads.diamond.gates, []);
+    assert.equal(moved.heads.diamond.slab_rate, 2);
+    assert.equal(moved.heads.diamond.total, 1800);
+    /* Scored on both: store 200,000 of 200,000 = 100% (50 points) and Mystery
+       Audit the mean of 90 and 70 = 80 (40 points). 90 is the 90% band. */
+    assert.equal(param(moved, 'store_target').base, 200000);
+    assert.equal(param(moved, 'store_target').actual, 200000);
+    assert.deepEqual(param(moved, 'store_target').showrooms, ['A', 'B']);
+    assert.equal(param(moved, 'mystery_audit').actual, 80);
+    assert.deepEqual(param(moved, 'mystery_audit').showrooms, ['A', 'B']);
+    assert.equal(moved.scoring.total_score_pct, 90);
+    assert.equal(moved.payout_pct, 90);
+    assert.equal(moved.total, 1620);
+    assert.equal('payout_rate_applied' in moved.scoring, false, 'a positive incentive is scaled as before');
+    headsReconcile(moved, 'E:121');
+
+    /* One showroom: read exactly as before, with no showroom list. Store 150%
+       (75 points) + Mystery Audit 90 (45) = 120, the 110% band. The Kitty net
+       -5,000 is cut at 10% = -500; scaled it would be -550, but a negative
+       incentive is recovered in full. */
+    const stayed = by.get('E:123');
+    assert.equal('showrooms' in stayed, false);
+    assert.equal('showrooms' in param(stayed, 'store_target'), false);
+    assert.equal(param(stayed, 'store_target').base, 100000);
+    assert.equal(param(stayed, 'mystery_audit').actual, 90);
+    assert.equal(stayed.scoring.total_score_pct, 120);
+    assert.equal(stayed.payout_pct, 110);
+    assert.equal(stayed.base_incentive, -500);
+    assert.equal(stayed.total, -500);
+    assert.equal(stayed.scoring.payout_rate_applied, false);
+    headsReconcile(stayed, 'E:123');
+
+    assert.equal(payout.grandTotal, 1620 - 500);
+});
+
+/* ═════ 4b. Owner 1-Oct-2026: manual scoring numbers ═════ */
+
+test('PG: an admin\'s manual number replaces a parameter\'s calculated score - one person\'s beats everyone\'s, and Remove brings the calculated number back', { skip }, async () => {
+    const month = '2003-08';
+    await ok(saveStore, { body: { month, rows: [{ branch_id: 1, head_slug: 'sale', method: 'absolute', param: 100000 }] } });
+    await ok(saveRso, { body: { month, rows: ['151', '152'].map((code) => ({ emp_code: code, rso_name: `Synthetic RSO ${code}`, branch_id: 1, salary: 10000,
+        heads: [{ head_slug: 'diamond', method: 'salary_multiple', multiple: 10 }] })) } });
+    await incentive(month, { slabs: { diamond: [{ threshold_pct: 0, rate: 1, rate_type: 'pct' }] } });
+    /* Two parameters that score nothing by themselves here (no reviews, no
+       audit entered), weighted 40 + 60; a score up to 75 pays 50%, above it 100%. */
+    const { rows: [scheme] } = await pool.query('SELECT id FROM targets.schemes WHERE period_month=$1::date', [`${month}-01`]);
+    await pool.query(`INSERT INTO targets.score_cards
+        (scheme_id, staff_class, param_key, label, section, measure, source, source_key, target_value, target_method, weightage, is_active, sort_order) VALUES
+        ($1,'rso','google_review','Google Review',2,'count','auto','google_review',10,'flat',40,TRUE,1),
+        ($1,'rso','mystery_audit','Mystery Audit',1,'percent','manual',NULL,100,'pct',60,TRUE,2)`, [scheme.id]);
+    await pool.query(`INSERT INTO targets.score_payout_slabs (scheme_id, staff_class, tier, up_to_pct, payout_pct)
+        VALUES ($1,'rso',1,75,50),($1,'rso',2,NULL,100)`, [scheme.id]);
+    for (const [day, code] of [['05', '151'], ['06', '152']]) await sale(1, `2003-08-${day}`, `SYNTH-${code}`, 'diamond-jewellery', 50000);
+
+    const payoutOf = async () => new Map((await withEngines(() => computeIncentive({ month, user: admin }))).rows.map((r) => [r.rso_key, r]));
+    let by = await payoutOf();
+    const line = (key, param) => by.get(key).scoring.params.find((p) => p.param_key === param);
+    /* Calculated: both parameters 0, so the 50% band: 50,000 x 1% = 500 → 250. */
+    assert.deepEqual([by.get('E:151').scoring.total_score_pct, by.get('E:151').total], [0, 250]);
+
+    const set = (paramKey, subject, score) => saveScoreOverride({ month, staffClass: 'rso', paramKey, subject, score, user: admin, sourceRef: 'test' });
+    await set('google_review', '*', 40);        // everyone: full Google Review marks
+    await set('mystery_audit', '*', 60);        // everyone: full Mystery Audit marks
+    await set('google_review', 'E:152', 10);    // one person: their own number beats everyone's
+    await assert.rejects(set('google_review', 'E:151', 41), (error) => error.status === 400, 'never above the weightage');
+    await assert.rejects(saveScoreOverride({ month, staffClass: 'rso', paramKey: 'google_review', subject: '*', score: 1,
+        user: { role: 'branch_manager', branch_ids: [1] } }), (error) => error.status === 403, 'admins only');
+
+    /* 151: 40 + 60 = 100, the 100% band → 500. 152: 10 + 60 = 70, the 50% band → 250. */
+    by = await payoutOf();
+    assert.deepEqual([line('E:151', 'google_review').score, line('E:151', 'google_review').manual_score, line('E:151', 'google_review').auto_score], [40, true, 0]);
+    assert.equal(line('E:151', 'google_review').ach_pct, 100);
+    assert.deepEqual([by.get('E:151').scoring.total_score_pct, by.get('E:151').payout_pct, by.get('E:151').total], [100, 100, 500]);
+    assert.equal(line('E:152', 'google_review').score, 10);
+    assert.deepEqual([by.get('E:152').scoring.total_score_pct, by.get('E:152').payout_pct, by.get('E:152').total], [70, 50, 250]);
+
+    /* The admin's list names who each number is for. */
+    const listed = await getScoreOverrides({ month, staffClass: 'rso', user: admin });
+    assert.deepEqual(listed.overrides.map((o) => [o.param_key, o.subject, o.score]),
+        [['google_review', '*', 40], ['google_review', 'E:152', 10], ['mystery_audit', '*', 60]]);
+    assert.equal(listed.overrides.find((o) => o.subject === 'E:152').subject_label, 'Synthetic RSO 152 · 152');
+
+    /* Remove 152's own number: back to everyone's 40 → 100 → 500. */
+    await clearScoreOverride({ month, staffClass: 'rso', paramKey: 'google_review', subject: 'E:152', user: admin, sourceRef: 'test' });
+    by = await payoutOf();
+    assert.deepEqual([line('E:152', 'google_review').score, by.get('E:152').total], [40, 500]);
+
+    /* Each change is on the month's scoring_config history: three numbers set, one removed. */
+    const { rows: [events] } = await pool.query(`SELECT COUNT(*)::int AS n FROM audit.entity_change_events
+        WHERE entity_type = 'scoring_config' AND entity_id = $1 AND after_state->>'part' = 'manual_score'`, [scheme.id]);
+    assert.equal(events.n, 4);
+});
+
+/* ═════ 5. Owner 1-Oct-2026: incentive follows the role held when the month ended ═════
+   KEEP THIS TEST LAST: it writes backdated change history, which moves where
+   that history begins for every month after it. */
+
+test('PG: a role change moves the incentive by itself - an RSO made Floor Manager stops counting as an RSO from the month the change landed in, never earlier', { skip }, async () => {
+    const month = '2003-05';
+    /* Today 141 is an RSO and 142 and 143 are Floor Managers. The change
+       history says 143 was made Floor Manager on 20-May (inside May) and 142
+       on 10-Jun (after May ended): when May ended, 142 was still an RSO. */
+    const { rows: people } = await pool.query(`INSERT INTO hr.employees (emp_code, full_name, email, password_hash, role, branch_id) VALUES
+        ('141','Synthetic RSO P','rso141@example.invalid','x','user',1),
+        ('142','Synthetic FM Q','fm142@example.invalid','x','floor_manager',1),
+        ('143','Synthetic FM R','fm143@example.invalid','x','floor_manager',1)
+        RETURNING id, emp_code, full_name, email, role, branch_id, branch_ids, is_active`);
+    const byCode = new Map(people.map((p) => [p.emp_code, p]));
+    const madeFloorManager = (code, at) => pool.query(`INSERT INTO audit.entity_change_events
+        (entity_type, entity_id, action, actor_type, actor_id, actor_name, source_ref, before_state, after_state, created_at)
+        VALUES ('employee', $1, 'update', 'admin', 1, 'Synthetic admin', 'PUT /api/org/users/:accountType/:id', $2::jsonb, $3::jsonb, $4::timestamptz)`,
+    [byCode.get(code).id, JSON.stringify({ ...byCode.get(code), role: 'user' }), JSON.stringify(byCode.get(code)), at]);
+    await madeFloorManager('143', '2003-05-20T10:00:00+05:30');
+    await madeFloorManager('142', '2003-06-10T10:00:00+05:30');
+
+    await ok(saveStore, { body: { month, rows: [{ branch_id: 1, head_slug: 'sale', method: 'absolute', param: 100000 }] } });
+    await ok(saveRso, { body: { month, rows: ['141', '142', '143'].map((code) => ({
+        emp_code: code, rso_name: byCode.get(code).full_name, branch_id: 1, salary: 10000,
+        heads: [{ head_slug: 'diamond', method: 'salary_multiple', multiple: 10 }] })) } });
+    await incentive(month, { slabs: { diamond: [{ threshold_pct: 0, rate: 1, rate_type: 'pct' }] } });
+    await neutralScoring(month);
+    for (const [day, code] of [['05', '141'], ['06', '142'], ['07', '143']]) await sale(1, `2003-05-${day}`, `SYNTH-${code}`, 'diamond-jewellery', 50000);
+
+    /* May's RSO payout: who was an RSO when May ended. 143's saved RSO target
+       is not counted, and the payout names why. 142 is paid in full for May:
+       50,000 of a 100,000 target = 50%, the 1% rung = 500. */
+    const rso = await withEngines(() => computeIncentive({ month, user: admin }));
+    assert.deepEqual(rso.rows.map((r) => r.rso_key).sort(), ['E:141', 'E:142']);
+    assert.deepEqual(rso.not_rso.map((r) => [r.rso_key, r.role]), [['E:143', 'floor_manager']]);
+    assert.equal(rso.rows.find((r) => r.rso_key === 'E:142').total, 500);
+    assert.equal(rso.grandTotal, 1000);
+
+    /* Set RSO Targets keeps 143's saved target on screen, flagged as not counted. */
+    const grid = await getRsoGrid({ month, user: admin, unpaged: true });
+    assert.deepEqual(grid.rows.filter((r) => r.not_rso_role).map((r) => [r.rso_key, r.not_rso_role]), [['E:143', 'floor_manager']]);
+
+    /* May's Floor Manager roster is who held that role when May ended. */
+    const fm = await withEngines(() => computeStaffPayout({ month, staffClass: 'floor_manager', user: admin }));
+    assert.deepEqual(fm.rows.map((r) => r.emp_code).sort(), ['143']);
+    /* Both are Floor Managers today, so a running month pays both: the June
+       change moves the months from June on, never May. */
+    const running = await withEngines(() => computeStaffPayout({ month: '2099-01', staffClass: 'floor_manager', user: admin }));
+    assert.deepEqual(running.rows.map((r) => r.emp_code).sort(), ['142', '143']);
 });

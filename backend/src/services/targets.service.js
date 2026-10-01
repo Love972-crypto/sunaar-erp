@@ -549,6 +549,101 @@ export const saveStoreTargets = async ({ month, rows, user, reason = null, sourc
    RSO SALARY + TARGETS
    ═══════════════════════════════════════════════════════════════════════ */
 
+/* ─── Who held which role when a month ended ─────────────────────────────
+   Owner 1-Oct-2026 ("role ke hisab se chale"): a person is paid under the
+   role they hold, and changing someone's role moves their incentive by
+   itself. An RSO made Floor Manager is paid as a Floor Manager and their
+   saved RSO target stops counting; a Floor Manager made RSO leaves the Floor
+   Manager payout. A month is paid by the role held at its END (today, for
+   the running month), so a role changed in October never moves September.
+   That state is today's hr.employees / hr.staff rows with every change made
+   after the month ended undone: each create, edit, deactivate and delete of
+   an account or staff record writes its before/after state to
+   audit.entity_change_events in the same transaction (entityChange.service).
+   A month that ended before that history began cannot be rebuilt, so it is
+   paid exactly as before: today's rows, and every saved RSO target counts. */
+const RSO_ROLE = 'user';   // the RSO login role; role strings are payout maths, never rename one
+
+/* Table presence is kept once both are found (they are never dropped); a
+   missing one, as in a test database, is asked again on the next read. */
+let _peopleTables = null;
+const peopleTables = async () => {
+    if (_peopleTables?.staff && _peopleTables?.history) return _peopleTables;
+    const { rows } = await pool.query(`SELECT to_regclass('hr.staff') IS NOT NULL AS staff,
+            to_regclass('audit.entity_change_events') IS NOT NULL AS history`);
+    _peopleTables = { staff: rows[0]?.staff === true, history: rows[0]?.history === true };
+    return _peopleTables;
+};
+
+/** How the people of month `pm` ('YYYY-MM-01') can be read. `running`: the
+ *  month has not ended, so today's rows are its end state. `undoFrom`: a past
+ *  month the change history reaches; every change from that instant (the
+ *  month's end, IST) on is undone. Neither: `known` is false. */
+const monthEndRead = async (pm) => {
+    const tables = await peopleTables();
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+    const running = pm.slice(0, 7) >= today.slice(0, 7);
+    let undoFrom = null;
+    if (!running && tables.history) {
+        const [y, m] = pm.split('-').map(Number);
+        const end = new Date(`${m === 12 ? y + 1 : y}-${String(m === 12 ? 1 : m + 1).padStart(2, '0')}-01T00:00:00+05:30`);
+        const { rows } = await pool.query('SELECT MIN(created_at) AS t FROM audit.entity_change_events');
+        const from = rows[0]?.t ? new Date(rows[0].t) : null;
+        if (from && from <= end) undoFrom = end;
+    }
+    return { staff: tables.staff, running, undoFrom, known: running || undoFrom !== null };
+};
+
+/** SQL `WITH` items emp_at and staff_at: hr.employees and hr.staff as they
+ *  stood when the month ended (monthEndRead). Pushes its own parameter. */
+const peopleAtSql = (read, params) => {
+    let changed = 'SELECT NULL::text AS entity_type, NULL::bigint AS entity_id, NULL::jsonb AS before_state WHERE FALSE';
+    if (read.undoFrom) {
+        params.push(read.undoFrom);
+        changed = `SELECT DISTINCT ON (entity_type, entity_id) entity_type, entity_id, before_state
+                     FROM audit.entity_change_events
+                    WHERE entity_type IN ('employee', 'staff') AND created_at >= $${params.length}
+                    ORDER BY entity_type, entity_id, created_at, id`;
+    }
+    /* A record changed since the month ended reads as it was before the first
+       such change (not at all, if that change created it); any other record
+       reads as it is today. */
+    const asAt = (table, entityType, columns) => `
+        SELECT ${columns.map(([name]) => `r.${name}`).join(', ')} FROM ${table} r
+         WHERE NOT EXISTS (SELECT 1 FROM changed c WHERE c.entity_type = '${entityType}' AND c.entity_id = r.id)
+        UNION ALL
+        SELECT ${columns.map(([name]) => `b.${name}`).join(', ')}
+          FROM changed c, jsonb_to_record(c.before_state) AS b(${columns.map(([name, type]) => `${name} ${type}`).join(', ')})
+         WHERE c.entity_type = '${entityType}' AND c.before_state IS NOT NULL`;
+    const employee = [['emp_code', 'text'], ['full_name', 'text'], ['role', 'text'], ['branch_id', 'int'], ['is_active', 'boolean']];
+    const staff = [['emp_code', 'text'], ['full_name', 'text'], ['staff_role', 'text'], ['branch_id', 'int'], ['is_active', 'boolean']];
+    const noStaff = `SELECT ${staff.map(([name, type]) => `NULL::${type} AS ${name}`).join(', ')} WHERE FALSE`;
+    return `WITH changed AS (${changed}),
+         emp_at AS (${asAt('hr.employees', 'employee', employee)}),
+         staff_at AS (${read.staff ? asAt('hr.staff', 'staff', staff) : noStaff})`;
+};
+
+/** The role on record for each rso_key when month `pm` ended: an active login
+ *  account's role, else an active staff record's, else an inactive login
+ *  account's. `known` is false for a month before the change history. */
+const rolesAtMonthEnd = async (pm) => {
+    const read = await monthEndRead(pm);
+    if (!read.known) return { known: false, roleOf: new Map() };
+    const params = [];
+    const { rows } = await pool.query(`${peopleAtSql(read, params)}
+        SELECT emp_code, role, is_active, FALSE AS staff_record FROM emp_at
+        UNION ALL
+        SELECT emp_code, staff_role, is_active, TRUE FROM staff_at`, params);
+    const rank = (r) => (r.staff_record ? (r.is_active ? 2 : 0) : (r.is_active ? 3 : 1));
+    const best = new Map();
+    for (const r of rows) {
+        const key = keyFromEmpCode(r.emp_code);
+        const held = key ? best.get(key) : null;
+        if (key && rank(r) > (held ? rank(held) : 0)) best.set(key, r);
+    }
+    return { known: true, roleOf: new Map([...best].map(([key, r]) => [key, r.role])) };
+};
+
 /* Live maps for emp-code → RSO employee (role 'user') and branch id → branch.
    Branch is resolved LIVE from hr.employees so that importing a target by emp
    code first, then creating the user later, auto-fills the branch. */
@@ -571,24 +666,34 @@ const liveBranchMaps = async () => {
 
 /** Saved RSO salaries + targets for the month (for the dashboard). Branch is
  *  resolved LIVE from the employee record (emp code); non-admins are scoped
- *  by that resolved branch. */
+ *  by that resolved branch. A saved target counts only for someone who was an
+ *  RSO when the month ended (rolesAtMonthEnd); the others come back in
+ *  `not_rso` with the role they held, so a page can say why they are absent. */
 export const getRsoSaved = async ({ month, user, scheme: schemeArg }) => {
     const scheme = schemeArg !== undefined ? schemeArg : await getScheme(month);
-    if (!scheme) return { scheme: null, salaries: [], targets: [] };
+    if (!scheme) return { scheme: null, salaries: [], targets: [], not_rso: [] };
     const allow = allowedBranchIds(user);
-    if (allow !== null && !allow.length) return { scheme, salaries: [], targets: [] };
+    if (allow !== null && !allow.length) return { scheme, salaries: [], targets: [], not_rso: [] };
 
-    const [{ empByKey, branchById }, sal, tgt] = await Promise.all([
+    const [{ empByKey, branchById }, sal, tgt, roles] = await Promise.all([
         liveBranchMaps(),
         pool.query(`SELECT rso_key, rso_name, emp_code, salary, branch_id FROM targets.rso_salary WHERE scheme_id = $1`, [scheme.id]),
         pool.query(`SELECT rso_key, head_slug, method, multiple, param, resolved_value FROM targets.rso_targets WHERE scheme_id = $1`, [scheme.id]),
+        rolesAtMonthEnd(normMonth(month)),
     ]);
 
-    const salaries = [];
+    const salaries = [], notRso = [];
     for (const r of sal.rows) {
         const emp = empByKey.get(r.rso_key);
         const branchId = emp?.branch_id ?? r.branch_id ?? null;          // scoping branch (assigned ?? import)
         if (allow !== null && (branchId == null || !allow.includes(Number(branchId)))) continue;
+        /* Paid by role (owner 1-Oct-2026). A key with no role on record at all
+           is an RSO imported by emp code who has no login yet: still counted. */
+        const role = roles.roleOf.get(r.rso_key);
+        if (roles.known && role && role !== RSO_ROLE) {
+            notRso.push({ rso_key: r.rso_key, emp_code: r.emp_code, rso_name: r.rso_name, role, branch_id: branchId });
+            continue;
+        }
         // DISPLAY showroom = only the created user's assigned branch (Org→Users); "—" otherwise
         const dispBr = emp?.branch_id != null ? branchById.get(Number(emp.branch_id)) : null;
         salaries.push({ branch_id: branchId, branch_code: dispBr?.code ?? null, branch_name: dispBr?.name ?? null,
@@ -596,7 +701,7 @@ export const getRsoSaved = async ({ month, user, scheme: schemeArg }) => {
             rso_key: r.rso_key, rso_name: emp?.full_name ?? r.rso_name, emp_code: r.emp_code, salary: r.salary });
     }
     const kept = new Set(salaries.map((s) => s.rso_key));
-    return { scheme, salaries, targets: tgt.rows.filter((t) => kept.has(t.rso_key)) };
+    return { scheme, salaries, targets: tgt.rows.filter((t) => kept.has(t.rso_key)), not_rso: notRso };
 };
 
 /** RSO grid for the Set-RSO page — driven by hr.employees (the created
@@ -610,7 +715,16 @@ export const getRsoGrid = async ({ month, user, page = 1, perPage = PAGINATION_P
     const ownKey = user?.role === 'user' ? keyFromEmpCode(user.emp_code) : null;
     if (user?.role === 'user' && !ownKey) return { scheme, rows: [], page: 1, perPage, total: 0 };
 
-    const { empByKey, branchById } = await liveBranchMaps();
+    const [{ empByKey, branchById }, roles] = await Promise.all([
+        liveBranchMaps(),
+        /* Display only, the "not counted" badge: a failed read leaves the badge
+           off rather than the page empty. The payout's own read (getRsoSaved)
+           is never softened like this. */
+        rolesAtMonthEnd(normMonth(month)).catch((e) => {
+            console.warn('[targets] roles at month end unavailable for the RSO grid:', e.message);
+            return { known: false, roleOf: new Map() };
+        }),
+    ]);
 
     /* saved salary + targets (imported by emp code; may have no user yet) */
     const salByKey = new Map();
@@ -643,6 +757,9 @@ export const getRsoGrid = async ({ month, user, page = 1, perPage = PAGINATION_P
             const t = tgtMap.get(`${key}|${slug}`);
             heads[slug] = t ? { method: t.method, multiple: t.multiple, param: t.param } : {};
         }
+        /* Someone who was not an RSO when the month ended keeps their saved
+           target here, but the payout does not count it (getRsoSaved). */
+        const role = roles.known ? roles.roleOf.get(key) : null;
         all.push({
             emp_code: emp?.emp_code ?? sal?.emp_code ?? key.replace(/^E:/, ''),
             rso_key: key, no_emp_code: false, user_exists: !!emp,
@@ -650,6 +767,7 @@ export const getRsoGrid = async ({ month, user, page = 1, perPage = PAGINATION_P
             branch_id: branchId, branch_code: br?.code ?? null, branch_name: br?.name ?? null,
             salary: sal?.salary ?? '',
             heads,
+            ...(role && role !== RSO_ROLE ? { not_rso_role: role } : {}),
         });
     }
     all.sort((a, b) => String(a.rso_name || a.emp_code).localeCompare(String(b.rso_name || b.emp_code)));
@@ -1651,13 +1769,18 @@ export const computeStaffPayout = async ({ month, staffClass, user }) => {
     const ladders = {};
     for (const h of STAFF_HEADS) ladders[h] = [...(cfg.slabs[h] || [])].sort((a, b) => Number(a.threshold_pct) - Number(b.threshold_pct));
 
-    /* roster (branch-scoped for non-admins) */
+    /* roster (branch-scoped for non-admins). Paid by the role held when the
+       month ended (owner 1-Oct-2026, see rolesAtMonthEnd): emp_at / staff_at
+       are hr.employees / hr.staff as they stood then, so an RSO made Floor
+       Manager joins this roster from that month and a role changed later
+       never moves a month already over. */
     const allow = allowedBranchIds(user);                      // null = all branches
     if (allow !== null && !allow.length) return empty();
     const params = [];
+    const people = peopleAtSql(await monthEndRead(normMonth(month)), params);
     let inner;
     if (staffClass === 'store_manager') {
-        inner = `SELECT emp_code, full_name, branch_id FROM employees
+        inner = `SELECT emp_code, full_name, branch_id FROM emp_at
                   WHERE role='manager' AND is_active=TRUE AND branch_id IS NOT NULL`;
     } else {
         /* floor_manager became a LOGIN role in 2026-09 and its people moved to
@@ -1667,15 +1790,16 @@ export const computeStaffPayout = async ({ month, staffClass, user }) => {
            exactly like "nobody earned anything" and raises no error. UNION,
            not UNION ALL: a row present in both tables must be paid once. */
         params.push(staffClass);
-        inner = `SELECT emp_code, full_name, branch_id FROM employees
-                  WHERE role=$1 AND is_active=TRUE AND branch_id IS NOT NULL
+        const role = `$${params.length}`;
+        inner = `SELECT emp_code, full_name, branch_id FROM emp_at
+                  WHERE role=${role} AND is_active=TRUE AND branch_id IS NOT NULL
                  UNION
-                 SELECT emp_code, full_name, branch_id FROM staff
-                  WHERE staff_role=$1 AND is_active=TRUE`;
+                 SELECT emp_code, full_name, branch_id FROM staff_at
+                  WHERE staff_role=${role} AND is_active=TRUE`;
     }
     /* The branch filter wraps the UNION — appended with AND it would bind to
        the last SELECT only, quietly leaking other branches into the roster. */
-    let sql = `SELECT emp_code, full_name, branch_id FROM (${inner}) roster`;
+    let sql = `${people} SELECT emp_code, full_name, branch_id FROM (${inner}) roster`;
     if (allow !== null) { params.push(allow); sql += ` WHERE branch_id = ANY($${params.length}::int[])`; }
     const { rows: roster } = await pool.query(sql + ' ORDER BY full_name', params);
 
@@ -1752,7 +1876,8 @@ export const computeStaffPayout = async ({ month, staffClass, user }) => {
         if (sc && !sc.skipped) {
             r.scoring = { total_score_pct: sc.total_score_pct, payout_pct: sc.payout_pct, params: sc.params };
             r.payout_pct = sc.payout_pct;
-            r.total = r2(r.base_incentive * sc.payout_pct / 100);
+            r.total = scoredTotal(r.base_incentive, sc.payout_pct);
+            if (r.base_incentive < 0) r.scoring.payout_rate_applied = false;   // negative kept in full
         } else if (sc && sc.skipped) {
             r.scoring = { skipped: true };
         }
@@ -1774,7 +1899,8 @@ export const computeStaffPayout = async ({ month, staffClass, user }) => {
    Re-finalize upgrades them. ONE pack + ONE unpack — used by both the RSO
    and the staff snapshot so the two can never drift. */
 const packPayoutBreakdown = (r) => JSON.stringify(
-    { v: 2, heads: r.heads || {}, base_incentive: r.base_incentive ?? null, payout_pct: r.payout_pct ?? null, scoring: r.scoring ?? null });
+    { v: 2, heads: r.heads || {}, base_incentive: r.base_incentive ?? null, payout_pct: r.payout_pct ?? null, scoring: r.scoring ?? null,
+        ...(r.showrooms ? { showrooms: r.showrooms } : {}) });   // RSO who sold in 2+ showrooms that month
 const unpackPayoutBreakdown = (breakdown) => {
     const bd = breakdown || {};
     const isV2 = bd && bd.v === 2;
@@ -1783,6 +1909,7 @@ const unpackPayoutBreakdown = (breakdown) => {
         if (bd.base_incentive != null) out.base_incentive = Number(bd.base_incentive);
         if (bd.payout_pct != null) out.payout_pct = Number(bd.payout_pct);
         if (bd.scoring != null) out.scoring = bd.scoring;
+        if (Array.isArray(bd.showrooms)) out.showrooms = bd.showrooms;
     }
     return out;
 };
@@ -1940,6 +2067,15 @@ const ensureScoring = async () => {
                 staff_class TEXT NOT NULL, param_key TEXT NOT NULL, branch_id INTEGER NOT NULL,
                 value NUMERIC(20,8),
                 PRIMARY KEY (scheme_id, staff_class, param_key, branch_id));
+            /* An admin's manual number for one parameter (owner 1-Oct-2026):
+               subject '*' = everyone in the class, 'E:<emp code>' = one RSO,
+               'B:<branch id>' = one showroom's Showroom/Floor Manager card. */
+            CREATE TABLE IF NOT EXISTS targets.score_overrides (
+                scheme_id INTEGER NOT NULL REFERENCES targets.schemes(id) ON DELETE CASCADE,
+                staff_class TEXT NOT NULL, param_key TEXT NOT NULL, subject TEXT NOT NULL,
+                score NUMERIC(14,8) NOT NULL, note TEXT,
+                updated_by TEXT, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                PRIMARY KEY (scheme_id, staff_class, param_key, subject));
             /* Same silent-rounding fix as the incentive tables (see
                ensureIncentive above): these are all admin-typed monthly config,
                and at NUMERIC(_,2)/(_,4) Postgres quietly rounded anything finer
@@ -2299,6 +2435,157 @@ export const saveScoringConfig = async ({ month, staffClass, payload, user, expe
     return { ...latest, skipped: input.skipped };
 };
 
+/* ─── Manual scoring numbers (owner, 1-Oct-2026) ─────────────────────────
+   "Koi scoring ka number manual dalna ho": an admin can type a parameter's
+   number (its score, from 0 up to its weightage) for one RSO or for everyone
+   at once; on the Showroom Manager and Floor Manager scorecards, which are
+   per showroom, for one showroom or all of them. The use: a parameter stopped
+   mid-month stays on the scorecard so the weightages still total 100, and the
+   number it pays is typed in. Someone's own number beats the everyone number;
+   removing it brings the calculated number back. Admins and super admins only
+   (the route guard and this service both check); each change is audited on
+   the month's scoring_config with its before and after. A month keeps its own
+   numbers: nothing copies them forward. */
+const MANUAL_NOTE_MAX = 300;
+
+const assertScoringAdmin = (user) => {
+    if (!ADMIN_ROLES.includes(user?.role)) throw httpError(403, 'Only an admin can set a manual scoring number.', { code: 'FORBIDDEN' });
+};
+const assertScoreClass = (staffClass) => {
+    if (!SCORE_CLASSES.includes(staffClass)) throw httpError(400, 'Invalid staff class.', { code: 'INVALID_TARGET_INPUT' });
+};
+
+/** Who a class's manual number can be set for this month: everyone ('*'),
+ *  each RSO on the month's list ('E:<emp code>') or each scoring showroom ('B:<id>'). */
+const scoreSubjects = async ({ month, staffClass, user }) => {
+    if (staffClass === 'rso') {
+        const { salaries } = await getRsoSaved({ month, user });
+        const people = salaries.map((s) => ({ subject: s.rso_key,
+            label: `${s.rso_name || 'Name not recorded'} · ${s.emp_code || s.rso_key.slice(2)}${s.branch_code ? ` · ${s.branch_code}` : ''}` }));
+        people.sort((a, b) => a.label.localeCompare(b.label));
+        return [{ subject: SCORE_SUBJECT_ALL, label: 'Everyone (all RSOs)' }, ...people];
+    }
+    const showrooms = await scoringShowrooms(null);
+    return [{ subject: SCORE_SUBJECT_ALL, label: 'Every showroom' },
+        ...showrooms.map((b) => ({ subject: `B:${b.id}`, label: `${b.code}${b.name ? ` · ${b.name}` : ''}` }))];
+};
+
+const manualScoreProblem = (message, field) => httpError(400, message, { code: 'INVALID_TARGET_INPUT', details: { list: 'manual_scores', field } });
+
+/** One manual number checked before any write, against the month's
+ *  scorecard `params` and the `subjects` it can be set for. */
+export const validateScoreOverride = ({ paramKey, subject, score, note }, { params, subjects }) => {
+    const param = (params || []).find((p) => p.param_key === paramKey && p.is_active);
+    if (!param) throw manualScoreProblem("Choose an active parameter of this month's scorecard.", 'param_key');
+    if (!(subjects || []).some((s) => s.subject === subject)) throw manualScoreProblem('Choose who this number is for.', 'subject');
+    const weight = Number(param.weightage) || 0;
+    const value = readConfigNumber(score);
+    if (value === null || Number.isNaN(value)) throw manualScoreProblem(`Enter the number for ${param.label}.`, 'score');
+    if (value < 0 || value > weight) {
+        throw manualScoreProblem(`The number for ${param.label} can be from 0 to its weightage, ${weight}.`, 'score');
+    }
+    if (note !== undefined && note !== null && typeof note !== 'string') throw manualScoreProblem('The note must be text.', 'note');
+    const text = typeof note === 'string' ? note.trim() : '';
+    if (text.length > MANUAL_NOTE_MAX) throw manualScoreProblem(`Keep the note within ${MANUAL_NOTE_MAX} characters.`, 'note');
+    return { param, score: value, note: text || null };
+};
+
+/** The month's manual numbers for a class, with the active parameters and
+ *  who each can be set for. Admin only. */
+export const getScoreOverrides = async ({ month, staffClass, user }) => {
+    assertScoringAdmin(user);
+    assertScoreClass(staffClass);
+    await ensureScoring();
+    const [cfg, subjects] = await Promise.all([scoringConfigFor({ month, staffClass }), scoreSubjects({ month, staffClass, user })]);
+    const rows = cfg.scheme ? await scoreOverrideRows(pool, cfg.scheme.id, staffClass) : [];
+    const labelOf = new Map(subjects.map((s) => [s.subject, s.label]));
+    const paramOf = new Map(cfg.params.map((p) => [p.param_key, p]));
+    return {
+        scheme: cfg.scheme, locked: cfg.locked, staff_class: staffClass,
+        params: cfg.params.filter((p) => p.is_active)
+            .map(({ param_key, label, section, weightage }) => ({ param_key, label, section, weightage })),
+        subjects,
+        overrides: rows.map((r) => ({
+            param_key: r.param_key, param_label: paramOf.get(r.param_key)?.label ?? r.param_key,
+            /* A number for a parameter no longer active on the scorecard counts for nothing. */
+            param_active: Boolean(paramOf.get(r.param_key)?.is_active),
+            subject: r.subject, subject_label: labelOf.get(r.subject) ?? r.subject,
+            score: Number(r.score), note: r.note, updated_by: r.updated_by, updated_at: r.updated_at,
+        })),
+    };
+};
+
+/** One slot (class, parameter, subject) of a month's manual numbers as audited. */
+const scoreOverrideState = (periodMonth, staffClass, paramKey, subject, row) => ({
+    period_month: periodMonth, staff_class: staffClass, part: 'manual_score', param_key: paramKey, subject,
+    score: row?.score ?? null, note: row?.note ?? null,
+});
+
+/** Change one slot in a transaction: locked before-state, the change, and the
+ *  audit event of the month's scoring_config with the before and after. */
+const changeScoreOverride = async ({ scheme, month, staffClass, paramKey, subject, user, reason, sourceRef, change }) => {
+    const periodMonth = normMonth(month).slice(0, 7);
+    const slot = [scheme.id, staffClass, paramKey, subject];
+    const read = async (client, lock) => (await client.query(
+        `SELECT score, note FROM targets.score_overrides
+          WHERE scheme_id = $1 AND staff_class = $2 AND param_key = $3 AND subject = $4${lockClause(lock)}`, slot)).rows[0] ?? null;
+    let broken;
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        await lockConfig(client, `targets.score_overrides:${staffClass}`, scheme.id);
+        const before = await read(client, true);
+        await change(client, slot);
+        await writeTargetsChange(client, {
+            entityType: 'scoring_config', schemeId: scheme.id, user,
+            before: scoreOverrideState(periodMonth, staffClass, paramKey, subject, before),
+            after: scoreOverrideState(periodMonth, staffClass, paramKey, subject, await read(client, false)),
+            reason, sourceRef,
+        });
+        await client.query('COMMIT');
+    } catch (e) { broken = await rollback(client); throw e; }
+    finally { client.release(broken); }
+};
+
+/** Set one manual number (admin). subject '*' = everyone in the class. */
+export const saveScoreOverride = async ({ month, staffClass, paramKey, subject, score, note = null, user, reason = null, sourceRef = null }) => {
+    assertScoringAdmin(user);
+    assertScoreClass(staffClass);
+    const why = optionalChangeReason(reason);
+    await ensureScoring();
+    const [cfg, subjects] = await Promise.all([scoringConfigFor({ month, staffClass }), scoreSubjects({ month, staffClass, user })]);
+    const input = validateScoreOverride({ paramKey, subject, score, note }, { params: cfg.params, subjects });
+    const scheme = await ensureScheme(month, user);
+    assertEditable(scheme, user);
+    await changeScoreOverride({ scheme, month, staffClass, paramKey, subject, user, reason: why, sourceRef,
+        change: (client, slot) => client.query(
+            `INSERT INTO targets.score_overrides (scheme_id, staff_class, param_key, subject, score, note, updated_by, updated_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,NOW())
+             ON CONFLICT (scheme_id, staff_class, param_key, subject) DO UPDATE
+                SET score = EXCLUDED.score, note = EXCLUDED.note, updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
+            [...slot, input.score, input.note, user?.full_name || user?.email || 'admin']) });
+    return getScoreOverrides({ month, staffClass, user });
+};
+
+/** Remove one manual number (admin): that slot goes back to the calculated
+ *  number, or to the everyone number when one is set. */
+export const clearScoreOverride = async ({ month, staffClass, paramKey, subject, user, reason = null, sourceRef = null }) => {
+    assertScoringAdmin(user);
+    assertScoreClass(staffClass);
+    const why = optionalChangeReason(reason);
+    if (typeof paramKey !== 'string' || !paramKey.trim()) throw manualScoreProblem('Choose the parameter to clear.', 'param_key');
+    if (typeof subject !== 'string' || !subject.trim()) throw manualScoreProblem('Choose whose number to clear.', 'subject');
+    await ensureScoring();
+    const scheme = await getScheme(month);
+    if (scheme) {
+        assertEditable(scheme, user);
+        await changeScoreOverride({ scheme, month, staffClass, paramKey, subject, user, reason: why, sourceRef,
+            change: (client, slot) => client.query(
+                'DELETE FROM targets.score_overrides WHERE scheme_id = $1 AND staff_class = $2 AND param_key = $3 AND subject = $4', slot) });
+    }
+    return getScoreOverrides({ month, staffClass, user });
+};
+
 /* Last calendar day of the month that `pm` (YYYY-MM-01) falls in → 'YYYY-MM-DD'. */
 const monthEndStr = (pm) => {
     const [y, m] = String(pm).slice(0, 7).split('-').map(Number);
@@ -2329,6 +2616,8 @@ const SCORING_SOURCE_LABELS = Object.freeze({
     rso_sales: 'RSO sales',
     category_split: 'Category sales and special tags',
     primary_branch: 'RSO selling showroom (from sales)',
+    rso_showrooms: 'Showrooms an RSO sold in this month',
+    score_overrides: 'Manual scoring numbers',
     kitty_net: 'Kitty net value',
     kitty_net_branch: 'Showroom kitty net value',
     kitty_period_windows: 'Kitty period windows',
@@ -2393,14 +2682,51 @@ const incentiveSources = () => {
     return { read, assertAllRead };
 };
 
+/* ─── Manual scoring numbers, as the engines read them ───────────────── */
+const SCORE_SUBJECT_ALL = '*';
+
+/** A month's manual numbers for one class, in a stable order. */
+const scoreOverrideRows = async (db, schemeId, staffClass) => (await db.query(
+    `SELECT param_key, subject, score, note, updated_by, updated_at FROM targets.score_overrides
+      WHERE scheme_id = $1 AND staff_class = $2 ORDER BY param_key, subject`, [schemeId, staffClass])).rows;
+
+/** Map(param_key → Map(subject → number)) for a scoring engine; empty with no scheme. */
+const scoreOverrideMap = async (schemeId, staffClass) => {
+    const map = new Map();
+    if (!schemeId) return map;
+    for (const r of await scoreOverrideRows(pool, schemeId, staffClass)) {
+        if (!map.has(r.param_key)) map.set(r.param_key, new Map());
+        map.get(r.param_key).set(r.subject, Number(r.score));
+    }
+    return map;
+};
+
+/** The manual number that applies to a subject: their own, else everyone's. */
+const manualScoreOf = (overrides, paramKey, subject) => {
+    const bySubject = overrides.get(paramKey);
+    if (!bySubject) return undefined;
+    return bySubject.has(subject) ? bySubject.get(subject) : bySubject.get(SCORE_SUBJECT_ALL);
+};
+
+/** A scorecard line whose number an admin typed: the typed number is the
+ *  score, the achievement % follows from it, and the calculated score stays
+ *  on the line (auto_score) so the page can show what it replaced. */
+const withManualScore = (row, manual) => ({
+    ...row, manual_score: true, auto_score: row.score, score: r2(manual),
+    ach_pct: row.weightage > 0 ? round1((manual / row.weightage) * 100) : null,
+});
+
 /** Phase-3 RSO SCORING — per-RSO scorecard for the month (owner spec
  *  2026-06-13). Reads the locked Scoring config (rso) + live actuals from each
  *  parameter's source, applies Score = (Actual ÷ (Base×Target%)) [Sec-1] or
  *  (Actual ÷ Target) [Sec-2] × Weightage; TotalScore% = Σ Score → payout slab.
  *  Showroom OFF (score_applicability '*') → that RSO is skipped. Store-level
- *  params (store sale / kitty / mystery audit) use the RSO's assigned showroom.
+ *  params (store sale / mystery audit) use the RSO's assigned showroom; an RSO
+ *  who sold in two or more showrooms this month (workedIn, from
+ *  rsoShowroomSpread) is scored on all of them that are ON — store sale
+ *  pooled, manual values averaged — and is skipped only when every one is OFF.
  *  Returns Map(rso_key → { params[], total_score_pct, payout_pct } | {skipped}). */
-export const computeRsoScoring = async ({ month, user }) => {
+export const computeRsoScoring = async ({ month, user, workedIn = null }) => {
     await ensureScoring();
     const cfg = await scoringConfigFor({ month, staffClass: 'rso' });   // unscoped: every showroom's inputs
     const params = (cfg.params || []).filter((p) => p.is_active);
@@ -2428,7 +2754,10 @@ export const computeRsoScoring = async ({ month, user }) => {
        source, and cannot be finalized - nobody is paid less because a read
        failed. See scoringSources() above. */
     const src = scoringSources();
-    const [collAct, appRows, storeActMap, storeTargets, kittyByRso, fillRows, refRows, gRows, celRows] = await Promise.all([
+    /* Inputs are read for EVERY showroom, as in computeIncentive: a person's
+       score must not depend on which showrooms the viewer can see. */
+    const allShowrooms = { role: 'super_admin' };
+    const [collAct, appRows, storeActMap, storeTargets, kittyByRso, fillRows, refRows, gRows, celRows, spread, overrides] = await Promise.all([
         /* App Payment BASE = the RSO's actual collection — computed the SAME way
            as the Collection achievement (SUM collection_value over the month),
            so a collection with NO collection-target still scores (owner rule). */
@@ -2437,13 +2766,17 @@ export const computeRsoScoring = async ({ month, user }) => {
                       FROM collections.daily_performance
                      WHERE collection_date >= $1 AND collection_date < ($1::date + INTERVAL '1 month') AND rso_key IS NOT NULL
                      GROUP BY rso_key`, [pm]).then((r) => r.rows), { optional: true }),
-        src.read('store_sale', () => storeAchievement({ month, user: su }), { empty: new Map() }),
-        src.read('store_targets', () => getStoreTargets({ month, user: su }), { empty: { rows: [] } }),
+        src.read('store_sale', () => storeAchievement({ month, user: allShowrooms }), { empty: new Map() }),
+        src.read('store_targets', () => getStoreTargets({ month, user: allShowrooms }), { empty: { rows: [] } }),
         src.read('kitty', () => kittyAchievement({ month }).then((k) => k.byRso), { optional: true, empty: new Map() }),
-        src.read('data_fill', () => crmDataFill.scoringActuals({ user: su, from: pm, to: monthEndStr(pm) }).then((d) => d.byRso || []), { optional: true }),
+        src.read('data_fill', () => crmDataFill.scoringActuals({ user: allShowrooms, from: pm, to: monthEndStr(pm) }).then((d) => d.byRso || []), { optional: true }),
         src.read('reference', () => pool.query(`SELECT rso_emp_code AS emp, COUNT(*)::int n FROM customer_reference.referrals WHERE ref_date>=$1 AND ref_date<($1::date + INTERVAL '1 month') GROUP BY rso_emp_code`, [pm]).then((r) => r.rows), { optional: true }),
         src.read('google_review', () => pool.query(`SELECT rso_emp_code AS emp, COUNT(*)::int n FROM google_reviews.reviews WHERE review_ts>=$1 AND review_ts<($1::date + INTERVAL '1 month') AND rso_emp_code IS NOT NULL GROUP BY rso_emp_code`, [pm]).then((r) => r.rows), { optional: true }),
         src.read('celebration', () => pool.query(`SELECT c.rso_emp_code AS emp, COUNT(*)::int n FROM crm.celebrations ce JOIN crm.customers c ON c.branch_id=ce.branch_id AND c.cust_id=ce.cust_id WHERE ce.celebrated=TRUE AND ce.photo_data IS NOT NULL AND ce.celebration_date>=$1 AND ce.celebration_date<($1::date + INTERVAL '1 month') GROUP BY c.rso_emp_code`, [pm]).then((r) => r.rows), { optional: true }),
+        workedIn ?? src.read('rso_showrooms', () => rsoShowroomSpread({ month }), { empty: new Map() }),
+        /* This month's own manual numbers only: a scorecard copied from last
+           month never brings last month's numbers with it. */
+        src.read('score_overrides', () => scoreOverrideMap(cfg.scheme?.id, 'rso'), { empty: new Map() }),
     ]);
     src.assertAllRead();
 
@@ -2460,9 +2793,14 @@ export const computeRsoScoring = async ({ month, user }) => {
         const rk = s.rso_key;
         const emp = String(s.emp_code || '').trim();
         const bid = Number(s.branch_id);
-        if (offSet.has(bid)) { out.set(rk, { skipped: true, reason: 'showroom_off' }); continue; }
-        const sa = storeActMap.get(bid) || {};
-        const tg = stTarget.get(bid) || {};
+        /* Showroom-level params read the RSO's own showroom, or — for an RSO
+           who sold in 2+ showrooms this month — every one of those whose
+           scorecard is ON. A param that read more than one says which. */
+        const worked = spread.get(rk);
+        const ids = (worked ? worked.map((b) => b.branch_id) : [bid]).filter((id) => !offSet.has(id));
+        if (!ids.length) { out.set(rk, { skipped: true, reason: 'showroom_off' }); continue; }
+        const pooledAt = worked ? { showrooms: worked.filter((b) => ids.includes(b.branch_id)).map((b) => b.code) } : {};
+        const manualAt = (key) => showroomMean(ids, (id) => manual[key]?.[id]);
         const rsoTgt = rsoTgtMap.get(rk) || {};             // this RSO's own targets (Kitty uses own, not store)
         const collValue = Number(collAct.get(rk)) || 0;     // actual collection (identical to Collection achievement)
         const appColl   = appByKey.get(rk) || 0;            // APPCOLLECTION over the month
@@ -2471,27 +2809,33 @@ export const computeRsoScoring = async ({ month, user }) => {
         let totalScore = 0;
         for (const p of params) {
             const w = Number(p.weightage) || 0;
-            let actual = 0, base = null, ach = null;
+            let actual = 0, base = null, ach = null, atShowroom = false;
             if (Number(p.section) === 2) {
                 const target = Number(p.target_value) || 0;
                 if (p.source_key === 'reference')        actual = refByEmp.get(emp) || 0;
                 else if (p.source_key === 'google_review') actual = gByEmp.get(emp) || 0;
                 else if (p.source_key === 'celebration')   actual = celByEmp.get(emp) || 0;
-                else                                       actual = manual[p.param_key]?.[bid] ?? 0;
+                else                                     { actual = manualAt(p.param_key); atShowroom = true; }
                 ach = target > 0 ? (actual / target) * 100 : null;
-                rows.push({ param_key: p.param_key, label: p.label, section: 2, weightage: w, target, actual: r2(actual), ach_pct: ach == null ? null : round1(ach), score: round1(((ach || 0) / 100) * w), source: p.source });
+                rows.push({ param_key: p.param_key, label: p.label, section: 2, weightage: w, target, actual: r2(actual), ach_pct: ach == null ? null : round1(ach), score: round1(((ach || 0) / 100) * w), source: p.source, ...(atShowroom ? pooledAt : {}) });
             } else {
                 const tpct = Number(p.target_value) || 0;
                 if (p.source_key === 'app_payment')      { base = collValue;                   actual = appColl; }
-                else if (p.source_key === 'store_sale')  { base = Number(tg.sale) || 0;        actual = Number(sa.sale) || 0; }
+                else if (p.source_key === 'store_sale') {
+                    ({ actual, target: base } = pooledShowrooms(ids, (id) => storeActMap.get(id)?.sale, (id) => stTarget.get(id)?.sale));
+                    atShowroom = true;
+                }
                 else if (p.source_key === 'kitty_value') { base = Number(rsoTgt.kitty) || 0;   actual = Number(kittyByRso.get(rk)) || 0; }
                 else if (p.source_key === 'data_fill')   { base = 100;                         actual = fillByEmp.get(emp) || 0; }
-                else                                     { base = 100;                         actual = manual[p.param_key]?.[bid] ?? 0; }   // manual (e.g. Mystery Audit)
+                else                                     { base = 100;                         actual = manualAt(p.param_key); atShowroom = true; }   // manual (e.g. Mystery Audit)
                 const targetVal = base * tpct / 100;
                 ach = targetVal > 0 ? (actual / targetVal) * 100 : null;
-                rows.push({ param_key: p.param_key, label: p.label, section: 1, weightage: w, target_pct: tpct, base: r2(base), actual: r2(actual), ach_pct: ach == null ? null : round1(ach), score: round1(((ach || 0) / 100) * w), source: p.source });
+                rows.push({ param_key: p.param_key, label: p.label, section: 1, weightage: w, target_pct: tpct, base: r2(base), actual: r2(actual), ach_pct: ach == null ? null : round1(ach), score: round1(((ach || 0) / 100) * w), source: p.source, ...(atShowroom ? pooledAt : {}) });
             }
-            totalScore += ((ach || 0) / 100) * w;
+            /* An admin's manual number replaces the calculated one (owner 1-Oct-2026). */
+            const typed = manualScoreOf(overrides, p.param_key, rk);
+            if (typed === undefined) totalScore += ((ach || 0) / 100) * w;
+            else { rows[rows.length - 1] = withManualScore(rows[rows.length - 1], typed); totalScore += typed; }
         }
         const total_score_pct = round1(totalScore);
         out.set(rk, { skipped: false, params: rows, total_score_pct, payout_pct: payoutFor(total_score_pct) });
@@ -2522,7 +2866,7 @@ export const computeStaffScoring = async ({ month, staffClass, user }) => {
        is NOT optional: `employees` is the staff roster itself, and a 0 there
        would silently zero every per_rso_multiple target. */
     const src = scoringSources();
-    const [collRows, storeActMap, storeTargets, kittyBranch, fillShow, refRows, gRows, celRows, rsoCntRows] = await Promise.all([
+    const [collRows, storeActMap, storeTargets, kittyBranch, fillShow, refRows, gRows, celRows, rsoCntRows, overrides] = await Promise.all([
         src.read('showroom_collection', () => pool.query(`SELECT _branch_id bid, COALESCE(SUM(collection_value),0)::float total, COALESCE(SUM(COALESCE((raw_row->>'APPCOLLECTION')::numeric,0)),0)::float app
                       FROM collections.daily_performance WHERE collection_date>=$1 AND collection_date<($1::date + INTERVAL '1 month') AND _branch_id IS NOT NULL GROUP BY _branch_id`, [pm]).then((r) => r.rows), { optional: true }),
         src.read('store_sale', () => storeAchievement({ month, user: su }), { empty: new Map() }),
@@ -2533,6 +2877,7 @@ export const computeStaffScoring = async ({ month, staffClass, user }) => {
         src.read('google_review', () => pool.query(`SELECT branch_id bid, COUNT(*)::int n FROM google_reviews.reviews WHERE review_ts>=$1 AND review_ts<($1::date + INTERVAL '1 month') GROUP BY branch_id`, [pm]).then((r) => r.rows), { optional: true }),
         src.read('celebration', () => pool.query(`SELECT c.branch_id bid, COUNT(*)::int n FROM crm.celebrations ce JOIN crm.customers c ON c.branch_id=ce.branch_id AND c.cust_id=ce.cust_id WHERE ce.celebrated=TRUE AND ce.photo_data IS NOT NULL AND ce.celebration_date>=$1 AND ce.celebration_date<($1::date + INTERVAL '1 month') GROUP BY c.branch_id`, [pm]).then((r) => r.rows), { optional: true }),
         src.read('rso_count', () => pool.query(`SELECT branch_id bid, COUNT(*)::int n FROM employees WHERE role='user' AND is_active=TRUE AND branch_id IS NOT NULL GROUP BY branch_id`).then((r) => r.rows)),
+        src.read('score_overrides', () => scoreOverrideMap(cfg.scheme?.id, staffClass), { empty: new Map() }),
     ]);
     src.assertAllRead();
     const collByBranch = new Map(collRows.map((r) => [Number(r.bid), r]));
@@ -2577,7 +2922,10 @@ export const computeStaffScoring = async ({ month, staffClass, user }) => {
                 ach = tv > 0 ? (actual / tv) * 100 : null;
                 rows.push({ param_key: p.param_key, label: p.label, section: 1, weightage: w, target_pct: tpct, base: r2(base), actual: r2(actual), ach_pct: ach == null ? null : round1(ach), score: round1(((ach || 0) / 100) * w), source: p.source });
             }
-            totalScore += ((ach || 0) / 100) * w;
+            /* An admin's manual number for this showroom (or every showroom) replaces the calculated one. */
+            const typed = manualScoreOf(overrides, p.param_key, `B:${bid}`);
+            if (typed === undefined) totalScore += ((ach || 0) / 100) * w;
+            else { rows[rows.length - 1] = withManualScore(rows[rows.length - 1], typed); totalScore += typed; }
         }
         const total_score_pct = round1(totalScore);
         out.set(bid, { skipped: false, params: rows, total_score_pct, payout_pct: payoutFor(total_score_pct) });
@@ -3564,6 +3912,74 @@ const rsoPrimaryBranch = async ({ month }) => {
     return map;
 };
 
+/** RSOs who SOLD in two or more showrooms this month (moved mid-month) →
+ *  rso_key → [{ branch_id, code, from, to }] in the order they worked there.
+ *  Owner 1-Oct-2026: such an RSO's showroom-level figures (store gates, the
+ *  scorecard's store target and manual scores) combine every showroom, the
+ *  same way their own sales, Kitty and collection already add up on the emp
+ *  code. Sales alone decide it, and only lines that sold something: a return,
+ *  a pre-matured Kitty or an instalment paid at an old showroom is the
+ *  customer's doing, not a day the RSO worked there. */
+const rsoShowroomSpread = async ({ month }) => {
+    const pm = normMonth(month);
+    const map = new Map();
+    const { rows } = await pool.query(
+        `SELECT rso_key, branch_id, code, first_day, last_day FROM (
+             SELECT 'E:'||q.emp AS rso_key, q._branch_id AS branch_id, COALESCE(b.code, q.code) AS code,
+                    q.first_day::text AS first_day, q.last_day::text AS last_day,
+                    COUNT(*) OVER (PARTITION BY q.emp) AS showrooms
+               FROM (
+                 SELECT NULLIF(COALESCE((regexp_match(rsoname,'(\\d+)\\s*$'))[1],(regexp_match(rsoname,'^\\s*(\\d+)'))[1]),'')::int AS emp,
+                        _branch_id, MAX(code) AS code, MIN(sale_date) AS first_day, MAX(sale_date) AS last_day
+                   FROM sales.transactions
+                  WHERE sale_date >= $1 AND sale_date < ($1::date + INTERVAL '1 month') AND rsoname IS NOT NULL AND TRIM(rsoname) <> ''
+                    AND _branch_id IS NOT NULL AND finalsalepricewithtax > 0
+                  GROUP BY 1, _branch_id
+               ) q
+               -- HISTORICAL: the code of each showroom an RSO sold in that month.
+               LEFT JOIN core.branches b ON b.id = q._branch_id
+              WHERE q.emp IS NOT NULL
+           ) s
+          WHERE s.showrooms > 1
+          ORDER BY rso_key, first_day, branch_id`, [pm]);
+    for (const r of rows) {
+        if (!map.has(r.rso_key)) map.set(r.rso_key, []);
+        map.get(r.rso_key).push({ branch_id: Number(r.branch_id), code: r.code, from: r.first_day, to: r.last_day });
+    }
+    return map;
+};
+
+/** A showroom-level figure over the showrooms an RSO worked in. One showroom
+ *  reads exactly as before. Two or more (an RSO who moved mid-month) are
+ *  POOLED: actuals summed against targets summed. A showroom with no target
+ *  for the figure has nothing to be measured against, so it is left out of
+ *  both sides; when no showroom has one, target is 0 and actual is their sum,
+ *  which is what a single showroom without a target has always read. */
+const pooledShowrooms = (branchIds, actualOf, targetOf) => {
+    let actual = 0, target = 0, untargeted = 0;
+    for (const id of branchIds) {
+        const a = Number(actualOf(id)) || 0;
+        const t = Number(targetOf(id)) || 0;
+        if (t > 0) { actual += a; target += t; } else untargeted += a;
+    }
+    return target > 0 ? { actual, target } : { actual: untargeted, target: 0 };
+};
+
+/** A per-showroom value an admin typed (a manual scoring parameter such as
+ *  Mystery Audit), averaged over the showrooms an RSO worked in. A showroom
+ *  with nothing entered is skipped; with none entered it reads 0, as a single
+ *  showroom with nothing entered always has. */
+const showroomMean = (branchIds, valueOf) => {
+    const values = branchIds.map(valueOf).filter((v) => v !== null && v !== undefined).map(Number);
+    return values.length ? values.reduce((a, b) => a + b, 0) / values.length : 0;
+};
+
+/** Scored payable from the base incentive and the scorecard's payout %.
+ *  Owner 1-Oct-2026: the payout % scales only an incentive the person is
+ *  owed. A NEGATIVE base (a Kitty claw-back bigger than everything earned)
+ *  is recovered in full; scoring never shrinks or grows it. */
+const scoredTotal = (base, payoutPct) => r2(base < 0 ? base : base * payoutPct / 100);
+
 export const computeIncentive = async ({ month, user }) => {
     const cfg = await getIncentiveConfig({ month });
     const schemeId = cfg.scheme?.id || null;
@@ -3586,16 +4002,22 @@ export const computeIncentive = async ({ month, user }) => {
        synced sources; they reject the request as they always did. */
     const src = incentiveSources();
     const emptyKitty = { byRso: new Map(), byBranch: new Map() };
-    const [saved, rsoAct, collAct, kittyNet, storeActMap, storeTargets, kittyGross, split, primary, maps] = await Promise.all([
+    /* Store sale and showroom targets are read for EVERY showroom: they are
+       inputs to a person's figure, not rows on the page. An RSO who moved is
+       measured on both showrooms, and a manager who sees only one of them must
+       still see the figure the admin sees and Finalize saves. */
+    const allShowrooms = { role: 'super_admin' };
+    const [saved, rsoAct, collAct, kittyNet, storeActMap, storeTargets, kittyGross, split, primary, spread, maps] = await Promise.all([
         getRsoSaved({ month, user: su }),
         src.read('rso_sales', () => rsoAchievement({ month }), { empty: new Map() }),
         src.read('collection', () => collectionAchievement({ month }), { optional: true, empty: new Map() }),
         src.read('kitty_net', () => kittyNetByRso({ month }), { optional: true, empty: new Map() }),
-        src.read('store_sale', () => storeAchievement({ month, user: su }), { empty: new Map() }),
-        src.read('store_targets', () => getStoreTargets({ month, user: su }), { empty: { rows: [] } }),
+        src.read('store_sale', () => storeAchievement({ month, user: allShowrooms }), { empty: new Map() }),
+        src.read('store_targets', () => getStoreTargets({ month, user: allShowrooms }), { empty: { rows: [] } }),
         src.read('kitty', () => kittyAchievement({ month }), { optional: true, empty: emptyKitty }),
         src.read('category_split', () => categorySplit({ month, schemeId, tagThresholds }), { empty: new Map() }),
         src.read('primary_branch', () => rsoPrimaryBranch({ month }), { empty: new Map() }),
+        src.read('rso_showrooms', () => rsoShowroomSpread({ month }), { empty: new Map() }),
         liveBranchMaps(),
     ]);
     src.assertAllRead();
@@ -3641,19 +4063,22 @@ export const computeIncentive = async ({ month, user }) => {
     const pctOf = (a, t) => (t > 0 ? (a / t) * 100 : 0);
 
     /* Returns the metric's achievement %, or NULL when its target isn't set —
-       a gate with no measurable target simply does NOT apply (no penalty). */
-    const storeMetric = (branchId, metric, head) => {
-        const sa = storeActMap.get(Number(branchId)) || {};
-        const st = stMap.get(Number(branchId)) || {};
-        const ratio = (a, t) => (t > 0 ? (a / t) * 100 : null);
-        if (metric === 'store_total_sale')     return ratio(Number(sa.sale || 0), Number(st.sale || 0));
-        if (metric === 'kitty_vs_store_kitty') return ratio(Number(kittyBranch.get(Number(branchId)) || 0), Number(st.kitty || 0));
-        if (metric === 'store_category_sale') {
+       a gate with no measurable target simply does NOT apply (no penalty).
+       branchIds is the RSO's one showroom, or every showroom an RSO who moved
+       mid-month sold in, pooled (pooledShowrooms). */
+    const storeMetric = (branchIds, metric, head) => {
+        const ids = branchIds.map(Number);
+        const sa = (id) => storeActMap.get(id) || {};
+        const st = (id) => stMap.get(id) || {};
+        let pooled;
+        if (metric === 'store_total_sale')     pooled = pooledShowrooms(ids, (id) => sa(id).sale, (id) => st(id).sale);
+        else if (metric === 'kitty_vs_store_kitty') pooled = pooledShowrooms(ids, (id) => kittyBranch.get(id), (id) => st(id).kitty);
+        else if (metric === 'store_category_sale') {
             const k = head === 'diamond' ? 'diamond' : head === 'antique' ? 'antique' : null;
             if (!k) return null;
-            return ratio(Number(sa[k] || 0), Number(st[k] || 0));
-        }
-        return null;
+            pooled = pooledShowrooms(ids, (id) => sa(id)[k], (id) => st(id)[k]);
+        } else return null;
+        return pooled.target > 0 ? (pooled.actual / pooled.target) * 100 : null;
     };
 
     /* Direction-aware gates for a head (owner 2026-07-05 — "1 slab up"):
@@ -3683,6 +4108,8 @@ export const computeIncentive = async ({ month, user }) => {
         const sp = split.get(rk) || {};
         const pb = primary.get(rk);                        // sales store → used only for the store gates
         const branchId = pb?.branch_id ?? s.branch_id;
+        const worked = spread.get(rk);                     // sold in 2+ showrooms this month → gates pool all of them
+        const gateBranches = worked ? worked.map((b) => b.branch_id) : [branchId];
         // DISPLAY showroom: only the created user's assigned branch (Org→Users); else "—"
         const emp = maps.empByKey.get(rk);
         const branchCode = emp?.branch_id != null ? (maps.branchById.get(Number(emp.branch_id))?.code ?? null) : null;
@@ -3701,7 +4128,7 @@ export const computeIncentive = async ({ month, user }) => {
             const ach = pctOf(cs.total, target);
             const idx = pickIdx(slabs, ach);
             const { down, up, gateNotes } = idx >= 0
-                ? gateShift(head, (g) => storeMetric(branchId, g.gate_metric, head))
+                ? gateShift(head, (g) => storeMetric(gateBranches, g.gate_metric, head))
                 : { down: 0, up: 0, gateNotes: [] };
             const effIdx = idx < 0 ? -1 : Math.min(slabs.length - 1, Math.max(0, idx - down + up));
             const slab = effIdx >= 0 ? slabs[effIdx] : null;
@@ -3734,7 +4161,7 @@ export const computeIncentive = async ({ month, user }) => {
                 // collection gate only applies if the RSO HAS a collection target
                 const { down, up, gateNotes } = gateShift('kitty', (g) => g.gate_metric === 'collection'
                     ? (Number(tgt.collection) > 0 ? pctOf(Number(collAct.get(rk) || 0), Number(tgt.collection)) : null)
-                    : storeMetric(branchId, g.gate_metric, 'kitty'));
+                    : storeMetric(gateBranches, g.gate_metric, 'kitty'));
                 const perRso = periodData.get(rk);
                 const baseTarget = r2(target / kPeriods);
                 /* Negative-window cut basis (owner 2026-07-31, per month on Set RSO
@@ -3795,7 +4222,7 @@ export const computeIncentive = async ({ month, user }) => {
                 // collection gate only applies if the RSO HAS a collection target
                 const shift = gateShift('kitty', (g) => g.gate_metric === 'collection'
                     ? (Number(tgt.collection) > 0 ? pctOf(Number(collAct.get(rk) || 0), Number(tgt.collection)) : null)
-                    : storeMetric(branchId, g.gate_metric, 'kitty'));
+                    : storeMetric(gateBranches, g.gate_metric, 'kitty'));
                 down = shift.down; up = shift.up; gateNotes = shift.gateNotes;
                 const slab = slabsSorted.kitty[Math.min(slabsSorted.kitty.length - 1, Math.max(0, idx - down + up))] || slabsSorted.kitty[0];
                 kittyPay = net * Math.max(0, Number(slab?.rate || 0)) / 100;   // floor = identity for valid (≥0) rates — negative-leak rule
@@ -3817,7 +4244,8 @@ export const computeIncentive = async ({ month, user }) => {
             heads.collection = { target, actual, achievement_pct: round1(ach), pay: r2(pay), total: r2(pay) };
         }
 
-        return { rso_key: rk, emp_code: s.emp_code, name: s.rso_name, branch_code: branchCode, branch_id: branchId, total: r2(total), heads };
+        return { rso_key: rk, emp_code: s.emp_code, name: s.rso_name, branch_code: branchCode, branch_id: branchId, total: r2(total), heads,
+            ...(worked ? { showrooms: worked.map(({ code, from, to }) => ({ code, from, to })) } : {}) };
     });
 
     /* Phase-3 SCORING: attach each RSO's scorecard + apply payout% to the
@@ -3831,7 +4259,7 @@ export const computeIncentive = async ({ month, user }) => {
     let scoringMap = new Map();
     let scoringUnavailable = false;
     let scoringFailedSources = null;   // batch 19: WHICH source could not be read, when known
-    try { scoringMap = await computeRsoScoring({ month, user: su }); }
+    try { scoringMap = await computeRsoScoring({ month, user: su, workedIn: spread }); }
     catch (e) { scoringUnavailable = true; scoringFailedSources = e?.failedSources ?? null; console.warn('[scoring] unavailable:', e.message); }
     for (const r of rows) {
         r.base_incentive = r.total;
@@ -3848,7 +4276,8 @@ export const computeIncentive = async ({ month, user }) => {
         if (sc && !sc.skipped) {
             r.scoring = { total_score_pct: sc.total_score_pct, payout_pct: sc.payout_pct, params: sc.params };
             r.payout_pct = sc.payout_pct;
-            r.total = r2(r.base_incentive * sc.payout_pct / 100);
+            r.total = scoredTotal(r.base_incentive, sc.payout_pct);
+            if (r.base_incentive < 0) r.scoring.payout_rate_applied = false;   // negative kept in full
         } else if (sc && sc.skipped) {
             r.scoring = { skipped: true };               // showroom off → no scoring multiplier
         }
@@ -3857,12 +4286,17 @@ export const computeIncentive = async ({ month, user }) => {
     /* Role scope: a plain 'user' sees ONLY their own row (BM/manager already
        scoped to their branch via getRsoSaved; admins see all). */
     let scoped = rows;
+    /* Saved RSO targets of people who were not RSOs when the month ended: not
+       paid here (their role's own payout pays them), named so nobody vanishes
+       from this page without a reason. */
+    let notRso = saved.not_rso || [];
     if (user?.role === 'user') {
         const own = keyFromEmpCode(user?.emp_code);
         scoped = own ? rows.filter((r) => r.rso_key === own) : [];
+        notRso = own ? notRso.filter((r) => r.rso_key === own) : [];
     }
     scoped.sort((a, b) => (b.total ?? 0) - (a.total ?? 0));
-    return { month: normMonth(month).slice(0, 7), scheme: cfg.scheme || null, locked: cfg.locked, tagThreshold,
+    return { month: normMonth(month).slice(0, 7), scheme: cfg.scheme || null, locked: cfg.locked, tagThreshold, not_rso: notRso,
         grandTotal: scoringUnavailable ? null : r2(scoped.reduce((a, r) => a + r.total, 0)),
         ...(scoringUnavailable
             ? { scoring_unavailable: true, ...(scoringFailedSources ? { scoring_failed_sources: scoringFailedSources } : {}),

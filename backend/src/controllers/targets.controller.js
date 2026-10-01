@@ -234,6 +234,30 @@ export const saveScoring = async (req, res) => {
         }));
     } catch (e) { fail(res, e); }
 };
+/* Manual scoring numbers (owner 1-Oct-2026): one RSO / showroom, or everyone
+   ('*'). Admin-only at the route AND in the service. */
+export const getScoreOverrides = async (req, res) => {
+    try { ok(res, await svc.getScoreOverrides({ month: monthOf(req), staffClass: req.query.staff_class, user: req.user })); }
+    catch (e) { fail(res, e); }
+};
+export const saveScoreOverride = async (req, res) => {
+    try {
+        const body = req.body || {};
+        ok(res, await svc.saveScoreOverride({
+            month: monthOf(req), staffClass: body.staff_class, paramKey: body.param_key, subject: body.subject,
+            score: body.score, note: body.note, user: req.user, ...auditOf(req, 'PUT /api/targets/score-overrides'),
+        }));
+    } catch (e) { fail(res, e); }
+};
+export const clearScoreOverride = async (req, res) => {
+    try {
+        const body = req.body || {};
+        ok(res, await svc.clearScoreOverride({
+            month: monthOf(req), staffClass: body.staff_class, paramKey: body.param_key, subject: body.subject,
+            user: req.user, ...auditOf(req, 'POST /api/targets/score-overrides/clear'),
+        }));
+    } catch (e) { fail(res, e); }
+};
 export const getIncentivePayout = async (req, res) => {
     try {
         const month = monthOf(req);

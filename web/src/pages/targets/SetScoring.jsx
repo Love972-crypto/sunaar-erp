@@ -22,6 +22,7 @@ import {
 import { EditedBadge, MonthStatus, ReadValue, SummaryStrip, TargetCard, plainNumber } from './TargetCards.jsx';
 import { TargetMonthFilter } from './TargetMonthFilter.jsx';
 import { EntityHistoryPanel } from '../org/EntityHistoryPanel.jsx';
+import ManualScores from './ManualScores.jsx';
 
 
 const ADMIN_ROLES = ['super_admin', 'admin'];
@@ -596,6 +597,9 @@ function ScoringEditor({ month, staffClass, onMonthChange, onClassChange }) {
                 </p>
               </Section> :
           null}
+
+            {/* Manual numbers (owner 1-Oct-2026): admins only, saved on their own. */}
+            {isAdmin ? <ManualScores month={month} staffClass={staffClass} classLabel={activeLabel} /> : null}
 
             <Section
             id="tgx-score-slabs"

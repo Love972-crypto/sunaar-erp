@@ -105,6 +105,26 @@ each **store** (branch), where "Total RSO" = active RSO count in that branch:
 4. **Final ₹**:
    - RSO → `base = computeIncentive() total for that rso_key` → `final = base × payout%/100`.
    - SM/FM → `base = score_base.base_incentive` → `final = base × payout%/100`.
+   - **Negative base (owner, 1-Oct-2026):** when `base < 0` (a Kitty claw-back larger than
+     everything earned), `final = base`. The payout % is not applied, so the full negative
+     is recovered: ₹-47 at 90% stays ₹-47, not ₹-42. The row carries
+     `scoring.payout_rate_applied = false`; a snapshot finalized before this rule was scaled.
+5. **RSO who moved showroom mid-month (owner, 1-Oct-2026):** an RSO who sold in two or
+   more showrooms that month is scored on all of them. Store sale is pooled (sales summed
+   ÷ targets summed). A manual value such as Mystery Audit is the mean of those
+   showrooms. The scorecard is skipped only when it is OFF in every one of them. Every
+   per-RSO source (App payment, Kitty, Data fill, Reference, Google review, Celebration)
+   already adds up on the emp code.
+6. **Manual numbers (owner, 1-Oct-2026):** on Set Scoring → "Manual numbers", an admin or
+   super admin can type a parameter's number (its score, from 0 up to its weightage). It can
+   be set for one RSO or for everyone (`*`), and for one showroom or every showroom on the
+   SM/FM cards. It is meant for a parameter stopped mid-month that stays on the scorecard so
+   the weightages still total 100. The typed number replaces the calculated score. A
+   person's or showroom's own number beats the everyone number, and Remove brings the
+   calculated number back. Stored in `targets.score_overrides` (created on demand) for that
+   month only, never copied forward, and audited on the month's `scoring_config`. The payout
+   shows "Manual number · calculated X". API: `GET/PUT /api/targets/score-overrides` and
+   `POST /api/targets/score-overrides/clear`, all admin-only.
 
 > **Illustrative (RSO):** Store 95% (score .95×40=38), Kitty 88% (.88×10=8.8),
 > AppPay 102% (1.02×7.5=7.65), Mystery 80% (.80×15=12), DataFill 90% (.90×7.5=6.75),

@@ -62,6 +62,10 @@ export const targetsApi = {
     /* scoring config (Phase 3) — RSO / SM / FM scorecard params + payout slabs */
     scoring:     (month, staffClass)         => api.get(`/targets/scoring${qs({ month: monthParam(month), staff_class: staffClass })}`).then(r => r.data),
     saveScoring: (month, staffClass, config) => api.put('/targets/scoring', { month: monthParam(month), staff_class: staffClass, config }).then(r => r.data),
+    /* Manual scoring numbers (admins only): one RSO / showroom, or everyone (subject '*'). */
+    scoreOverrides:     (month, staffClass)       => api.get(`/targets/score-overrides${qs({ month: monthParam(month), staff_class: staffClass })}`).then(r => r.data),
+    saveScoreOverride:  (month, staffClass, body) => api.put('/targets/score-overrides', { month: monthParam(month), staff_class: staffClass, ...body }).then(r => r.data),
+    clearScoreOverride: (month, staffClass, body) => api.post('/targets/score-overrides/clear', { month: monthParam(month), staff_class: staffClass, ...body }).then(r => r.data),
     incentiveSpecialTemplate: () => api.get('/targets/incentive/special-template', { responseType: 'blob' }).then(r => r.data),
     incentiveSpecialImport:   (file) => {
         const fd = new FormData(); fd.append('file', file);

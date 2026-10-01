@@ -23,7 +23,7 @@ import { compactRs, fullN, fullRs, prettyMonth } from '../../utils/numberFormat.
 import { downloadCsv } from '../../utils/csv.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import {
-  TargetLoadFailure, TargetLoadingState, istDateTime, istTime, payoutBreakdownGap, payoutReportCsv, payoutShowroomRows, payoutTargetText } from
+  TargetLoadFailure, TargetLoadingState, istDateTime, istTime, notRsoRoleLabel, payoutBreakdownGap, payoutReportCsv, payoutShowroomRows, payoutTargetText } from
 './targetEditorModel.js';
 import { TargetMonthFilter } from './TargetMonthFilter.jsx';
 import { payoutRowFace } from './payoutRowFace.js';
@@ -79,19 +79,44 @@ const GATE_LABEL = {
   store_total_sale: 'Store sale',
   store_category_sale: 'Store category sale'
 };
-const gateInfo = (s) => {
+/* Gates measured on the showroom, not on the RSO's own figures: for an RSO
+   who sold in two or more showrooms the engine pools those showrooms. */
+const SHOWROOM_GATES = new Set(['kitty_vs_store_kitty', 'store_total_sale', 'store_category_sale']);
+const showroomCodes = (showrooms) => (showrooms || []).map((s) => s.code).join(' + ');
+const gateInfo = (s, showrooms) => {
   const m = /^(\S+)\s*(<|≥)\s*([\d.]+)\s*%(?:\s*↑(\d+))?$/.exec(String(s || '').trim());
   if (!m) return { dir: 'down', text: s };
-  const name = GATE_LABEL[m[1]] || m[1].replace(/_/g, ' ');
+  const where = showrooms?.length > 1 && SHOWROOM_GATES.has(m[1]) ? ` (${showroomCodes(showrooms)})` : '';
+  const name = (GATE_LABEL[m[1]] || m[1].replace(/_/g, ' ')) + where;
   return m[2] === '<' ?
   { dir: 'down', text: `${name} was below ${m[3]}% → slab down` } :
   { dir: 'up', text: `${name} crossed ${m[3]}% → slab up` };
 };
 
+/* An RSO who sold in two or more showrooms this month (the engine sends
+   row.showrooms only then): which showrooms and when, and that their
+   figures are added up on the emp code. */
+const ShowroomsWorked = ({ row }) => {
+  if (!(row.showrooms?.length > 1)) return null;
+  return (
+    <div className="tva-mini" role="note">
+            <div className="tva-mini__top">
+                <span className="tva-mini__label">
+                    <span className="tva-mini__head-name">Worked in {row.showrooms.length} showrooms this month</span>
+                </span>
+            </div>
+            <div className="tva-mini__sub">
+                {row.showrooms.map((s) => `${s.code} ${fmtWin(s.from, s.to)}`).join(' · ')}. Sales, Kitty, collection and scoring
+                are added up on emp code {row.emp_code}, and the showroom checks (store sale, showroom Kitty, manual scores) use
+                these showrooms together.
+            </div>
+        </div>);
+};
+
 /* One head's payout line inside the expanded panel. Kitty in period mode
    (kitty_periods_count ≥ 2) additionally lists each window's own line.
    Reading rule shown to users: ach% GROSS (actual) par, paisa NET par. */
-const HeadLine = ({ label, h }) => {
+const HeadLine = ({ label, h, showrooms }) => {
   if (!h) return null;
   const bits = [];
   if (h.slab_pay) bits.push(`slab ${rs(h.slab_pay)}${h.slab_rate != null ? ` @${h.slab_rate}%` : ''}`);
@@ -123,7 +148,7 @@ const HeadLine = ({ label, h }) => {
             {h.gates?.length > 0 &&
       <div className="tva-mini__gates">
                     {h.gates.map((g, i) => {
-          const gi = gateInfo(g);
+          const gi = gateInfo(g, showrooms);
           return (
             <span key={i} className="ax-list-meta" style={{ color: gi.dir === 'up' ? 'var(--success)' : 'var(--warning)' }}>
                                 {gi.dir === 'up' ? '▲' : '▼'} {gi.text}
@@ -218,16 +243,25 @@ const scoringState = (value) => {
 };
 
 const ScoreMetric = ({ param }) => {
-  const detail = scoringMetricDetail(param);
+  const calculated = scoringMetricDetail(param);
+  /* An admin typed this number (owner 1-Oct-2026); what it replaced stays on screen. */
+  const detail = param.manual_score ?
+  { display: `Manual number · calculated ${scoreNumber(param.auto_score)}`,
+    title: `Set by an admin. The calculated number was ${scoreNumber(param.auto_score)} (${calculated.title}).` } :
+  calculated;
   const state = scoringState(param.ach_pct);
   const rawAchievement = Number(param.ach_pct);
   const progress = Number.isFinite(rawAchievement) ?
   Math.min(100, Math.max(0, rawAchievement)) :
   0;
 
+  /* A showroom-level parameter the engine read over two or more showrooms
+     (an RSO who moved mid-month) names them. */
+  const label = param.showrooms?.length > 1 ? `${param.label} · ${param.showrooms.join(' + ')}` : param.label;
+
   return (
     <div className={`tgx-score-metric ${state.className}`}>
-            <strong title={param.label}>{param.label}</strong>
+            <strong title={label}>{label}</strong>
             <span className="tgx-score-metric__detail" title={detail.title}>{detail.display}</span>
             <span
         className="tgx-score-progress"
@@ -332,6 +366,10 @@ const ScoringBreakdown = ({ row }) => {
   const params = row.scoring?.params || [];
   const percentageParams = params.filter((param) => Number(param.section) === 1);
   const valueParams = params.filter((param) => Number(param.section) === 2);
+  /* Owner 1-Oct-2026: a negative incentive is recovered in full, so the
+     payout rate was not applied (the engine says so). A snapshot finalized
+     before that rule carries no flag and was scaled, so it reads as before. */
+  const rateApplied = row.scoring.payout_rate_applied !== false;
 
   return (
     <section className="tgx-score-block" aria-label={`Scoring breakdown for ${row.name || row.emp_code || 'record'}`}>
@@ -344,7 +382,7 @@ const ScoringBreakdown = ({ row }) => {
                 <div className="tgx-score-summary__metric">
                     <span>PAYOUT RATE</span>
                     <strong>{scorePct(row.scoring.payout_pct, true)}</strong>
-                    <small>Applied to base incentive</small>
+                    <small>{rateApplied ? 'Applied to base incentive' : 'Not applied to a negative incentive'}</small>
                 </div>
                 <div className="tgx-score-summary__metric">
                     <span>FINAL INCENTIVE</span>
@@ -352,7 +390,9 @@ const ScoringBreakdown = ({ row }) => {
                     <small>
                         {row.base_incentive == null ?
             'Scored monthly payout' :
-            `${rs(row.base_incentive)} × ${scorePct(row.scoring.payout_pct, true)}`}
+            rateApplied ?
+            `${rs(row.base_incentive)} × ${scorePct(row.scoring.payout_pct, true)}` :
+            `${rs(row.base_incentive)} kept in full`}
                     </small>
                 </div>
             </div>
@@ -429,8 +469,9 @@ const PayRow = ({ row, open, onToggle, headDefs }) => {
             </DisclosureButton>
             <div id={panelId} role="region" aria-label={`Payout details for ${row.name || row.emp_code || 'record'}`} className={`ax-expand tva-rso-body${open ? ' is-open' : ''}`}>
                         <div className="ax-expand-clip">
+<ShowroomsWorked row={row} />
 <div className="tva-perf-grid">
-                            {headDefs.map((hd) => <HeadLine key={hd.key} label={hd.label} h={row.heads?.[hd.key]} />)}
+                            {headDefs.map((hd) => <HeadLine key={hd.key} label={hd.label} h={row.heads?.[hd.key]} showrooms={row.showrooms} />)}
                         </div>
                         {row.scoring?.params?.length > 0 ?
           <ScoringBreakdown row={row} /> :
@@ -709,6 +750,9 @@ export default function RsoIncentivePayout() {
     const snapshot = data?.finalized && !live;
     const scope = ['super_admin', 'admin'].includes(user?.role) ? 'All showrooms' :
     user?.role === 'user' ? 'Your own payout' : 'Your assigned showrooms';
+    const keptNegative = rowsAll.filter((r) => r.scoring?.payout_rate_applied === false).length;
+    const manualNumbers = rowsAll.reduce((n, r) => n + (r.scoring?.params || []).filter((p) => p.manual_score).length, 0);
+    const movers = rowsAll.filter((r) => r.showrooms?.length > 1);
     const { csv, hasScoring } = payoutReportCsv({
       rows: rowsAll,
       headDefs,
@@ -731,7 +775,13 @@ export default function RsoIncentivePayout() {
         'The Incentive Total column is deliberately blank and the head columns are pre-scoring amounts. ' +
         'Do not pay from this file.']] :
         []),
-        ...(unassigned ? [['Unassigned', `${unassigned.rsos} ${tabDef.unit}${unassigned.rsos === 1 ? '' : 's'} with no showroom on record carr${unassigned.rsos === 1 ? 'ies' : 'y'} ${rs(unassigned.total)}`]] : [])]
+        ...(unassigned ? [['Unassigned', `${unassigned.rsos} ${tabDef.unit}${unassigned.rsos === 1 ? '' : 's'} with no showroom on record carr${unassigned.rsos === 1 ? 'ies' : 'y'} ${rs(unassigned.total)}`]] : []),
+        ...(keptNegative ? [['Negative incentive', `${keptNegative} ${tabDef.unit}${keptNegative === 1 ? '' : 's'}: the payout % is not applied to a negative incentive, so Incentive Total equals Base Incentive.`]] : []),
+        ...(manualNumbers ? [['Manual numbers', `${manualNumbers} parameter score${manualNumbers === 1 ? ' was' : 's were'} typed by an admin (Set Scoring) instead of calculated.`]] : []),
+        ...(movers.length ? [['Worked in two or more showrooms', movers.map((r) => `${r.name || r.emp_code} (${r.emp_code}): ${showroomCodes(r.showrooms)}`).join('; ') +
+        ' - figures added up on the emp code; showroom checks use these showrooms together.']] : []),
+        ...(isRso && data?.not_rso?.length ? [['Not counted (not an RSO)', data.not_rso.map((p) => `${p.rso_name || p.emp_code} (${p.emp_code}): ${notRsoRoleLabel(p.role)}`).join('; ') +
+        ' - not an RSO when the month ended, so the saved RSO target is not counted.']] : [])]
 
       }
     });
@@ -800,6 +850,20 @@ export default function RsoIncentivePayout() {
                         for {prettyMonth(month)}. The amounts below are the pre-scoring figures
                         {known(data.base_grand_total) ? ` (${rs(data.base_grand_total)} in total)` : ''} — they are not
                         what is payable. Finalizing is blocked until the scorecard reads again; use Refresh to retry.
+                    </p>
+                </div>
+      }
+            {/* Paid by role (owner 1-Oct-2026): a saved RSO target of someone who
+        was not an RSO when the month ended is not counted here; the payout of
+        the role they held pays them. Named, so nobody leaves this list
+        without a reason. Sent with live figures only. */}
+            {isRso && !loading && !error && data?.not_rso?.length > 0 &&
+      <div className="tgx-feedback" role="status">
+                    <p>
+                        Not on this RSO payout:{' '}
+                        {data.not_rso.map((p) => `${p.rso_name || 'Name not recorded'} (${p.emp_code || '—'}) · ${notRsoRoleLabel(p.role)}`).join('; ')}.
+                        {' '}{data.not_rso.length === 1 ? 'They were' : 'Each was'} not an RSO when {prettyMonth(month)} ended, so the
+                        saved RSO target is not counted: incentive follows the role held.
                     </p>
                 </div>
       }
