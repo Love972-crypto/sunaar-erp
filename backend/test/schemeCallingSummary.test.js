@@ -2,8 +2,10 @@
    calculated pending amount per showroom and per RSO, beside month-wise
    collection. No database: pool.query is a recording stub, and an
    unrecognised statement fails the test, so a new read cannot slip in. The
-   SQL is checked as text only; that it runs on PostgreSQL is proven outside
-   this file. */
+   SQL is checked as text only here; it is executed on real rows by the
+   disposable PostgreSQL test "the calling order, the Call status filter, the
+   summary and the call sheet" of schemeCallingService.test.js, which runs
+   when SCHEME_CALLING_TEST_URL is set. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -191,6 +193,21 @@ const admin = { role: 'super_admin', account_type: 'employee', sub: 1 };
 const showroomOf = (result, code) => result.showrooms.find((row) => row.showroom_code === code);
 const rsoOf = (result, branchId, empCode) => result.rsos.find((row) => row.branch_id === branchId && row.rso_emp_code === empCode && !row.unassigned);
 const cell = (state, value = null) => ({ state, value });
+/* What the showroom rows show, added up the way a reader adds them against
+   the footer: a row without a figure adds nothing, and a month holding an
+   unknown amount is unknown. */
+const shownTotals = (result) => ({
+    pending: Object.fromEntries(['accounts', 'customers', 'installments', 'amount', 'amount_accounts', 'called']
+        .map((key) => [key, result.showrooms.reduce((sum, row) => sum + (row.pending?.[key] ?? 0), 0)])),
+    collection: Object.fromEntries(result.months.map(({ month }) => {
+        const shown = result.showrooms.map((row) => row.collection[month]).filter((entry) => entry.state === 'ok');
+        return [month, shown.some((entry) => entry.value === null) ? null : shown.reduce((sum, entry) => sum + entry.value, 0)];
+    })),
+});
+const totalsOf = (result) => ({
+    pending: result.totals.pending,
+    collection: Object.fromEntries(result.months.map(({ month }) => [month, result.totals.collection[month].value])),
+});
 
 /* ─── Scope and statements ───────────────────────────────────────────────── */
 
@@ -344,6 +361,7 @@ test('summary rows: covered zero, missing null, stale figures, warehouses, off-r
         assert.equal(showroomOf(result, 'WHS'), undefined, 'a warehouse with no figures is not a row');
         const warehouse = showroomOf(result, 'WH2');
         assert.deepEqual([warehouse.sells, warehouse.on_roster, warehouse.pending], [false, true, null]);
+        assert.deepEqual([warehouse.state, warehouse.stale], [null, false], 'a warehouse without scheme data is not a missing showroom: it has no state');
         assert.deepEqual(warehouse.collection, { [CUR]: cell('no_rows'), [PREV]: cell('ok', 40) });
 
         assert.deepEqual(showroomOf(result, 'OTH'), {
@@ -413,6 +431,7 @@ test('summary rows: covered zero, missing null, stale figures, warehouses, off-r
             [CUR]: { value: null, observed_showrooms: 3, eligible_showrooms: 4 },
             [PREV]: { value: 3256, observed_showrooms: 3, eligible_showrooms: 4 },
         }, 'this month: CHK, DLK, GBA of the four open selling showrooms; last month: CHK, DLK and the closed showroom, MC3 has no rows');
+        assert.deepEqual(shownTotals(result), totalsOf(result), 'the showroom rows add up to the totals');
 
         /* A warehouse is never a missing showroom (two non-selling branches on the roster). */
         assert.deepEqual(result.coverage, {
@@ -422,6 +441,85 @@ test('summary rows: covered zero, missing null, stale figures, warehouses, off-r
                 { id: 10, code: 'MC3', name: 'Missing with last-known rows' },
             ],
         });
+    });
+});
+
+test('summary: a warehouse is never a missing showroom; with scheme data it is covered, and its last-known accounts are still flagged', async () => {
+    /* The scheme sync records every roster branch without rows as 'missing',
+       a warehouse included (WHS). Here WHS also holds two last-known accounts
+       and WH2 is covered with nothing pending. */
+    const pending = [
+        ...PENDING_ROWS.slice(0, -1),
+        pendingPair(13, 46, [2, 2, 2, '8000.00', 2, 0]), pendingShowroom(13, [2, 2, 2, '8000.00', 2, 0]),
+        pendingTotal([14, 12, 19, '30500.00', 11, 5]),
+    ];
+    const branchSync = [...BRANCH_SYNC, { branch_id: 14, coverage_state: 'covered' }];
+    await withQueries(database({ pending, branchSync }), async () => {
+        const result = await summary({ user: admin });
+        const lastKnown = showroomOf(result, 'WHS');
+        assert.deepEqual([lastKnown.sells, lastKnown.state, lastKnown.stale], [false, null, true]);
+        assert.deepEqual(lastKnown.pending, { accounts: 2, customers: 2, installments: 2, amount: 8000, amount_accounts: 2, called: 0 });
+        const covered = showroomOf(result, 'WH2');
+        assert.deepEqual([covered.sells, covered.state, covered.stale], [false, 'covered', false]);
+        assert.deepEqual(covered.pending, { accounts: 0, customers: 0, installments: 0, amount: 0, amount_accounts: 0, called: 0 });
+        /* A selling showroom in the same position keeps its state. */
+        assert.deepEqual([showroomOf(result, 'GBA').state, showroomOf(result, 'MC3').state], ['missing', 'missing']);
+        assert.ok(result.showrooms.every((row) => row.sells !== false || row.state !== 'missing'));
+        assert.deepEqual(result.coverage.missingShowrooms.map((row) => row.code), ['GBA', 'MC3']);
+        assert.deepEqual(shownTotals(result).pending, result.totals.pending, 'the rows still add up to the total');
+    });
+});
+
+test('summary: figures of a showroom that is not trading or not open yet are shown, so the rows add up to the totals', async () => {
+    /* Accounts and a collection that exist before the showroom's opening date
+       (or with no opening date entered): the grouping rows count them, and
+       the Calling list shows the accounts. */
+    const pending = [
+        ...PENDING_ROWS.slice(0, -1),
+        pendingPair(11, 61, [2, 2, 2, '1000.00', 2, 1], 'Isha'), pendingShowroom(11, [2, 2, 2, '1000.00', 2, 1]),
+        pendingPair(12, 48, [1, 1, 1, '700.00', 1, 0]), pendingShowroom(12, [1, 1, 1, '700.00', 1, 0]),
+        pendingTotal([15, 13, 20, '24200.00', 12, 6]),
+    ];
+    const collection = [
+        ...COLLECTION_ROWS.slice(0, -1),
+        collectionPair(PREV, 11, 'E:61', 30, 'ISHA'), collectionShowroom(PREV, 11, 30),
+        collectionPair(PREV, 12, 'E:48', 70, 'HEMA'), collectionShowroom(PREV, 12, 70),
+        collectionTotal(PREV, 3356),
+    ];
+    await withQueries(database({ pending, collection }), async () => {
+        const result = await summary({ user: admin });
+
+        const notTrading = showroomOf(result, 'NEW');
+        assert.deepEqual([notTrading.state, notTrading.stale], ['not_trading', false], 'the state still says what the showroom is');
+        assert.deepEqual(notTrading.pending, { accounts: 2, customers: 2, installments: 2, amount: 1000, amount_accounts: 2, called: 1 });
+        assert.deepEqual(notTrading.collection, { [CUR]: cell('not_open'), [PREV]: cell('ok', 30) },
+            'a month with rows is shown; a month without rows is still "not open"');
+        const notYetOpen = showroomOf(result, 'FUT');
+        assert.deepEqual([notYetOpen.state, notYetOpen.stale], ['not_yet_open', false]);
+        assert.deepEqual(notYetOpen.pending, { accounts: 1, customers: 1, installments: 1, amount: 700, amount_accounts: 1, called: 0 });
+        assert.deepEqual(notYetOpen.collection, { [CUR]: cell('not_open'), [PREV]: cell('ok', 70) });
+
+        /* Their RSO pairs follow the showroom row. */
+        assert.deepEqual(rsoOf(result, 11, 61), {
+            branch_id: 11, showroom_code: 'NEW', showroom_name: 'Registered, not trading', rso_emp_code: 61, rso_name: 'Isha',
+            unassigned: false, on_roster: true,
+            pending: { accounts: 2, customers: 2, installments: 2, amount: 1000, amount_accounts: 2, called: 1 },
+            collection: { [CUR]: cell('not_open'), [PREV]: cell('ok', 30) },
+        });
+        assert.deepEqual([rsoOf(result, 12, 48).rso_name, rsoOf(result, 12, 48).pending, rsoOf(result, 12, 48).collection], [
+            'HEMA', { accounts: 1, customers: 1, installments: 1, amount: 700, amount_accounts: 1, called: 0 },
+            { [CUR]: cell('not_open'), [PREV]: cell('ok', 70) },
+        ]);
+
+        assert.deepEqual(result.totals.pending, { accounts: 15, customers: 13, installments: 20, amount: 24200, amount_accounts: 12, called: 6 });
+        assert.deepEqual(result.totals.collection, {
+            [CUR]: { value: null, observed_showrooms: 3, eligible_showrooms: 4 },
+            [PREV]: { value: 3356, observed_showrooms: 5, eligible_showrooms: 6 },
+        }, 'a showroom with rows in a month is counted for that month, open or not; without rows it is not expected');
+        assert.deepEqual(shownTotals(result), totalsOf(result), 'no figure of the totals is missing from the rows');
+
+        /* Showing the figures does not make either one a missing showroom. */
+        assert.deepEqual(result.coverage.missingShowrooms.map((row) => row.code), ['GBA', 'MC3']);
     });
 });
 

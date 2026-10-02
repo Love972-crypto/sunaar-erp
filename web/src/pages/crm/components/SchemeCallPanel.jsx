@@ -14,7 +14,9 @@
  *
  * Props: row (the list row), user, listEditable (the list response's
  * `editable`), onSaved(taskId, result), onDraftChange(taskId, draft | null),
- * getDraft(taskId), onShowCustomer({ customerId, branchId }).
+ * getDraft(taskId), onShowCustomer({ customerId, branchId }). The page leaves
+ * onShowCustomer out when the list already shows that customer's accounts;
+ * the button is then not offered.
  */
 
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -387,7 +389,7 @@ export default function SchemeCallPanel({ row, user, listEditable, onSaved, onDr
                                 <Button label="Review latest" variant="secondary" size="sm" onClick={reviewLatest} disabled={sheetQ.isFetching} />
                             </div>
                         ) : null}
-                        {notice ? <p className="scheme-call-notice is-info" role="status">{notice}</p> : null}
+                        {notice ? <div className="scheme-call-notice is-info" role="status">{notice}</div> : null}
                         {saveError ? <p className="scheme-call-form__error" role="alert">{saveError}</p> : null}
                         <div className="scheme-call-form__actions">
                             <Button
@@ -399,7 +401,7 @@ export default function SchemeCallPanel({ row, user, listEditable, onSaved, onDr
                         </div>
                     </form>
                 ) : (
-                    <p className="scheme-call-inline-empty" role="note">{NOT_EDITABLE_TEXT}</p>
+                    <div className="scheme-call-inline-empty" role="note">{NOT_EDITABLE_TEXT}</div>
                 )}
             </div>
 
@@ -413,6 +415,10 @@ export default function SchemeCallPanel({ row, user, listEditable, onSaved, onDr
                     ))}
                 </dl>
 
+                {/* The three actions of this column are filled secondary buttons, as
+                    Open Customer 360 is on Follow-ups (CustomerFollowUps.jsx,
+                    D-Calling-workspace-deskto-8): a ghost button here reads as
+                    one more line of grey text. */}
                 {siblings ? (
                     <section className="scheme-call-profile__section" aria-labelledby={siblingsId}>
                         <h3 id={siblingsId} className="scheme-call-profile__title">Other pending accounts of this customer</h3>
@@ -421,12 +427,14 @@ export default function SchemeCallPanel({ row, user, listEditable, onSaved, onDr
                         </ul>
                         <p className="scheme-call-profile__total">{siblings.total}</p>
                         <p className="scheme-call-profile__note">{siblings.note}</p>
-                        <Button
-                            label={siblings.action}
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => onShowCustomer?.({ customerId: task.customer_id, branchId: task.branch_id })}
-                        />
+                        {onShowCustomer ? (
+                            <Button
+                                label={siblings.action}
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => onShowCustomer({ customerId: task.customer_id, branchId: task.branch_id })}
+                            />
+                        ) : null}
                     </section>
                 ) : null}
 
@@ -459,13 +467,13 @@ export default function SchemeCallPanel({ row, user, listEditable, onSaved, onDr
                         </ol>
                     ) : null}
                     {sheet && calls.moreLabel ? (
-                        <Button label={calls.moreLabel} variant="ghost" size="sm" onClick={() => setShowAllCalls(true)} />
+                        <Button label={calls.moreLabel} variant="secondary" size="sm" onClick={() => setShowAllCalls(true)} />
                     ) : null}
                     {sheet && !calls.total ? <div className="scheme-call-inline-empty">{calls.emptyText}</div> : null}
                 </section>
 
                 {sheet?.customer360 === true ? (
-                    <Link className="ax-btn ax-btn-ghost" to={customer360Path(task)}>Open Customer 360</Link>
+                    <Link className="ax-btn ax-btn-secondary ax-btn-sm" to={customer360Path(task)}>Open Customer 360</Link>
                 ) : null}
             </div>
         </div>

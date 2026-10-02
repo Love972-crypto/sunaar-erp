@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
     ANSWER_LABELS, CALL_RESULT_OPTIONS, CONNECTED_ANSWER_OPTIONS, DEFAULT_FILTERS, DISCARD_CONSEQUENCE, EMPTY_FORM,
-    EXPORT_COLUMNS, NO_CALL, NO_CALL_ANSWER_OPTIONS, NO_DATA, NO_EMPLOYEE_CODE_TEXT, NOT_AVAILABLE, NOT_EDITABLE_TEXT, NOT_OPEN,
+    EXPORT_COLUMNS, LAST_REFRESH, NO_CALL, NO_CALL_ANSWER_OPTIONS, NO_DATA, NO_EMPLOYEE_CODE_TEXT, NOT_AVAILABLE, NOT_EDITABLE_TEXT, NOT_OPEN,
     NOT_OPEN_SR, QUEUE_GROUPS, QUEUE_LABELS, RESULT_LABELS, SUMMARY_FILTERS,
     accountFacts, answerGroupFor, applySavedCall, calendarDate, callControl, callHistory, callLabel, callStatusOptions,
     callText, canDrill, chooseAnswer, chooseResult, clearFocus, compactRupeesText, countText, coverageText, csvNumber,
@@ -13,8 +13,8 @@ import {
     isDoNotContactChoice, isOlderBasis, lastCall, listBanners, listEmpty, listParams, listTiles, mobileText,
     monthLabel, mySummary, newRequestKey, pendingSumText, promiseText, queueGroupOf, remarkFieldFor, requestBody,
     resultOptionsFor, rovingIndex, rowBadge, rowFigure, rowMetaLines, rsoDrill, rsoFooter, rsoOptions, rsoRowMatches,
-    rsoRowName, rsoView, rupeesText, saveBody, saveToast, searchText, showroomDrill, showroomFooter, showroomOptions,
-    showroomRowName, siblingBlock, siblingLine, sortRsoRows, sortShowroomRows, staleNotice, statusLabel, statusOf,
+    rsoRowName, rsoRowStale, rsoView, rupeesText, saveBody, saveToast, searchText, showroomDrill, showroomFooter, showroomOptions,
+    showroomRowName, siblingBlock, siblingLine, sortRsoRows, sortShowroomRows, staleNotice, staleShowroomIds, statusLabel, statusOf,
     summaryBanners, summaryCaption, summaryCell, summaryColumns, summaryCsv, summaryEmpty, summaryExport, summaryExportMeta,
     summaryFileName, summaryFilterLines, summaryMonths, summaryNote, summaryRowKey, summaryShowroomOptions, tabsFor, taskBasis, todayIso, withShowroom,
 } from '../src/pages/crm/schemeCallingModel.js';
@@ -375,6 +375,14 @@ test('the meta lines say who, which account, how much is pending and when the dr
         { key: 'restricted', text: 'Do not contact', tone: 'danger' },
     ]);
     assert.equal(rowMetaLines(row({ carried_follow_up_date: '2026-10-02' }), { today: TODAY })[2].text, 'Callback 02-Oct-2026 · promised in last month');
+    /* A payment promise carried from last month is not called a callback: the
+       badge reads "Promised 01-Oct · due" and the card "Promised to pay". */
+    const promised = row({ carried_call_status: 'payment_promised', carried_follow_up_date: '2026-10-01', carried_from_cycle: '2026-09' });
+    assert.equal(rowMetaLines(promised, { today: TODAY })[2].text, 'Promised to pay 01-Oct-2026 · from Sep 2026');
+    assert.equal(rowBadge(promised, TODAY).label, 'Promised 01-Oct · due');
+    assert.equal(lastCall(promised).promise, 'Promised to pay 01-Oct-2026');
+    assert.equal(rowMetaLines(row({ carried_call_status: 'payment_promised', carried_follow_up_date: '2026-10-01' }), { today: TODAY })[2].text,
+        'Promised to pay 01-Oct-2026 · from last month');
     assert.equal(rowMetaLines(row(), { today: TODAY }).some((line) => /undefined|null/.test(line.text)), false);
 });
 
@@ -411,6 +419,19 @@ test('a saved call goes into the list row with its new group', () => {
     const promised = applySavedCall(row(), { task: { call_status: 'follow_up', call_result: 'connected', customer_outcome: 'follow_up', follow_up_date: '2026-10-12', latest_event_id: 79 } }, TODAY);
     assert.equal(promised.queue_group, 'waiting');
     assert.deepEqual(rowBadge(promised, TODAY), { label: 'Callback 12-Oct', tone: 'info' });
+    /* This month's call replaces the promise carried from last month: the
+       server stops sending it, so the saved row drops it too and its third
+       line goes with it. */
+    const carried = row({ carried_call_status: 'follow_up', carried_follow_up_date: '2026-10-02', carried_remark: 'call after 6 pm', carried_from_cycle: '2026-09' });
+    assert.equal(rowMetaLines(carried, { today: TODAY }).length, 3);
+    const called = applySavedCall(carried, result, TODAY);
+    assert.deepEqual([called.carried_call_status, called.carried_follow_up_date, called.carried_remark, called.carried_from_cycle], [null, null, null, null]);
+    assert.deepEqual(rowMetaLines(called, { today: TODAY }).map((line) => line.key), ['contact', 'account'], 'no carried line beside the new badge');
+    assert.deepEqual(rowBadge(called, TODAY), { label: 'Switched off', tone: 'neutral' });
+    /* A reset to not called is a call entry too: the row is not called yet, not a callback again. */
+    const reset = applySavedCall(carried, { task: { call_status: 'pending', call_result: null, customer_outcome: null, latest_event_id: 80 } }, TODAY);
+    assert.equal(reset.queue_group, 'not_called');
+    assert.equal(lastCall(called).line.startsWith('Last call: Switched off'), true);
 });
 
 /* ---------- An opened account ---------- */
@@ -716,9 +737,16 @@ test('the banners use plain words, at most one each', () => {
     assert.equal(listBanners({ ...LIST, sync: { status: 'error' } })[0].key, 'sync');
     assert.equal(listBanners({ ...LIST, sync: { status: 'running' } }).length, 0, 'a refresh in progress is not announced');
     const coverage = { complete: false, coveredShowrooms: 0, eligibleShowrooms: 2, missingShowrooms: [{ id: 9, code: 'GBA' }, { id: 12, code: 'MC3' }] };
-    assert.equal(listBanners({ ...LIST, coverage })[0].text, 'No scheme data yet for GBA, MC3. Their accounts are not in this list.');
+    /* A showroom the last refresh did not bring keeps its last-known accounts
+       in the list (and on Showroom-wise, marked "Last refresh"), so the
+       banner never says they are absent. */
+    assert.equal(listBanners({ ...LIST, coverage })[0].text,
+        'The last refresh had no scheme data for GBA, MC3. Their accounts here may be missing or out of date.');
     assert.equal(listBanners({ ...LIST, coverage: { ...coverage, missingShowrooms: [{ id: 9, code: 'GBA' }] } })[0].text,
-        'No scheme data yet for GBA. Its accounts are not in this list.');
+        'The last refresh had no scheme data for GBA. Its accounts here may be missing or out of date.');
+    assert.equal(listBanners({ ...LIST, coverage: { ...coverage, missingShowrooms: [] } })[0].text,
+        'The last refresh had no scheme data for one or more showrooms. Their accounts here may be missing or out of date.');
+    assert.equal(/not in this list/.test(JSON.stringify(listBanners({ ...LIST, coverage }))), false);
     assert.equal(listBanners({ ...LIST, register: { built: false } })[0].text, "This month's list is being prepared.");
     const own = listBanners({ ...LIST, scope: { kind: 'own', rso_emp_code: null, resolved: false } });
     assert.deepEqual(own, [{ key: 'scope', tone: 'warning', text: 'Your login has no employee code, so your Kitty accounts cannot be identified. Ask your manager to add it.' }]);
@@ -737,10 +765,16 @@ test('the empty state never claims nothing is pending when it cannot know', () =
     assert.deepEqual(listEmpty(empty, { ...DEFAULT_FILTERS, branchId: '7', customerId: '00041' }), {
         title: 'No accounts to call', body: 'This customer has no open scheme account this month.', action: 'showAll', actionLabel: 'Show all pending accounts',
     });
-    const notBuilt = listEmpty({ ...empty, register: { built: false } }, DEFAULT_FILTERS);
-    assert.equal(notBuilt.body, "This month's list is being prepared.");
+    /* A list that is being prepared has its banner and nothing else: no
+       "No accounts to call" title over the same sentence, with or without filters. */
+    const notBuilt = { ...empty, register: { built: false } };
+    assert.equal(listBanners(notBuilt)[0].text, "This month's list is being prepared.");
+    assert.equal(listEmpty(notBuilt, DEFAULT_FILTERS), null);
+    assert.equal(listEmpty(notBuilt, { ...DEFAULT_FILTERS, queue: 'retry' }), null);
+    assert.equal(listEmpty(notBuilt, { ...DEFAULT_FILTERS, branchId: '7', customerId: '00041' }), null);
     const uncovered = listEmpty({ ...empty, coverage: { complete: false, missingShowrooms: [{ code: 'GBA' }] } }, DEFAULT_FILTERS);
-    for (const state of [notBuilt, uncovered]) assert.equal(/No open account has a pending installment/.test(state.body), false);
+    assert.equal(uncovered.body, 'No pending account in the showrooms that have sent data.');
+    assert.equal(/No open account has a pending installment/.test(uncovered.body), false);
     assert.equal(listEmpty({ ...empty, scope: { kind: 'own', rso_emp_code: null, resolved: false } }, DEFAULT_FILTERS), null,
         'a login without an employee code gets its banner, not an empty state');
 });
@@ -921,6 +955,11 @@ test('summary cells: full rupees, n of m, No data, — and never a made-up zero'
     assert.equal(summaryCell({ pending: pending(4, null, 1, 0) }, { key: 'amount' }).text, 'Not available');
     assert.equal(summaryCell({ pending: pending(4, null, 1, 0) }, { key: 'amount' }).missing, true);
     assert.equal(summaryCell({ pending: pending(4, 20000, 1, 4) }, { key: 'amount' }).text, '₹20,000', 'no "n of m" when every account is covered');
+    assert.equal(summaryCell({ pending: pending(4, 20000, 1, 4) }, { key: 'amount' }).title, null);
+    /* "38 of 40" says what it counts in the cell's title. */
+    assert.equal(cellsOf(chk)[1].title, 'The amount covers 38 of 40 pending accounts; the others have no installment amount');
+    assert.equal(summaryCell({ pending: pending(1356, 2140500, 22, 1351) }, { key: 'amount' }).title,
+        'The amount covers 1,351 of 1,356 pending accounts; the others have no installment amount');
     assert.equal(summaryCell({ collection: { '2026-09': cell('ok', -18500) } }, { month: '2026-09' }).text, '−₹18,500');
     assert.equal(summaryCell(undefined, { key: 'accounts' }).text, 'No data');
 });
@@ -943,6 +982,14 @@ test('showroom names: code and name, closed or other showroom, not identified, L
     const [chk, gba, , , old, none] = SUMMARY.showrooms;
     assert.deepEqual(showroomRowName(chk), { text: 'CHK · Chowk', badge: null });
     assert.deepEqual(showroomRowName(gba), { text: 'GBA · Gomti', badge: 'Last refresh' }, 'a stale showroom carries a visible badge');
+    assert.equal(LAST_REFRESH, 'Last refresh');
+    /* The RSO rows of that showroom carry the same mark, when they have pending figures. */
+    const staleIds = staleShowroomIds(SUMMARY);
+    assert.deepEqual([...staleIds], ['9']);
+    assert.deepEqual(SUMMARY.rsos.map((item) => rsoRowStale(item, staleIds)), [false, false, true, false, false]);
+    assert.equal(rsoRowStale({ ...SUMMARY.rsos[2], pending: null }, staleIds), false, 'collection only: no pending figure to mark');
+    assert.deepEqual([...staleShowroomIds(undefined)], []);
+    assert.equal(rsoRowStale(SUMMARY.rsos[2], undefined), false);
     assert.deepEqual(showroomRowName(old), { text: 'OLD · Old City · Closed showroom', badge: null });
     assert.equal(showroomRowName({ ...old, closed: false }).text, 'OLD · Old City · Other showroom');
     assert.deepEqual(showroomRowName(none), { text: 'Showroom not identified', badge: null });
@@ -960,7 +1007,16 @@ test('showroom names: code and name, closed or other showroom, not identified, L
 test('the showroom footer uses the server totals and says when a month is partial', () => {
     const rows = sortShowroomRows(SUMMARY.showrooms);
     const footer = showroomFooter(SUMMARY, rows);
-    assert.equal(footer.label, 'Total · 3 of 6 showrooms', 'n counts the showrooms that have pending figures');
+    /* n counts the showrooms that have pending figures; m the roster
+       showrooms that should have them. The closed showroom and the row for
+       collection without a showroom are not gaps: only QB is missing. */
+    assert.equal(footer.label, 'Total · 3 of 4 showrooms');
+    const unopened = { branch_id: 20, showroom_code: 'NEW', name: 'New', on_roster: true, state: 'not_yet_open', stale: false, pending: null, collection: null };
+    const idle = { ...unopened, branch_id: 21, showroom_code: 'IDL', state: 'not_trading' };
+    assert.equal(showroomFooter(SUMMARY, [...rows, unopened, idle]).label, 'Total · 3 of 4 showrooms', 'a showroom that is not open or not trading is not expected');
+    assert.equal(showroomFooter(SUMMARY, [...rows, { ...unopened, state: 'register_not_built' }]).label, 'Total · 3 of 5 showrooms');
+    /* m is never less than n: a showroom that is not trading can still have accounts in the register. */
+    assert.equal(showroomFooter(SUMMARY, [{ ...idle, pending: pending(2, 100, 0) }, { ...unopened, pending: pending(1, 50, 0) }]).label, 'Total · 2 of 2 showrooms');
     assert.deepEqual(texts(footer), ['65', '₹6,50,000 · 63 of 65', '15', '₹1,25,000', 'No data', '₹9,40,000']);
     const cells = cellsOf(footer);
     assert.equal(cells[3].title, 'From 2 of 4 showrooms');
@@ -1057,7 +1113,8 @@ test('the summary CSV: screen order, exact numbers, a blank cell for a missing f
     const rsoTable = summaryCsv('rsos', SUMMARY, sortRsoRows(SUMMARY.rsos));
     assert.deepEqual(rsoTable.columns.slice(0, 3).map((column) => column.label), ['Showroom', 'RSO', 'RSO Emp Code']);
     const rsoLines = toCsv(rsoTable.rows, rsoTable.columns).split('\n');
-    assert.equal(rsoLines[1], 'GBA,Sunita,"=""201""",,25,400000,25,3,,,0');
+    assert.equal(rsoLines[1], 'GBA,Sunita,"=""201""",Last refresh,25,400000,25,3,,,0', "an RSO of a stale showroom is noted as the showroom's row is");
+    assert.equal(rsoLines[2], 'CHK,Ravi Kumar,"=""153""",,30,200000,28,10,100000,700000,600000', 'an RSO of a covered showroom has no note');
     assert.equal(rsoLines[3], 'CHK,Unassigned,,,10,50000,10,2,20000,200000,250000');
     assert.equal(rsoLines[5], 'N18,,"=""310""",,,,,,5000,,');
     /* Not configured: no Collection columns. */
@@ -1108,10 +1165,35 @@ test('My summary is transposed: one row per figure, one column per own line', ()
 });
 
 test('the summary note and banners', () => {
+    const CALCULATED = 'Pending amount is calculated: pending installments × installment amount.';
+    const COLLECTION = 'Collection is collection_value as recorded in JewelDB (collection less new enrolment), the figure the Sales dashboard shows per showroom.';
+    const STALE = 'Last refresh = figures from the last refresh that had this showroom.';
+    /* The table has an amount with "38 of 40" under it (CHK) and a stale showroom (GBA): both are explained. */
     assert.equal(summaryNote(SUMMARY),
-        'Pending amount is calculated: pending installments × installment amount. Collection is collection_value as recorded in JewelDB (collection less new enrolment), the figure the Sales dashboard shows per showroom. Oct 2026 is so far. Last refresh = figures from the last refresh that had this showroom.');
+        `${CALCULATED} Under an amount, a line such as 38 of 40 means the amount covers 38 of the 40 pending accounts; the others have no installment amount. ${COLLECTION} Oct 2026 is so far. ${STALE}`);
+    assert.equal(summaryNote(SUMMARY, 'showrooms'), summaryNote(SUMMARY));
+    /* RSO-wise takes its example from an RSO row. */
+    assert.equal(summaryNote(SUMMARY, 'rsos'),
+        `${CALCULATED} Under an amount, a line such as 28 of 30 means the amount covers 28 of the 30 pending accounts; the others have no installment amount. ${COLLECTION} Oct 2026 is so far. ${STALE}`);
     assert.equal(summaryNote({ ...SUMMARY, collection: { status: 'not_configured' } }),
-        'Pending amount is calculated: pending installments × installment amount. Last refresh = figures from the last refresh that had this showroom.');
+        `${CALCULATED} Under an amount, a line such as 38 of 40 means the amount covers 38 of the 40 pending accounts; the others have no installment amount. ${STALE}`);
+    /* Nothing partial and nothing stale: neither is explained. */
+    const whole = {
+        ...SUMMARY,
+        showrooms: [{ ...SUMMARY.showrooms[0], pending: pending(40, 250000, 12) }, SUMMARY.showrooms[2]],
+        rsos: [{ ...SUMMARY.rsos[0], pending: pending(30, 200000, 10) }],
+        totals: { ...SUMMARY.totals, pending: pending(40, 250000, 12) },
+    };
+    assert.equal(summaryNote(whole), `${CALCULATED} ${COLLECTION} Oct 2026 is so far.`);
+    assert.equal(summaryNote(whole, 'rsos'), `${CALCULATED} ${COLLECTION} Oct 2026 is so far.`);
+    /* Only the total is partial: the footer shows "n of m", so the note explains it. */
+    assert.match(summaryNote({ ...whole, totals: SUMMARY.totals }), /a line such as 63 of 65 means the amount covers 63 of the 65 pending accounts/);
+    /* My summary: an RSO's own line is not the Sales dashboard's showroom
+       figure (decision D4) and its table has no "Last refresh" badge. */
+    const mine = { ...SUMMARY, scope: { kind: 'own', rso_emp_code: 153, resolved: true }, rsos: [SUMMARY.rsos[0]] };
+    assert.equal(summaryNote(mine, 'own'),
+        `${CALCULATED} Under an amount, a line such as 28 of 30 means the amount covers 28 of the 30 pending accounts; the others have no installment amount. Collection is collection_value as recorded in JewelDB (collection less new enrolment). Oct 2026 is so far.`);
+    assert.equal(/Sales dashboard|Last refresh/.test(summaryNote(mine, 'own')), false);
     assert.deepEqual(summaryBanners(SUMMARY), []);
     assert.deepEqual(summaryBanners({ ...SUMMARY, register: { built: false } }), [
         { key: 'register', tone: 'info', text: "This month's list is being prepared. Pending figures appear after the first refresh today." },

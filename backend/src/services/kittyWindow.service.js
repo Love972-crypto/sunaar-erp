@@ -13,8 +13,9 @@
      SP over one IST day — the sync records today and yesterday (owner
      decision 24-Sep-2026; migrations/2026_10_01_kitty_day_windows.sql).
      Days before that were never recorded.
-   - collections.daily_performance: despite the name, month-grained (the SP's
-     DATE is the first of the month; db/collections-schema.sql).
+   - collections.daily_performance: one row per DAY per RSO in production
+     (db/collections-schema.sql). This service still answers collection by
+     whole months only: a month's figure is the SUM over the month.
    So a range is answered with the SMALLEST stored month/period window(s)
    that cover it; when those are wider and the range is ONE day with a
    stored day window, that day answers instead, exactly. A day window never
@@ -239,7 +240,7 @@ export const kittyForRange = async ({ user, from, to, branchCodes = null, today 
             }
         }
 
-        /* JewelDB collection: month rows only. */
+        /* JewelDB collection: whole months only, each the sum of that month's rows. */
         const collectionWindow = resolveKittyWindow({ from: range.from, to: range.to, today, periodsAllowed: false });
         const collectionRows = new Map();
         if (presence.collection === true && collectionWindow.available && ids.length) {

@@ -2,8 +2,9 @@
  * is answered here, every other origin is blocked, and the only write allowed is
  * the realtime POST /api/events/ticket.
  *   - Customer follow-ups: full filtered export over 3 mocked pages
- *   - Scheme calling: full filtered export over 3 mocked pages, the callback
- *     filter on the one register route, coverage and source refresh in the metadata
+ *   - Scheme calling: full filtered export over 3 mocked pages, the Call
+ *     status filter on the one register route, coverage and source refresh in
+ *     the metadata (the screen of the owner's request of 2-Oct-2026)
  *   - Follow-up MIS agents export uses the shared preamble
  *   - Celebrations: metadata rows and the 366-day picker limit
  * Asserts: CSV rows equal total, metadata header present, '0012' stays text,
@@ -75,24 +76,36 @@ const followUps = (params) => {
 
 /* ── Scheme calling: 120 accounts over 3 pages ── */
 const ACCOUNTS = 120;
+/* The calling month is this month in India: the page lists the current
+   register only, so a fixed month would go stale when the month turns. */
+const SCHEME_MONTH = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date()).slice(0, 7);
 const account = (n) => ({
-    task_id: 500 + n, cycle_month: '2026-09', branch_id: 999, showroom_code: 'QA', customer_id: n === 1 ? '0012' : String(n).padStart(5, '0'),
+    task_id: 500 + n, cycle_month: SCHEME_MONTH, branch_id: 999, showroom_code: 'QA', customer_id: n === 1 ? '0012' : String(n).padStart(5, '0'),
     customer_name: `Synthetic Scheme Customer ${n}`, mobile: '0987654321', scheme_group_id: 'G01', account_number: String(n).padStart(6, '0'),
     scheme_type: 'Monthly', scheme_amount: 1000, enrollment_date: '2026-01-05', maturity_date: '2026-12-05', rso_name: 'Synthetic RSO', rso_emp_code: 7,
     installment_amount: 1000, total_installments: 11, paid_installments: 8, maturity_amount: n === 3 ? null : 8000, last_payment_date: '2026-08-05',
-    draw_no: 9, draw_date: '2026-09-25', pending_installments: 1, has_pending: true, call_status: n === 2 ? 'follow_up' : 'pending', latest_event_id: null,
+    draw_no: 9, draw_date: '2026-09-25', pending_installments: 1, has_pending: true, call_status: n === 2 ? 'follow_up' : 'pending', latest_event_id: n === 2 ? 9002 : null,
+    call_result: n === 2 ? 'connected' : null, customer_outcome: n === 2 ? 'follow_up' : null,
     remark: n === 2 ? '=HYPERLINK("http://example.invalid")' : null, follow_up_date: n === 2 ? '2026-09-19' : null, last_called_by: n === 2 ? 'Scheme Agent' : null,
     last_called_at: n === 2 ? '2026-09-18T05:00:00Z' : null,
+    /* The two columns the list adds: the calculated pending amount (none for
+       the fourth account, which has no installment amount in this response)
+       and the group of the calling order. */
+    pending_amount: n === 4 ? null : 1000, queue_group: n === 2 ? 'callback_due' : 'not_called',
 });
 const schemeList = (params) => {
     const page = Number(params.get('page')) || 1;
     const rows = Array.from({ length: Math.max(0, Math.min(50, ACCOUNTS - (page - 1) * 50)) }, (_, i) => account((page - 1) * 50 + i + 1));
     return {
-        rows, total: ACCOUNTS, page, perPage: 50, pages: Math.ceil(ACCOUNTS / 50), cycleMonth: params.get('cycleMonth') || '2026-09', editable: true,
+        rows, total: ACCOUNTS, page, perPage: 50, pages: Math.ceil(ACCOUNTS / 50), cycleMonth: SCHEME_MONTH, editable: true,
         kpis: { total: ACCOUNTS, accounts_with_pending: ACCOUNTS, pending_installments: ACCOUNTS, overdue: 0, due_soon: ACCOUNTS, contacted: 1, untouched: ACCOUNTS - 1 },
         callbacks: { callbacks_due_today: 1, callbacks_overdue: 0 },
+        pending: { accounts: ACCOUNTS, customers: ACCOUNTS, installments: ACCOUNTS, amount: (ACCOUNTS - 1) * 1000, amount_accounts: ACCOUNTS - 1 },
+        queue: { callback_due: 1, not_called: ACCOUNTS - 1, retry: 0, waiting: 0, closed: 0 },
+        register: { built: true },
+        scope: { kind: 'all', rso_emp_code: null, resolved: true },
         coverage: { eligibleShowrooms: 2, coveredShowrooms: 1, missingShowrooms: [{ id: 998, code: 'QB' }], complete: false },
-        sync: { status: 'success', finished_at: '2026-09-18T03:30:00.000Z' },
+        sync: { status: 'success', finished_at: '2026-09-18T03:30:00.000Z', last_good_at: '2026-09-18T03:30:00.000Z' },
     };
 };
 
@@ -149,7 +162,7 @@ try {
                 thank_you_sla: null, scheme_calls: { events: 1, distinct_tasks: 1 },
                 agents: [{ key: 'e8', name: '=Agent', actor_type: 'employee', open_active: 2, overdue: 0, completed: 1, attempts: 4, unique_customers: 2 }], workflows: [] };
         } else if (endpoint === '/crm/scheme-calling/filter-options') {
-            data = { showrooms: [{ branch_id: 999, showroom_code: 'QA', name: 'Synthetic showroom', coverage_state: 'covered' }], rsos: [], cycles: ['2026-09'] };
+            data = { showrooms: [{ branch_id: 999, showroom_code: 'QA', name: 'Synthetic showroom', coverage_state: 'covered' }], rsos: [], cycles: [SCHEME_MONTH] };
         } else if (endpoint === '/crm/scheme-calling' || endpoint === '/crm/scheme-calling/callbacks') data = schemeList(url.searchParams);
         else if (endpoint === '/crm/celebrations') data = { rows: celebrationRows, total: 2, page: 1, perPage: 50, year: 2026, kpis: { total: 2, wished: 0, celebrated: 0, pending: 2 } };
         else if (endpoint === '/crm/celebrations/filter-options') data = { showrooms: [{ branch_id: 999, showroom_code: 'QA' }], rsos: [], hasUnassigned: false };
@@ -262,8 +275,16 @@ try {
     await page.getByText('120 accounts downloaded.', { exact: true }).waitFor();
     parsed = splitReport(csv);
     assert.equal(parsed.meta.Report, 'Scheme calling queue');
-    assert.equal(parsed.meta['Filter: Installment status'], 'Pending installments');
-    assert.equal(parsed.meta['Filter: Callbacks'], 'All accounts');
+    /* Owner request 2-Oct-2026: the list is this month's pending accounts
+       only, so the Installment status and Callbacks filters are gone. The
+       filter lines are Showroom, RSO, Call status and Search, in that order
+       (Customer ID is written only under a customer focus). */
+    assert.deepEqual(Object.keys(parsed.meta).filter((key) => key.startsWith('Filter: ')),
+        ['Filter: Showroom', 'Filter: RSO', 'Filter: Call status', 'Filter: Search'], 'the filter lines, in order');
+    assert.equal(parsed.meta['Filter: Showroom'], 'All showrooms');
+    assert.equal(parsed.meta['Filter: RSO'], 'All RSOs');
+    assert.equal(parsed.meta['Filter: Call status'], 'All call statuses');
+    assert.equal(parsed.meta['Filter: Search'], 'None');
     assert.equal(parsed.meta['As of'], '2026-09-18 09:00:00 IST', 'as-of is the source refresh in IST');
     assert.equal(parsed.meta.Coverage, '1 of 2 eligible showrooms · no source data: QB · missing showrooms are not counted as zero');
     assert.equal(parsed.meta.Rows, String(ACCOUNTS));
@@ -272,7 +293,14 @@ try {
     assert.equal(parsed.body[0][scol('Customer ID')], '="0012"', "'0012' stays text");
     assert.equal(parsed.body[0][scol('Mobile')], '="0987654321"', 'mobile keeps its leading zero');
     assert.equal(parsed.body[0][scol('Account Number')], '="000001"');
-    assert.equal(parsed.body[0][scol('Calling Month')], '="2026-09"');
+    assert.equal(parsed.body[0][scol('Calling Month')], `="${SCHEME_MONTH}"`, "the calling month is the response's, this month in India");
+    /* The calculated pending amount sits after Pending Installments; when it
+       cannot be calculated the cell is blank, never 0. */
+    assert.equal(scol('Pending Amount (INR, calculated)'), scol('Pending Installments') + 1, 'the pending amount column follows Pending Installments');
+    assert.equal(parsed.body[0][scol('Pending Amount (INR, calculated)')], '1000');
+    assert.equal(parsed.body[3][scol('Pending Amount (INR, calculated)')], '', 'an amount that cannot be calculated stays blank, never 0');
+    assert.equal(parsed.body[1][scol('Call Result')], 'Connected');
+    assert.equal(parsed.body[1][scol('Customer Outcome')], 'Callback requested');
     assert.equal(parsed.body[1][scol('Latest Remark')], '\'=HYPERLINK("http://example.invalid")', 'remark formula neutralised');
     /* The third synthetic account has no maturity amount; a missing figure stays
        blank in the CSV, never 0 (SchemeCalling csvNumber). */
@@ -281,12 +309,22 @@ try {
     assert.equal(parsed.body[1][scol('Last Called · IST')], '2026-09-18 10:30 IST');
     let calls = listRequests('/crm/scheme-calling').slice(before);
     assert.deepEqual(calls.map((r) => r.page), ['1', '2', '3']);
-    assert.ok(calls.every((r) => r.dueStatus === 'pending' && r.cycleMonth === '2026-09'), 'scheme export pages use the applied filters');
+    /* The export walks every page in the server's own stable order: it names
+       no month (the server picks the current register) and never asks for the
+       calling order, which moves when a call is saved. The screen's own
+       request does ask for it. */
+    assert.ok(calls.every((r) => r.dueStatus === 'pending' && r.order === undefined && r.cycleMonth === undefined && r.queue === undefined),
+        `scheme export pages use the applied filters, with no order and no month: ${JSON.stringify(calls)}`);
+    const screenCalls = listRequests('/crm/scheme-calling').slice(0, before);
+    assert.ok(screenCalls.length > 0 && screenCalls.every((r) => r.order === 'queue' && r.dueStatus === 'pending' && r.cycleMonth === undefined),
+        `the screen asks for the pending list in calling order: ${JSON.stringify(screenCalls)}`);
 
-    /* 2b. The callback filter narrows the ONE register route (the separate
-           /crm/scheme-calling/callbacks sub-route was removed): every export
-           page carries callbackStatus, and the metadata names the filter. */
-    await choose('Callbacks', 'Callback due today');
+    /* 2b. The Call status filter narrows the ONE register route (the separate
+           /crm/scheme-calling/callbacks sub-route was removed, and the
+           Callbacks filter became Call status = Callbacks due with the owner's
+           request of 2-Oct-2026): every export page carries queue, and the
+           metadata names the filter. */
+    await choose('Call status', 'Callbacks due');
     await page.waitForFunction(() => true);
     await page.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Export CSV' && !b.disabled && b.offsetParent));
     await page.waitForTimeout(500);
@@ -295,13 +333,15 @@ try {
     await exportButton().click();
     csv = await take();
     parsed = splitReport(csv);
-    assert.equal(parsed.meta['Filter: Callbacks'], 'Callback due today');
+    assert.equal(parsed.meta['Filter: Call status'], 'Callbacks due');
     assert.equal(parsed.body.length, ACCOUNTS);
     calls = listRequests('/crm/scheme-calling').slice(before);
     assert.deepEqual(calls.map((r) => r.page), ['1', '2', '3']);
-    assert.ok(calls.every((r) => r.callbackStatus === 'due_today'), 'every export page keeps the callback filter');
+    assert.ok(calls.every((r) => r.queue === 'callback_due' && r.dueStatus === 'pending' && r.order === undefined && r.cycleMonth === undefined && r.callbackStatus === undefined),
+        `every export page keeps the Call status filter, with no order and no month: ${JSON.stringify(calls)}`);
     assert.equal(listRequests('/crm/scheme-calling/callbacks').length, 0, 'the callback sub-route is gone');
-    report.checks.push({ step: 'scheme calling export: register route with the callback filter, 3 pages, coverage and as-of', status: 'pass' });
+    assert.equal(listRequests('/crm/scheme-calling/summary').length, 0, 'the list export never reads the summary');
+    report.checks.push({ step: 'scheme calling export: register route with the Call status filter, 3 pages, coverage and as-of', status: 'pass' });
 
     for (const width of [360, 1440]) {
         await page.setViewportSize({ width, height: 900 });

@@ -481,6 +481,7 @@ export const drawDatePassed = (row, today = todayIso()) => {
  *    contact   98765 43210 · A/C 1234 · group 12 · CHK
  *    account   2 installments pending · draw 10-Oct-2026 · draw date passed · last paid 12-Aug-2026
  *    carried   Callback 02-Oct-2026 · promised in Sep 2026
+ *              (a payment promise: Promised to pay 02-Oct-2026 · from Sep 2026)
  *    restricted  Do not contact */
 export const rowMetaLines = (row, { showShowroom = false, today = todayIso() } = {}) => {
     const draw = calendarDate(row?.draw_date);
@@ -507,7 +508,14 @@ export const rowMetaLines = (row, { showShowroom = false, today = todayIso() } =
         },
     ];
     if (carried) {
-        lines.push({ key: 'carried', text: `Callback ${carried} · promised in ${monthLabel(row.carried_from_cycle) || 'last month'}` });
+        /* The badge and the opened card name a payment promise as one, so the line does too. */
+        const from = monthLabel(row.carried_from_cycle) || 'last month';
+        lines.push({
+            key: 'carried',
+            text: row.carried_call_status === 'payment_promised'
+                ? `Promised to pay ${carried} · from ${from}`
+                : `Callback ${carried} · promised in ${from}`,
+        });
     }
     if (isRestricted(row)) lines.push({ key: 'restricted', text: restrictionLabel(row), tone: 'danger' });
     return lines;
@@ -523,7 +531,9 @@ export const rowFigure = (row) => {
 
 /** The list-cache row after a save: the saved call from the recordCall
  *  response, the do-not-contact state when the save changed it, and the queue
- *  group that follows, so the row shows its new badge before the list refetches. */
+ *  group that follows, so the row shows its new badge before the list
+ *  refetches. The promise carried from last month goes: the server sends it
+ *  only while this month has no call. */
 export const applySavedCall = (row, result, today = todayIso()) => {
     const saved = result?.task || {};
     const next = {
@@ -536,6 +546,10 @@ export const applySavedCall = (row, result, today = todayIso()) => {
         latest_event_id: saved.latest_event_id ?? result?.event?.event_id ?? row.latest_event_id ?? null,
         last_called_at: saved.last_called_at ?? row.last_called_at ?? null,
         last_called_by: saved.last_called_by ?? row.last_called_by ?? null,
+        carried_call_status: null,
+        carried_follow_up_date: null,
+        carried_remark: null,
+        carried_from_cycle: null,
     };
     if (result?.contact_restriction_changed) {
         next.contact_restriction = {
@@ -980,9 +994,12 @@ export const listBanners = (data) => {
     }
     if (data?.coverage && data.coverage.complete === false) {
         const codes = missingCodes(data.coverage);
+        /* A showroom the last refresh did not bring keeps the accounts of
+           its last good refresh in the list (a refresh retires only what it
+           saw), so the banner cannot say they are absent. */
         const text = codes.length === 1
-            ? `No scheme data yet for ${codes[0]}. Its accounts are not in this list.`
-            : `No scheme data yet for ${codes.length ? codes.join(', ') : 'one or more showrooms'}. Their accounts are not in this list.`;
+            ? `The last refresh had no scheme data for ${codes[0]}. Its accounts here may be missing or out of date.`
+            : `The last refresh had no scheme data for ${codes.length ? codes.join(', ') : 'one or more showrooms'}. Their accounts here may be missing or out of date.`;
         banners.push({ key: 'coverage', tone: 'warning', text });
     }
     if (data?.register?.built === false) {
@@ -1009,17 +1026,17 @@ export const focusBannerText = (filters, rows, options) => (
 );
 
 /** The empty state of the list as { title, body, action, actionLabel }, or
- *  null when nothing should be said (a login that cannot be identified has
- *  its banner instead). action is 'showAll', 'clear' or null. The body never
- *  claims nothing is pending while the list is being prepared or a showroom
- *  has no data. */
+ *  null when nothing should be said: a login that cannot be identified and a
+ *  list that is still being prepared each have their banner instead, and
+ *  neither may read "No accounts to call". action is 'showAll', 'clear' or
+ *  null. The body never claims nothing is pending while a showroom has no
+ *  data. */
 export const listEmpty = (data, filters) => {
-    if (scopeUnresolved(data)) return null;
+    if (scopeUnresolved(data) || data?.register?.built === false) return null;
     const title = 'No accounts to call';
     if (isCustomerFocus(filters)) {
         return { title, body: 'This customer has no open scheme account this month.', action: 'showAll', actionLabel: SHOW_ALL_LABEL };
     }
-    if (data?.register?.built === false) return { title, body: "This month's list is being prepared.", action: null, actionLabel: null };
     if (hasFilters(filters)) {
         return { title, body: 'No pending account matches these filters.', action: 'clear', actionLabel: 'Clear filters' };
     }
@@ -1168,16 +1185,25 @@ export const summaryColumns = (summary, kind = 'showrooms') => {
 const missingCell = (text = NO_DATA) => ({ text, missing: true, notOpen: false, srText: null, title: null });
 const figureCell = (text, title = null) => ({ text, missing: false, notOpen: false, srText: null, title });
 
+/* True when the pending amount covers fewer accounts than are pending: some
+   have no installment amount. */
+const amountIsPartial = (pending) => known(pending?.amount) && known(pending.amount_accounts) && known(pending.accounts)
+    && Number(pending.amount_accounts) < Number(pending.accounts);
+
 /* One pending figure of a row or a footer. An amount that covers fewer
-   accounts than the row has says so after the figure. */
+   accounts than the row has says so after the figure ("38 of 40"), and its
+   title says what that counts. */
 const pendingCell = (pending, key) => {
     if (!pending) return missingCell();
     if (key === 'amount') {
         if (!known(pending.amount)) return missingCell(Number(pending.accounts) > 0 ? NOT_AVAILABLE : NO_DATA);
-        const partial = known(pending.amount_accounts) && known(pending.accounts)
-            && Number(pending.amount_accounts) < Number(pending.accounts)
-            ? ` · ${fullN(pending.amount_accounts)} of ${fullN(pending.accounts)}` : '';
-        return figureCell(`${rupees(pending.amount)}${partial}`);
+        if (!amountIsPartial(pending)) return figureCell(rupees(pending.amount));
+        const covered = fullN(pending.amount_accounts);
+        const accounts = fullN(pending.accounts);
+        return figureCell(
+            `${rupees(pending.amount)} · ${covered} of ${accounts}`,
+            `The amount covers ${covered} of ${accounts} pending accounts; the others have no installment amount`,
+        );
     }
     return known(pending[key]) ? figureCell(fullN(pending[key])) : missingCell();
 };
@@ -1240,6 +1266,20 @@ export const summaryRowKey = (row) => {
 /** True when a row's name is a button: it has pending accounts and is on the viewer's roster. */
 export const canDrill = (row) => Number(row?.pending?.accounts) > 0 && row?.on_roster !== false && hasValue(row?.branch_id);
 
+/** The mark on figures that are from an earlier refresh. */
+export const LAST_REFRESH = 'Last refresh';
+
+/** The ids (as strings) of the showrooms whose pending figures are from the
+ *  last refresh that had them. */
+export const staleShowroomIds = (summary) => new Set(
+    (summary?.showrooms || []).filter((row) => row.stale === true && hasValue(row.branch_id)).map((row) => String(row.branch_id)),
+);
+
+/** True when an RSO row's pending figures are from an earlier refresh: its
+ *  showroom is one of staleShowroomIds(summary). The row then carries the
+ *  "Last refresh" badge, as its showroom does on Showroom-wise. */
+export const rsoRowStale = (row, staleIds) => Boolean(row?.pending) && Boolean(staleIds?.has(String(row.branch_id)));
+
 /** The name cell of a showroom row: { text, badge }. text is "CODE · Name",
  *  with " · Closed showroom" or " · Other showroom" off the roster, or
  *  "Showroom not identified" for collection rows with no showroom. badge is
@@ -1249,7 +1289,7 @@ export const showroomRowName = (row) => {
     if (!hasValue(row?.branch_id)) return { text: 'Showroom not identified', badge: null };
     const base = showroomText(row) || `Showroom ${row.branch_id}`;
     const off = row.on_roster === false ? ` · ${row.closed ? 'Closed showroom' : 'Other showroom'}` : '';
-    return { text: `${base}${off}`, badge: row.stale === true ? 'Last refresh' : null };
+    return { text: `${base}${off}`, badge: row.stale === true ? LAST_REFRESH : null };
 };
 
 /* The RSO's name alone. The server names an RSO it has no name for "Emp 153",
@@ -1367,16 +1407,24 @@ const sumSource = (rows, months) => {
     return { pending, collection };
 };
 
+/* The states of a roster showroom that should have pending figures this
+   month. A showroom that is not trading, not open yet or closed, and the row
+   for collection without a showroom, are not gaps in the total. */
+const EXPECTS_PENDING = ['covered', 'missing', 'register_not_built'];
+
 /** The footer of Showroom-wise, or null when there is one row or none:
  *  { label: "Total · 7 of 9 showrooms", pending, collection } with the
  *  server totals (print each cell with summaryCell). n counts the rows that
- *  have pending figures. A month total from fewer showrooms than were open
- *  carries the title "From 7 of 9 showrooms". */
+ *  have pending figures; m the roster showrooms that should have them (never
+ *  less than n), so "4 of 5" means one showroom is missing from the total. A
+ *  month total from fewer showrooms than were open carries the title "From 7
+ *  of 9 showrooms". */
 export const showroomFooter = (summary, rows) => {
     const list = rows || [];
     if (list.length <= 1) return null;
     const withFigures = list.filter((row) => row.pending).length;
-    return { label: `Total · ${fullN(withFigures)} of ${fullN(list.length)} showrooms`, ...totalsSource(summary) };
+    const expected = list.filter((row) => row.on_roster !== false && EXPECTS_PENDING.includes(row.state)).length;
+    return { label: `Total · ${fullN(withFigures)} of ${fullN(Math.max(expected, withFigures))} showrooms`, ...totalsSource(summary) };
 };
 
 /** The footer of RSO-wise, or null when there is one row or none:
@@ -1397,15 +1445,28 @@ export const rsoFooter = (summary, rows, { branchId = '', search = '' } = {}) =>
 /** The one-line <caption> of a summary table. kind: 'showrooms' | 'rsos' | 'own'. */
 export const summaryCaption = (kind) => `${{ showrooms: 'Showroom-wise', rsos: 'RSO-wise', own: 'My summary' }[kind] || 'Summary'} · pending and collection`;
 
-/** The note under a summary table (a <p> after the scroller, joined with aria-describedby). */
-export const summaryNote = (summary) => {
+/** The note under a summary table (a <p> after the scroller, joined with
+ *  aria-describedby). kind: 'showrooms' | 'rsos' | 'own'. It explains only
+ *  what the table shows: "n of m" under an amount when a figure has one, and
+ *  the "Last refresh" badge when a showroom carries it. An RSO's own figures
+ *  (My summary) are not the Sales dashboard's showroom figure and carry no
+ *  badge, so neither is mentioned there. */
+export const summaryNote = (summary, kind = 'showrooms') => {
     const months = summaryMonths(summary);
     const current = months.find((item) => item.soFar);
+    const own = kind === 'own';
+    const figures = [...((kind === 'showrooms' ? summary?.showrooms : summary?.rsos) || []).map((row) => row.pending), summary?.totals?.pending];
+    const partial = figures.find(amountIsPartial);
     return [
         'Pending amount is calculated: pending installments × installment amount.',
-        months.length ? 'Collection is collection_value as recorded in JewelDB (collection less new enrolment), the figure the Sales dashboard shows per showroom.' : null,
+        partial
+            ? `Under an amount, a line such as ${fullN(partial.amount_accounts)} of ${fullN(partial.accounts)} means the amount covers ${fullN(partial.amount_accounts)} of the ${fullN(partial.accounts)} pending accounts; the others have no installment amount.`
+            : null,
+        months.length
+            ? `Collection is collection_value as recorded in JewelDB (collection less new enrolment)${own ? '' : ', the figure the Sales dashboard shows per showroom'}.`
+            : null,
         current ? `${current.label} is so far.` : null,
-        'Last refresh = figures from the last refresh that had this showroom.',
+        !own && staleShowroomIds(summary).size ? `${LAST_REFRESH} = figures from the last refresh that had this showroom.` : null,
     ].filter(Boolean).join(' ');
 };
 
@@ -1472,7 +1533,7 @@ export const mySummary = (summary) => {
 const csvCollection = (cell) => (cell?.state === 'ok' ? csvNumber(cell.value) : '');
 
 const rowNote = (row) => {
-    if (row.stale === true) return 'Last refresh';
+    if (row.stale === true) return LAST_REFRESH;
     if (row.on_roster === false && hasValue(row.branch_id)) return row.closed ? 'Closed showroom' : 'Other showroom';
     return '';
 };
@@ -1480,10 +1541,12 @@ const rowNote = (row) => {
 /** A summary table for toReportCsv as { columns, rows }: the rows in screen
  *  order (pass them already sorted and filtered), exact numbers, and a blank
  *  cell for a figure that does not exist or a month the showroom was not
- *  open. kind: 'showrooms' | 'rsos'. */
+ *  open. The Note column says "Last refresh" where the screen shows that
+ *  badge. kind: 'showrooms' | 'rsos'. */
 export const summaryCsv = (kind, summary, rows) => {
     const months = summaryMonths(summary);
     const monthKey = (month) => `month_${month}`;
+    const staleIds = staleShowroomIds(summary);
     const names = kind === 'showrooms'
         ? [
             { key: 'showroom_code', label: 'Showroom', text: true },
@@ -1511,7 +1574,7 @@ export const summaryCsv = (kind, summary, rows) => {
             name: hasValue(row.branch_id) ? row.name ?? '' : 'Showroom not identified',
             rso_name: row.unassigned ? 'Unassigned' : rsoNameOnly(row),
             rso_emp_code: row.rso_emp_code ?? '',
-            note: kind === 'showrooms' ? rowNote(row) : '',
+            note: kind === 'showrooms' ? rowNote(row) : (rsoRowStale(row, staleIds) ? LAST_REFRESH : ''),
             accounts: csvNumber(row.pending?.accounts),
             amount: csvNumber(row.pending?.amount),
             amount_accounts: csvNumber(row.pending?.amount_accounts),

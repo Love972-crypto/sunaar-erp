@@ -20,7 +20,12 @@ import { TargetCard, plainNumber } from './TargetCards.jsx';
    stays on the scorecard so the weightages still total 100. Saved on its own,
    apart from the scorecard draft on this page: Save number writes at once and
    the payout uses it on its next computation. Rendered for admins only; the
-   API refuses everyone else as well. */
+   API refuses everyone else as well.
+   Layout (owner, 2-Oct-2026): both cards take the full width of the section,
+   one under the other. The form's four fields share one line on a desktop;
+   the list is a six-column table whose long names wrap inside their own
+   column, and "Set by" is the name over a date-time that never breaks. A
+   narrow card turns each row into labelled pairs (set-targets-bridge.css). */
 export default function ManualScores({ month, staffClass, classLabel }) {
   const queryKey = useMemo(() => ['targets', 'score-overrides', { month, staff_class: staffClass }], [month, staffClass]);
   const overridesQ = useApiQuery(queryKey, () => targetsApi.scoreOverrides(month, staffClass));
@@ -93,12 +98,13 @@ export default function ManualScores({ month, staffClass, classLabel }) {
       <div className="tgs-grid tgs-grid--wide">
           <TargetCard
           id="tgs-score-override-new"
+          className="tgs-card--full"
           title="Set a number"
           meta={perShowroom ? 'For one showroom, or every showroom at once' : 'For one RSO, or everyone at once'}>
             {params.length === 0 ?
           <p className="tgs-empty">This month's scorecard has no active parameter.</p> :
           <>
-                <div className="tgs-fields">
+                <div className="tgs-fields tgs-fields--four">
                   <SelectField
                 label="Parameter"
                 value={paramKey}
@@ -131,7 +137,7 @@ export default function ManualScores({ month, staffClass, classLabel }) {
                 placeholder="e.g. Stopped from 15 Sep"
                 onChange={setNote} />
                 </div>
-                <div className="tgs-actions" data-phone-row="">
+                <div className="tgs-actions tgs-actions--end" data-phone-row="">
                   <Button label="Save number" variant="primary" size="sm" onClick={save} disabled={busy || !param || isBlankValue(score)} />
                 </div>
               </>}
@@ -139,25 +145,27 @@ export default function ManualScores({ month, staffClass, classLabel }) {
 
           <TargetCard
           id="tgs-score-override-list"
+          className="tgs-card--full"
           title="Numbers set this month"
           meta={`${overrides.length} manual number${overrides.length === 1 ? '' : 's'}`}>
             {overrides.length === 0 ?
           <p className="tgs-empty">None. Every parameter uses its calculated number.</p> :
-          <table className="tgs-tiers">
+          <table className="tgs-tiers tgs-tiers--manual">
                 <caption className="ax-sr">{`${classLabel} manual numbers, ${prettyMonth(month)}`}</caption>
                 <thead>
                   <tr>
                     <th scope="col">Parameter</th>
                     <th scope="col">{perShowroom ? 'Showroom' : 'For'}</th>
-                    <th scope="col">Number</th>
+                    <th scope="col" className="tgs-tiers__num">Number</th>
                     <th scope="col">Note</th>
-                    <th scope="col">Set by</th>
+                    <th scope="col" className="tgs-tiers__by">Set by</th>
                     <th scope="col" className="tgs-tiers__act"><span className="ax-sr">Remove</span></th>
                   </tr>
                 </thead>
                 <tbody>
                   {overrides.map((row) => {
                 const weight = weightOf(row.param_key);
+                const setAt = istDateTime(row.updated_at);
                 return (
                   <tr key={`${row.param_key}|${row.subject}`}>
                         <th scope="row" className="tgs-tiers__head">
@@ -167,8 +175,12 @@ export default function ManualScores({ month, staffClass, classLabel }) {
                         <td data-label="Number">
                           <span className="tgs-tiers__fig">{plainNumber(row.score)}{weight != null ? ` of ${plainNumber(weight)}` : ''}</span>
                         </td>
-                        <td data-label="Note">{row.note || '—'}</td>
-                        <td data-label="Set by">{[row.updated_by, istDateTime(row.updated_at)].filter(Boolean).join(' · ') || '—'}</td>
+                        <td data-label="Note" className="tgs-tiers__wide">{row.note || '—'}</td>
+                        <td data-label="Set by" className="tgs-tiers__by">
+                          {row.updated_by ? <span className="tgs-tiers__who">{row.updated_by}</span> : null}
+                          {setAt ? <span className="tgs-tiers__when">{setAt}</span> : null}
+                          {row.updated_by || setAt ? null : '—'}
+                        </td>
                         <td className="tgs-tiers__act">
                           <Button label="Remove" aria-label={`Remove the ${row.param_label} number for ${row.subject_label}`}
                       variant="ghost" size="sm" onClick={() => setRemoving(row)} disabled={busy} />

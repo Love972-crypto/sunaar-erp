@@ -3,16 +3,16 @@
    (the "COLLECTION" column), ingested EXACTLY like sales (backfill + daily
    re-sync + auto-heal), MINUS the RSO-change tracking. Feeds the Collection
    target head's achievement. See /docs (project_collection_pipeline memory).
-
-   Rows are month-grained (the SP returns DATE = first-of-month per RSO).
-   `public` stays empty. Idempotent — applied by `npm run migrate`.
+   Rows are DAILY in production: one row per day per RSO (30 or 31 distinct
+   dates a month since June 2026). A month's figure is the SUM over the month,
+   as the Collection achievement does. `public` stays empty. Idempotent — `npm run migrate`.
    ─────────────────────────────────────────────────────────────────── */
 
 CREATE SCHEMA IF NOT EXISTS collections;
 
--- ─── Per-(month, store, rso) collection rows ───────────────────────────
+-- ─── Per-(day, store, rso) collection rows; a month is their SUM ───────
 CREATE TABLE IF NOT EXISTS collections.daily_performance (
-    collection_date  DATE        NOT NULL,          -- first-of-month from SP DATE
+    collection_date  DATE        NOT NULL,          -- the SP's DATE: one day per row in production
     synced_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     store_code       TEXT        NOT NULL,           -- raw SP STORE_CODE e.g. "2-CHK"
     code             TEXT,                           -- normalised branch code e.g. "CHK"

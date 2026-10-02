@@ -16,15 +16,19 @@
  *     the customer offers the occasion answer list (standard plus the admin's
  *     active occasion additions, from the follow-ups filter options) and Do
  *     not contact needs a reason.
- *   - Scheme Calling: the two-step call result and customer outcome, the Do
- *     not contact answer needs a reason, restricted rows cannot be called,
- *     a callback carried from last month, the in-app leave guard, and a
- *     callback link read through GET /crm/scheme-calling?callbackStatus=
- *     (U273: the register route serves the callback filter).
- *   - Pearl colours (U277): the Scheme Calling info notice uses the
- *     provenance tokens (canvas '.note', ice line and ice soft) and the call
- *     form is a line-bordered surface panel (canvas '.step'), not the emerald
- *     tint.
+ *   - Scheme Calling (the screen of the owner's request of 2-Oct-2026): the
+ *     call result and the customer's answer as one-tap choice buttons with
+ *     nothing pre-selected, the Do not contact answer needs a reason,
+ *     restricted rows cannot be called, a callback carried from last month,
+ *     the in-app leave guard, and a callback link that opens Call status =
+ *     Callbacks due on the one register route (U273). After a save the card
+ *     closes and the row shows its new badge; a second save is based on the
+ *     first; an unsaved note survives a tab switch, a failed save and a
+ *     conflict, and every way of dropping it asks first. Opening the page
+ *     reads the list and the filter options only.
+ *   - Pearl colours (U277): the Scheme Calling customer-focus banner uses the
+ *     Banner's info tokens and the call form is a line-bordered surface
+ *     panel (canvas '.step'), not the emerald tint.
  *
  * Writes: answerLiveEvents answers only POST /api/events/ticket. The only
  * other writes allowed are the three under test (POST
@@ -43,8 +47,10 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { answerLiveEvents, liveEventsStats } from './helpers/liveEvents.mjs';
 import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
+import { assertOneLineLabels } from './helpers/label-lines.mjs';
 import { DIALOG_CHECKS, sweepPhoneAll } from './helpers/phone-sweep-all.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
+import { account, callSheetBody, istDay, listBody, summaryBody } from './scheme-calling-mock.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(path.join(process.env.SUNAAR_QA_NODE_MODULES, 'playwright'));
@@ -52,11 +58,12 @@ const base = process.env.SUNAAR_QA_BASE || 'http://127.0.0.1:5401';
 const output = evidenceDir();
 clearStaleFailure(output, 'scheme-calling-celebrations-failure.png');
 
-const report = { fixtureOnly: true, checks: [], pageErrors: [], writes: [], unexpectedWrites: [], blockedExternal: [], schemeListRequests: [], phoneLayout: [] };
+const report = { fixtureOnly: true, checks: [], pageErrors: [], writes: [], unexpectedWrites: [], blockedExternal: [], schemeListRequests: [], schemeOptionReads: 0, phoneLayout: [] };
 const admin = { id: 1, sub: 1, role: 'super_admin', account_type: 'admin', full_name: 'QA Admin', branch_ids: [] };
 const empty = { rows: [], total: 0, pages: 0, page: 1, perPage: 15 };
 const envelope = (rows) => ({ rows, total: rows.length, pages: rows.length ? 1 : 0, page: 1, perPage: 15 });
-const istDay = (offset = 0) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date(Date.now() + offset * 86_400_000));
+/* istDay is the mock's: "today" is read once for the whole run, and a run
+   that would cross midnight in India waits for the new day before it starts. */
 const month = istDay().slice(0, 7);
 const previousMonth = (() => { const [y, m] = month.split('-').map(Number); return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`; })();
 const noRestriction = { restriction: 'unknown', restricted: false, reason: null, source: null, updated_at: null, updated_by_name: null, storage: 'configured' };
@@ -123,21 +130,42 @@ const istInput = (ms) => new Date(ms + 330 * 60_000).toISOString().slice(0, 16);
 const celebrationWrites = () => report.writes.filter((write) => write.endpoint === '/crm/celebrations');
 
 /* ─── Scheme calling data ─── */
-const schemeRow = (overrides = {}) => ({ task_id: 41, cycle_month: month, branch_id: 999, showroom_code: 'QA', customer_id: '00041', customer_name: 'Synthetic Scheme Customer',
-    mobile: '9000000041', scheme_group_id: 'G1', account_number: 'A41', scheme_type: 'Monthly', scheme_amount: 1000, enrollment_date: '2026-01-01', maturity_date: '2026-12-01',
-    rso_name: 'QA RSO', rso_emp_code: 123, installment_amount: 1000, total_installments: 12, paid_installments: 7, maturity_amount: 12000, last_payment_date: '2026-08-05',
-    draw_no: 8, draw_date: '2099-01-10', pending_installments: 1, has_pending: true, call_status: 'pending', call_result: null, customer_outcome: null, latest_event_id: null,
-    remark: null, follow_up_date: null, last_called_by: null, last_called_at: null, source_active: true, carried_call_status: null, carried_follow_up_date: null,
-    carried_remark: null, carried_from_cycle: null, contact_masked: false, contact_restriction: noRestriction, ...overrides });
-const schemeRows = () => [
-    schemeRow(),
-    schemeRow({ task_id: 42, customer_id: '00042', customer_name: 'Restricted Scheme Customer', mobile: '9000000042', contact_restriction: restricted }),
-    schemeRow({ task_id: 43, customer_id: '00043', customer_name: 'Carried Promise Customer', mobile: '9000000043', carried_call_status: 'payment_promised',
+/* This month's register: four pending accounts at one showroom, the last of
+   them already tried once (no answer). The mock keeps what the page saves
+   (schemeSaved, by task id), so the list and the call sheet it serves
+   afterwards carry the saved call, as the server's do. */
+const SCHEME_ACCOUNTS = [
+    account({ task_id: 41, customer_id: '00041', customer_name: 'Synthetic Scheme Customer', mobile: '9000000041', account_number: '1041' }),
+    account({ task_id: 42, customer_id: '00042', customer_name: 'Restricted Scheme Customer', mobile: '9000000042', account_number: '1042', contact_restriction: restricted }),
+    account({ task_id: 43, customer_id: '00043', customer_name: 'Carried Promise Customer', mobile: '9000000043', account_number: '1043', carried_call_status: 'payment_promised',
         carried_follow_up_date: istDay(), carried_remark: 'Will pay on the promised day', carried_from_cycle: previousMonth }),
+    account({ task_id: 44, customer_id: '00044', customer_name: 'Retry Scheme Customer', mobile: '9000000044', account_number: '1044', call_status: 'no_answer',
+        call_result: 'no_answer', latest_event_id: 90, last_called_by: 'QA Agent', last_called_at: `${istDay(-1)}T11:00:00+05:30` }),
 ];
-let schemeLatest = null;
-/* The queue's source sync; 'running' shows the Scheme Calling info notice. */
-let schemeSync = { status: 'success', finished_at: '2026-09-19T00:30:00Z' };
+/* How many accounts the list serves per page (the server's page is 50). */
+let schemePerPage = 50;
+const schemeSaved = new Map();
+const schemeEvents = [];
+const schemeRows = () => SCHEME_ACCOUNTS.map((row) => ({ ...row, ...(schemeSaved.get(row.task_id) || {}) }));
+let schemeEventId = 100;
+/* What the next POST …/calls answers: 'save' (201), 'fail' (500, once) or
+   'conflict' (409: another agent saved first; that call is then the task's latest). */
+let schemeSaveMode = 'save';
+/* The server's own record of a call: Switched off is stored as no answer and
+   Do not contact as refused, each with the call result and outcome beside it. */
+const recordSchemeEvent = (taskId, fields) => {
+    schemeEventId += 1;
+    const row = SCHEME_ACCOUNTS.find((item) => item.task_id === taskId);
+    const event = { event_id: schemeEventId, task_id: taskId, account_number: row.account_number, follow_up_date: null, remark: null, customer_outcome: null,
+        created_at: new Date().toISOString(), ...fields };
+    schemeEvents.push(event);
+    /* Once this month has a call the server no longer sends the promise carried from last month. */
+    schemeSaved.set(taskId, { ...(schemeSaved.get(taskId) || {}), call_status: event.call_status, call_result: event.call_result, customer_outcome: event.customer_outcome,
+        remark: event.remark, follow_up_date: event.follow_up_date, latest_event_id: event.event_id, last_called_at: event.created_at, last_called_by: event.actor_name,
+        carried_call_status: null, carried_follow_up_date: null, carried_remark: null, carried_from_cycle: null,
+        ...(event.customer_outcome === 'do_not_contact' ? { contact_restriction: { ...restricted, reason: event.remark } } : {}) });
+    return event;
+};
 
 await assertFixtureServer(base);
 const browser = await chromium.launch({ headless: true, channel: 'chrome' });
@@ -181,21 +209,33 @@ try {
             const schemeCall = /^\/crm\/scheme-calling\/(\d+)\/calls$/.exec(endpoint);
             if (schemeCall && method === 'POST') {
                 report.writes.push({ endpoint, body });
-                const eventId = (schemeLatest?.event_id || 100) + 1;
-                schemeLatest = { event_id: eventId, task_id: Number(schemeCall[1]), call_status: body.status === 'switched_off' ? 'no_answer' : body.status === 'do_not_contact' ? 'refused' : body.status,
-                    call_result: body.callResult ?? null, customer_outcome: body.customerOutcome ?? null, remark: body.remark ?? null, follow_up_date: body.followUpDate ?? null,
-                    actor_name: 'QA Admin', created_at: new Date().toISOString() };
-                return route.fulfill({ status: 201, json: { event: schemeLatest, task: { ...schemeLatest, latest_event_id: eventId, last_called_at: schemeLatest.created_at, last_called_by: 'QA Admin' },
+                const taskId = Number(schemeCall[1]);
+                const mode = schemeSaveMode;
+                schemeSaveMode = 'save';
+                if (mode === 'fail') return route.fulfill({ status: 500, json: { message: 'Scheme calling request failed.' } });
+                if (mode === 'conflict') {
+                    const theirs = recordSchemeEvent(taskId, { call_status: 'busy', call_result: 'busy', actor_name: 'Other Agent' });
+                    return route.fulfill({ status: 409, json: { message: 'This account has a newer call.', code: 'stale_call_state', latest_event: theirs } });
+                }
+                const saved = recordSchemeEvent(taskId, {
+                    call_status: body.status === 'switched_off' ? 'no_answer' : body.status === 'do_not_contact' ? 'refused' : body.status,
+                    call_result: body.callResult ?? null, customer_outcome: body.customerOutcome ?? null, remark: body.remark ?? null,
+                    follow_up_date: body.followUpDate ?? null, actor_name: 'QA Admin',
+                });
+                return route.fulfill({ status: 201, json: { event: saved, task: { ...saved, latest_event_id: saved.event_id, last_called_at: saved.created_at, last_called_by: 'QA Admin' },
                     replayed: false, ...(body.status === 'do_not_contact' ? { contact_restriction_changed: true } : {}) } });
             }
             report.unexpectedWrites.push({ method, endpoint });
             return route.fulfill({ status: 405, json: { message: 'Synthetic fixture refuses unexpected writes' } });
         }
-        /* Every register read (not filter options or one task), so the run can
-           prove the callback filter uses the register route (U273). */
+        /* Every read under the register route except the filter options and an
+           opened account's call sheet, so the run can prove that the callback
+           link is served by the register route (U273), that opening the page
+           reads nothing else (the summary waits for its tab) and that the old
+           account-profile route is never read. */
         if (endpoint.startsWith('/crm/scheme-calling') && endpoint !== '/crm/scheme-calling/filter-options'
-            && !/^\/crm\/scheme-calling\/\d+$/.test(endpoint)) {
-            report.schemeListRequests.push({ endpoint, callbackStatus: url.searchParams.get('callbackStatus') });
+            && !/^\/crm\/scheme-calling\/\d+\/calls$/.test(endpoint)) {
+            report.schemeListRequests.push({ endpoint, ...Object.fromEntries(url.searchParams) });
         }
         let data = empty;
         if (endpoint === '/auth/me') data = { user: admin };
@@ -237,21 +277,17 @@ try {
         if (endpoint === '/crm/celebrations/filter-options') data = { showrooms: [{ branch_id: 999, showroom_code: 'QA' }], rsos: [], hasUnassigned: false };
         if (endpoint === '/crm/celebrations/issues') data = { ...empty, totals: { affected: 0, flagged: 0, corrected: 0 }, byShowroom: [], byRso: [] };
         if (endpoint === '/crm/celebrations/report') data = { total: 0, byShowroom: [], byRso: [] };
-        if (endpoint === '/crm/scheme-calling/filter-options') data = { cycleMonth: month, showrooms: [{ branch_id: 999, showroom_code: 'QA', name: 'Synthetic', coverage_state: 'covered' }],
-            rsos: [], cycles: [month], callStatuses: [], dueStatuses: [], callbackStatuses: ['due_today', 'overdue'] };
-        if (endpoint === '/crm/scheme-calling') {
-            const rows = schemeRows();
-            data = { ...envelope(rows), cycleMonth: month, editable: true, kpis: { total: rows.length, accounts_with_pending: rows.length, pending_installments: rows.length, overdue: 0, due_soon: 0,
-                contacted: 0, untouched: rows.length, callbacks_due_today: 1, callbacks_overdue: 0 }, callbacks: { callbacks_due_today: 1, callbacks_overdue: 0 },
-            coverage: { eligibleShowrooms: 1, coveredShowrooms: 1, missingShowrooms: [], complete: true }, sync: schemeSync, contact_restriction_storage: 'configured' };
+        if (endpoint === '/crm/scheme-calling/filter-options') {
+            report.schemeOptionReads += 1;
+            data = { cycleMonth: month, showrooms: [{ branch_id: 901, showroom_code: 'CHK', name: 'Chowk', coverage_state: 'covered' }],
+                rsos: [{ branch_id: 901, showroom_code: 'CHK', rso_emp_code: 153, rso_name: 'Asha Verma' }], cycles: [month], callStatuses: [], dueStatuses: [], callbackStatuses: ['due_today', 'overdue'] };
         }
-        const schemeDetail = /^\/crm\/scheme-calling\/(\d+)$/.exec(endpoint);
-        if (schemeDetail) {
-            const row = schemeRows().find((item) => item.task_id === Number(schemeDetail[1]));
-            const task = schemeLatest && schemeLatest.task_id === row.task_id
-                ? { ...row, call_status: schemeLatest.call_status, call_result: schemeLatest.call_result, customer_outcome: schemeLatest.customer_outcome, latest_event_id: schemeLatest.event_id } : row;
-            data = { task, accounts: [], call_history: schemeLatest && schemeLatest.task_id === row.task_id ? [schemeLatest] : [], customer_profile: null, contact_masked: false,
-                editable: true, callable: !row.contact_restriction.restricted };
+        if (endpoint === '/crm/scheme-calling') data = listBody(schemeRows(), url.searchParams, { perPage: schemePerPage });
+        if (endpoint === '/crm/scheme-calling/summary') data = summaryBody('all');
+        const schemeSheet = /^\/crm\/scheme-calling\/(\d+)\/calls$/.exec(endpoint);
+        if (schemeSheet) {
+            const task = schemeRows().find((item) => item.task_id === Number(schemeSheet[1]));
+            data = callSheetBody(task, { call_history: schemeEvents.filter((event) => event.task_id === task.task_id) });
         }
         return route.fulfill({ status: 200, json: data });
     });
@@ -573,61 +609,150 @@ try {
     await page.getByText('Call logged · customer marked do not contact.').first().waitFor();
     report.checks.push({ logAttemptCalledAt: 'pass', logAttemptRetryKey: 'pass', logAttemptBackdate24h: 'pass', logAttemptAnswers: 'pass', logAttemptDoNotContactReason: 'pass' });
 
-    /* ═══ Scheme Calling ═══ */
+    /* ═══ Scheme Calling ═══
+       The screen of the owner's request of 2-Oct-2026: only this month's
+       pending accounts, in calling order, the call form as one-tap choices,
+       and the summary on tabs of the same page. Each check below that
+       replaces one about the screen before that date says so. */
+    const schemeReads = (endpoint = '/crm/scheme-calling') => report.schemeListRequests.filter((item) => item.endpoint === endpoint);
+    const schemeWrites = (taskId) => report.writes.filter((write) => write.endpoint === `/crm/scheme-calling/${taskId}/calls`);
+    /* A list row is a RecordList card; its head opens (and closes) the account. */
+    const schemeCard = (name) => main().locator('.ax-list-card').filter({ has: page.locator('.ax-list-title', { hasText: name }) }).first();
+    const schemeHead = (name) => schemeCard(name).locator('button.ax-list-head');
+    const schemeBadge = async (name) => (await schemeCard(name).locator('.ax-list-head .ax-badge').textContent()).trim();
+    const expandScheme = async (name) => {
+        if ((await schemeHead(name).getAttribute('aria-expanded')) !== 'true') await schemeHead(name).click();
+        const opened = schemeCard(name).locator('.scheme-call-profile');
+        await opened.locator('.scheme-call-form').waitFor();
+        return opened;
+    };
+    /* The call form is two groups of one-tap choice buttons (radio groups). */
+    const pick = (scope, group, option) => scope.getByRole('radiogroup', { name: group, exact: true }).getByRole('radio', { name: option, exact: true }).click();
+    const picked = (scope, group) => scope.getByRole('radiogroup', { name: group, exact: true }).getByRole('radio')
+        .evaluateAll((radios) => radios.filter((radio) => radio.getAttribute('aria-checked') === 'true').map((radio) => radio.textContent.trim()));
+    const schemeTab = async (name) => {
+        const tab = page.getByRole('tab', { name, exact: true });
+        await tab.click();
+        assert.equal(await tab.getAttribute('aria-selected'), 'true', `the ${name} tab is selected`);
+    };
+    const schemeListLoaded = () => schemeHead('Carried Promise Customer').waitFor();
+    const waitForSchemeRead = async (count, label) => {
+        const deadline = Date.now() + 15_000;
+        while (schemeReads().length <= count && Date.now() < deadline) await page.waitForTimeout(100);
+        assert.ok(schemeReads().length > count, label);
+        return schemeReads().at(-1);
+    };
+
     for (const width of [360, 1440]) {
         await page.setViewportSize({ width, height: 900 });
         await page.goto(`${base}/crm/scheme-calling`);
         await main().getByText('Synthetic Scheme Customer').first().waitFor();
         await noOverflow(`scheme calling overflow ${width}`);
     }
-    /* U277 Pearl colours: the info notice (a running source sync shows one)
-       uses the provenance tokens, never the emerald primary tint. */
-    schemeSync = { status: 'running', finished_at: null };
     await page.setViewportSize({ width: 1440, height: 900 });
+    /* Opening the page reads the list and the filter options only: the
+       summary waits for its tab, and no account is read until its card opens
+       (the recorder would hold any other register route). The request names
+       no month, and asks for the pending list in calling order. */
+    report.schemeListRequests.length = 0;
     await page.goto(`${base}/crm/scheme-calling`);
-    const infoNotice = main().locator('.scheme-call-notice.is-info').filter({ hasText: 'A source refresh is in progress' });
-    await infoNotice.waitFor();
-    await assertTokenColours(infoNotice, 'scheme info notice', [
-        /* anvatrix crm-bridge.css: the info note is the brand-soft fill on the hairline border. */
+    await schemeListLoaded();
+    await page.waitForTimeout(1000);
+    assert.deepEqual([...new Set(report.schemeListRequests.map((item) => item.endpoint))], ['/crm/scheme-calling'], 'no other register route is read on open');
+    const firstRead = schemeReads().at(-1);
+    assert.deepEqual([firstRead.dueStatus, firstRead.order, firstRead.queue, firstRead.callbackStatus, firstRead.cycleMonth], ['pending', 'queue', undefined, undefined, undefined],
+        `the default list request: ${JSON.stringify(firstRead)}`);
+    assert.equal(await page.evaluate(() => window.location.search), '', 'opening the page adds no query string');
+    report.checks.push({ schemeOpenReadsListOnly: 'pass' });
+
+    /* U277 Pearl colours. The "source refresh in progress" notice left the
+       page with the owner's request of 2-Oct-2026, so the info colours are
+       checked on the page's own info Banner: the customer focus handed over
+       in location.state (Customer 360, the work queue). It lists every open
+       account of that customer and leaves history.state as it was. */
+    const focusState = { usr: { customerFocus: { customerId: '00041', branchId: 901 } }, key: 'fixture' };
+    await page.evaluate((state) => window.history.replaceState(state, '', window.location.href), focusState);
+    report.schemeListRequests.length = 0;
+    await page.reload();
+    const focusBanner = main().locator('.ax-banner.ax-banner-info').filter({ hasText: 'Showing every open account of customer 00041 at CHK, including accounts with nothing pending.' });
+    await focusBanner.waitFor();
+    await assertTokenColours(focusBanner, 'scheme focus banner', [
+        /* anvatrix bundle.css: the info Banner is the brand-soft fill on the brand border. */
         ['background-color', '--brand-soft'],
-        ['border-left-color', '--border'],
+        ['border-left-color', '--brand'],
     ]);
     await page.screenshot({ path: path.join(output, 'scheme-calling-celebrations-info-notice-1440.png'), fullPage: false });
-    schemeSync = { status: 'success', finished_at: '2026-09-19T00:30:00Z' };
-    report.checks.push({ schemeInfoNoticePearl: 'pass' });
-    await page.setViewportSize({ width: 1440, height: 900 });
-    /* U273: a callback link is served by the register route itself, with
-       callbackStatus in its query; no other register route is read. */
-    report.schemeListRequests.length = 0;
-    await page.goto(`${base}/crm/scheme-calling?callbackStatus=overdue`);
-    await main().getByText('Carried Promise Customer').first().waitFor();
-    assert.ok(report.schemeListRequests.some((item) => item.endpoint === '/crm/scheme-calling' && item.callbackStatus === 'overdue'),
-        `the callback filter reads GET /crm/scheme-calling?callbackStatus=overdue: ${JSON.stringify(report.schemeListRequests)}`);
-    assert.deepEqual(report.schemeListRequests.filter((item) => item.endpoint !== '/crm/scheme-calling'), [], 'no other register route is read');
-    report.checks.push({ schemeCallbackFilterOnRegisterRoute: 'pass' });
+    const focusRead = schemeReads().at(-1);
+    assert.deepEqual([focusRead.customerId, focusRead.branchId, focusRead.dueStatus, focusRead.order], ['00041', '901', 'all', 'queue'], `the customer focus request: ${JSON.stringify(focusRead)}`);
+    assert.deepEqual(await page.evaluate(() => window.history.state?.usr), focusState.usr, 'history.state is left as it is');
+    assert.ok(page.url().endsWith('/crm/scheme-calling'), 'the focus adds no query string');
+    assert.equal(await main().getByRole('group', { name: 'Applied filters', exact: true }).getByRole('button', { name: 'Remove Customer 00041 · CHK filter', exact: true }).count(), 1,
+        'the focus is one chip');
+    let focusReadsBefore = schemeReads().length;
+    await focusBanner.getByRole('button', { name: 'Show all pending accounts', exact: true }).click();
+    const unfocused = await waitForSchemeRead(focusReadsBefore, 'leaving the focus reads the pending list');
+    assert.deepEqual([unfocused.customerId, unfocused.branchId, unfocused.dueStatus], [undefined, undefined, 'pending']);
+    await schemeListLoaded();
+    report.checks.push({ schemeFocusBannerPearl: 'pass', schemeCustomerFocus: 'pass' });
+
+    /* U273, as the owner's request of 2-Oct-2026 changed it: a callback link
+       (?callbackStatus=due_today or overdue) opens Call status = Callbacks
+       due, read from the register route itself as queue=callback_due; no
+       other register route is read. */
+    for (const link of ['overdue', 'due_today']) {
+        report.schemeListRequests.length = 0;
+        await page.goto(`${base}/crm/scheme-calling?callbackStatus=${link}`);
+        await schemeListLoaded();
+        assert.ok(schemeReads().length > 0 && schemeReads().every((item) => item.queue === 'callback_due' && item.callbackStatus === undefined),
+            `the ${link} callback link reads GET /crm/scheme-calling?queue=callback_due: ${JSON.stringify(report.schemeListRequests)}`);
+        assert.deepEqual(report.schemeListRequests.filter((item) => item.endpoint !== '/crm/scheme-calling'), [], 'no other register route is read');
+        assert.equal((await page.getByRole('combobox', { name: 'Call status', exact: true }).innerText()).trim(), 'Callbacks due');
+        assert.equal(await main().locator('.ax-list-card').count(), 1, 'only the account whose callback is due');
+    }
+    /* ?dueStatus=pending is the default list; any other query value is ignored without an error. */
+    for (const query of ['?dueStatus=pending', '?dueStatus=everything&callStatus=busy&tab=rsos']) {
+        report.schemeListRequests.length = 0;
+        await page.goto(`${base}/crm/scheme-calling${query}`);
+        await schemeListLoaded();
+        assert.ok(schemeReads().every((item) => item.dueStatus === 'pending' && item.queue === undefined && item.callStatus === undefined),
+            `${query} opens the default list: ${JSON.stringify(report.schemeListRequests)}`);
+        assert.equal(await page.getByRole('tab', { name: 'Calling list', exact: true }).getAttribute('aria-selected'), 'true');
+    }
+    report.checks.push({ schemeCallbackFilterOnRegisterRoute: 'pass', schemeUnknownQueryIgnored: 'pass' });
+
     await page.goto(`${base}/crm/scheme-calling`);
-    await main().getByText('Carried Promise Customer').first().waitFor();
-    assert.match(await main().innerText(), /promised in .+20\d\d/i, 'a callback carried from last month is labelled');
-    /* A queue row is a RecordList card; its head opens (and closes) the scheme profile. */
-    const schemeHead = (name) => main().locator('button.ax-list-head').filter({ hasText: name }).first();
-    const expandScheme = async (name) => {
-        if ((await schemeHead(name).getAttribute('aria-expanded')) !== 'true') await schemeHead(name).click();
-    };
-    /* Restricted: no call, only a payment or a reset. */
-    await expandScheme('Restricted Scheme Customer');
-    const restrictedProfile = main().locator('.scheme-call-profile').filter({ hasText: 'Restricted Scheme Customer' });
-    await restrictedProfile.getByText(/calling is off/).waitFor();
-    assert.equal(await restrictedProfile.getByRole('button', { name: 'Call customer', exact: true }).isDisabled(), true);
-    await restrictedProfile.getByRole('combobox', { name: '1 · Call result', exact: true }).click();
-    assert.deepEqual((await page.getByRole('option').allInnerTexts()).map((text) => text.trim()), ['No call · record a payment or reset']);
-    await page.keyboard.press('Escape');
-    if ((await schemeHead('Restricted Scheme Customer').getAttribute('aria-expanded')) === 'true') await schemeHead('Restricted Scheme Customer').click();
-    /* Two steps: switched off, then connected with a Do not contact answer. */
-    await expandScheme('Synthetic Scheme Customer');
-    const profile = main().locator('.scheme-call-profile').filter({ hasText: 'Synthetic Scheme Customer' });
+    await schemeListLoaded();
+    /* The promise carried from last month is a payment promise, so its line
+       says so, as its badge does (a carried callback reads "Callback … ·
+       promised in …"; scheme-calling-context covers that one). */
+    assert.match((await schemeCard('Carried Promise Customer').locator('.ax-list-head').innerText()).replace(/\s+/g, ' '),
+        /Promised to pay \d{2}-[A-Z][a-z]{2}-20\d\d · from [A-Z][a-z]{2} 20\d\d/, 'a payment promise carried from last month is labelled as one');
+    assert.match(await schemeBadge('Carried Promise Customer'), /^Promised \d{2}-[A-Z][a-z]{2} · due$/, 'the carried promise is due today');
+    /* Restricted: no call, only a payment or a reset. The Call result group
+       holds exactly one choice and Call is a disabled button with its reason. */
+    assert.equal(await schemeBadge('Restricted Scheme Customer'), 'Do not contact');
+    const restrictedProfile = await expandScheme('Restricted Scheme Customer');
+    await restrictedProfile.getByText('Calls are off for this customer: Asked to stop calls. A payment at the showroom can still be recorded.').waitFor();
+    assert.equal(await restrictedProfile.getByRole('button', { name: 'Call', exact: true }).isDisabled(), true);
+    assert.equal(await restrictedProfile.locator('a[href^="tel:"]').count(), 0, 'a do-not-contact customer has no tap-to-call');
+    assert.deepEqual(await restrictedProfile.getByRole('radiogroup', { name: 'Call result', exact: true }).getByRole('radio').evaluateAll((radios) => radios.map((radio) => radio.textContent.trim())),
+        ['No call (payment / reset)']);
+    await schemeHead('Restricted Scheme Customer').click();
+    assert.equal(await schemeHead('Restricted Scheme Customer').getAttribute('aria-expanded'), 'false');
+
+    /* A caller works under Call status = Not called yet. One account here has
+       not been called; it is opened, called and saved under that filter. */
+    let readsBefore = schemeReads().length;
+    await choose(page, 'Call status', 'Not called yet');
+    const notCalled = await waitForSchemeRead(readsBefore, 'the Call status filter reads the list');
+    assert.equal(notCalled.queue, 'not_called');
+    await schemeHead('Synthetic Scheme Customer').waitFor();
+    assert.equal(await main().locator('.ax-list-card').count(), 1, 'one account has not been called yet');
+
+    /* The call form: choice buttons, nothing pre-selected. */
+    let profile = await expandScheme('Synthetic Scheme Customer');
     /* U277 Pearl colours: the call form is a line-bordered surface panel. */
     const callForm = profile.locator('.scheme-call-form');
-    await callForm.waitFor();
     await assertTokenColours(callForm, 'scheme call form', [
         /* anvatrix crm-bridge.css: a line-bordered surface panel. */
         ['background-color', '--surface'],
@@ -635,44 +760,248 @@ try {
     ]);
     await callForm.screenshot({ path: path.join(output, 'scheme-calling-celebrations-call-form-1440.png') });
     report.checks.push({ schemeCallFormPearl: 'pass' });
-    await choose(profile, '1 · Call result', 'Switched off');
-    assert.equal(await profile.getByRole('combobox', { name: '2 · Customer outcome', exact: true }).isDisabled(), true, 'an unreached call has no outcome');
-    await profile.getByRole('button', { name: 'Save call update', exact: true }).click();
-    await profile.getByText(/Switched off/).first().waitFor();
-    let schemeWrite = report.writes.filter((write) => /\/crm\/scheme-calling\/41\/calls/.test(write.endpoint)).at(-1);
+    assert.equal(await profile.locator('a[href^="tel:"]').getAttribute('href'), 'tel:9000000041', 'Call is a tel: link (never clicked here)');
+    assert.deepEqual(await picked(profile, 'Call result'), [], 'no call result is pre-selected');
+    assert.equal(await profile.getByRole('radiogroup').count(), 1, 'the second group waits for a call result');
+    /* Coming back to the window (from the dialler) with a card open and
+       nothing chosen yet reads no list: the account being called must not
+       move. The same event reads the filter options again, which proves the
+       page did act on it (it was not swallowed by the 1.5 s debounce). */
+    await page.waitForTimeout(1600);
+    readsBefore = schemeReads().length;
+    let optionReadsBefore = report.schemeOptionReads;
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    for (const deadline = Date.now() + 15_000; report.schemeOptionReads === optionReadsBefore && Date.now() < deadline;) await page.waitForTimeout(100);
+    assert.equal(report.schemeOptionReads, optionReadsBefore + 1, 'the focus event was acted on: the filter options were read again');
+    await page.waitForTimeout(1200);
+    assert.equal(schemeReads().length, readsBefore, 'a focus event with a card open and nothing chosen sends no list request');
+    assert.deepEqual(await picked(profile, 'Call result'), [], 'still nothing chosen: no unsaved note held the list, the open card did');
+    /* A choice is a note in progress: it survives a tab switch (the card
+       remounts with it), and the summary is read when its tab first opens. */
+    await pick(profile, 'Call result', 'Connected');
+    await profile.getByRole('radiogroup', { name: "Customer's answer", exact: true }).waitFor();
+    assert.equal(schemeReads('/crm/scheme-calling/summary').length, 0, 'the summary is not read before a summary tab opens');
+    await schemeTab('Showroom-wise');
+    await page.locator('#scheme-calling-panel-showrooms .scheme-call-matrix').waitFor();
+    assert.equal(schemeReads('/crm/scheme-calling/summary').length, 1, 'the summary is read when its tab opens');
+    await schemeTab('Calling list');
+    profile = schemeCard('Synthetic Scheme Customer').locator('.scheme-call-profile');
+    await profile.locator('.scheme-call-form').waitFor();
+    assert.equal(await schemeHead('Synthetic Scheme Customer').getAttribute('aria-expanded'), 'true', 'the card is still open after the tab switch');
+    assert.deepEqual([await picked(profile, 'Call result'), await picked(profile, "Customer's answer")], [['Connected'], []], 'the choice is still there after a tab switch');
+    /* Switched off: an unreached call has no second step. */
+    await pick(profile, 'Call result', 'Switched off');
+    assert.equal(await profile.getByRole('radiogroup').count(), 1, 'an unreached call has no customer answer');
+    /* The same with a note in progress (a result chosen). */
+    await page.waitForTimeout(1600);
+    readsBefore = schemeReads().length;
+    optionReadsBefore = report.schemeOptionReads;
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    for (const deadline = Date.now() + 15_000; report.schemeOptionReads === optionReadsBefore && Date.now() < deadline;) await page.waitForTimeout(100);
+    assert.equal(report.schemeOptionReads, optionReadsBefore + 1, 'the focus event was acted on');
+    await page.waitForTimeout(1200);
+    assert.equal(schemeReads().length, readsBefore, 'a focus event with a card open sends no list request');
+    await profile.getByRole('button', { name: 'Save call', exact: true }).click();
+    await page.getByText('Call result and remark saved.').first().waitFor();
+    /* After a save the card is closed. Saved under Call status = Not called
+       yet, the row leaves that list (it is now one to try again), so the
+       next account to call is what the list shows: here, none. (The old
+       screen kept the card open and showed the result inside it.) */
+    await page.waitForFunction(() => document.querySelectorAll('#main-content .scheme-call-profile').length === 0);
+    await main().getByText('No pending account matches these filters.').waitFor();
+    assert.equal(await schemeCard('Synthetic Scheme Customer').count(), 0, 'the saved row left the Not called yet list');
+    let schemeWrite = schemeWrites(41).at(-1);
     assert.deepEqual([schemeWrite.body.status, schemeWrite.body.callResult, schemeWrite.body.customerOutcome], ['switched_off', 'switched_off', null]);
     assert.equal(schemeWrite.body.expectedLatestEventId, null);
-    await choose(profile, '1 · Call result', 'Connected');
-    await choose(profile, '2 · Customer outcome', 'Do not contact');
+    assert.match(schemeWrite.body.requestKey, /^[A-Za-z0-9_-]{16,100}$/, 'the request key matches the server pattern');
+    const firstEventId = schemeEvents.at(-1).event_id;
+    /* With no card open the same focus event does refresh the list. */
+    await page.waitForTimeout(1600);
+    readsBefore = schemeReads().length;
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await waitForSchemeRead(readsBefore, 'a focus event with no card open refreshes the list');
+    /* Without the filter the saved row is in the list, closed, and its badge
+       reads the saved result. */
+    await main().getByRole('button', { name: 'Clear filters', exact: true }).click();
+    await schemeListLoaded();
+    assert.equal(await schemeHead('Synthetic Scheme Customer').getAttribute('aria-expanded'), 'false', 'the card closed after the save');
+    assert.equal(await schemeBadge('Synthetic Scheme Customer'), 'Switched off', "the saved row's badge reads the saved result");
+    report.checks.push({ schemeSaveClosesCard: 'pass', schemeSavedBadge: 'pass', schemeSavedRowLeavesNotCalled: 'pass', schemeFocusWithOpenCard: 'pass' });
+
+    /* A save that empties the last page under a Call status filter: the list
+       steps back to the last page that exists and never claims to be empty
+       on the way. One account per page here; two accounts are to try again
+       (the one just saved and the one tried yesterday). */
+    schemePerPage = 1;
+    readsBefore = schemeReads().length;
+    await choose(page, 'Call status', 'Try again');
+    assert.equal((await waitForSchemeRead(readsBefore, 'the Call status filter reads the list')).queue, 'retry');
+    await schemeHead('Synthetic Scheme Customer').waitFor();
+    const pagerStats = async () => (await main().locator('.ax-pager-stats').innerText()).replace(/\s+/g, ' ');
+    assert.match(await pagerStats(), /Total pages: 2 ?\| ?Records: 2/, 'two accounts to try again, one per page');
+    readsBefore = schemeReads().length;
+    await main().getByRole('button', { name: 'Next page', exact: true }).click();
+    assert.equal((await waitForSchemeRead(readsBefore, 'the pager reads the second page')).page, '2');
+    profile = await expandScheme('Retry Scheme Customer');
+    await page.evaluate(() => {
+        window.__emptyStates = 0;
+        window.__emptyWatch = new MutationObserver(() => { if (document.querySelector('#main-content .ax-empty')) window.__emptyStates += 1; });
+        window.__emptyWatch.observe(document.querySelector('#main-content'), { childList: true, subtree: true });
+    });
+    await pick(profile, 'Call result', 'Connected');
+    await pick(profile, "Customer's answer", 'Paid / resolved');
+    readsBefore = schemeReads().length;
+    await profile.getByRole('button', { name: 'Save call', exact: true }).click();
+    for (const deadline = Date.now() + 15_000; !schemeReads().slice(readsBefore).some((item) => item.page === '1') && Date.now() < deadline;) await page.waitForTimeout(100);
+    assert.deepEqual([...new Set(schemeReads().slice(readsBefore).map((item) => item.page))], ['2', '1'], 'the emptied second page is read, then the list steps back to the first');
+    await schemeHead('Synthetic Scheme Customer').waitFor();
+    assert.equal(await schemeCard('Retry Scheme Customer').count(), 0, 'the paid account left the Try again list');
+    /* The first page shows at once from the earlier read; its own fresh read then says one page of one. */
+    await page.waitForFunction(() => /Total pages:\s*1\b/.test(document.querySelector('#main-content .ax-pager-stats')?.textContent || ''));
+    assert.match(await pagerStats(), /Total pages: 1 ?\| ?Records: 1/);
+    assert.equal(await page.evaluate(() => { window.__emptyWatch.disconnect(); return window.__emptyStates; }), 0,
+        'the list never said "No accounts to call" while an account was still to be tried again');
+    const paidWrite = schemeWrites(44).at(-1);
+    assert.deepEqual([paidWrite.body.status, paidWrite.body.callResult, paidWrite.body.customerOutcome, paidWrite.body.expectedLatestEventId], ['paid_resolved', 'connected', 'paid_resolved', 90],
+        'Paid / resolved after Connected, based on the call the row carried');
+    schemePerPage = 50;
+    readsBefore = schemeReads().length;
+    await choose(page, 'Call status', 'All call statuses');
+    await waitForSchemeRead(readsBefore, 'clearing the Call status filter reads the list');
+    await schemeListLoaded();
+    assert.equal(await schemeBadge('Retry Scheme Customer'), 'Paid / resolved');
+    report.checks.push({ schemeLastPageStepsBack: 'pass', schemeNoEmptyFlashOnStepBack: 'pass' });
+
+    /* The second save of the same account: Connected, then Do not contact,
+       which needs a reason. */
+    profile = await expandScheme('Synthetic Scheme Customer');
+    const earlier = profile.getByRole('region', { name: 'Earlier calls to this customer', exact: true });
+    await earlier.locator('li').first().waitFor();
+    assert.match((await earlier.locator('li').first().innerText()).replace(/\s+/g, ' '), /^A\/C 1041 · Switched off · .+ IST · QA Admin/, 'the saved call leads Earlier calls');
+    assert.match((await profile.innerText()).replace(/\s+/g, ' '), /Last call: Switched off · .+ IST · QA Admin/);
+    assert.deepEqual(await picked(profile, 'Call result'), [], 'a reopened account starts with nothing chosen');
+    await pick(profile, 'Call result', 'Connected');
+    await pick(profile, "Customer's answer", 'Do not contact');
     const writesBefore = report.writes.length;
-    await profile.getByRole('button', { name: 'Save call update', exact: true }).click();
-    await profile.getByText('Enter why the customer asked not to be contacted.').waitFor();
+    const saveCall = () => profile.getByRole('button', { name: 'Save call', exact: true });
+    await saveCall().click();
+    await profile.getByText('Write why the customer asked not to be contacted.').waitFor();
     assert.equal(report.writes.length, writesBefore, 'the answer needs a reason before anything is sent');
-    await profile.getByLabel(/Remark · why the customer asked not to be contacted/).fill('Asked us to stop calling');
+    await profile.getByLabel('Reason').fill('Asked us to stop calling');
     /* The leave guard: a sidebar link asks before dropping the unsaved note. */
     const navLink = page.locator('a[href="/crm/celebrations"]').first();
-    if (await navLink.count()) {
-        await navLink.dispatchEvent('click');
-        const leave = page.getByRole('alertdialog', { name: 'Discard unsaved call note?', exact: true });
-        await leave.waitFor();
-        assert.match(await leave.innerText(), /Leaving this page discards the note/);
-        await leave.getByRole('button', { name: 'Cancel', exact: true }).click();
-        assert.ok(page.url().endsWith('/crm/scheme-calling'), 'Cancel stays on the page');
-        report.checks.push({ schemeLeaveGuard: 'pass' });
-    } else report.checks.push({ schemeLeaveGuard: 'skipped: no sidebar link to /crm/celebrations at this width' });
-    await profile.getByRole('button', { name: 'Save call update', exact: true }).click();
+    assert.equal(await navLink.count(), 1, 'the sidebar link to /crm/celebrations exists at 1440');
+    await navLink.dispatchEvent('click');
+    const leave = page.getByRole('alertdialog', { name: 'Discard unsaved call note?', exact: true });
+    await leave.waitFor();
+    assert.match(await leave.innerText(), /Leaving this page discards the note/);
+    await leave.getByRole('button', { name: 'Cancel', exact: true }).click();
+    assert.ok(page.url().endsWith('/crm/scheme-calling'), 'Cancel stays on the page');
+    report.checks.push({ schemeLeaveGuard: 'pass' });
+    /* With a note typed, an RSO name on RSO-wise would change the list's
+       filters: it asks first, and Cancel changes nothing. */
+    /* Calls have been saved since the summary was read, so a summary tab
+       opened now reads it again: "Called" must not stay at its first value. */
+    const summaryReadsBefore = schemeReads('/crm/scheme-calling/summary').length;
+    assert.equal(summaryReadsBefore, 1, 'one summary read so far');
+    await schemeTab('RSO-wise');
+    for (const deadline = Date.now() + 15_000; schemeReads('/crm/scheme-calling/summary').length === summaryReadsBefore && Date.now() < deadline;) await page.waitForTimeout(100);
+    assert.equal(schemeReads('/crm/scheme-calling/summary').length, summaryReadsBefore + 1, 'a summary tab opened after a saved call reads the summary again');
+    const rsoPanel = page.locator('#scheme-calling-panel-rsos');
+    readsBefore = schemeReads().length;
+    await rsoPanel.getByRole('button', { name: 'Asha Verma · EMP 153 · CHK', exact: true }).click();
+    const schemeDiscard = page.getByRole('alertdialog', { name: 'Discard unsaved call note?', exact: true });
+    await schemeDiscard.waitFor();
+    assert.match((await schemeDiscard.innerText()).replace(/\s+/g, ' '),
+        /The call note for Synthetic Scheme Customer has not been saved\. Changing the filters closes the account and discards the note\./);
+    await schemeDiscard.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await schemeDiscard.waitFor({ state: 'hidden' });
+    assert.equal(await page.getByRole('tab', { name: 'RSO-wise', exact: true }).getAttribute('aria-selected'), 'true', 'Cancel stays on RSO-wise');
+    assert.equal(schemeReads().length, readsBefore, 'Cancel reads no list');
+    await schemeTab('Calling list');
+    assert.equal(await main().getByRole('group', { name: 'Applied filters', exact: true }).count(), 0, 'Cancel applied no filter');
+    profile = schemeCard('Synthetic Scheme Customer').locator('.scheme-call-profile');
+    await profile.locator('.scheme-call-form').waitFor();
+    assert.deepEqual([await picked(profile, 'Call result'), await picked(profile, "Customer's answer"), await profile.getByLabel('Reason').inputValue()],
+        [['Connected'], ['Do not contact'], 'Asked us to stop calling'], 'the whole note is still there');
+    await saveCall().click();
     await page.getByText('Call saved · customer marked do not contact.').waitFor();
-    schemeWrite = report.writes.filter((write) => /\/crm\/scheme-calling\/41\/calls/.test(write.endpoint)).at(-1);
+    schemeWrite = schemeWrites(41).at(-1);
     assert.deepEqual([schemeWrite.body.status, schemeWrite.body.callResult, schemeWrite.body.customerOutcome, schemeWrite.body.remark],
         ['do_not_contact', 'connected', 'do_not_contact', 'Asked us to stop calling']);
-    report.checks.push({ schemeTwoStep: 'pass', schemeDoNotContactReason: 'pass', schemeRestrictedNoCall: 'pass', schemeCarriedCallback: 'pass' });
+    assert.equal(schemeWrite.body.expectedLatestEventId, firstEventId, "the second save is based on the first save's event");
+    await page.waitForFunction(() => document.querySelectorAll('#main-content .scheme-call-profile').length === 0);
+    assert.equal(await schemeBadge('Synthetic Scheme Customer'), 'Do not contact');
+    report.checks.push({ schemeTwoStep: 'pass', schemeDoNotContactReason: 'pass', schemeRestrictedNoCall: 'pass', schemeCarriedCallback: 'pass',
+        schemeNoteSurvivesTabSwitch: 'pass', schemeDrillDownAsksFirst: 'pass', schemeSecondSaveBasis: 'pass' });
+
+    /* A save that fails keeps its request key through a tab switch, so the
+       retry is the same request. Then another agent saves first (409): the
+       conflict notice and the note survive a tab switch too, Save stays off
+       until the latest call is reviewed, and the save after that is based on
+       the other agent's call. */
+    profile = await expandScheme('Carried Promise Customer');
+    await pick(profile, 'Call result', 'Busy');
+    await profile.getByLabel('Remark').fill('Line busy twice');
+    schemeSaveMode = 'fail';
+    await saveCall().click();
+    await profile.locator('.scheme-call-form__error').waitFor();
+    const failedSave = schemeWrites(43).at(-1);
+    assert.equal(schemeWrites(43).length, 1, 'one save attempt reached the server');
+    assert.equal(await schemeHead('Carried Promise Customer').getAttribute('aria-expanded'), 'true', 'a failed save closes nothing');
+    await schemeTab('Showroom-wise');
+    await schemeTab('Calling list');
+    await profile.locator('.scheme-call-form').waitFor();
+    assert.deepEqual([await picked(profile, 'Call result'), await profile.getByLabel('Remark').inputValue()], [['Busy'], 'Line busy twice'], 'the note survives the tab switch');
+    schemeSaveMode = 'conflict';
+    await saveCall().click();
+    const conflictNotice = profile.locator('.scheme-call-notice.is-warning');
+    await conflictNotice.waitFor();
+    const retried = schemeWrites(43).at(-1);
+    assert.equal(retried.body.requestKey, failedSave.body.requestKey, 'the retry after a tab switch reuses the request key');
+    assert.equal(retried.body.expectedLatestEventId, null);
+    const theirEventId = schemeEvents.at(-1).event_id;
+    const conflictText = (await conflictNotice.innerText()).replace(/\s+/g, ' ');
+    assert.match(conflictText, /Someone else just saved a call for this account\. Latest call: Busy by Other Agent · .+ IST\. Your note is kept\./);
+    assert.equal(await saveCall().isDisabled(), true, 'Save is off while the conflict is open');
+    await schemeTab('RSO-wise');
+    await schemeTab('Calling list');
+    await conflictNotice.waitFor();
+    assert.equal((await conflictNotice.innerText()).replace(/\s+/g, ' '), conflictText, 'the conflict notice survives the tab switch');
+    assert.equal(await saveCall().isDisabled(), true, 'Save is still off after the tab switch');
+    assert.deepEqual([await picked(profile, 'Call result'), await profile.getByLabel('Remark').inputValue()], [['Busy'], 'Line busy twice'], 'and so does the note');
+    assert.equal(schemeWrites(43).length, 2, 'nothing was sent again');
+    /* Review latest reads the call sheet, never the list. */
+    readsBefore = schemeReads().length;
+    await conflictNotice.getByRole('button', { name: 'Review latest', exact: true }).click();
+    await profile.getByText('Latest call loaded. Your note is kept; save again when ready.').waitFor();
+    assert.equal(schemeReads().length, readsBefore, 'Review latest does not refetch the list');
+    /* U277 Pearl colours on the page's own info notice (crm-bridge.css): the
+       approved canvas '.note', an ice fill between ice lines. */
+    await assertTokenColours(profile.locator('.scheme-call-notice.is-info'), 'scheme info notice', [
+        ['background-color', '--brand-soft'],
+        ['border-left-color', '--border'],
+    ]);
+    await saveCall().click();
+    await page.getByText('Call result and remark saved.').first().waitFor();
+    const resolved = schemeWrites(43).at(-1);
+    assert.equal(schemeWrites(43).length, 3);
+    assert.deepEqual([resolved.body.status, resolved.body.callResult, resolved.body.remark, resolved.body.expectedLatestEventId], ['busy', 'busy', 'Line busy twice', theirEventId],
+        "the save after Review latest is based on the other agent's call");
+    assert.notEqual(resolved.body.requestKey, failedSave.body.requestKey, 'a save on a new basis is a new request');
+    await page.waitForFunction(() => document.querySelectorAll('#main-content .scheme-call-profile').length === 0);
+    assert.equal(await schemeBadge('Carried Promise Customer'), 'Busy');
+    /* This month's call replaces the promise carried from last month: its line leaves the row. */
+    assert.doesNotMatch((await schemeCard('Carried Promise Customer').locator('.ax-list-head').innerText()).replace(/\s+/g, ' '), /Promised to pay|promised in/);
+    report.checks.push({ schemeRetryKeySurvivesTabSwitch: 'pass', schemeConflictSurvivesTabSwitch: 'pass', schemeReviewLatest: 'pass' });
 
     /* ═══ Phone layout (owner, 24-Sep-2026) ═══
        The celebrations register with a card opened, its Log another attempt
-       drawer, and the scheme calling queue with a profile's call form open,
-       at 360 / 390 / 430 on a touch screen (helpers/mobile-probe.mjs). The
-       drawer covers the page on purpose, so it skips the floating check.
-       Nothing is saved: each width reloads the page. */
+       drawer, and the scheme calling list with an account's call form open
+       (its labels on one line each, helpers/label-lines.mjs), at 360 / 390 /
+       430 on a touch screen (helpers/mobile-probe.mjs). The drawer covers the
+       page on purpose, so it skips the floating check. Nothing is saved: each
+       width reloads the page. */
     const writesBeforeProbe = report.writes.length;
     for (const [label, route, ready, checks] of [
         ['celebrations card', '/crm/celebrations', async () => {
@@ -686,9 +1015,11 @@ try {
             await attemptDrawer.evaluate((element) => Promise.all(element.getAnimations({ subtree: true }).map((animation) => animation.finished)));
         }, DIALOG_CHECKS],
         ['scheme profile', '/crm/scheme-calling', async () => {
-            await main().getByText('Carried Promise Customer').first().waitFor();
-            await expandScheme('Carried Promise Customer');
-            await main().locator('.scheme-call-profile').filter({ hasText: 'Carried Promise Customer' }).locator('.scheme-call-form').waitFor();
+            await schemeListLoaded();
+            const opened = await expandScheme('Carried Promise Customer');
+            await pick(opened, 'Call result', 'Connected');
+            await opened.getByRole('radiogroup', { name: "Customer's answer", exact: true }).waitFor();
+            await assertOneLineLabels(page, 'scheme profile');
         }],
     ]) {
         await sweepPhoneAll(page, `scheme-calling-celebrations ${label}`, {
@@ -701,6 +1032,12 @@ try {
     assert.equal(report.writes.length, writesBeforeProbe, 'the phone probe saved nothing');
     report.checks.push({ phoneLayoutProbe: 'pass', widths: [360, 390, 430] });
 
+    /* Since the page last opened, the register route and (once its tab was
+       opened) the summary are the only scheme routes read: never a month,
+       never the old callback filter, never the old account-profile route. */
+    assert.deepEqual([...new Set(report.schemeListRequests.map((item) => item.endpoint))].sort(), ['/crm/scheme-calling', '/crm/scheme-calling/summary'],
+        'no other register route is read');
+    assert.ok(report.schemeListRequests.every((item) => item.cycleMonth === undefined && item.callbackStatus === undefined), 'no request names a month or a callback status');
     assert.deepEqual(report.unexpectedWrites, [], 'only the writes under test left the pages');
     assert.equal(await page.evaluate(() => window.__confirmCalls), 0, 'window.confirm is never used');
     assert.deepEqual(report.pageErrors, []);

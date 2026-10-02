@@ -31,9 +31,9 @@ import { useClientPager } from '../../../components/shared/useClientPager.js';
 import { downloadCsv, toReportCsv } from '../../../utils/csv.js';
 import { fullN } from '../../../utils/numberFormat.js';
 import {
-    SUMMARY_FILTERS, canDrill, isOwnLogin, mySummary, rsoDrill, rsoFooter, rsoRowName, rsoView, scopeUnresolved,
-    showroomDrill, showroomFooter, showroomRowName, sortShowroomRows, summaryBanners, summaryCaption, summaryCell,
-    summaryColumns, summaryEmpty, summaryExport, summaryNote, summaryRowKey,
+    LAST_REFRESH, SUMMARY_FILTERS, canDrill, isOwnLogin, mySummary, rsoDrill, rsoFooter, rsoRowName, rsoRowStale, rsoView,
+    scopeUnresolved, showroomDrill, showroomFooter, showroomRowName, sortShowroomRows, staleShowroomIds, summaryBanners,
+    summaryCaption, summaryCell, summaryColumns, summaryEmpty, summaryExport, summaryNote, summaryRowKey,
 } from '../schemeCallingModel.js';
 
 /** True when the summary can be exported: it has loaded and the login can be identified. */
@@ -85,9 +85,19 @@ function FigureCell({ cell, start = false }) {
     );
 }
 
-/* A name that opens another tab. It wraps like the plain names beside it. */
-const NameLink = ({ label, title, onClick }) => (
-    <Button label={label} variant="ghost" size="sm" className="scheme-call-matrix__link" title={title} onClick={onClick} />
+/* A name wraps where its column is narrow, but never inside "EMP 153". */
+const keepCodes = (text) => String(text).split(/(EMP \d+)/).map((part, index) => (
+    index % 2 ? <span key={index} className="scheme-call-matrix__code">{part}</span> : part
+));
+
+/* A name that opens another tab. It wraps like the plain names beside it.
+   `second` is the name's second line, kept inside the button so the two
+   lines are one tap target. */
+const NameLink = ({ label, title, onClick, second = null }) => (
+    <Button variant="ghost" size="sm" className="scheme-call-matrix__link" title={title} onClick={onClick}>
+        <span>{keepCodes(label)}</span>
+        {second}
+    </Button>
 );
 
 /* A showroom's name; a button that opens RSO-wise for it when it has pending
@@ -95,25 +105,36 @@ const NameLink = ({ label, title, onClick }) => (
 function ShowroomName({ row, onOpen }) {
     const name = showroomRowName(row);
     return (
-        <>
+        <span className="scheme-call-matrix__name">
             {canDrill(row) && onOpen
                 ? <NameLink label={name.text} title="Show the RSOs of this showroom" onClick={() => onOpen(showroomDrill(row))} />
                 : name.text}
             {name.badge ? <Badge label={name.badge} /> : null}
-        </>
+        </span>
     );
 }
 
-/* An RSO's name over the showroom code; a button that opens the Calling list
-   for that showroom and RSO when the RSO has pending accounts. */
-function RsoName({ row, onOpen }) {
+/* An RSO's name over the showroom code; the two lines are a button that opens
+   the Calling list for that showroom and RSO when the RSO has pending
+   accounts. The separator is for a screen reader, which reads one line.
+   Figures from an earlier refresh are marked beside the showroom code, as
+   the showroom itself is on Showroom-wise. */
+function RsoName({ row, stale, onOpen }) {
     const name = rsoRowName(row);
+    const second = (
+        <span className="scheme-call-matrix__sub">
+            <span className="ax-sr">{' · '}</span>
+            {name.second}
+            {stale ? <>{' '}<Badge label={LAST_REFRESH} /></> : null}
+        </span>
+    );
+    if (canDrill(row) && onOpen) {
+        return <NameLink label={name.text} title="Show these accounts in the Calling list" onClick={() => onOpen(rsoDrill(row))} second={second} />;
+    }
     return (
         <>
-            {canDrill(row) && onOpen
-                ? <NameLink label={name.text} title="Show these accounts in the Calling list" onClick={() => onOpen(rsoDrill(row))} />
-                : name.text}
-            <span className="scheme-call-matrix__sub">{name.second}</span>
+            {keepCodes(name.text)}
+            {second}
         </>
     );
 }
@@ -182,7 +203,7 @@ function Matrix({ kind, summary, rows, footer, name }) {
                     ) : null}
                 </table>
             </div>
-            <p id={noteId} className="scheme-call-matrix__note">{summaryNote(summary)}</p>
+            <p id={noteId} className="scheme-call-matrix__note">{summaryNote(summary, kind)}</p>
         </>
     );
 }
@@ -209,6 +230,7 @@ function ShowroomTable({ summary, onOpenRsos }) {
    found, not one page of them. */
 function RsoTable({ summary, filters, onFilters, onOpenList }) {
     const view = useMemo(() => rsoView(summary, filters), [summary, filters]);
+    const staleIds = useMemo(() => staleShowroomIds(summary), [summary]);
     const pager = useClientPager(view.rows);
     const { setPage } = pager;
     /* Another showroom or another search starts again from the first page. */
@@ -246,7 +268,7 @@ function RsoTable({ summary, filters, onFilters, onOpenList }) {
                     summary={summary}
                     rows={pager.pageRows}
                     footer={rsoFooter(summary, view.rows, view)}
-                    name={(row) => <RsoName row={row} onOpen={onOpenList} />}
+                    name={(row) => <RsoName row={row} stale={rsoRowStale(row, staleIds)} onOpen={onOpenList} />}
                 />
             )}
             {pager.pages > 1 ? (
@@ -305,7 +327,7 @@ function MySummaryTable({ summary }) {
                     ))}
                 </table>
             </div>
-            <p id={noteId} className="scheme-call-matrix__note">{summaryNote(summary)}</p>
+            <p id={noteId} className="scheme-call-matrix__note">{summaryNote(summary, 'own')}</p>
         </>
     );
 }

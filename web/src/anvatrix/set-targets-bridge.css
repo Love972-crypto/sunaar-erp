@@ -52,6 +52,9 @@
     min-width: 0;
 }
 
+/* The action that ends a one-line form sits under its last field. */
+.tgs-actions--end { justify-content: flex-end; }
+
 /* ---------- Summary strip: plain totals ---------- */
 
 .tgs-summary {
@@ -89,6 +92,9 @@
     box-shadow: var(--shadow-sm);
     container-type: inline-size;
 }
+
+/* A card that takes the whole row of its grid (a one-line form, a wide list). */
+.tgs-card--full { grid-column: 1 / -1; }
 
 .tgs-card.is-edited { border-color: var(--warning); }
 .tgs-card.is-off { background: var(--surface-sunken); }
@@ -226,6 +232,22 @@
     text-overflow: ellipsis;
 }
 
+/* Four fields of a full-width card: one line on a desktop (the short number
+   field narrower, the note wider), two by two on a tablet, one per line on a
+   phone; never three and one. */
+.tgs-fields--four {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 3fr) minmax(0, 2fr) minmax(0, 4fr);
+}
+
+@container (max-width: 52rem) {
+    .tgs-fields--four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@container (max-width: 30rem) {
+    .tgs-fields--four { grid-template-columns: minmax(0, 1fr); }
+    .tgs-actions--end { justify-content: flex-start; }
+}
+
 /* A "How … works" disclosure sits right under the fields: the card's own gap
    is the spacing, and the summary keeps its 44px target only on phones. */
 .tgs .rso-incentive-help { margin-top: 0; }
@@ -292,7 +314,9 @@
 
 .tgs-tiers tbody tr + tr > * { border-top: var(--app-border-width) solid var(--border); }
 
-/* A row header (head, scheme, showroom) names its row. */
+/* A row header (head, scheme, showroom, parameter) names its row. The column
+   headers above stay on one line; a long row name wraps inside its own
+   column instead of running over the next one. */
 .tgs-tiers .tgs-tiers__head {
     padding: var(--space-1) var(--space-2) var(--space-1) 0;
     color: var(--ink);
@@ -300,6 +324,7 @@
     font-weight: var(--font-weight-label);
     text-align: start;
     vertical-align: middle;
+    white-space: normal;
     overflow-wrap: anywhere;
 }
 
@@ -348,6 +373,61 @@
     .tgs-tiers:not(.tgs-tiers--keep) .tgs-tiers__fig { line-height: inherit; }
     .tgs-tiers:not(.tgs-tiers--keep) .tgs-tiers__act { width: auto; text-align: start; align-self: end; }
     .tgs-tiers:not(.tgs-tiers--keep) .tgs-tiers__wide { grid-column: 1 / -1; width: auto; }
+}
+
+/* Manual numbers (Set Scoring): parameter, who it is for, the number, a note,
+   who set it and Remove. The number, "Set by" and Remove columns are as wide
+   as what they hold; the three text columns share the rest and wrap inside
+   themselves. */
+.tgs-tiers.tgs-tiers--manual th,
+.tgs-tiers.tgs-tiers--manual td { padding-inline-end: var(--space-3); }
+.tgs-tiers--manual td { overflow-wrap: anywhere; }
+.tgs-tiers--manual th.tgs-tiers__num { width: 7rem; }
+.tgs-tiers--manual th.tgs-tiers__by { width: 12rem; }
+.tgs-tiers.tgs-tiers--manual .tgs-tiers__act { padding-inline-end: 0; }
+.tgs-tiers--manual .tgs-tiers__fig { white-space: nowrap; }
+
+/* "Set by": the name, then the date and time on a line of its own that never breaks. */
+.tgs-tiers__who,
+.tgs-tiers__when { display: block; }
+
+.tgs-tiers__when {
+    color: var(--ink-muted);
+    font-size: var(--fs-caption);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+/* Six columns need more room than a tier table: this list turns into the same
+   labelled pairs sooner. Who it is for sits beside the number, the note has a
+   line of its own, and "Set by" sits beside Remove; the narrow second column
+   is as wide as the number column of the table. */
+@container (max-width: 48rem) {
+    .tgs-tiers.tgs-tiers--manual,
+    .tgs-tiers.tgs-tiers--manual tbody { display: block; }
+    .tgs-tiers.tgs-tiers--manual thead { display: none; }
+    .tgs-tiers.tgs-tiers--manual tr {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 7rem;
+        gap: var(--space-2);
+        padding-block: var(--space-2);
+    }
+    .tgs-tiers.tgs-tiers--manual tbody tr + tr { border-top: var(--app-border-width) solid var(--border); }
+    .tgs-tiers.tgs-tiers--manual tbody tr + tr > * { border-top: 0; }
+    .tgs-tiers.tgs-tiers--manual td,
+    .tgs-tiers.tgs-tiers--manual th { display: block; padding: 0; }
+    .tgs-tiers.tgs-tiers--manual td[data-label]::before {
+        content: attr(data-label);
+        display: block;
+        margin-bottom: var(--space-1);
+        color: var(--ink-muted);
+        font-size: var(--fs-label);
+        font-weight: var(--font-weight-label);
+    }
+    .tgs-tiers.tgs-tiers--manual .tgs-tiers__head,
+    .tgs-tiers.tgs-tiers--manual .tgs-tiers__wide { grid-column: 1 / -1; width: auto; }
+    .tgs-tiers.tgs-tiers--manual .tgs-tiers__head { line-height: inherit; }
+    .tgs-tiers.tgs-tiers--manual .tgs-tiers__act { width: auto; text-align: start; align-self: end; }
 }
 
 /* ---------- Read mode: values as text, like a report ---------- */

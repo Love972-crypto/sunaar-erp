@@ -1,95 +1,71 @@
 /* --- bridged from SchemeCalling.css --- */
+/* Scheme Calling (pages/crm/SchemeCalling.jsx): one page with tabs. The
+   single column may shrink, so a wide summary table scrolls inside its own
+   box and never widens the page. */
 .scheme-call-page {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--section-gap);
     min-width: 0;
-    font-family: var(--font-sans);
 }
 
-.scheme-call-kpis {
-    min-width: 0;
-}
-
-.scheme-call-filter-bar {
-    position: sticky;
-    top: var(--space-2);
-    z-index: var(--z-header);
-    padding: var(--card-pad-sm);
-    border: var(--app-border-width) solid var(--border);
-    border-radius: var(--r-card);
-    background: var(--surface);
-    box-shadow: var(--shadow-card);
-    backdrop-filter: blur(0px) saturate(100%);
-}
-
-.scheme-call-filter-bar .app-filter-bar__desktop {
-    align-items: flex-end;
-}
-
-.scheme-call-filter-bar .app-filter-bar__fields {
-    flex: 1 1 auto;
-    min-width: 0;
-}
-
-.scheme-call-filter-search {
-    flex: 2 1 calc(var(--control-height-lg) * 5);
-    min-width: min(100%, calc(var(--control-height-lg) * 4));
-}
-
-.scheme-call-filter-control {
-    flex: 1 1 calc(var(--control-height-lg) * 3.2);
-    min-width: min(100%, calc(var(--control-height-lg) * 2.8));
-}
-
-.scheme-call-results {
+/* A tab panel carries this class only while its tab is selected, so a hidden
+   panel keeps display: none. */
+.scheme-call-panel {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--section-gap);
+    min-width: 0;
+}
+
+/* The four tiles of the Calling list: four in a row, two in a row from 904px
+   down, where the shared tile rules further down line up their figures. */
+.scheme-call-kpis {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: var(--space-3);
     min-width: 0;
 }
 
-.scheme-call-results__head {
-    display: flex;
-    align-items: flex-end;
-    justify-content: space-between;
-    gap: var(--space-4);
-    padding: var(--card-pad-sm);
-    border: var(--app-border-width) solid var(--border);
-    border-bottom: 0;
-    border-radius: var(--r-card) var(--r-card) 0 0;
-    background: var(--surface-hover);
+/* A tile's caption wraps instead of being cut: "calculated" and "n of m
+   accounts" are part of the figure. */
+.scheme-call-kpis .ax-stat-foot > span:not([class]) {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
 }
 
-.scheme-call-results__head h2,
-.scheme-call-results__head p {
-    margin: var(--space-0);
+/* The list under the tiles: the tools, the applied filters, the freshness
+   line, the banners, the rows and the pager. */
+.scheme-call-results {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+    min-width: 0;
 }
 
-.scheme-call-results__head h2 {
-    color: var(--ink);
-    font-size: var(--fs-card-title);
-    font-weight: var(--fw-card-title);
-    line-height: var(--lh-title);
-}
-
-.scheme-call-results__head p {
-    margin-top: var(--space-1);
-    color: var(--ink-muted);
-    font-size: var(--fs-caption);
+/* The applied-filter chips keep the list's own gap under the tools. */
+.scheme-call-results > .ax-inline-actions {
+    margin-top: var(--space-0);
 }
 
 .scheme-call-freshness {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: var(--space-1) var(--space-3);
+    margin: var(--space-0);
     color: var(--ink-muted);
     font-size: var(--fs-helper);
-    text-align: right;
+    line-height: var(--lh-body);
 }
 
-.scheme-call-freshness .is-refreshing {
-    color: var(--brand-ink);
-    font-weight: var(--fw-label);
+/* The lines under a customer's name in a row: one line each on a wide card,
+   cut with an ellipsis; a narrow card (a phone) lets them wrap. */
+.scheme-call-row__line {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.scheme-call-row__line.is-danger {
+    color: var(--danger);
 }
 
 .scheme-call-notice {
@@ -113,295 +89,97 @@
     color: var(--warning);
 }
 
-.scheme-call-table {
-    border-top-left-radius: var(--radius-xs);
-    border-top-right-radius: var(--radius-xs);
-}
-
-.scheme-call-results__head + .scheme-call-table,
-.scheme-call-notice + .scheme-call-table {
-    border-top-left-radius: var(--radius-xs);
-    border-top-right-radius: var(--radius-xs);
-}
-
-.scheme-call-stack {
-    display: grid;
-    gap: var(--space-1);
-    min-width: 0;
-}
-
-.scheme-call-stack strong,
-.scheme-call-stack span {
-    display: block;
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.scheme-call-stack strong {
-    color: var(--ink);
-    font-weight: var(--fw-label);
-}
-
-.scheme-call-stack span {
-    color: var(--ink-muted);
-    font-size: var(--fs-table-header-compact);
-}
-
-.scheme-call-customer {
-    min-width: calc(var(--control-height-lg) * 2.7);
-}
-
-.scheme-call-showroom {
-    color: var(--ink);
-    font-weight: var(--fw-label);
-    white-space: nowrap;
-}
-
-
+/* An opened account (components/SchemeCallPanel.jsx). Two columns from
+   1024px: the Call link, the last call and the form on the left; the account
+   facts, the customer's other accounts and the earlier calls on the right.
+   Below that they stack in the same order, so the form stays first. The card
+   body has no top padding of its own, and the panel is its only content. */
 .scheme-call-profile {
     display: grid;
-    gap: var(--space-4);
-    min-width: 0;
-}
-
-.scheme-call-profile__identity {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-4);
-    padding-bottom: var(--space-4);
-    border-bottom: var(--app-border-width) solid var(--border);
-}
-
-.scheme-call-profile__identity h3,
-.scheme-call-profile__identity p {
-    margin: var(--space-0);
-}
-
-.scheme-call-profile__identity h3 {
-    margin-top: var(--space-1);
-    color: var(--ink);
-    font-size: var(--fs-card-title);
-    font-weight: var(--fw-card-title);
-    line-height: var(--lh-title);
-}
-
-.scheme-call-profile__identity p {
-    margin-top: var(--space-1);
-    color: var(--ink-muted);
-    font-size: var(--fs-caption);
-}
-
-.scheme-call-eyebrow {
-    color: var(--brand);
-    font-size: var(--fs-label);
-    font-weight: var(--fw-label);
-    letter-spacing: var(--ls-label);
-}
-
-.scheme-call-profile__actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: flex-end;
-    gap: var(--space-2);
-}
-
-.scheme-call-profile__summary {
-    padding: var(--card-pad-sm);
-    border: var(--app-border-width) solid var(--border);
-    border-radius: var(--r-card);
-    background: var(--surface);
-}
-
-.scheme-call-profile__summary dl {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--control-height-lg) * 3.2)), 1fr));
-    gap: var(--space-3);
-    margin: var(--space-0);
-}
-
-.scheme-call-profile__summary dl > div {
-    display: grid;
-    gap: var(--space-1);
-    min-width: 0;
-}
-
-.scheme-call-profile__summary dt {
-    color: var(--ink-muted);
-    font-size: var(--fs-label);
-    font-weight: var(--fw-label);
-}
-
-.scheme-call-profile__summary dd {
-    margin: var(--space-0);
-    overflow: hidden;
-    color: var(--ink);
-    font-size: var(--fs-body-sm);
-    font-weight: var(--fw-label);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.scheme-call-customer360 {
-    display: grid;
-    gap: var(--space-3);
-    padding: var(--card-pad-sm);
-    border: var(--app-border-width) solid var(--border);
-    border-radius: var(--r-card);
-    background: var(--surface);
-}
-
-.scheme-call-customer360 > header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-3);
-}
-
-.scheme-call-customer360 h4 {
-    margin: var(--space-1) var(--space-0) var(--space-0);
-    color: var(--ink);
-    font-size: var(--fs-body-sm);
-    font-weight: var(--fw-card-title);
-}
-
-.scheme-call-customer360 dl {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--control-height-lg) * 3.2)), 1fr));
-    gap: var(--space-3);
-    margin: var(--space-0);
-}
-
-.scheme-call-customer360 dl > div {
-    display: grid;
-    gap: var(--space-1);
-    min-width: 0;
-}
-
-.scheme-call-customer360 dt {
-    color: var(--ink-muted);
-    font-size: var(--fs-label);
-}
-
-.scheme-call-customer360 dd {
-    margin: var(--space-0);
-    overflow: hidden;
-    color: var(--ink);
-    font-size: var(--fs-body-sm);
-    font-weight: var(--fw-label);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.scheme-call-profile__columns {
-    display: grid;
     grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
-    gap: var(--grid-gap);
+    align-items: start;
+    gap: var(--space-4) var(--grid-gap);
+    min-width: 0;
+    padding-top: var(--space-4);
+}
+
+.scheme-call-profile__main,
+.scheme-call-profile__side {
+    display: grid;
+    align-content: start;
+    gap: var(--space-4);
+    min-width: 0;
+}
+
+/* The Call link, or the disabled Call button with its reason on the line
+   under it, keeps its own width. */
+.scheme-call-profile__call {
+    display: grid;
+    justify-items: start;
+    gap: var(--space-1);
     min-width: 0;
 }
 
 .scheme-call-profile__section {
     display: grid;
     align-content: start;
-    gap: var(--space-3);
+    gap: var(--space-2);
     min-width: 0;
 }
 
-.scheme-call-profile__section > header {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: var(--space-3);
+.scheme-call-profile__section > .ax-btn,
+.scheme-call-profile__side > .ax-btn {
+    justify-self: start;
 }
 
-.scheme-call-profile__section > header h4,
-.scheme-call-profile__section > header p {
+.scheme-call-profile__title {
     margin: var(--space-0);
-}
-
-.scheme-call-profile__section > header h4,
-.scheme-call-form h4 {
     color: var(--ink);
     font-size: var(--fs-body-sm);
-    font-weight: var(--fw-card-title);
+    font-weight: var(--font-weight-heading);
+    line-height: var(--lh-title);
 }
 
-.scheme-call-profile__section > header p {
-    margin-top: var(--space-1);
-    color: var(--ink-muted);
-    font-size: var(--fs-helper);
-}
-
-.scheme-call-profile__section > header > span {
-    flex: 0 0 auto;
-    color: var(--ink-muted);
-    font-size: var(--fs-helper);
-}
-
-.scheme-call-account-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--control-height-lg) * 5.4)), 1fr));
-    gap: var(--space-3);
-}
-
-.scheme-call-account-card {
-    min-width: 0;
-    background: var(--surface);
-}
-
-.scheme-call-account-card .mobile-data-card__row dd {
-    max-width: 62%;
-    overflow-wrap: anywhere;
-}
-
-.scheme-call-history {
-    display: grid;
-    gap: var(--space-2);
-    max-height: calc(var(--control-height-lg) * 7);
-    margin: var(--space-0);
-    padding: var(--space-0);
-    overflow-y: auto;
-    list-style: none;
-    scrollbar-width: thin;
-}
-
-.scheme-call-history li {
-    display: grid;
-    gap: var(--space-1);
-    padding: var(--space-3);
-    border: var(--app-border-width) solid var(--border);
-    border-radius: var(--radius-md);
-    background: var(--surface);
-}
-
-.scheme-call-history__head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2);
-}
-
-.scheme-call-history__head > span:last-child,
-.scheme-call-history small {
-    color: var(--ink-muted);
-    font-size: var(--fs-label);
-}
-
-.scheme-call-history li > strong {
-    color: var(--ink);
-    font-size: var(--fs-helper);
-    font-weight: var(--fw-label);
-}
-
-.scheme-call-history p {
+.scheme-call-profile__note,
+.scheme-call-profile__total {
     margin: var(--space-0);
     color: var(--ink-muted);
     font-size: var(--fs-helper);
     line-height: var(--lh-body);
     overflow-wrap: anywhere;
+}
+
+.scheme-call-profile__total {
+    color: var(--ink);
+    font-weight: var(--font-weight-label);
+}
+
+/* What was said last time, right under the Call link: the call, when and
+   who; the remark, two lines at most; the promised date. */
+.scheme-call-last {
+    display: grid;
+    gap: var(--space-1);
+    min-width: 0;
+}
+
+.scheme-call-last p {
+    margin: var(--space-0);
+    color: var(--ink);
+    font-size: var(--fs-helper);
+    line-height: var(--lh-body);
+    overflow-wrap: anywhere;
+}
+
+.scheme-call-last .scheme-call-last__line {
+    font-weight: var(--font-weight-label);
+}
+
+.scheme-call-last .scheme-call-last__remark {
+    display: -webkit-box;
+    overflow: hidden;
+    color: var(--ink-muted);
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
 }
 
 .scheme-call-form {
@@ -415,18 +193,12 @@
     background: var(--surface);
 }
 
-.scheme-call-form h4 {
-    margin: var(--space-0);
-}
-
-.scheme-call-form__fields {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--space-3);
-}
-
-.scheme-call-form__remark {
-    grid-column: 1 / -1;
+/* The second choice group and the date appear when a choice asks for them
+   and are scrolled into view; the margin keeps them clear of the phone's
+   bottom navigation. */
+.scheme-call-form__step {
+    min-width: 0;
+    scroll-margin-block: var(--space-4) calc(var(--bottomnav-height) + var(--space-4));
 }
 
 .scheme-call-form__actions {
@@ -440,7 +212,105 @@
     font-size: var(--fs-error);
 }
 
-.scheme-call-readonly,
+/* Account facts: one line each, the label on the left and the value on the
+   right. A value longer than the line wraps under itself. */
+.scheme-call-facts {
+    display: grid;
+    gap: var(--space-2);
+    min-width: 0;
+    margin: var(--space-0);
+}
+
+.scheme-call-facts > div {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-3);
+    min-width: 0;
+    padding-bottom: var(--space-2);
+    border-bottom: var(--app-border-width) solid var(--border);
+}
+
+.scheme-call-facts > div:last-child {
+    padding-bottom: var(--space-0);
+    border-bottom: 0;
+}
+
+.scheme-call-facts dt {
+    flex: 0 0 auto;
+    color: var(--ink-muted);
+    font-size: var(--fs-helper);
+    line-height: var(--lh-body);
+}
+
+.scheme-call-facts dd {
+    min-width: 0;
+    margin: var(--space-0);
+    color: var(--ink);
+    font-size: var(--fs-helper);
+    font-weight: var(--font-weight-label);
+    font-variant-numeric: tabular-nums;
+    line-height: var(--lh-body);
+    text-align: right;
+    overflow-wrap: anywhere;
+}
+
+/* The same customer's other pending accounts, one line each. */
+.scheme-call-siblings {
+    display: grid;
+    gap: var(--space-1);
+    margin: var(--space-0);
+    padding: var(--space-0);
+    list-style: none;
+}
+
+.scheme-call-siblings li {
+    color: var(--ink);
+    font-size: var(--fs-helper);
+    font-variant-numeric: tabular-nums;
+    line-height: var(--lh-body);
+    overflow-wrap: anywhere;
+}
+
+/* Earlier calls. Five show until "Show all", so the list is never a scroller
+   inside the card. */
+.scheme-call-history {
+    display: grid;
+    gap: var(--space-2);
+    margin: var(--space-0);
+    padding: var(--space-0);
+    list-style: none;
+}
+
+.scheme-call-history li {
+    display: grid;
+    gap: var(--space-1);
+    padding: var(--space-3);
+    border: var(--app-border-width) solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+}
+
+.scheme-call-history small {
+    color: var(--ink-muted);
+    font-size: var(--fs-label);
+}
+
+.scheme-call-history li > strong {
+    color: var(--ink);
+    font-size: var(--fs-helper);
+    font-weight: var(--font-weight-label);
+    overflow-wrap: anywhere;
+}
+
+.scheme-call-history p {
+    margin: var(--space-0);
+    color: var(--ink-muted);
+    font-size: var(--fs-helper);
+    line-height: var(--lh-body);
+    overflow-wrap: anywhere;
+}
+
 .scheme-call-inline-empty {
     padding: var(--space-4);
     border: var(--app-border-width) dashed var(--border-strong);
@@ -451,17 +321,13 @@
     text-align: center;
 }
 
-.scheme-call-readonly {
-    background: var(--surface-sunken);
-}
-
+/* The "could not load" state of Earlier calls sits inside its section: its
+   message on the left and the retry button on the right. */
 .scheme-call-detail-state {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-4);
-    min-height: calc(var(--control-height-lg) * 4);
-    padding: var(--card-pad-sm);
 }
 
 .scheme-call-detail-state > div:first-child {
@@ -478,78 +344,275 @@
     font-size: var(--fs-helper);
 }
 
-@media (max-width: 63.9375rem) {
-    .scheme-call-filter-bar {
-        position: static;
+/* The retry button keeps the button's own text colour and size (the rule
+   above is for the message). */
+.scheme-call-detail-state .ax-btn span {
+    color: inherit;
+    font-size: inherit;
+}
+
+/* Summary tabs (components/SchemeSummaryTable.jsx): Showroom-wise, RSO-wise
+   and My summary. A summary panel holds its banners, the RSO-wise tools, the
+   table, its note and the pager. */
+.scheme-call-summary {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+/* The scroller is a card: the name column that stays in view paints
+   var(--surface), which would show as a stripe on the page background. It is
+   a size container, so the name column and the caption are measured against
+   the visible width, not the table's. */
+.scheme-call-matrix {
+    min-width: 0;
+    max-width: 100%;
+    container-type: inline-size;
+    background: var(--surface);
+    border: var(--app-border-width) solid var(--border);
+    border-radius: var(--r-card);
+    -webkit-overflow-scrolling: touch;
+}
+
+/* The scroller takes keyboard focus so it can be scrolled sideways without a mouse. */
+.scheme-call-matrix:focus-visible {
+    outline: calc(var(--app-border-width) * 2) solid var(--brand);
+    outline-offset: calc(var(--app-border-width) * 2);
+}
+
+.scheme-call-matrix table {
+    min-width: calc(var(--space-24) * 6);
+}
+
+.scheme-call-matrix thead th {
+    vertical-align: bottom;
+    white-space: nowrap;
+}
+
+.scheme-call-matrix td.ax-num {
+    white-space: nowrap;
+}
+
+/* The name column stays in view while the figures scroll sideways. A name
+   wraps instead of pushing the figures off a phone (at most 45% of the
+   visible width), and the minimum keeps it from wrapping at every word when
+   the table is wider than its box. The header selector names the first row
+   only: the first cell of the second header row is the Accounts column. */
+.scheme-call-matrix tbody th[scope='row'],
+.scheme-call-matrix tfoot th[scope='row'],
+.scheme-call-matrix thead tr:first-child > th:first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    min-width: min(40cqi, calc(var(--space-24) * 2));
+    max-width: 45cqi;
+    background: var(--surface);
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+/* "Pending" and "Collection (JewelDB)" sit over the middle of their columns. */
+.scheme-call-matrix .scheme-call-matrix__group {
+    text-align: center;
+}
+
+/* The line between the Pending columns and the Collection columns. */
+.scheme-call-matrix .scheme-call-matrix__start {
+    border-left: var(--app-border-width) solid var(--border);
+}
+
+/* The second line of a cell: "so far" under the current month, the showroom
+   under an RSO, "38 of 40" under a pending amount. */
+.scheme-call-matrix .scheme-call-matrix__sub {
+    display: block;
+    color: var(--ink-muted);
+    font-size: var(--fs-xs);
+    font-weight: var(--font-weight-regular);
+}
+
+/* In a column head it is part of the head: the same size and weight. */
+.scheme-call-matrix thead .scheme-call-matrix__sub {
+    font-size: inherit;
+    font-weight: var(--font-weight-heading);
+}
+
+.scheme-call-matrix tfoot th,
+.scheme-call-matrix tfoot td {
+    border-top: var(--app-border-width) solid var(--border-strong);
+    border-bottom: 0;
+    color: var(--ink);
+    font-weight: var(--font-weight-heading);
+}
+
+.scheme-call-matrix .scheme-call-missing {
+    color: var(--ink-muted);
+}
+
+/* A name that opens another tab reads like the plain names beside it: the
+   same text, the same left edge and the same line height, so a row with a
+   button is as tall as a row without one; and it wraps. Its lines (an RSO's
+   name, then the showroom) stack as they do in a plain name cell. */
+.scheme-call-matrix .scheme-call-matrix__link {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: var(--space-0);
+    height: auto;
+    min-height: 0;
+    padding: var(--space-0);
+    border-width: 0;
+    color: var(--brand-ink);
+    font: inherit;
+    text-align: left;
+    white-space: normal;
+}
+
+.scheme-call-matrix .scheme-call-matrix__link:hover {
+    background: transparent;
+    color: var(--brand-ink);
+    text-decoration: underline;
+}
+
+/* An employee code in a name: "EMP" and its number stay on one line. */
+.scheme-call-matrix .scheme-call-matrix__code {
+    white-space: nowrap;
+}
+
+/* A showroom's name with "Last refresh" beside it; on a narrow column the
+   badge drops under the name, on the name's own left edge. */
+.scheme-call-matrix .scheme-call-matrix__name {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-2);
+}
+
+/* The caption stays in the visible width while the table scrolls under it. */
+.scheme-call-matrix caption {
+    position: sticky;
+    left: 0;
+    max-width: 100cqi;
+    padding: var(--space-2);
+}
+
+/* My summary: two or three columns that fit a phone, so no minimum width and
+   no sideways scroll; on a wide screen the card stays as narrow as a column
+   of figures reads well. */
+.scheme-call-matrix.scheme-call-matrix--own {
+    max-width: min(100%, calc(var(--space-24) * 5));
+}
+
+.scheme-call-matrix.scheme-call-matrix--own table {
+    min-width: 0;
+}
+
+.scheme-call-matrix.scheme-call-matrix--own tbody th[scope='row'],
+.scheme-call-matrix.scheme-call-matrix--own thead tr:first-child > th:first-child {
+    min-width: 0;
+    max-width: none;
+}
+
+/* "Pending" and "Collection (JewelDB)" head their rows in My summary. */
+.scheme-call-matrix .scheme-call-matrix__rowgroup {
+    background: var(--surface-sunken);
+    color: var(--ink-muted);
+    font-size: var(--fs-2xs);
+    font-weight: var(--font-weight-heading);
+    letter-spacing: var(--letter-spacing-caps-06);
+    text-transform: uppercase;
+}
+
+/* The note under a table: outside the scroller, so it wraps at the screen width. */
+.scheme-call-matrix__note {
+    margin: 0;
+    color: var(--ink-muted);
+    font-size: var(--fs-xs);
+    overflow-wrap: anywhere;
+}
+
+/* A name link's height is its text's, so the touch height is set here; every
+   row of the table is then as tall as a row whose name is a button. */
+@media (pointer: coarse) {
+    .scheme-call-matrix .scheme-call-matrix__link {
+        min-height: var(--touch-target);
     }
 
-    .scheme-call-profile__columns {
+    .scheme-call-matrix:not(.scheme-call-matrix--own) tbody th[scope='row'] {
+        height: calc(var(--touch-target) + var(--space-4));
+    }
+}
+
+/* Below 1024px the opened account is one column. */
+@media (max-width: 63.9375rem) {
+    .scheme-call-profile {
         grid-template-columns: minmax(0, 1fr);
     }
 }
 
+/* Below 905px the tiles are two to a row. */
+@media (max-width: 56.5rem) {
+    .scheme-call-kpis {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
 @media (max-width: 47.9375rem) {
-    .scheme-call-page {
+    .scheme-call-page,
+    .scheme-call-panel {
         gap: var(--space-4);
     }
 
-    .scheme-call-results__head,
-    .scheme-call-profile__identity,
-    .scheme-call-customer360 > header,
-    .scheme-call-profile__section > header,
     .scheme-call-detail-state {
         align-items: stretch;
         flex-direction: column;
     }
 
-    .scheme-call-results__head {
-        padding: var(--card-pad-sm);
+    /* On a phone the call form drops its frame, so the choice buttons get the
+       card's whole width: two short answers share a line, a longer one takes
+       a line of its own, and no label wraps. The buttons of one line share
+       its height. */
+    .scheme-call-form {
+        margin-top: var(--space-0);
+        padding: var(--space-0);
+        border-width: 0;
     }
 
-    .scheme-call-freshness,
-    .scheme-call-profile__actions {
-        justify-content: flex-start;
-        text-align: left;
+    .scheme-call-form .customer360-choices {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: stretch;
     }
 
-    .scheme-call-profile__actions .app-button,
-    .scheme-call-customer360 .app-button,
-    .scheme-call-form__actions .app-button,
-    .scheme-call-detail-state .app-button {
+    .scheme-call-form .customer360-choices > .ax-btn {
+        flex: 1 1 calc(50% - var(--space-1) - var(--app-border-width));
+        width: auto;
+        min-width: auto;
+        padding-inline: var(--space-2);
+        white-space: nowrap;
+    }
+
+    /* On a phone every button of the opened account is as wide as the card. */
+    .scheme-call-form__actions .ax-btn,
+    .scheme-call-profile__call > .ax-btn,
+    .scheme-call-profile__section > .ax-btn,
+    .scheme-call-profile__side > .ax-btn,
+    .scheme-call-detail-state .ax-btn {
         width: 100%;
-        min-height: var(--touch-target);
-    }
-
-    .scheme-call-form__fields {
-        grid-template-columns: minmax(0, 1fr);
-    }
-
-    .scheme-call-form__remark {
-        grid-column: auto;
-    }
-
-    .scheme-call-account-card .mobile-data-card__row {
-        align-items: flex-start;
     }
 }
 
-/* OB-30 (owner 20-Sep-2026, batch 13): the richer meta line under the customer
-   name in the Calling workspace. It wraps its parts instead of pushing the row
-   into a horizontal scroll at 390px, and the separator is drawn, not typed, so
-   a wrapped line never starts with a stray middot. */
-.scheme-call-profile__meta {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-1) var(--space-3);
-    min-width: 0;
-}
+/* At 599px and below the first account to call is on the first screen: the
+   tiles follow the list and its pager, and a tile shows its label and its
+   figure only. */
+@media (max-width: 37.4375rem) {
+    .scheme-call-panel > .scheme-call-kpis {
+        order: 1;
+    }
 
-.scheme-call-profile__meta > span { overflow-wrap: anywhere; }
-
-.scheme-call-profile__meta > span + span::before {
-    content: '·';
-    margin-inline-end: var(--space-3);
-    color: var(--border-strong);
+    .scheme-call-kpis .ax-stat-foot {
+        display: none;
+    }
 }
 
 /* --- bridged from Customer360.css --- */
@@ -1806,11 +1869,9 @@
     .customer-mis-segments > .ax-btn { width: 100%; min-width: 0; height: auto; min-height: var(--control-sm); padding-block: var(--space-1); white-space: normal; }
     .customer360-form-actions.customer-mis-segment-links { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; }
     .customer-mis-segment-links > .customer360-link { display: flex; align-items: center; min-height: var(--touch-target); }
-    /* Scheme Calling's four KPI tiles: two to a row, as on every other page,
-       instead of one tile per row filling the first screen. With an odd count
-       (Reception Visits' five) the headline tile spans the row rather than
-       leaving a lone half tile at the end. */
-    .scheme-call-kpis.app-responsive-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
+    /* KPI tiles two to a row: with an odd count (Reception Visits' five) the
+       headline tile spans the row rather than leaving a lone half tile at
+       the end. */
     :is(.crx .sov-kpis, .scheme-call-kpis) > :first-child:nth-last-child(odd) { grid-column: 1 / -1; }
     /* The Celebrate / Log a call drawer's tap-to-call number is a 44px target
        (the register's own rule is scoped to .crx; the drawer renders outside it). */
@@ -1912,13 +1973,6 @@
     /* Customer 360: the history subtitle carries the caveat "older history
        may be missing"; it wraps instead of ending in "…may be missi…". */
     .customer360-page .ax-pagehead-actions > .ax-list-meta { white-space: normal; overflow: visible; text-overflow: clip; }
-    /* Scheme Calling's Customer 360 facts: "2 bills · ₹1.1 L · last 12 A…"
-       lost its date in a half-width column; a value wraps. */
-    .scheme-call-customer360 dd { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
-    /* A fact beside a two-line one keeps its value right under its label
-       (the fact's own rows stretched to the taller neighbour, dropping "3"
-       10px below "2 bills · ₹1.1 L"). */
-    .scheme-call-customer360 dl > div { align-content: start; }
     /* In a drawer (Link Invoice, Add follow-up) the facts and the notes start
        at the drawer's gutter like the field labels, not 12-14px in. */
     .ax-drawer .customer360-facts,

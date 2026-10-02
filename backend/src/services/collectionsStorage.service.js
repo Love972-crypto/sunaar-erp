@@ -1,7 +1,9 @@
 /* ───────────────────────────────────────────────────────────────────────
    Collections storage — schema + monthly partitions + bulk replace of
    SP_RSO_Daily_Performance rows (COLLECTION) into collections.daily_performance.
-   Mirrors salesStorage.service.js, MINUS RSO-change tracking. Month-grained.
+   Mirrors salesStorage.service.js, MINUS RSO-change tracking. A month is
+   replaced at a time; its rows are DAILY in production (one per day per RSO),
+   so a month's figure is the SUM over the month.
    ─────────────────────────────────────────────────────────────────── */
 
 import fs from 'fs/promises';

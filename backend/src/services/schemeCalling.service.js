@@ -484,12 +484,17 @@ const pendingFiguresOf = (row, installmentsKey) => {
 };
 
 /* The latest sync run, with the finish time of the last run that brought
-   data (a running or failed run has none to show as "updated"). */
+   data (a running or failed run has none to show as "updated"). That run is
+   found through the started_at index, newest first: the log only grows and
+   this statement runs with every list, so it must not read the whole log.
+   Runs do not overlap, so the latest good run by start is also the latest by
+   finish. */
 const SYNC_LOG_SQL = `
             SELECT status, started_at, finished_at, raw_rows, normalized_rows,
                    actionable_rows, missing_branch_ids, error,
-                   (SELECT MAX(finished_at) FROM kitty.scheme_calling_sync_log
-                     WHERE status IN ('success','partial')) AS last_good_at
+                   (SELECT finished_at FROM kitty.scheme_calling_sync_log
+                     WHERE status IN ('success','partial') AND finished_at IS NOT NULL
+                     ORDER BY started_at DESC LIMIT 1) AS last_good_at
               FROM kitty.scheme_calling_sync_log
              ORDER BY started_at DESC LIMIT 1`;
 const syncOf = (row) => (row ? { ...row, last_good_at: row.last_good_at ?? null } : null);
@@ -680,10 +685,17 @@ const listWith = async ({
     const scope = scopeInfoFor(user);
     const registerBuilt = counts.register_built ?? null;
     /* Figures the page cannot stand behind are null, never zeros: the month's
-       register is not built yet, the viewer's scope matches nothing, or none
-       of the viewer's showrooms has scheme data. */
+       register is not built yet, the viewer's scope matches nothing, or the
+       list holds no pending account while the scheme data it would come from
+       has not arrived (for none of the viewer's showrooms, or for the selling
+       showroom the list is filtered to). Pending accounts that are in the
+       list are always counted: they are the rows under the tiles (a
+       showroom's last-known accounts, an RSO's own accounts elsewhere). */
+    const filteredShowroom = branchId === null ? null : roster.find((branch) => Number(branch.id) === branchId);
+    const sourceMissing = (coverage.eligibleShowrooms > 0 && coverage.coveredShowrooms === 0)
+        || (Boolean(filteredShowroom) && filteredShowroom.sells !== false && !presentIds.has(branchId));
     const figuresKnown = registerBuilt !== false && scope.resolved
-        && !(coverage.eligibleShowrooms > 0 && coverage.coveredShowrooms === 0);
+        && !(sourceMissing && !(Number(counts.pending_accounts) > 0));
     return {
         rows: rowsResult.rows.map((row) => ({
             ...withContactState(user, normalizeTask(row), contactColumns),
@@ -1223,10 +1235,13 @@ export const summary = async ({ user, months: rawMonths } = {}) => {
 
     /* A showroom is open in a month once it has started trading by the end of it. */
     const openIn = (activeSince, month) => Boolean(activeSince) && activeSince < `${shiftMonth(month, 1)}-01`;
+    /* A month's rows are shown whatever the opening date says: a collection
+       booked before it is in the month total, so it is in the row too. Only
+       a month without rows reads "not open" or "no rows". */
     const collectionCellsOf = (monthRows, isOpen) => (collectionOk ? Object.fromEntries(months.map((month) => {
-        if (!isOpen(month)) return [month, { state: 'not_open', value: null }];
         const row = monthRows?.get(month);
-        return [month, row ? { state: 'ok', value: numberOrNull(row.collection_value) } : { state: 'no_rows', value: null }];
+        if (row) return [month, { state: 'ok', value: numberOrNull(row.collection_value) }];
+        return [month, { state: isOpen(month) ? 'no_rows' : 'not_open', value: null }];
     })) : null);
     const stateOf = (branch) => {
         if (!branch.activeSince) return 'not_trading';
@@ -1245,17 +1260,24 @@ export const summary = async ({ user, months: rawMonths } = {}) => {
         const sells = branch.sells !== false;
         /* A warehouse is a row only when it has figures of its own. */
         if (!sells && !pendingRow && !monthRows) continue;
-        const state = stateOf(branch);
+        const coverageState = stateOf(branch);
+        /* A warehouse is never a missing showroom on this page (owner request
+           2-Oct-2026): without scheme data it has no state at all. */
+        const state = !sells && coverageState === 'missing' ? null : coverageState;
         /* A covered showroom's figures are current (no task row: real zeros);
-           a missing one keeps its last-known figures, flagged as stale. */
-        const stale = state === 'missing' && Boolean(pendingRow);
+           one without today's data keeps its last-known figures, flagged as
+           stale. Task rows are shown in every other state too (a showroom
+           with no opening date yet, or one in the future): those accounts are
+           on the Calling list and in the grand total, so the rows must hold
+           them. */
+        const stale = coverageState === 'missing' && Boolean(pendingRow);
         const isOpen = (month) => openIn(branch.activeSince, month);
         entries.push({
             id, monthRows, isOpen, sells,
             row: {
                 branch_id: id, showroom_code: branch.code, name: branch.name ?? null, active_since: branch.activeSince,
                 sells, on_roster: true, closed: false, state, stale,
-                pending: state === 'covered' || stale ? summaryPendingOf(pendingRow) : null,
+                pending: state === 'covered' || pendingRow ? summaryPendingOf(pendingRow) : null,
                 collection: collectionCellsOf(monthRows, isOpen),
             },
         });
@@ -1357,7 +1379,9 @@ export const summary = async ({ user, months: rawMonths } = {}) => {
             if (entry.id === null) continue;
             const hasRows = Boolean(entry.monthRows?.has(month));
             if (entry.row.on_roster) {
-                if (!entry.sells || !entry.isOpen(month)) continue;
+                /* Expected once it is open in the month; one with rows before
+                   its opening date is in the total, so it is counted as well. */
+                if (!entry.sells || !(entry.isOpen(month) || hasRows)) continue;
                 eligible += 1;
                 if (hasRows) observed += 1;
             } else if (hasRows) {

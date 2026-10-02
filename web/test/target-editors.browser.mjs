@@ -26,6 +26,12 @@
    so saved values are checked on the card text. Set Scoring's Active switch
    and showroom chips are .ax-check boxes with unchanged accessible names,
    44px targets at 360, and both toggles still reach the save.
+   Manual numbers (owner screenshot, 2-Oct-2026): on Set Scoring the two
+   cards of "<class> · Manual numbers" take the full width, one under the
+   other. GET /targets/score-overrides is answered with synthetic rows (long
+   parameter names, a long note, no note, one RSO with a long name, a row
+   nobody is recorded for), and at every width no cell's text reaches the
+   next cell or leaves its own, and the date-time of "Set by" is one line.
    U225: every Month pick goes through helpers/targetMonthFilter.mjs (inline
    from 600px, the phone Filters sheet below). Section 8 checks all eight
    widths: no horizontal overflow, a 44px Filters button on phones, one card
@@ -154,6 +160,35 @@ const scoringShape = (staffClass) => ({
     params: db.scoring.params, slabs: db.scoring.slabs, showroom_off: db.scoring.showroom_off, manual: db.scoring.manual,
     config_version: scoringVersion(staffClass), branches: BRANCHES,
 });
+/* Manual numbers (Set Scoring, admins only). Fixed synthetic rows, shaped as
+   getScoreOverrides (targets.service.js) answers: the active parameters, who
+   a number can be set for, and the numbers set. 07:41Z is 13:11 IST. */
+const MANUAL_LONG_PARAM = 'Mystery audit and grooming standards of the whole showroom floor team';
+const MANUAL_LONG_RSO = 'Synthetic Raghuvendra Pratap Singh Chauhan · QA-101 · QA1';
+const scoreOverridesShape = (staffClass) => {
+    const all = staffClass === 'rso' ? 'Everyone (all RSOs)' : 'Every showroom';
+    const one = staffClass === 'rso' ? { subject: 'E:QA-101', label: MANUAL_LONG_RSO } : { subject: 'B:1', label: 'QA1 · Synthetic One' };
+    return {
+        scheme: schemeOf(), locked: db.locked, staff_class: staffClass,
+        params: [
+            { param_key: 'google_review_value', label: 'Google Review In Value', section: 1, weightage: '15.00000000' },
+            { param_key: 'mystery_grooming', label: MANUAL_LONG_PARAM, section: 2, weightage: '12.50000000' },
+            { param_key: 'sale_ach', label: 'Sale achievement', section: 1, weightage: 60 },
+        ],
+        subjects: [{ subject: '*', label: all }, one],
+        overrides: [
+            { param_key: 'google_review_value', param_label: 'Google Review In Value', param_active: true, subject: '*', subject_label: all,
+                score: 12.5, note: 'Stopped from 15 Sep', updated_by: 'Synthetic Administrator', updated_at: '2026-10-01T07:41:00.000Z' },
+            { param_key: 'mystery_grooming', param_label: MANUAL_LONG_PARAM, param_active: true, subject: one.subject, subject_label: one.label,
+                score: 7.25, note: 'The audit agency did not visit this showroom in the second half of the month, so the first-half number is carried for the whole month.',
+                updated_by: 'Synthetic Administrator With A Long Name', updated_at: '2026-10-02T04:05:00.000Z' },
+            { param_key: 'sale_ach', param_label: 'Sale achievement', param_active: true, subject: one.subject, subject_label: one.label,
+                score: 60, note: null, updated_by: 'synthetic.administrator@example.test', updated_at: '2026-09-30T18:29:00.000Z' },
+            { param_key: 'old_param', param_label: 'Walk-in conversion', param_active: false, subject: '*', subject_label: all,
+                score: 3, note: null, updated_by: null, updated_at: null },
+        ],
+    };
+};
 const kittyShape = (forMonth) => ({ month: forMonth, default: db.kitty.default, perScheme: db.kitty.perScheme, fingerprint: kittyPrint() });
 
 const refuse = (status, code, message, details = {}) => ({ status, body: { ...details, message, code } });
@@ -416,6 +451,7 @@ const handleRoute = async (route) => {
             };
             return json({ ...scoringShape(body.staff_class), skipped: [] });
         }
+        case 'GET /targets/score-overrides': return json(scoreOverridesShape(params.get('staff_class')));
         case 'GET /targets/incentive-payout': return json({
             scheme: { status: 'locked' }, locked: true, finalized: false, grandTotal: db.grandTotal,
             rows: [{ rso_key: 'E:QA-101', emp_code: 'QA-101', name: 'Synthetic RSO 1', branch_id: 1, branch_code: 'QA1', total: db.grandTotal, heads: { diamond: { total: db.grandTotal } } }],
@@ -540,6 +576,150 @@ try {
         assert.equal(count(signature) - before, 1, `${label}: expected one ${signature}`);
         savedOk(signature, label);
     };
+
+    /* Manual numbers on Set Scoring (owner screenshot, 2-Oct-2026: a long
+       parameter name ran over the next column, the "Set by" date broke in
+       two, six columns sat in a half-width card). Measured on the page as it
+       is: every text box of a cell (and its Remove button) stays inside the
+       cell and clear of the next cell on the same line, the date-time is one
+       line, and both cards take the full width, one under the other. */
+    const measureManualNumbers = () => page.evaluate(() => {
+        const px = (value) => Math.round(value * 10) / 10;
+        const box = (r) => ({ left: px(r.left), right: px(r.right), top: px(r.top), bottom: px(r.bottom), width: px(r.right - r.left), height: px(r.bottom - r.top) });
+        /* The boxes of what a cell shows: each line of its text, and its button. */
+        const shownRects = (el) => {
+            const rects = [];
+            const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+            for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+                if (!node.nodeValue.trim()) continue;
+                const range = document.createRange();
+                range.selectNodeContents(node);
+                rects.push(...[...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0));
+            }
+            for (const control of el.querySelectorAll('button')) rects.push(control.getBoundingClientRect());
+            return rects;
+        };
+        const union = (rects) => (rects.length ? box({
+            left: Math.min(...rects.map((r) => r.left)), right: Math.max(...rects.map((r) => r.right)),
+            top: Math.min(...rects.map((r) => r.top)), bottom: Math.max(...rects.map((r) => r.bottom)),
+        }) : null);
+        const lines = (el) => new Set(shownRects(el).map((r) => Math.round(r.top))).size;
+        const lineHeight = (el) => {
+            const cs = getComputedStyle(el);
+            return Number.parseFloat(cs.lineHeight) || Number.parseFloat(cs.fontSize) * 1.5;
+        };
+        const form = document.getElementById('tgs-score-override-new');
+        const list = document.getElementById('tgs-score-override-list');
+        const table = list.querySelector('table');
+        const rows = [...table.querySelectorAll('tbody tr')].map((tr) => [...tr.children].map((cell) => {
+            const before = getComputedStyle(cell, '::before').content;
+            const button = cell.querySelector('button');
+            return {
+                name: cell.matches('th') ? 'Parameter' : (cell.dataset.label || 'Remove'),
+                text: (cell.innerText || '').trim().replace(/\s+/g, ' '),
+                cell: box(cell.getBoundingClientRect()),
+                shown: union(shownRects(cell)),
+                scrollWidth: cell.scrollWidth, clientWidth: cell.clientWidth,
+                label: before && before !== 'none' && before !== 'normal' ? before.replace(/^"|"$/g, '') : null,
+                button: button ? box(button.getBoundingClientRect()) : null,
+            };
+        }));
+        const whens = [...table.querySelectorAll('.tgs-tiers__when')].map((el) => ({
+            text: el.textContent, lines: lines(el), height: px(el.getBoundingClientRect().height), lineHeight: px(lineHeight(el)),
+            color: getComputedStyle(el).color, cellColor: getComputedStyle(el.closest('td')).color,
+        }));
+        const figures = [...table.querySelectorAll('.tgs-tiers__fig')].map((el) => ({ text: el.textContent, lines: lines(el) }));
+        const whos = [...table.querySelectorAll('.tgs-tiers__who')].map((el) => ({ text: el.textContent, lines: lines(el) }));
+        const controls = [...form.querySelectorAll('.tgs-fields .ax-field-input')].map((el) => ({
+            name: el.getAttribute('aria-label') || el.labels?.[0]?.textContent || el.id, ...box(el.getBoundingClientRect()),
+        }));
+        const save = [...form.querySelectorAll('button')].find((el) => el.textContent.trim() === 'Save number');
+        const head = table.querySelector('thead');
+        return {
+            stacked: getComputedStyle(table).display !== 'table',
+            headShown: Boolean(head) && getComputedStyle(head).display !== 'none',
+            grid: box(form.parentElement.getBoundingClientRect()),
+            formCard: box(form.getBoundingClientRect()), listCard: box(list.getBoundingClientRect()),
+            formBody: box(form.querySelector('.tgs-card__body').getBoundingClientRect()),
+            rows, whens, whos, figures, controls, save: save ? box(save.getBoundingClientRect()) : null,
+            pageFits: document.documentElement.scrollWidth <= window.innerWidth + 1,
+        };
+    });
+    const assertManualNumbers = async (width, where) => {
+        const at = `manual numbers at ${width} (${where})`;
+        await page.locator('#tgs-score-override-list tbody tr').first().waitFor();
+        await page.evaluate(async () => { await document.fonts?.ready; });
+        const m = await measureManualNumbers();
+        assert.equal(m.rows.length, 4, `${at}: ${m.rows.length} rows`);
+        assert.equal(m.pageFits, true, `${at}: the page scrolls sideways`);
+        /* Both cards: the whole width of the section, one under the other. */
+        for (const [name, card] of [['Set a number', m.formCard], ['Numbers set this month', m.listCard]]) {
+            assert.ok(Math.abs(card.left - m.grid.left) <= 1 && Math.abs(card.right - m.grid.right) <= 1,
+                `${at}: "${name}" is not the full width of the section: ${JSON.stringify(card)} in ${JSON.stringify(m.grid)}`);
+        }
+        assert.ok(m.listCard.top >= m.formCard.bottom, `${at}: the list is not under the form`);
+        for (const [index, cells] of m.rows.entries()) {
+            const row = `${at}, row ${index + 1}`;
+            assert.deepEqual(cells.map((cell) => cell.name), ['Parameter', 'For', 'Number', 'Note', 'Set by', 'Remove'], `${row}: cells`);
+            for (const cell of cells) {
+                assert.ok(cell.shown, `${row}: "${cell.name}" shows nothing`);
+                assert.ok(cell.shown.left >= cell.cell.left - 1 && cell.shown.right <= cell.cell.right + 1,
+                    `${row}: "${cell.name}" (${cell.text}) is wider than its cell: shown ${cell.shown.left}..${cell.shown.right}, cell ${cell.cell.left}..${cell.cell.right}`);
+                assert.ok(cell.scrollWidth <= cell.clientWidth + 1, `${row}: "${cell.name}" overflows its cell (${cell.scrollWidth} > ${cell.clientWidth})`);
+            }
+            /* Cells on one line, left to right: neither the cells nor what they show overlap. */
+            const byLeft = [...cells].sort((a, b) => a.cell.left - b.cell.left);
+            for (let i = 0; i < byLeft.length; i += 1) {
+                for (let j = i + 1; j < byLeft.length; j += 1) {
+                    const prev = byLeft[i];
+                    const next = byLeft[j];
+                    const sameLine = Math.min(prev.cell.bottom, next.cell.bottom) - Math.max(prev.cell.top, next.cell.top) > 1;
+                    if (!sameLine) continue;
+                    assert.ok(prev.shown.right <= next.shown.left + 1,
+                        `${row}: "${prev.name}" (${prev.text}) reaches ${prev.shown.right}, past the start of "${next.name}" at ${next.shown.left}`);
+                    assert.ok(prev.cell.right <= next.cell.left + 1, `${row}: the "${prev.name}" cell overlaps the "${next.name}" cell`);
+                }
+            }
+        }
+        /* "Set by": the name, then the date-time on ONE line, muted. Nobody recorded: only the dash. */
+        assert.deepEqual(m.whens.map((when) => when.text), ['01 Oct 2026, 13:11 IST', '02 Oct 2026, 09:35 IST', '30 Sep 2026, 23:59 IST'], `${at}: date-times`);
+        for (const when of m.whens) {
+            assert.equal(when.lines, 1, `${at}: "${when.text}" is on ${when.lines} lines`);
+            assert.ok(when.height <= when.lineHeight + 1, `${at}: "${when.text}" is ${when.height}px tall, one line is ${when.lineHeight}px`);
+            assert.notEqual(when.color, when.cellColor, `${at}: the date-time is not muted`);
+        }
+        assert.equal(m.whos[0].text, 'Synthetic Administrator');
+        assert.equal(m.whos[0].lines, 1, `${at}: a short name is on ${m.whos[0].lines} lines`);
+        assert.equal(m.rows[3][4].text, '—', `${at}: a number nobody is recorded for shows "${m.rows[3][4].text}"`);
+        assert.equal(m.rows[2][3].text, '—', `${at}: a missing note shows "${m.rows[2][3].text}"`);
+        for (const figure of m.figures) assert.equal(figure.lines, 1, `${at}: the number "${figure.text}" is on ${figure.lines} lines`);
+        assert.equal(m.figures[0].text, '12.5 of 15');
+        /* The form's controls and Save stay inside the card. */
+        assert.equal(m.controls.length, 4, `${at}: ${m.controls.length} controls`);
+        for (const control of [...m.controls, m.save]) {
+            assert.ok(control && control.left >= m.formBody.left - 1 && control.right <= m.formBody.right + 1, `${at}: a form control leaves the card: ${JSON.stringify(control)}`);
+        }
+        return m;
+    };
+    /* The Shell scrolls inside .ax-screen-body: the viewport is made as tall
+       as the page for the shot of one section, then put back. */
+    const sectionShot = async (locator, file) => {
+        const viewport = page.viewportSize();
+        const extra = await page.evaluate(() => {
+            const scroller = [...document.querySelectorAll('.ax-screen-body')].find((el) => el.scrollHeight > el.clientHeight + 1);
+            return scroller ? scroller.scrollHeight - scroller.clientHeight : 0;
+        });
+        if (extra > 0) await page.setViewportSize({ width: viewport.width, height: Math.min(viewport.height + extra, 8000) });
+        try {
+            await locator.screenshot({ path: file, animations: 'disabled' });
+        } finally {
+            if (extra > 0) {
+                await page.setViewportSize(viewport);
+                await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+            }
+        }
+    };
+    const spread = (values) => Math.round((Math.max(...values) - Math.min(...values)) * 10) / 10;
 
     for (const width of [360, 1440]) {
         await page.setViewportSize({ width, height: 900 });
@@ -1019,6 +1199,49 @@ try {
         await waitEnabled(button('Edit'));
         const scoringLoadedVersion = scoringVersion('rso');
         await recordOverflow(`scoring read-only ${width}`);
+
+        /* Manual numbers (admin): the list and the one-line form, before any edit. */
+        const manual = await assertManualNumbers(width, 'as loaded');
+        await sectionShot(page.locator('#tgx-score-overrides'), path.join(output, `manual-numbers-${width}.png`));
+        if (width === 1440) {
+            assert.equal(!manual.stacked && manual.headShown, true, 'manual numbers at 1440: the list is not a table with its column headers');
+            /* Parameter, For, Number and Note on one line: one top edge, one height. */
+            const oneLine = (controls, state) => {
+                assert.ok(spread(controls.map((control) => control.top)) <= 1 && spread(controls.map((control) => control.height)) <= 1,
+                    `manual numbers at 1440 (${state}): the four controls differ: ${JSON.stringify(controls)}`);
+                for (let i = 1; i < controls.length; i += 1) assert.ok(controls[i - 1].right <= controls[i].left + 1, `manual numbers at 1440 (${state}): controls overlap`);
+            };
+            oneLine(manual.controls, 'help under Number');
+            assert.ok(manual.save.top >= Math.max(...manual.controls.map((control) => control.bottom)), 'manual numbers at 1440: Save number is not under the fields');
+            assert.ok(Math.abs(manual.save.right - manual.controls[3].right) <= 1, `manual numbers at 1440: Save number does not end where the last field ends: ${JSON.stringify(manual.save)}`);
+            /* A refused number puts its message under the Number field; no control moves, nothing is sent. */
+            const form = page.locator('#tgs-score-override-new');
+            await form.getByRole('combobox', { name: 'Parameter', exact: true }).click();
+            await page.getByRole('option', { name: 'Google Review In Value · out of 15', exact: true }).click();
+            await form.getByText('Out of 15, its weightage', { exact: true }).waitFor();
+            await byId('score-override-number').fill('99');
+            await form.getByRole('button', { name: 'Save number', exact: true }).click();
+            await form.getByText('Use a number from 0 to the weightage, 15.', { exact: true }).waitFor();
+            oneLine((await measureManualNumbers()).controls, 'error under Number');
+            assert.equal(count('PUT /targets/score-overrides'), 0, 'manual numbers: a number above the weightage was sent');
+            await byId('score-override-number').fill('');
+        } else {
+            /* A phone: each row is labelled pairs under the parameter name, Remove is a 44px target. */
+            assert.equal(manual.stacked, true, 'manual numbers at 360: the list is still a table');
+            assert.equal(manual.headShown, false, 'manual numbers at 360: the column headers show beside the pair labels');
+            for (const [index, cells] of manual.rows.entries()) {
+                const row = `manual numbers at 360, row ${index + 1}`;
+                assert.deepEqual(cells.map((cell) => cell.label), [null, 'For', 'Number', 'Note', 'Set by', null], `${row}: pair labels`);
+                assert.ok(cells[5].button && cells[5].button.height >= 44 && cells[5].button.width >= 44, `${row}: Remove is ${JSON.stringify(cells[5].button)}`);
+                assert.ok(cells[0].cell.width >= cells[1].cell.width + cells[2].cell.width, `${row}: the parameter name is not the full row`);
+                assert.ok(cells[1].cell.top >= cells[0].cell.bottom, `${row}: the pairs are not under the parameter name`);
+            }
+            assert.ok(spread(manual.controls.map((control) => control.left)) <= 1 && spread(manual.controls.map((control) => control.width)) <= 1,
+                `manual numbers at 360: the stacked fields differ: ${JSON.stringify(manual.controls)}`);
+        }
+        report.checks.push({ width, page: 'scoring manual numbers', layout: manual.stacked ? 'labelled pairs' : 'table', fullWidthCards: 'pass', noCellOverlap: 'pass',
+            dateTimeOneLine: 'pass', controlsShareTopAndHeight: width === 1440 ? 'pass' : 'stacked, one per line', noSidewaysScroll: 'pass',
+            listCard: manual.listCard, rows: manual.rows.map((cells) => cells.map((cell) => ({ name: cell.name, cell: [cell.cell.left, cell.cell.right], shown: [cell.shown.left, cell.shown.right] }))) });
         await button('Edit').click();
         const label0 = byId(fieldId('score', 'p', 0, 'label'));
         await label0.fill('');
@@ -1169,6 +1392,7 @@ try {
         { name: 'payout', path: '/sales/incentive', ready: () => button('Finalize & Save'), cards: null },
         { name: 'achievement', path: '/sales/achievement', ready: null, cards: null },
     ];
+    const manualLayouts = [];
     for (const width of [360, 390, 430, 768, 1024, 1280, 1440, 1920]) {
         await page.setViewportSize({ width, height: 900 });
         for (const item of monthPages) {
@@ -1177,6 +1401,10 @@ try {
             if (item.ready) await waitEnabled(item.ready());
             await monthFilter.bar().waitFor();
             assert.equal(await noOverflow(), true, `${item.name}: horizontal overflow at ${width}`);
+            if (item.name === 'scoring') {
+                const manual = await assertManualNumbers(width, 'width sweep');
+                manualLayouts.push({ width, layout: manual.stacked ? 'labelled pairs' : 'table', listCard: manual.listCard.width });
+            }
             if (monthFilter.phone()) {
                 assert.equal(await monthFilter.inline().isVisible(), false, `${item.name}: inline Month visible at ${width}`);
                 const box = await monthFilter.trigger().boundingBox();
@@ -1210,6 +1438,8 @@ try {
         report.checks.push({ width, page: 'month filter + card grid', pages: monthPages.length, overflow: 'none',
             placement: monthFilter.phone() ? 'phone Filters sheet, 44px button' : 'inline', cleanPickChangesMonth: 'pass' });
     }
+
+    report.checks.push({ page: 'scoring manual numbers', widthSweep: manualLayouts, noCellOverlap: 'pass', dateTimeOneLine: 'pass' });
 
     /* ── 9. Phone layout (owner 24-Sep-2026): every editor read-only and,
        where it has one, in edit mode, on a touch phone at 360 / 390 / 430. ── */

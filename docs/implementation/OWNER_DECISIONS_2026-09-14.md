@@ -443,3 +443,52 @@ The owner asked Cursor for a new UI/UX (batch 18). Cursor also did several thing
 | Smaller restore choices (SH-03, C360-02/FU-01/FU-02, CEL-04, SKD-01, "/" search) | These are decided under the 25-Sep "restore everything, in the new design" decision, without a separate question. The side navigation between 905 and 1239px gets an expand control, so labels can be reached. Selected tabs and chosen answers are visibly selected, using the new design's own selected style (not the old ink fill). "Correct date" works on past-month rows where the server allows it, as before. The stock drill-down order buttons are visible without expanding each card, as before. The "/" search shortcut comes back. |
 | Vendor Turn verdicts for vendors with blank figures | Unchanged for now. A vendor with nothing received on net stays Slow. A sold-out vendor with no first-arrival date stays Fast: the verdict uses a hidden 1-month basis, while its turn now reads "Not reported". This is listed for the owner's review; the verdict rules were not changed. |
 | Who sees what in the Sales Dashboard "New vs Existing customers" card (asked directly, 25-Sep-2026) | **As per the hierarchy** ("Yes As per Heracy"). An RSO sees it for **their own customers**, labelled "My customers": the customers on the bills that carry one of their sales lines in the period (matched by the emp code in the RSO name, the same rule as their own sales and achievement), and their own Kitty enrolments. A bill shared with another RSO is on both RSOs' cards, but each counts only the value of their own lines on it, exactly as their own sales and achievement already do, so the card never shows more than the sales beside it. New, Existing or History unknown is still decided by every earlier purchase in their showrooms, not only their own. A manager, floor manager or branch manager sees their showroom(s) and an admin sees all, exactly as before. An RSO with no bills in the period sees a real zero; an RSO account without an employee code is told its customers cannot be identified, never shown zeros. |
+
+## Twenty-second batch (2-Oct-2026, Scheme Calling made simple, and the Manual numbers table)
+
+The owner's request, word for word: **"Schemen calling me Employee ka khna h ki calling ke liye bhut he jyada complex hain. to ek baar dekho hum UI me kya kya dikha rhe h. hame sirf Open Account dikhana h jiski Installment Pending h yaha. showroom wise kitna amount pending hain rso wise bhi yaha alag page nhi lena hame tab bna lenge sath he kis month me kitna payemnt aaya wo bhi pta chal jaye abhi bhut he jyada complex bta rha h employee"** (staff say Scheme Calling is far too complex for calling. Look at what the screen shows. Show only open accounts that have a pending installment. Show how much is pending showroom-wise and RSO-wise; not on a separate page, make tabs. Also show how much payment came in which month.)
+
+The owner gave the request, not the nine rows below. D1 to D9 are the decisions taken from those words to build the screen. Where the words did not settle a point, the narrower reading was built and the point is listed under "Still open" for the owner.
+
+| Topic | Decision |
+|---|---|
+| D1. What the list shows | **Only this month's open accounts that have a pending installment.** The Calling Month and Installment Status filters are removed. One exception is kept: a link from Customer 360 or the work queue for one customer shows every open account of that customer, including accounts with nothing pending, under a banner that says so. |
+| D2. One page with tabs, no new page | The route stays `/crm/scheme-calling`, with no new menu entry. Tabs: **Calling list**, **Showroom-wise**, **RSO-wise**. An RSO login sees **Calling list** and **My summary**. |
+| D3. Pending amount | **Pending installments × installment amount.** It is a calculation, not a figure from JewelDB, and the screen says "calculated". When some accounts have no installment amount the figure says how many it covers ("n of m accounts"); an account without an installment amount adds nothing and is not counted as zero. |
+| D4. "Which month, how much payment came" | Month columns headed **Collection (JewelDB)** beside the pending figures on the two summary tabs. The figure is `collection_value` (collection less new enrolment) summed per calendar month, newest month first, the current month marked "so far". A showroom's figure is the same Collection figure the Sales dashboard shows. An RSO's row is per showroom, so it can differ from that RSO's Achievement figure, which adds all showrooms. |
+| D5. What was removed from an opened account | The "Purchases and linked records" block, the meta line under the customer name (eligible bills, customer since), "Scheme account history", "Maturity amount (JewelDB)", and the repeated identity and summary facts. An "Open Customer 360" link stays for anyone who may open that customer. |
+| D6. The call form | The owner's two steps stay (batch 9, "Calling: call log steps": did the call connect, then what the customer said), as one-tap choice buttons with nothing pre-selected. The form is the first thing in an opened account. "Paid / resolved" is also offered after Connected. |
+| D7. Calling order | The list is in the order to call: callbacks due, not called yet, try again, call on a later date, done for this month. A do-not-contact customer is "done". After a save the account closes and moves to its group, so the next account to call is the top row. |
+| D8. What an RSO sees on the summary | **Only their own figures.** This is the narrower reading of OQ-13 (batch 5), which was written for the target and Kitty dashboards. A "Showroom total (all RSOs)" line is not shown; whether to add it is the owner's call. |
+| D9. Warehouse | A warehouse (branch flag `sells = FALSE`) is never a "missing showroom" on this page. It is found by the flag, never by a branch code (owner rule of 1-Oct-2026, batch 20). |
+
+**What these decisions replace, on this screen only.**
+
+| Earlier decision | What changes |
+|---|---|
+| Batch 10, "11 small visual and label choices": the Scheme Calling block is "Purchases and linked records" | The block is no longer on Scheme Calling (D5). The same information is still on Customer 360, which the opened account links to. |
+| Batch 13, "Calling workspace meta line (DESIGN-R3-G2-FU7)": show the eligible-bill count and "customer since" under the customer name | The meta line is no longer on Scheme Calling (D5). The decision still stands for the Customer Follow-ups workspace. |
+| Batch 9, "Kitty amounts", and batch 10, "Kitty 'paid to date'": no due, overdue or redeemed figures until the owner confirms the JewelDB fields | The hold is lifted **only for the calculated pending amount** of D3. Every other held figure stays held: Customer 360 still shows no due, overdue or redeemed amount, and the JewelDB collection figure keeps its source name. |
+
+**Still open - for the owner.** None of these is built.
+
+| Question | Why it is asked |
+|---|---|
+| One call entry for a customer with several pending accounts | On 2-Oct-2026 the current register held 9,648 pending accounts belonging to 6,259 customers (counted once, by a read-only query of the production database made while planning this work; see the implementation log). Today a call is saved on each account; the opened account lists the customer's other pending accounts and says "Save the call on each account." |
+| Must "Kitty payment promised" carry a date? | Today the payment date is optional. A promise with no date goes to "Try again". |
+| The confirmed meaning of JewelDB's collection figure | The screen shows it under its source name, "Collection (JewelDB)", as the dashboards do. |
+| Hindi labels | The screen is in English, like the rest of the application. |
+| A faster export | The Calling list CSV reads the list 50 accounts at a time. |
+| Past months' registers on screen | The screen shows the current month only. Past months stay in the database and are no longer selectable here. |
+| "Showroom total (all RSOs)" for an RSO login | See D8. |
+| One word for accounts without an RSO | The RSO-wise tab says "Unassigned"; the Calling list's RSO filter says "No RSO on the account". The review left the choice of one word to the owner. |
+
+Nothing in this batch was checked on real data, and nothing was deployed.
+
+**Numbers set this month (Set Scoring), same day.** The owner sent a screenshot of the "Numbers set this month" table on Set Scoring → Manual numbers with the words: "ek ye bhi thorda thik krna Numbers set this month wala ui sa". In the screenshot the parameter name ran over the next column and the "Set by" date broke in the middle.
+
+| Topic | Decision |
+|---|---|
+| Long names in the table | A long parameter or RSO name wraps inside its own column. It no longer runs into the next column. |
+| Width of the two cards | "Set a number" and "Numbers set this month" each take the full width of the section, one under the other. The four fields of "Set a number" sit on one line on a computer, two by two on a tablet and one per line on a phone. |
+| "Set by" | Two lines: the name, then the date and time on a line of its own that never breaks. |
