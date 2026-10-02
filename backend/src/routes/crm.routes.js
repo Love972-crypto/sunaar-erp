@@ -108,10 +108,16 @@ router.patch('/follow-ups/:taskId', allowSchemeCalling, workflows.update);
 router.post('/follow-ups/:taskId/calls', allowSchemeCalling, workflows.call);
 
 router.get('/scheme-calling/filter-options', allowSchemeCalling, schemeCalling.filterOptions);
+/* Pending per showroom and per RSO with month-wise collection, in the same
+   scope as the register. Fixed path, so it precedes /:taskId. */
+router.get('/scheme-calling/summary',        allowSchemeCalling, schemeCalling.summary);
 /* The register; ?callbackStatus=due_today|overdue narrows it to promised
-   callbacks (CRM-07, current month only). */
+   callbacks (CRM-07, current month only); ?queue= narrows it to one calling
+   group and ?order=queue puts it in calling order. */
 router.get('/scheme-calling',                allowSchemeCalling, schemeCalling.list);
 router.get('/scheme-calling/:taskId',        allowSchemeCalling, schemeCalling.detail);
+/* The call form's read of an opened account, beside the POST that saves it. */
+router.get('/scheme-calling/:taskId/calls',  allowSchemeCalling, schemeCalling.callSheet);
 router.post('/scheme-calling/:taskId/calls', allowSchemeCalling, schemeCalling.appendCall);
 
 router.get('/celebrations',                allowCeleb,       celeb.list);

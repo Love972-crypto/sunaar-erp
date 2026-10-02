@@ -38,7 +38,21 @@ export const list = async (req, res) => {
             callbackStatus: req.query.callbackStatus,
             q: req.query.q,
             customerId: req.query.customerId,
+            /* Call status group and the calling order (current month only);
+               the service refuses anything else with field 'queue' / 'order'. */
+            queue: req.query.queue,
+            order: req.query.order,
             page,
+        }));
+    } catch (error) { fail(res, error); }
+};
+
+/* Showroom-wise and RSO-wise pending with month-wise collection. */
+export const summary = async (req, res) => {
+    try {
+        res.json(await schemeCalling.summary({
+            user: req.user,
+            months: req.query.months,
         }));
     } catch (error) { fail(res, error); }
 };
@@ -55,6 +69,16 @@ export const filterOptions = async (req, res) => {
 export const detail = async (req, res) => {
     try {
         res.json(await schemeCalling.detail({
+            user: req.user,
+            taskId: req.params.taskId,
+        }));
+    } catch (error) { fail(res, error); }
+};
+
+/* The lean read behind the call form of an opened account. */
+export const callSheet = async (req, res) => {
+    try {
+        res.json(await schemeCalling.callSheet({
             user: req.user,
             taskId: req.params.taskId,
         }));

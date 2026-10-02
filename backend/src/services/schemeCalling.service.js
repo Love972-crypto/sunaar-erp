@@ -1,7 +1,7 @@
 /* CRM monthly scheme-calling register.
    - task owner = scheme-origin RSO employee code
    - admin: all; manager: assigned branches; user: own scheme RSO code
-   - operational lists are fixed at 15 rows
+   - operational lists are fixed at PAGINATION_PAGE_SIZE rows
    - events are append-only and prior months are read-only
    - a call append is idempotent per request key and refuses a stale writer
      (409) when another agent saved first
@@ -177,6 +177,55 @@ export const callbackPredicate = (callbackStatus, eventAlias, dayRef, carriedCyc
     return `COALESCE(${eventAlias}.call_status, CASE WHEN ${carried} THEN lv.call_status END) IN ${FOLLOW_UP_DATE_STATUS_SQL}
         AND COALESCE(${eventAlias}.follow_up_date, CASE WHEN ${carried} THEN lv.follow_up_date END) ${comparison} ${dayRef}::date`;
 };
+
+/* ─── Calling order (owner request 2-Oct-2026) ──────────────────────────
+   Every account of the current register is in exactly one group, in the
+   order staff work them: a promised callback that is due, an account nobody
+   has called this month, an attempt to repeat, a callback for a later day,
+   and an account that needs no call. One definition serves the order, the
+   Call status filter, the counts and the row. */
+export const QUEUE_GROUPS = Object.freeze(['callback_due', 'not_called', 'retry', 'waiting', 'closed']);
+const QUEUE_GROUP_SET = new Set(QUEUE_GROUPS);
+
+/* The promise an account stands on: this month's latest call, or the one
+   carried from last month while this month has none (alias lv). */
+const promisedStatusSql = (cycleRef) => `COALESCE(ev.call_status, CASE WHEN ${carriedActiveSql(cycleRef)} THEN lv.call_status END)`;
+const promisedDateSql = (cycleRef) => `COALESCE(ev.follow_up_date, CASE WHEN ${carriedActiveSql(cycleRef)} THEN lv.follow_up_date END)`;
+
+/* SQL CASE giving the group of a current-register task. It reads ev (latest
+   event), lv (carriedEventJoin) and cu (contactJoinSql), so it is valid only
+   where all three are joined; `$1` is the first day of the register month and
+   `$2` the IST business date. A do-not-contact customer is never called, so
+   the account is 'closed'. A promise with no date has nothing to wait for and
+   is tried again. For any other customer 'callback_due' is the two callback
+   states of callbackPredicate together (due today or overdue). */
+const queueGroupSql = (contactColumns) => `CASE
+        WHEN ${contactRestrictedSql('cu', contactColumns)} THEN 'closed'
+        WHEN ${promisedStatusSql('$1')} IN ${FOLLOW_UP_DATE_STATUS_SQL} THEN
+             CASE WHEN ${promisedDateSql('$1')} IS NULL THEN 'retry'
+                  WHEN ${promisedDateSql('$1')} <= $2::date THEN 'callback_due'
+                  ELSE 'waiting' END
+        WHEN COALESCE(ev.call_status, 'pending') = 'pending' THEN 'not_called'
+        WHEN ev.call_status IN ('no_answer', 'busy') THEN 'retry'
+        ELSE 'closed'
+    END`;
+
+/* The register's own order: pending first, then draw date passed, then draw
+   date. A saved call never moves a row in it, so a page walk stays complete. */
+const REGISTER_ORDER_SQL = `ORDER BY (t.pending_installments > 0) DESC,
+                     (t.pending_installments > 0 AND t.draw_date < $2::date) DESC NULLS LAST,
+                     t.draw_date ASC NULLS LAST, t.customer_name ASC NULLS LAST, t.id`;
+
+/* Calling order: the groups in QUEUE_GROUPS order; callbacks due by promised
+   date, attempts to repeat by the oldest attempt first, then the register's
+   own order. A saved call moves a row to another group, so this order is not
+   stable across pages. */
+const queueOrderSql = (queueGroup) => `ORDER BY (t.pending_installments > 0) DESC NULLS LAST,
+                     CASE (${queueGroup}) ${QUEUE_GROUPS.map((group, rank) => `WHEN '${group}' THEN ${rank}`).join(' ')} END,
+                     CASE WHEN (${queueGroup}) = 'callback_due' THEN ${promisedDateSql('$1')} END ASC NULLS LAST,
+                     CASE WHEN (${queueGroup}) = 'retry' THEN ev.created_at END ASC NULLS LAST,
+                     (t.pending_installments > 0 AND t.draw_date < $2::date) DESC NULLS LAST,
+                     t.draw_date ASC NULLS LAST, t.customer_name ASC NULLS LAST, t.id`;
 const CYCLE_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 const YMD_RE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const REQUEST_KEY_RE = /^[A-Za-z0-9_-]{16,100}$/;
@@ -255,6 +304,32 @@ const parseCallbackStatus = (value, cycle) => {
     return status;
 };
 
+/* The calling order and the Call status filter read today's callbacks and a
+   promise carried from last month, so both apply to the current register
+   only. Absent or empty: the register's own order, no filter. */
+const parseOrder = (value, cycle) => {
+    const order = String(value ?? '').trim();
+    if (!order) return null;
+    if (order !== 'queue') fail('Invalid order.', 400, { field: 'order' });
+    if (cycle !== currentCycleMonth()) {
+        fail('The calling order applies to the current calling month only.', 400, { field: 'order' });
+    }
+    return order;
+};
+
+const parseQueue = (value, cycle) => {
+    const queue = String(value ?? '').trim();
+    if (!queue) return null;
+    if (!QUEUE_GROUP_SET.has(queue)) fail('Invalid queue.', 400, { field: 'queue' });
+    if (cycle !== currentCycleMonth()) {
+        fail('Call status filters apply to the current calling month only.', 400, { field: 'queue' });
+    }
+    return queue;
+};
+
+const ALL_SHOWROOM_ROLES = ['super_admin', 'admin'];
+const SHOWROOM_MANAGER_ROLES = ['branch_manager', 'manager', 'floor_manager'];
+
 /** Scope predicate for an arbitrary task alias. */
 const scopeFor = (user, alias, startIndex) => {
     if (user && ['super_admin', 'admin'].includes(user.role)) {
@@ -285,6 +360,22 @@ const scopeFor = (user, alias, startIndex) => {
         };
     }
     return { sql: 'AND 1=0', params: [], nextIndex: startIndex };
+};
+
+/* What the viewer's figures cover, for the page: every showroom, their own
+   showrooms, or their own RSO code. `resolved` is false when the scope
+   matches nothing (an RSO login with no employee number, a manager with no
+   showroom): such a viewer has no figures, which is not the same as zero. */
+const scopeInfoFor = (user) => {
+    const role = user?.role;
+    let kind = 'own';
+    if (ALL_SHOWROOM_ROLES.includes(role)) kind = 'all';
+    else if (SHOWROOM_MANAGER_ROLES.includes(role)) kind = 'showrooms';
+    return {
+        kind,
+        rso_emp_code: role === 'user' ? rsoEmpNumber(user) : null,
+        resolved: scopeFor(user, 't', 1).sql !== 'AND 1=0',
+    };
 };
 
 const taskProjection = (taskAlias = 't', eventAlias = 'ev') => `
@@ -369,6 +460,40 @@ const normalizeTask = (row) => {
     return out;
 };
 
+/* Pending amount is a calculation, not a JewelDB figure: pending installments
+   times the installment amount, over the accounts that have one. It travels
+   with `amount_accounts`, the number of accounts it covers. */
+export const PENDING_AMOUNT_BASIS = 'pending_installments_times_installment_amount';
+
+/* The pending figures of one count row. No pending account is a real zero,
+   so installments and amount are 0 with it. The amount is null only when
+   there are accounts and none has an installment amount. A row without the
+   columns has no figures at all (null), never zeros. `installmentsKey` names
+   the installments column, which differs between the list and the summary. */
+const pendingFiguresOf = (row, installmentsKey) => {
+    const accounts = numberOrNull(row?.pending_accounts);
+    if (accounts === null) return { accounts: null, customers: null, installments: null, amount: null, amount_accounts: null };
+    if (accounts === 0) return { accounts: 0, customers: 0, installments: 0, amount: 0, amount_accounts: 0 };
+    return {
+        accounts,
+        customers: numberOrNull(row.pending_customers),
+        installments: numberOrNull(row[installmentsKey]),
+        amount: numberOrNull(row.pending_amount),
+        amount_accounts: numberOrNull(row.pending_amount_accounts),
+    };
+};
+
+/* The latest sync run, with the finish time of the last run that brought
+   data (a running or failed run has none to show as "updated"). */
+const SYNC_LOG_SQL = `
+            SELECT status, started_at, finished_at, raw_rows, normalized_rows,
+                   actionable_rows, missing_branch_ids, error,
+                   (SELECT MAX(finished_at) FROM kitty.scheme_calling_sync_log
+                     WHERE status IN ('success','partial')) AS last_good_at
+              FROM kitty.scheme_calling_sync_log
+             ORDER BY started_at DESC LIMIT 1`;
+const syncOf = (row) => (row ? { ...row, last_good_at: row.last_good_at ?? null } : null);
+
 const buildListQuery = ({ user, cycle, branchId, rso, callStatus, dueStatus, callbackStatus, q, customerId }) => {
     const params = [`${cycle}-01`, coverageCutoffFor(cycle)];
     let index = 3;
@@ -440,6 +565,8 @@ const listWith = async ({
     callbackStatus: rawCallbackStatus,
     q: rawQ,
     customerId: rawCustomerId,
+    queue: rawQueue,
+    order: rawOrder,
     page = 1,
 } = {}, contactColumns = true) => {
     const cycle = parseCycle(cycleMonth);
@@ -448,24 +575,38 @@ const listWith = async ({
     const callStatus = parseCallStatus(rawCallStatus);
     const dueStatus = parseDueStatus(rawDueStatus);
     const callbackStatus = parseCallbackStatus(rawCallbackStatus, cycle);
+    const queue = parseQueue(rawQueue, cycle);
+    const order = parseOrder(rawOrder, cycle);
     const q = String(rawQ || '').trim().slice(0, 100);
     const customerId = String(rawCustomerId || '').trim().slice(0, 200);
     if (customerId && branchId === null) fail('A showroom is required for an exact customer filter.');
     const safePage = Math.max(1, Math.trunc(Number(page) || 1));
     const offset = (safePage - 1) * PAGINATION_PAGE_SIZE;
     const built = buildListQuery({ user, cycle, branchId, rso, callStatus, dueStatus, callbackStatus, q, customerId });
-    const limitIndex = built.nextIndex;
+    /* The Call status filter is the one bound value after the list filters.
+       It narrows the rows and their total only: the counts describe the list
+       without it, so the page's tiles do not move when a status is chosen. */
+    const queueIndex = built.nextIndex;
+    const filterParams = queue ? [...built.params, queue] : built.params;
+    const limitIndex = queue ? queueIndex + 1 : queueIndex;
     const offsetIndex = limitIndex + 1;
     /* Only the current register has callbacks to work, so only it reads a
-       promise carried from last month. */
+       promise carried from last month and has a calling order. */
     const carried = cycle === currentCycleMonth();
     const carriedJoin = carried ? carriedEventJoin('t', 'ev', '$1') : '';
+    const queueGroup = carried ? queueGroupSql(contactColumns) : null;
     const fromSql = `FROM crm.scheme_call_tasks t
         JOIN core.branches b ON b.id=t.branch_id
         LEFT JOIN latest_event ev ON ev.task_id=t.id
         ${carriedJoin}
         ${contactJoinSql(contactColumns)}
-        WHERE ${built.where}`;
+        WHERE ${built.where}${queue ? ` AND (${queueGroup}) = $${queueIndex}` : ''}`;
+    /* Counts of the current register by calling group, pending accounts only. */
+    const queueCountsSql = queueGroup ? `,
+                   ${QUEUE_GROUPS.map((group) => `COUNT(*) FILTER (WHERE t.pending_installments > 0 AND (${queueGroup}) = '${group}')::int AS queue_${group}`).join(`,
+                   `)}` : '';
+    const queueTotalSql = queue ? `,
+                   COUNT(*) FILTER (WHERE (${queueGroup}) = $${queueIndex})::int AS queue_total` : '';
 
     const [summaryResult, rowsResult, roster, syncResult] = await Promise.all([
         pool.query(`
@@ -478,26 +619,30 @@ const listWith = async ({
                    COUNT(*) FILTER (WHERE ev.id IS NOT NULL)::int AS contacted,
                    COUNT(*) FILTER (WHERE ev.id IS NULL)::int AS untouched,
                    COUNT(*) FILTER (WHERE ${carried ? callbackPredicate('due_today', 'ev', '$2', '$1') : 'FALSE'})::int AS callbacks_due_today,
-                   COUNT(*) FILTER (WHERE ${carried ? callbackPredicate('overdue', 'ev', '$2', '$1') : 'FALSE'})::int AS callbacks_overdue
+                   COUNT(*) FILTER (WHERE ${carried ? callbackPredicate('overdue', 'ev', '$2', '$1') : 'FALSE'})::int AS callbacks_overdue,
+                   COUNT(*) FILTER (WHERE t.pending_installments > 0)::int AS pending_accounts,
+                   COUNT(DISTINCT (t.branch_id, t.customer_id)) FILTER (WHERE t.pending_installments > 0)::int AS pending_customers,
+                   SUM(t.pending_installments) FILTER (WHERE t.pending_installments > 0)::int AS pending_installments_sum,
+                   SUM(t.pending_installments * t.installment_amount)
+                       FILTER (WHERE t.pending_installments > 0 AND t.installment_amount IS NOT NULL) AS pending_amount,
+                   COUNT(*) FILTER (WHERE t.pending_installments > 0 AND t.installment_amount IS NOT NULL)::int AS pending_amount_accounts${queueCountsSql}${queueTotalSql},
+                   (SELECT EXISTS (SELECT 1 FROM crm.scheme_call_tasks rb WHERE rb.cycle_month=$1::date)) AS register_built
               FROM crm.scheme_call_tasks t
               LEFT JOIN latest_event ev ON ev.task_id=t.id
               ${carriedJoin}
-             WHERE ${built.where}`, built.params),
+              ${queueGroup ? contactJoinSql(contactColumns) : ''}
+             WHERE ${built.where}`, filterParams),
         pool.query(`
             ${latestEventCte}
-            SELECT ${taskProjection('t', 'ev')}, ${carriedProjection(carried)}, ${contactColumnSql(contactColumns)}
+            SELECT ${taskProjection('t', 'ev')}, ${carriedProjection(carried)}, ${contactColumnSql(contactColumns)},
+                   t.pending_installments * t.installment_amount AS pending_amount,
+                   ${queueGroup ? `${queueGroup} AS queue_group` : 'NULL::text AS queue_group'}
             ${fromSql}
-            ORDER BY (t.pending_installments > 0) DESC,
-                     (t.pending_installments > 0 AND t.draw_date < $2::date) DESC NULLS LAST,
-                     t.draw_date ASC NULLS LAST, t.customer_name ASC NULLS LAST, t.id
+            ${order === 'queue' ? queueOrderSql(queueGroup) : REGISTER_ORDER_SQL}
             LIMIT $${limitIndex} OFFSET $${offsetIndex}`,
-        [...built.params, PAGINATION_PAGE_SIZE, offset]),
+        [...filterParams, PAGINATION_PAGE_SIZE, offset]),
         rosterFor(user),
-        pool.query(`
-            SELECT status, started_at, finished_at, raw_rows, normalized_rows,
-                   actionable_rows, missing_branch_ids, error
-              FROM kitty.scheme_calling_sync_log
-             ORDER BY started_at DESC LIMIT 1`),
+        pool.query(SYNC_LOG_SQL),
     ]);
 
     const presentIds = new Set();
@@ -518,17 +663,33 @@ const listWith = async ({
             historicalRows.forEach((row) => presentIds.add(Number(row.branch_id)));
         }
     }
-    const summary = summaryResult.rows[0] || {};
-    const total = Number(summary.total) || 0;
+    const counts = summaryResult.rows[0] || {};
+    /* With a Call status filter the rows and their total are the chosen
+       group; every other count is the list without that filter. */
+    const total = Number(queue ? counts.queue_total : counts.total) || 0;
     /* Promised callbacks in the filtered queue. A past register is read-only,
        so it has no due or overdue callbacks to work: null ("not
        applicable"), never 0. */
     const callbacks = cycle === currentCycleMonth() ? {
-        callbacks_due_today: Number(summary.callbacks_due_today) || 0,
-        callbacks_overdue: Number(summary.callbacks_overdue) || 0,
+        callbacks_due_today: Number(counts.callbacks_due_today) || 0,
+        callbacks_overdue: Number(counts.callbacks_overdue) || 0,
     } : null;
+    /* A warehouse (sells = FALSE) holds no scheme accounts, so it is never a
+       missing showroom here (owner request 2-Oct-2026). */
+    const coverage = coverageFor(roster.filter((branch) => branch.sells !== false), presentIds, coverageCutoffFor(cycle));
+    const scope = scopeInfoFor(user);
+    const registerBuilt = counts.register_built ?? null;
+    /* Figures the page cannot stand behind are null, never zeros: the month's
+       register is not built yet, the viewer's scope matches nothing, or none
+       of the viewer's showrooms has scheme data. */
+    const figuresKnown = registerBuilt !== false && scope.resolved
+        && !(coverage.eligibleShowrooms > 0 && coverage.coveredShowrooms === 0);
     return {
-        rows: rowsResult.rows.map((row) => withContactState(user, normalizeTask(row), contactColumns)),
+        rows: rowsResult.rows.map((row) => ({
+            ...withContactState(user, normalizeTask(row), contactColumns),
+            pending_amount: numberOrNull(row.pending_amount),
+            queue_group: row.queue_group ?? null,
+        })),
         total,
         page: safePage,
         perPage: PAGINATION_PAGE_SIZE,
@@ -537,12 +698,12 @@ const listWith = async ({
         editable: cycle === currentCycleMonth(),
         kpis: {
             total,
-            accounts_with_pending: Number(summary.accounts_with_pending) || 0,
-            pending_installments: Number(summary.pending_installments) || 0,
-            overdue: Number(summary.overdue) || 0,
-            due_soon: Number(summary.due_soon) || 0,
-            contacted: Number(summary.contacted) || 0,
-            untouched: Number(summary.untouched) || 0,
+            accounts_with_pending: Number(counts.accounts_with_pending) || 0,
+            pending_installments: Number(counts.pending_installments) || 0,
+            overdue: Number(counts.overdue) || 0,
+            due_soon: Number(counts.due_soon) || 0,
+            contacted: Number(counts.contacted) || 0,
+            untouched: Number(counts.untouched) || 0,
             /* W5-01 note: the callback counts are KPIs of the same queue. */
             callbacks_due_today: callbacks ? callbacks.callbacks_due_today : null,
             callbacks_overdue: callbacks ? callbacks.callbacks_overdue : null,
@@ -550,8 +711,17 @@ const listWith = async ({
         /* The same counts under their original key, kept while existing
            readers (customerWorkflow.postgres.test.js) move to kpis. */
         callbacks,
-        coverage: coverageFor(roster, presentIds, coverageCutoffFor(cycle)),
-        sync: syncResult.rows[0] || null,
+        /* Accounts with a pending installment in the filtered list, and the
+           calculated amount they stand for (PENDING_AMOUNT_BASIS). */
+        pending: figuresKnown ? pendingFiguresOf(counts, 'pending_installments_sum') : null,
+        /* The same pending accounts by calling group; a past register has no
+           calls to work, so it has no groups: null, never 0. */
+        queue: figuresKnown && carried
+            ? Object.fromEntries(QUEUE_GROUPS.map((group) => [group, numberOrNull(counts[`queue_${group}`])])) : null,
+        register: { built: registerBuilt },
+        scope,
+        coverage,
+        sync: syncOf(syncResult.rows[0]),
         contact_restriction_storage: contactColumns ? 'configured' : 'not_configured',
     };
 };
@@ -599,22 +769,27 @@ export const filterOptions = async ({ user, cycleMonth } = {}) => {
              WHERE TRUE ${cycleScope.sql}
              ORDER BY cycle_month DESC`, cycleScope.params),
     ]);
+    const cutoff = coverageCutoffFor(cycle);
+    const coverageStateOf = (branch) => {
+        if (!branch.activeSince) return 'not_trading';
+        if (branch.activeSince > cutoff) return 'not_yet_open';
+        return stateByBranch.get(Number(branch.id)) || 'missing';
+    };
     return {
         cycleMonth: cycle,
-        showrooms: roster.map((branch) => {
-            const cutoff = coverageCutoffFor(cycle);
-            let coverageState;
-            if (!branch.activeSince) coverageState = 'not_trading';
-            else if (branch.activeSince > cutoff) coverageState = 'not_yet_open';
-            else coverageState = stateByBranch.get(Number(branch.id)) || 'missing';
-            return {
+        /* A warehouse (sells = FALSE) is offered only when it really has
+           scheme data for the cycle; it is never listed as a showroom with
+           no data (owner request 2-Oct-2026). */
+        showrooms: roster
+            .map((branch) => ({ branch, coverageState: coverageStateOf(branch) }))
+            .filter(({ branch, coverageState }) => branch.sells !== false || coverageState === 'covered')
+            .map(({ branch, coverageState }) => ({
                 branch_id: branch.id,
                 showroom_code: branch.code,
                 name: branch.name,
                 active_since: branch.activeSince,
                 coverage_state: coverageState,
-            };
-        }),
+            })),
         rsos: rsoResult.rows,
         cycles: cyclesResult.rows.map((row) => row.cycle_month),
         callStatuses: CALL_STATUSES,
@@ -755,6 +930,468 @@ const detailWith = async ({ user, taskId } = {}, contactColumns = true) => {
         /* A do-not-contact customer can be viewed, not called (appendCall 409). */
         editable: task.cycle_month === currentCycleMonth() && task.source_active === true,
         callable: task.cycle_month === currentCycleMonth() && task.source_active === true && task.contact_restriction.restricted !== true,
+    };
+};
+
+/* ─── Call sheet of an opened account (owner request 2-Oct-2026) ─────────
+   The lean read behind the call form: the account, the customer's earlier
+   scheme calls and the same customer's other pending accounts. It reads no
+   Kitty account history and no customer context (detail() keeps those), so
+   an opened account costs three statements. */
+
+/* The customer's scheme calls of every account and month, inside the
+   viewer's scope: the statement detail() reads its call history with. */
+const callHistorySql = (scopeSql) => `
+            SELECT e.id AS event_id, e.task_id,
+                   to_char(ht.cycle_month,'YYYY-MM') AS cycle_month,
+                   ht.scheme_account_no AS account_number,
+                   ht.scheme_group_id, e.call_status, ${callResultSql('e')} AS call_result,
+                   ${customerOutcomeSql('e')} AS customer_outcome, e.remark,
+                   to_char(e.follow_up_date,'YYYY-MM-DD') AS follow_up_date,
+                   e.actor_id, e.actor_name, e.actor_role, e.actor_emp_code,
+                   e.created_at
+              FROM crm.scheme_call_events e
+              JOIN crm.scheme_call_tasks ht ON ht.id=e.task_id
+             WHERE ht.branch_id=$1 AND ht.customer_id=$2 ${scopeSql}
+             ORDER BY e.created_at DESC, e.id DESC`;
+
+/* Whether the viewer can open this customer in Customer 360, decided without
+   a query: admins and managers can (the task is already inside their scope);
+   an RSO only at a showroom they are assigned to, because their own scheme
+   account can sit at another one. */
+const customer360For = (user, task) => {
+    if (ALL_SHOWROOM_ROLES.includes(user?.role) || SHOWROOM_MANAGER_ROLES.includes(user?.role)) return true;
+    if (user?.role !== 'user' || !Array.isArray(user.branch_ids)) return false;
+    return user.branch_ids.map(Number).includes(Number(task.branch_id));
+};
+
+export const callSheet = async (input = {}) => withContactColumns((contactColumns) => callSheetWith(input, contactColumns));
+
+const callSheetWith = async ({ user, taskId } = {}, contactColumns = true) => {
+    const task = await taskByIdInScope(user, taskId, { contactColumns });
+    const historyScope = scopeFor(user, 'ht', 3);
+    const siblingScope = scopeFor(user, 's', 5);
+    const [callsResult, siblingsResult] = await Promise.all([
+        pool.query(callHistorySql(historyScope.sql), [task.branch_id, task.customer_id, ...historyScope.params]),
+        /* The same customer's other open accounts of the task's own register
+           that still have a pending installment. Each needs its own call
+           entry, so the form names them. */
+        pool.query(`
+            SELECT s.id AS task_id, s.scheme_group_id, s.scheme_account_no AS account_number, s.scheme_type,
+                   s.installment_amount, s.pending_installments,
+                   s.pending_installments * s.installment_amount AS pending_amount,
+                   to_char(s.draw_date,'YYYY-MM-DD') AS draw_date,
+                   to_char(s.last_payment_date,'YYYY-MM-DD') AS last_payment_date
+              FROM crm.scheme_call_tasks s
+             WHERE s.branch_id=$1 AND s.customer_id=$2 AND s.cycle_month=$3::date AND s.id<>$4
+               AND s.pending_installments > 0 AND s.source_active=TRUE ${siblingScope.sql}
+             ORDER BY s.draw_date ASC NULLS LAST, s.id`,
+        [task.branch_id, task.customer_id, `${task.cycle_month}-01`, task.task_id, ...siblingScope.params]),
+    ]);
+    return {
+        task,
+        call_history: callsResult.rows,
+        siblings: siblingsResult.rows.map((row) => ({
+            ...row,
+            task_id: numberOrNull(row.task_id),
+            installment_amount: numberOrNull(row.installment_amount),
+            pending_installments: numberOrNull(row.pending_installments),
+            pending_amount: numberOrNull(row.pending_amount),
+        })),
+        contact_masked: contactMaskedFor(user, { purpose: 'assigned_call' }),
+        /* A do-not-contact customer can be viewed, not called (appendCall 409). */
+        editable: task.cycle_month === currentCycleMonth() && task.source_active === true,
+        callable: task.cycle_month === currentCycleMonth() && task.source_active === true && task.contact_restriction.restricted !== true,
+        customer360: customer360For(user, task),
+    };
+};
+
+/* ─── Showroom-wise and RSO-wise summary (owner request 2-Oct-2026) ──────
+   Pending accounts and the calculated pending amount of the current register
+   per showroom and per RSO, beside the month-wise collection JewelDB
+   recorded (collection_value, the Sales dashboard's Collection figure).
+   Current register only, read-only, not cached. A figure that does not exist
+   is null, never 0; rows are told apart by their GROUPING() flags, never by
+   a NULL key (a real "no RSO" pair and a showroom row both have a NULL RSO). */
+
+export const COLLECTION_BASIS = 'collection_value_month_total';
+const SUMMARY_MONTHS_DEFAULT = 6;
+const SUMMARY_MONTHS_MAX = 12;
+const SUMMARY_MONTHS_RE = /^\d{1,2}$/;
+const NO_SHOWROOM_NAME = 'Rows without a showroom';
+const UNASSIGNED_RSO_NAME = 'Unassigned';
+
+const parseMonths = (value) => {
+    if (value === undefined || value === null || value === '') return SUMMARY_MONTHS_DEFAULT;
+    const text = String(value);
+    const months = Number(text);
+    if (!SUMMARY_MONTHS_RE.test(text) || months < 1 || months > SUMMARY_MONTHS_MAX) {
+        fail(`months must be a whole number from 1 to ${SUMMARY_MONTHS_MAX}.`, 400, { field: 'months' });
+    }
+    return months;
+};
+
+/* 'YYYY-MM' moved by whole months with integer arithmetic: no Date, so no
+   time zone can shift a month boundary. */
+const shiftMonth = (month, by) => {
+    const [year, number] = month.split('-').map(Number);
+    const index = year * 12 + (number - 1) + by;
+    return `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, '0')}`;
+};
+
+/* Collection-side twin of scopeFor: managers by showroom, an RSO by their own
+   stable key 'E:<n>' at every showroom (as the Collection achievement keys
+   them), built from the same employee number as the task scope. */
+const collectionScopeFor = (user, alias, startIndex) => {
+    if (user && ALL_SHOWROOM_ROLES.includes(user.role)) {
+        return { sql: '', params: [], nextIndex: startIndex };
+    }
+    if (user && SHOWROOM_MANAGER_ROLES.includes(user.role)) {
+        const branchIds = Array.isArray(user.branch_ids)
+            ? user.branch_ids.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0)
+            : [];
+        if (!branchIds.length) return { sql: 'AND 1=0', params: [], nextIndex: startIndex };
+        return {
+            sql: `AND ${alias}._branch_id=ANY($${startIndex}::int[])`,
+            params: [branchIds],
+            nextIndex: startIndex + 1,
+        };
+    }
+    if (user?.role === 'user') {
+        const empCode = rsoEmpNumber(user);
+        if (empCode === null) return { sql: 'AND 1=0', params: [], nextIndex: startIndex };
+        return {
+            sql: `AND ${alias}.rso_key=$${startIndex}`,
+            params: [`E:${empCode}`],
+            nextIndex: startIndex + 1,
+        };
+    }
+    return { sql: 'AND 1=0', params: [], nextIndex: startIndex };
+};
+
+/* Month-wise collection for the months [$1, $2). The table holds daily rows,
+   so the month is an expression and the WHERE keeps a plain date range (the
+   monthly partitions prune). The sum is strict: one unknown amount makes the
+   figure unknown. A failed read is reported as such and never blanks the
+   pending figures; a database without the table is not configured. */
+const readCollection = async (fromDate, beforeDate, scope) => {
+    try {
+        const { rows: [table] } = await pool.query("SELECT to_regclass('collections.daily_performance') IS NOT NULL AS present");
+        if (!table?.present) return { status: 'not_configured', rows: [] };
+        const { rows } = await pool.query(`
+            SELECT m.month, m.branch_id, m.rso_key,
+                   GROUPING(m.branch_id)::int AS all_showrooms,
+                   GROUPING(m.rso_key)::int AS all_rsos,
+                   MAX(m.rso_name) AS rso_name,
+                   COUNT(*)::int AS source_rows,
+                   (CASE WHEN COUNT(*) FILTER (WHERE m.collection_value IS NULL) > 0 THEN NULL
+                         ELSE SUM(m.collection_value) END)::float AS collection_value,
+                   MAX(m.synced_at) AS synced_at
+              FROM (SELECT to_char(d.collection_date,'YYYY-MM') AS month,
+                           d._branch_id AS branch_id, d.rso_key, d.rso_name,
+                           d.collection_value, d.synced_at
+                      FROM collections.daily_performance d
+                     WHERE d.collection_date >= $1::date
+                       AND d.collection_date < $2::date ${scope.sql}) m
+             GROUP BY GROUPING SETS ((m.month, m.branch_id, m.rso_key), (m.month, m.branch_id), (m.month))`,
+        [fromDate, beforeDate, ...scope.params]);
+        return { status: 'ok', rows };
+    } catch (error) {
+        console.warn(`[scheme-calling] summary collection read failed: ${error.message}`);
+        return { status: 'failed', rows: [] };
+    }
+};
+
+/* The pending cell of a summary row. Without a count row the showroom is
+   covered and has no pending account: real zeros. */
+const summaryPendingOf = (row) => {
+    const figures = pendingFiguresOf(row ?? { pending_accounts: 0 }, 'pending_installments');
+    return { ...figures, called: figures.accounts === 0 ? 0 : numberOrNull(row?.called_accounts) };
+};
+
+const branchKeyOf = (value) => (value === null || value === undefined ? null : Number(value));
+const pairKeyOf = (branchId, rsoKey) => `${branchId ?? ''}|${rsoKey ?? ''}`;
+const isSet = (flag) => Number(flag) === 1;
+
+/* Sort the two grouped results by what each row is. Only the GROUPING() flags
+   decide: all_showrooms = 1 is a total, all_rsos = 1 a showroom row, neither
+   a (showroom, RSO) pair. */
+const groupSummaryRows = (pendingRows, collectionRows, requestedMonths) => {
+    const pendingByShowroom = new Map();      // branch id -> row
+    const pendingPairs = [];
+    let pendingTotalRow = null;
+    for (const row of pendingRows) {
+        if (isSet(row.all_showrooms)) pendingTotalRow = row;
+        else if (isSet(row.all_rsos)) pendingByShowroom.set(Number(row.branch_id), row);
+        else pendingPairs.push(row);
+    }
+    const collectionByShowroom = new Map();   // branch id (null: no showroom) -> month -> row
+    const collectionByPair = new Map();       // pair key -> { branchId, rsoKey, months }
+    const collectionByMonth = new Map();      // month -> month total row
+    for (const row of collectionRows) {
+        if (!requestedMonths.includes(row.month)) continue;
+        const branchId = branchKeyOf(row.branch_id);
+        if (isSet(row.all_showrooms)) collectionByMonth.set(row.month, row);
+        else if (isSet(row.all_rsos)) {
+            if (!collectionByShowroom.has(branchId)) collectionByShowroom.set(branchId, new Map());
+            collectionByShowroom.get(branchId).set(row.month, row);
+        } else {
+            const rsoKey = row.rso_key ?? null;
+            const key = pairKeyOf(branchId, rsoKey);
+            if (!collectionByPair.has(key)) collectionByPair.set(key, { branchId, rsoKey, months: new Map() });
+            collectionByPair.get(key).months.set(row.month, row);
+        }
+    }
+    return { pendingByShowroom, pendingPairs, pendingTotalRow, collectionByShowroom, collectionByPair, collectionByMonth };
+};
+
+export const summary = async ({ user, months: rawMonths } = {}) => {
+    const monthCount = parseMonths(rawMonths);
+    const cycle = currentCycleMonth();
+    const today = todayInZone();
+    const scopeInfo = scopeInfoFor(user);
+    const scope = scopeFor(user, 't', 2);
+    const collectionScope = collectionScopeFor(user, 'd', 3);
+    /* Newest first: the current month, then the months before it. */
+    const requestedMonths = Array.from({ length: monthCount }, (_, back) => shiftMonth(cycle, -back));
+
+    const [builtResult, pendingResult, collection, roster, syncResult] = await Promise.all([
+        pool.query('SELECT EXISTS (SELECT 1 FROM crm.scheme_call_tasks WHERE cycle_month=$1::date) AS built', [`${cycle}-01`]),
+        /* Pairs, showrooms and the grand total from the same rows, so the RSO
+           rows add up to their showroom. ev is the latest event of this
+           register's tasks only; "called" is an account whose latest entry
+           this month has a call result (a payment or a reset recorded without
+           a call is not a call). */
+        pool.query(`
+            SELECT t.branch_id, t.rso_emp_code,
+                   GROUPING(t.branch_id)::int AS all_showrooms,
+                   GROUPING(t.rso_emp_code)::int AS all_rsos,
+                   MAX(t.rso_name) AS rso_name,
+                   COUNT(*)::int AS pending_accounts,
+                   COUNT(DISTINCT (t.branch_id, t.customer_id))::int AS pending_customers,
+                   SUM(t.pending_installments)::int AS pending_installments,
+                   SUM(t.pending_installments * t.installment_amount)
+                       FILTER (WHERE t.installment_amount IS NOT NULL) AS pending_amount,
+                   COUNT(*) FILTER (WHERE t.installment_amount IS NOT NULL)::int AS pending_amount_accounts,
+                   COUNT(*) FILTER (WHERE ev.call_result IS NOT NULL)::int AS called_accounts
+              FROM crm.scheme_call_tasks t
+              LEFT JOIN (SELECT DISTINCT ON (e.task_id) e.task_id, ${callResultSql('e')} AS call_result
+                      FROM crm.scheme_call_events e
+                      JOIN crm.scheme_call_tasks ct ON ct.id=e.task_id AND ct.cycle_month=$1::date
+                     ORDER BY e.task_id, e.created_at DESC, e.id DESC) ev ON ev.task_id=t.id
+             WHERE t.cycle_month=$1::date AND t.source_active=TRUE
+               AND t.pending_installments > 0 ${scope.sql}
+             GROUP BY GROUPING SETS ((t.branch_id, t.rso_emp_code), (t.branch_id), ())`,
+        [`${cycle}-01`, ...scope.params]),
+        readCollection(`${requestedMonths.at(-1)}-01`, `${shiftMonth(cycle, 1)}-01`, collectionScope),
+        rosterFor(user),
+        pool.query(SYNC_LOG_SQL),
+    ]);
+    const built = builtResult.rows[0]?.built === true;
+    const collectionOk = collection.status === 'ok';
+    /* A viewer whose scope matches nothing has no figures at all. */
+    const {
+        pendingByShowroom, pendingPairs, pendingTotalRow, collectionByShowroom, collectionByPair, collectionByMonth,
+    } = groupSummaryRows(
+        scopeInfo.resolved ? pendingResult.rows : [], scopeInfo.resolved ? collection.rows : [], requestedMonths);
+    /* Months shown: the current one always, then back to the oldest month
+       that has a collection row in the viewer's scope. */
+    const monthsWithRows = requestedMonths.filter((month) => collectionByMonth.has(month));
+    const months = collectionOk && monthsWithRows.length
+        ? requestedMonths.slice(0, requestedMonths.indexOf(monthsWithRows.at(-1)) + 1) : [cycle];
+
+    const coveredIds = new Set();
+    if (roster.length) {
+        const { rows: coverageRows } = await pool.query(`
+            SELECT branch_id, coverage_state
+              FROM kitty.scheme_calling_branch_sync
+             WHERE branch_id=ANY($1::int[])`,
+        [roster.map((branch) => Number(branch.id))]);
+        for (const row of coverageRows) if (row.coverage_state === 'covered') coveredIds.add(Number(row.branch_id));
+    }
+    const rosterIds = new Set(roster.map((branch) => Number(branch.id)));
+    const offRosterIds = [...new Set([...pendingByShowroom.keys(), ...collectionByShowroom.keys()])]
+        .filter((id) => id !== null && !rosterIds.has(id))
+        .sort((a, b) => a - b);
+    /* HISTORICAL lookup: figures can belong to a showroom that is not on the
+       viewer's roster (a closed showroom's past months, or an RSO's own
+       account at another showroom). The ids come from the viewer's already
+       scoped figures and only resolve a label, so the lookup deliberately
+       ignores the active flag. */
+    const offRosterBranches = offRosterIds.length ? (await pool.query(
+        'SELECT id, code, name, is_active, sells FROM core.branches WHERE id=ANY($1::int[])', [offRosterIds])).rows : [];
+
+    /* A showroom is open in a month once it has started trading by the end of it. */
+    const openIn = (activeSince, month) => Boolean(activeSince) && activeSince < `${shiftMonth(month, 1)}-01`;
+    const collectionCellsOf = (monthRows, isOpen) => (collectionOk ? Object.fromEntries(months.map((month) => {
+        if (!isOpen(month)) return [month, { state: 'not_open', value: null }];
+        const row = monthRows?.get(month);
+        return [month, row ? { state: 'ok', value: numberOrNull(row.collection_value) } : { state: 'no_rows', value: null }];
+    })) : null);
+    const stateOf = (branch) => {
+        if (!branch.activeSince) return 'not_trading';
+        if (branch.activeSince > today) return 'not_yet_open';
+        if (!built) return 'register_not_built';
+        return coveredIds.has(Number(branch.id)) ? 'covered' : 'missing';
+    };
+
+    /* One entry per showroom row; `isOpen` and `monthRows` serve its RSO rows
+       and the month totals. */
+    const entries = [];
+    for (const branch of roster) {
+        const id = Number(branch.id);
+        const pendingRow = pendingByShowroom.get(id);
+        const monthRows = collectionByShowroom.get(id);
+        const sells = branch.sells !== false;
+        /* A warehouse is a row only when it has figures of its own. */
+        if (!sells && !pendingRow && !monthRows) continue;
+        const state = stateOf(branch);
+        /* A covered showroom's figures are current (no task row: real zeros);
+           a missing one keeps its last-known figures, flagged as stale. */
+        const stale = state === 'missing' && Boolean(pendingRow);
+        const isOpen = (month) => openIn(branch.activeSince, month);
+        entries.push({
+            id, monthRows, isOpen, sells,
+            row: {
+                branch_id: id, showroom_code: branch.code, name: branch.name ?? null, active_since: branch.activeSince,
+                sells, on_roster: true, closed: false, state, stale,
+                pending: state === 'covered' || stale ? summaryPendingOf(pendingRow) : null,
+                collection: collectionCellsOf(monthRows, isOpen),
+            },
+        });
+    }
+    /* An off-roster showroom's opening date is not read, so a month is never
+       "not open" for it: it has rows or it has none. */
+    const alwaysOpen = () => true;
+    for (const id of offRosterIds) {
+        const branch = offRosterBranches.find((row) => Number(row.id) === id);
+        const pendingRow = pendingByShowroom.get(id);
+        const monthRows = collectionByShowroom.get(id);
+        const sells = branch ? branch.sells !== false : null;
+        entries.push({
+            id, monthRows, isOpen: alwaysOpen, sells,
+            row: {
+                branch_id: id, showroom_code: branch?.code ?? null, name: branch?.name ?? null, active_since: null,
+                sells, on_roster: false, closed: branch?.is_active !== true, state: null, stale: false,
+                pending: pendingRow ? summaryPendingOf(pendingRow) : null,
+                collection: collectionCellsOf(monthRows, alwaysOpen),
+            },
+        });
+    }
+    /* Collection rows whose showroom was never resolved: shown, never dropped,
+       so the rows add up to the month total. */
+    if (collectionByShowroom.has(null)) {
+        const monthRows = collectionByShowroom.get(null);
+        entries.push({
+            id: null, monthRows, isOpen: alwaysOpen, sells: null,
+            row: {
+                branch_id: null, showroom_code: null, name: NO_SHOWROOM_NAME, active_since: null,
+                sells: null, on_roster: false, closed: false, state: null, stale: false,
+                pending: null,
+                collection: collectionCellsOf(monthRows, alwaysOpen),
+            },
+        });
+    }
+    const entryById = new Map(entries.map((entry) => [entry.id, entry]));
+
+    /* RSO rows: every (showroom, RSO) pair either side knows. The task side
+       holds an INTEGER code and the collection side the text key 'E:<code>',
+       so the pairs are joined here on that key. Accounts with no RSO code
+       and collection rows with no key share one "Unassigned" row. */
+    const pairs = new Map();
+    const pairOf = (branchId, rsoKey) => {
+        const key = pairKeyOf(branchId, rsoKey);
+        if (!pairs.has(key)) pairs.set(key, { branchId, rsoKey, pendingRow: null, months: null });
+        return pairs.get(key);
+    };
+    for (const row of pendingPairs) {
+        const empCode = numberOrNull(row.rso_emp_code);
+        pairOf(Number(row.branch_id), empCode === null ? null : `E:${empCode}`).pendingRow = row;
+    }
+    for (const { branchId, rsoKey, months: monthRows } of collectionByPair.values()) pairOf(branchId, rsoKey).months = monthRows;
+    const rsoRowOf = ({ branchId, rsoKey, pendingRow, months: monthRows }) => {
+        const entry = entryById.get(branchId);
+        const showroom = entry?.row;
+        const keyCode = /^E:(\d+)$/.exec(rsoKey ?? '')?.[1];
+        const empCode = pendingRow ? numberOrNull(pendingRow.rso_emp_code) : (keyCode ? Number(keyCode) : null);
+        const collectionName = months.map((month) => monthRows?.get(month)?.rso_name).find(Boolean);
+        /* The pair's figures stand or fall with its showroom's: no cell where
+           the showroom has none; a covered showroom's pair with no task has
+           no pending account. */
+        let pending = null;
+        if (showroom?.pending) {
+            if (pendingRow) pending = summaryPendingOf(pendingRow);
+            else if (showroom.state === 'covered') pending = summaryPendingOf(null);
+        }
+        return {
+            branch_id: branchId,
+            showroom_code: showroom?.showroom_code ?? null,
+            showroom_name: showroom?.name ?? null,
+            rso_emp_code: empCode,
+            rso_name: rsoKey === null ? UNASSIGNED_RSO_NAME
+                : (pendingRow?.rso_name || collectionName || (empCode === null ? rsoKey : `Emp ${empCode}`)),
+            unassigned: rsoKey === null,
+            on_roster: showroom?.on_roster === true,
+            pending,
+            collection: collectionCellsOf(monthRows, entry?.isOpen ?? alwaysOpen),
+        };
+    };
+    /* In showroom order, then by employee code, "Unassigned" last. */
+    const entryOrder = new Map(entries.map((entry, index) => [entry.id, index]));
+    const rsos = [...pairs.values()].map(rsoRowOf).sort((a, b) => (
+        (entryOrder.get(a.branch_id) ?? entries.length) - (entryOrder.get(b.branch_id) ?? entries.length)
+        || Number(a.unassigned) - Number(b.unassigned)
+        || (a.rso_emp_code ?? Infinity) - (b.rso_emp_code ?? Infinity)
+        || String(a.rso_name).localeCompare(String(b.rso_name))
+    ));
+
+    /* Month totals are the month's own grouping row, so they hold every row
+       shown. How many showrooms a total stands for is counted only where the
+       rows are showrooms: an RSO's own lines are not. */
+    const monthTotalOf = (month) => {
+        const row = collectionByMonth.get(month);
+        const counted = scopeInfo.kind !== 'own';
+        let eligible = 0;
+        let observed = 0;
+        for (const entry of entries) {
+            if (entry.id === null) continue;
+            const hasRows = Boolean(entry.monthRows?.has(month));
+            if (entry.row.on_roster) {
+                if (!entry.sells || !entry.isOpen(month)) continue;
+                eligible += 1;
+                if (hasRows) observed += 1;
+            } else if (hasRows) {
+                eligible += 1;
+                observed += 1;
+            }
+        }
+        return {
+            value: row ? numberOrNull(row.collection_value) : null,
+            observed_showrooms: counted ? observed : null,
+            eligible_showrooms: counted ? eligible : null,
+        };
+    };
+    const showrooms = entries.map((entry) => entry.row);
+    const syncedAt = [...collectionByMonth.values()].map((row) => row.synced_at)
+        .reduce((latest, value) => (value && (!latest || new Date(value) > new Date(latest)) ? value : latest), null);
+
+    return {
+        cycleMonth: cycle,
+        businessDate: today,
+        timezone: TZ,
+        months: months.map((month) => ({ month, so_far: month === cycle })),
+        scope: scopeInfo,
+        register: { built },
+        sync: syncOf(syncResult.rows[0]),
+        coverage: coverageFor(roster.filter((branch) => branch.sells !== false), coveredIds, today),
+        collection: { status: collection.status, synced_at: syncedAt },
+        showrooms: scopeInfo.resolved ? showrooms : [],
+        rsos: scopeInfo.resolved ? rsos : [],
+        totals: scopeInfo.resolved ? {
+            pending: built && pendingTotalRow && showrooms.some((row) => row.pending) ? summaryPendingOf(pendingTotalRow) : null,
+            collection: collectionOk ? Object.fromEntries(months.map((month) => [month, monthTotalOf(month)])) : null,
+        } : null,
+        basis: { pending_amount: PENDING_AMOUNT_BASIS, collection: COLLECTION_BASIS },
     };
 };
 

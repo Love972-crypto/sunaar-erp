@@ -10,9 +10,15 @@ const buildQS = (params = {}) => {
 };
 
 export const schemeCallingApi = {
-    /* callbackStatus ('due_today' | 'overdue', current month only) narrows the
-       register to promised callbacks. */
-    list: ({ cycleMonth, branchId, rso, callStatus, dueStatus, callbackStatus, q, page, customerId } = {}) => (
+    /* queue (a queue group: 'callback_due' | 'not_called' | 'retry' |
+       'waiting' | 'closed') narrows the rows to one call status; order
+       'queue' asks for calling order. Both apply to the current register
+       only. The calling order moves when a call is saved, so a walk over
+       every page (the CSV export) leaves `order` out.
+       callbackStatus ('due_today' | 'overdue', current month only) narrows the
+       register to promised callbacks. Without cycleMonth the server reads the
+       current register and names it in the response's cycleMonth. */
+    list: ({ cycleMonth, branchId, rso, callStatus, dueStatus, callbackStatus, queue, order, q, page, customerId } = {}) => (
         api.get(`/crm/scheme-calling${buildQS({
             cycleMonth,
             branchId,
@@ -20,6 +26,8 @@ export const schemeCallingApi = {
             callStatus,
             dueStatus,
             callbackStatus,
+            queue,
+            order,
             q,
             customerId,
             page,
@@ -32,8 +40,27 @@ export const schemeCallingApi = {
         }).then((response) => response.data)
     ),
 
+    /* Pending accounts and pending amount per showroom and per RSO, beside
+       the collection of the last `months` months (1 to 12; the server reads 6
+       when it is left out). Current register only. */
+    summary: ({ months } = {}) => (
+        api.get(`/crm/scheme-calling/summary${buildQS({ months })}`, {
+            timeout: 60_000,
+        }).then((response) => response.data)
+    ),
+
     detail: (taskId) => (
         api.get(`/crm/scheme-calling/${encodeURIComponent(taskId)}`, {
+            timeout: 60_000,
+        }).then((response) => response.data)
+    ),
+
+    /* The lean read for an opened account: { task, call_history, siblings,
+       contact_masked, editable, callable, customer360 }. call_history is the
+       customer's calls on every account; siblings are the same customer's
+       other pending accounts of this month. */
+    callSheet: (taskId) => (
+        api.get(`/crm/scheme-calling/${encodeURIComponent(taskId)}/calls`, {
             timeout: 60_000,
         }).then((response) => response.data)
     ),

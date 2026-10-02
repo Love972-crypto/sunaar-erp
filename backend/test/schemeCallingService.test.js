@@ -10,6 +10,7 @@ import {
     CALL_RESULTS,
     CALL_STATUSES,
     callbackPredicate,
+    callSheet,
     coverageCutoffFor,
     currentCycleMonth,
     CUSTOMER_OUTCOMES,
@@ -17,6 +18,7 @@ import {
     filterOptions,
     list,
     parseCallSplit,
+    QUEUE_GROUPS,
     registerStatusOf,
     schemeCallbackQueueArm,
     STATUS_INPUTS,
@@ -28,6 +30,7 @@ import { invalidateRoster } from '../src/services/branchRoster.service.js';
 import { PAGINATION_PAGE_SIZE } from '../src/utils/pagination.js';
 import {
     appendCall as appendCallController,
+    callSheet as callSheetController,
     list as listController,
 } from '../src/controllers/schemeCalling.controller.js';
 
@@ -1643,6 +1646,617 @@ test('controller: the register list forwards callbackStatus to the service', asy
         assert.equal(calls.length, 0, 'refused before any query');
     } finally {
         pool.query = originalQuery;
+    }
+});
+
+/* ═══ Calling order, pending amount, call sheet and warehouses (owner request 2-Oct-2026) ═══
+   The simplified Scheme Calling screen lists pending accounts in calling
+   order, filters by calling group, shows a calculated pending amount and
+   opens an account with one lean read. The stubs are strict: a statement they
+   do not know fails the test, so list(), filterOptions() and callSheet()
+   cannot gain a read unnoticed. The SQL is checked as text; that it runs on
+   PostgreSQL, that 'callback_due' equals the two callback states together,
+   and that an RSO receives only their own rows are proven by executing the
+   statements outside this file. */
+
+const squash = (sql) => String(sql).replace(/\s+/g, ' ').trim();
+/* PostgreSQL refuses a statement with a bound value it never references
+   (42P18), and one that references a value that is not bound. */
+const assertParametersMatch = (calls) => {
+    for (const { sql, params } of calls) {
+        const referenced = [...new Set([...String(sql).matchAll(/\$(\d+)/g)].map((match) => Number(match[1])))].sort((a, b) => a - b);
+        assert.deepEqual(referenced, params.map((_, index) => index + 1), `every bound value is referenced: ${sql}`);
+    }
+};
+
+const QUEUE_ROSTER = [{ id: 7, code: 'TEST', name: 'Synthetic showroom', city: 'Synthetic', active_since: '2026-01-01', sells: true }];
+const queueManager = { role: 'branch_manager', account_type: 'employee', sub: 20, branch_ids: [7], full_name: 'Synthetic manager' };
+/* One count row as the list's summary statement returns it for a register
+   with 19 pending accounts. */
+const QUEUE_COUNTS = {
+    total: 19, accounts_with_pending: 19, pending_installments: 26, overdue: 2, due_soon: 5, contacted: 11, untouched: 8,
+    callbacks_due_today: 2, callbacks_overdue: 2,
+    pending_accounts: 19, pending_customers: 17, pending_installments_sum: 26, pending_amount: '33500.00', pending_amount_accounts: 18,
+    queue_callback_due: 3, queue_not_called: 6, queue_retry: 4, queue_waiting: 2, queue_closed: 4,
+    register_built: true,
+};
+
+/* The calling group of a task, written out from SPEC 2.1 so the service's
+   own builder is compared with the contract, not with itself. */
+const CARRIED_SQL = "(lv.call_status IN ('follow_up','payment_promised') AND lv.follow_up_date >= $1::date)";
+const PROMISED_STATUS_SQL = `COALESCE(ev.call_status, CASE WHEN ${CARRIED_SQL} THEN lv.call_status END)`;
+const PROMISED_DATE_SQL = `COALESCE(ev.follow_up_date, CASE WHEN ${CARRIED_SQL} THEN lv.follow_up_date END)`;
+const QUEUE_CASE_SQL = `CASE WHEN COALESCE(cu.contact_restriction IN ('do_not_call','do_not_contact'), FALSE) THEN 'closed'`
+    + ` WHEN ${PROMISED_STATUS_SQL} IN ('follow_up','payment_promised') THEN`
+    + ` CASE WHEN ${PROMISED_DATE_SQL} IS NULL THEN 'retry' WHEN ${PROMISED_DATE_SQL} <= $2::date THEN 'callback_due' ELSE 'waiting' END`
+    + ` WHEN COALESCE(ev.call_status, 'pending') = 'pending' THEN 'not_called'`
+    + ` WHEN ev.call_status IN ('no_answer', 'busy') THEN 'retry' ELSE 'closed' END`;
+
+const isCountsQuery = (sql) => /COUNT\(\*\)::int AS total/.test(sql);
+const isRowsQuery = (sql) => /SELECT\s+t\.id AS task_id/.test(sql) && /LIMIT \$\d+ OFFSET \$\d+/.test(sql);
+const countsCall = (calls) => calls.find(({ sql }) => isCountsQuery(sql));
+const rowsCall = (calls) => calls.find(({ sql }) => isRowsQuery(sql));
+
+/* Every statement list() and filterOptions() may run, and nothing else. The
+   roster cache (30 s per scope) is dropped before and after. */
+const withRegisterQueries = async ({
+    roster = QUEUE_ROSTER, counts = QUEUE_COUNTS, rows = [], branchSync = [{ branch_id: 7, coverage_state: 'covered' }],
+    syncLog = [], historical = [], rsos = [], cycles = [],
+} = {}, work) => {
+    invalidateRoster();
+    resetContactColumnCache();
+    const original = { query: pool.query, connect: pool.connect };
+    const calls = [];
+    pool.query = async (sql, params = []) => {
+        calls.push({ sql, params });
+        if (/FROM core\.v_active_branches/.test(sql)) {
+            return { rows: Array.isArray(params[0]) ? roster.filter((row) => params[0].includes(row.id)) : roster };
+        }
+        if (isCountsQuery(sql)) return { rows: [counts] };
+        if (isRowsQuery(sql)) return { rows };
+        if (/FROM kitty\.scheme_calling_sync_log/.test(sql)) return { rows: syncLog };
+        if (/FROM kitty\.scheme_calling_branch_sync/.test(sql)) {
+            const known = branchSync.filter((row) => params[0].includes(row.branch_id));
+            return { rows: /coverage_state='covered'/.test(sql) ? known.filter((row) => row.coverage_state === 'covered') : known };
+        }
+        if (/SELECT DISTINCT t\.branch_id/.test(sql)) return { rows: historical };
+        if (/MAX\(t\.rso_name\) AS rso_name/.test(sql)) return { rows: rsos };
+        if (/SELECT DISTINCT to_char\(t\.cycle_month/.test(sql)) return { rows: cycles };
+        throw new Error(`Unexpected query: ${sql}`);
+    };
+    pool.connect = async () => { throw new Error('a register read must not open a transaction'); };
+    try { return await work(calls); } finally { Object.assign(pool, original); invalidateRoster(); }
+};
+
+test('list in calling order: order=queue ranks the five groups and binds nothing; without it the ORDER BY is the register order, byte for byte', async () => {
+    assert.deepEqual([...QUEUE_GROUPS], ['callback_due', 'not_called', 'retry', 'waiting', 'closed']);
+    assert.ok(Object.isFrozen(QUEUE_GROUPS));
+    const cycleStart = `${currentCycleMonth()}-01`;
+    await withRegisterQueries({}, async (calls) => {
+        await list({ user: queueManager, dueStatus: 'pending', order: 'queue' });
+        assert.equal(calls.length, 5, 'roster, counts, rows, sync log, branch sync: the calling order adds no statement');
+        const counts = countsCall(calls);
+        const data = rowsCall(calls);
+        assertParametersMatch([counts, data]);
+        assert.deepEqual(counts.params, [cycleStart, businessDay(0), [7]], 'the scope stays $3 and nothing new is bound');
+        assert.deepEqual(data.params, [cycleStart, businessDay(0), [7], PAGINATION_PAGE_SIZE, 0], 'LIMIT and OFFSET stay the last two');
+
+        const text = squash(data.sql);
+        assert.match(text, /^WITH latest_event AS \(.+?\) SELECT t\.id AS task_id,/, 't.id AS task_id stays the first column');
+        assert.ok(text.includes(`AS contact_restriction, t.pending_installments * t.installment_amount AS pending_amount, ${QUEUE_CASE_SQL} AS queue_group FROM crm.scheme_call_tasks t`),
+            'the two columns follow contact_restriction and the group is the CASE of the contract');
+        assert.ok(text.endsWith(`ORDER BY (t.pending_installments > 0) DESC NULLS LAST,`
+            + ` CASE (${QUEUE_CASE_SQL}) WHEN 'callback_due' THEN 0 WHEN 'not_called' THEN 1 WHEN 'retry' THEN 2 WHEN 'waiting' THEN 3 WHEN 'closed' THEN 4 END,`
+            + ` CASE WHEN (${QUEUE_CASE_SQL}) = 'callback_due' THEN ${PROMISED_DATE_SQL} END ASC NULLS LAST,`
+            + ` CASE WHEN (${QUEUE_CASE_SQL}) = 'retry' THEN ev.created_at END ASC NULLS LAST,`
+            + ` (t.pending_installments > 0 AND t.draw_date < $2::date) DESC NULLS LAST,`
+            + ` t.draw_date ASC NULLS LAST, t.customer_name ASC NULLS LAST, t.id LIMIT $4 OFFSET $5`), text.slice(text.lastIndexOf('ORDER BY')));
+        /* The group is written with <=, not by embedding the callback
+           predicate: that text must stay out of the rows statement unless
+           callbackStatus is sent. */
+        for (const callbackStatus of ['due_today', 'overdue']) {
+            assert.equal(data.sql.includes(callbackPredicate(callbackStatus, 'ev', '$2', '$1')), false, callbackStatus);
+        }
+        assert.match(data.sql, /LEFT JOIN crm\.customers cu ON cu\.branch_id=t\.branch_id AND cu\.cust_id=t\.customer_id/);
+        assert.match(data.sql, /LEFT JOIN LATERAL \(/, 'the group reads the promise carried from last month');
+
+        /* Old calls keep the old order: pending first, draw date passed, draw
+           date. A saved call never moves a row in it, so a complete page walk
+           (the CSV export) sends no order. */
+        for (const order of [undefined, '', '  ']) {
+            calls.length = 0;
+            await list({ user: queueManager, dueStatus: 'pending', order });
+            const plain = rowsCall(calls);
+            assert.ok(plain.sql.includes('ORDER BY (t.pending_installments > 0) DESC,\n'
+                + '                     (t.pending_installments > 0 AND t.draw_date < $2::date) DESC NULLS LAST,\n'
+                + '                     t.draw_date ASC NULLS LAST, t.customer_name ASC NULLS LAST, t.id\n'
+                + '            LIMIT $4 OFFSET $5'), `order ${JSON.stringify(order)}`);
+            assert.equal((plain.sql.match(/ORDER BY/g) || []).length, 3, 'latest event, carried promise and the list itself');
+            assert.doesNotMatch(plain.sql, /NULLS LAST,\s+CASE/, 'no group rank without order=queue');
+            assert.deepEqual(plain.params, [cycleStart, businessDay(0), [7], PAGINATION_PAGE_SIZE, 0]);
+        }
+    });
+});
+
+test('list Call status filter: queue narrows the rows and their total only; the tiles describe the list without it', async () => {
+    const cycleStart = `${currentCycleMonth()}-01`;
+    const pendingBlock = { accounts: 19, customers: 17, installments: 26, amount: 33500, amount_accounts: 18 };
+    const queueBlock = { callback_due: 3, not_called: 6, retry: 4, waiting: 2, closed: 4 };
+    await withRegisterQueries({ counts: { ...QUEUE_COUNTS, queue_total: 4 } }, async (calls) => {
+        const result = await list({ user: queueManager, dueStatus: 'pending', order: 'queue', queue: 'retry', page: 2 });
+        const counts = countsCall(calls);
+        const data = rowsCall(calls);
+        assertParametersMatch([counts, data]);
+        assert.deepEqual(counts.params, [cycleStart, businessDay(0), [7], 'retry'], 'the queue value is bound after the scope');
+        assert.deepEqual(data.params, [cycleStart, businessDay(0), [7], 'retry', PAGINATION_PAGE_SIZE, PAGINATION_PAGE_SIZE]);
+        assert.match(data.sql, /LIMIT \$5 OFFSET \$6\s*$/);
+
+        /* Rows: the predicate is in WHERE. Counts: it is not; the filtered
+           total is one more FILTER beside COUNT(*)::int AS total. */
+        const where = (sql) => squash(sql.slice(sql.lastIndexOf('WHERE t.cycle_month=$1::date')));
+        assert.ok(where(data.sql).startsWith(`WHERE t.cycle_month=$1::date AND t.source_active=TRUE AND t.pending_installments > 0 AND t.branch_id=ANY($3::int[]) AND (${QUEUE_CASE_SQL}) = $4 ORDER BY`),
+            where(data.sql).slice(0, 200));
+        assert.equal(where(counts.sql), 'WHERE t.cycle_month=$1::date AND t.source_active=TRUE AND t.pending_installments > 0 AND t.branch_id=ANY($3::int[])');
+        const countsText = squash(counts.sql);
+        assert.ok(countsText.includes(`COUNT(*) FILTER (WHERE (${QUEUE_CASE_SQL}) = $4)::int AS queue_total`));
+        assert.match(countsText, /SELECT COUNT\(\*\)::int AS total,/);
+        for (const group of QUEUE_GROUPS) {
+            assert.ok(countsText.includes(`COUNT(*) FILTER (WHERE t.pending_installments > 0 AND (${QUEUE_CASE_SQL}) = '${group}')::int AS queue_${group}`),
+                `${group} counts pending accounts only`);
+        }
+        assert.match(counts.sql, /LEFT JOIN crm\.customers cu ON cu\.branch_id=t\.branch_id AND cu\.cust_id=t\.customer_id/, 'the group reads the customer row');
+        assert.ok(countsText.includes('COUNT(*) FILTER (WHERE t.pending_installments > 0)::int AS pending_accounts'));
+        assert.ok(countsText.includes('COUNT(DISTINCT (t.branch_id, t.customer_id)) FILTER (WHERE t.pending_installments > 0)::int AS pending_customers'));
+        assert.ok(countsText.includes('SUM(t.pending_installments) FILTER (WHERE t.pending_installments > 0)::int AS pending_installments_sum'));
+        assert.ok(countsText.includes('SUM(t.pending_installments * t.installment_amount) FILTER (WHERE t.pending_installments > 0 AND t.installment_amount IS NOT NULL) AS pending_amount'));
+        assert.ok(countsText.includes('COUNT(*) FILTER (WHERE t.pending_installments > 0 AND t.installment_amount IS NOT NULL)::int AS pending_amount_accounts'));
+        assert.ok(countsText.includes('(SELECT EXISTS (SELECT 1 FROM crm.scheme_call_tasks rb WHERE rb.cycle_month=$1::date)) AS register_built'));
+        /* The existing aliases are still there, unchanged. */
+        assert.ok(countsText.includes('COALESCE(SUM(t.pending_installments) FILTER (WHERE t.pending_installments IS NOT NULL),0)::int AS pending_installments,'));
+        assert.ok(countsText.includes('COUNT(*) FILTER (WHERE t.pending_installments > 0)::int AS accounts_with_pending,'));
+
+        assert.deepEqual([result.total, result.pages, result.page, result.kpis.total], [4, 1, 2, 4], 'total, pages and kpis.total follow the chosen group');
+        assert.deepEqual(result.kpis, {
+            total: 4, accounts_with_pending: 19, pending_installments: 26, overdue: 2, due_soon: 5, contacted: 11, untouched: 8,
+            callbacks_due_today: 2, callbacks_overdue: 2,
+        }, 'the nine KPI keys; only total follows the filter');
+        assert.deepEqual(result.callbacks, { callbacks_due_today: 2, callbacks_overdue: 2 });
+        assert.deepEqual(result.pending, pendingBlock, 'the tiles do not move when a Call status is chosen');
+        assert.deepEqual(result.queue, queueBlock);
+        assert.deepEqual(result.register, { built: true });
+        assert.deepEqual(result.scope, { kind: 'showrooms', rso_emp_code: null, resolved: true });
+
+        /* Without queue the statement binds nothing new and has no filtered total. */
+        for (const queue of [undefined, '', ' ']) {
+            calls.length = 0;
+            const all = await list({ user: queueManager, dueStatus: 'pending', order: 'queue', queue });
+            assert.deepEqual(countsCall(calls).params.slice(2), [[7]]);
+            assert.doesNotMatch(countsCall(calls).sql, /queue_total|\$4/);
+            assert.doesNotMatch(rowsCall(calls).sql, /= \$4/);
+            assert.deepEqual([all.total, all.kpis.total], [19, 19]);
+            assert.deepEqual([all.pending, all.queue], [pendingBlock, queueBlock]);
+        }
+
+        /* With other filters the queue value is still the last filter value. */
+        calls.length = 0;
+        await list({ user: queueManager, branchId: 7, rso: 42, q: 'synthetic', queue: 'closed' });
+        assertParametersMatch([countsCall(calls), rowsCall(calls)]);
+        assert.deepEqual(countsCall(calls).params, [cycleStart, businessDay(0), [7], 7, 42, '%synthetic%', 'closed']);
+        assert.deepEqual(rowsCall(calls).params.slice(-3), ['closed', PAGINATION_PAGE_SIZE, 0]);
+        assert.match(rowsCall(calls).sql, /END\) = \$7/);
+    });
+
+    /* Scope and the calling order for an RSO and an admin. */
+    await withRegisterQueries({}, async (calls) => {
+        const own = await list({ user: { role: 'user', emp_code: 'E42', branch_ids: [7], sub: 5 }, queue: 'not_called' });
+        assert.deepEqual(countsCall(calls).params, [cycleStart, businessDay(0), 42, 'not_called']);
+        assert.deepEqual(own.scope, { kind: 'own', rso_emp_code: 42, resolved: true });
+        calls.length = 0;
+        const all = await list({ user: { role: 'admin' }, queue: 'waiting' });
+        assert.deepEqual(countsCall(calls).params, [cycleStart, businessDay(0), 'waiting'], 'an admin has no scope value: the queue value is $3');
+        assert.match(rowsCall(calls).sql, /END\) = \$3/);
+        assert.deepEqual(all.scope, { kind: 'all', rso_emp_code: null, resolved: true });
+    });
+});
+
+test('list: order and queue are validated on their fields before any query, a past register refuses both, and the controller forwards them', async () => {
+    await withRegisterQueries({}, async (calls) => {
+        for (const [input, field] of [
+            [{ order: 'calling' }, 'order'],
+            [{ order: 'QUEUE' }, 'order'],
+            [{ order: ['queue', 'queue'] }, 'order'],
+            [{ queue: 'someday' }, 'queue'],
+            [{ queue: 'pending' }, 'queue'],
+            [{ queue: ['retry', 'closed'] }, 'queue'],
+            [{ cycleMonth: '2020-01', order: 'queue' }, 'order'],
+            [{ cycleMonth: '2020-01', queue: 'retry' }, 'queue'],
+        ]) {
+            await assert.rejects(list({ user: queueManager, ...input }),
+                (error) => error.status === 400 && error.field === field, JSON.stringify(input));
+        }
+        assert.equal(calls.length, 0, 'refused before any query');
+
+        const forwarded = responseRecorder();
+        await listController({ user: queueManager, query: { dueStatus: 'pending', queue: 'retry', order: 'queue' } }, forwarded.res);
+        assert.equal(forwarded.state.status, 200, JSON.stringify(forwarded.state.body));
+        assert.deepEqual(countsCall(calls).params.at(-1), 'retry');
+        assert.match(rowsCall(calls).sql, /END\) = \$4\s+ORDER BY \(t\.pending_installments > 0\) DESC NULLS LAST/);
+        assert.deepEqual(Object.keys(forwarded.state.body), [
+            'rows', 'total', 'page', 'perPage', 'pages', 'cycleMonth', 'editable', 'kpis', 'callbacks',
+            'pending', 'queue', 'register', 'scope', 'coverage', 'sync', 'contact_restriction_storage',
+        ]);
+
+        calls.length = 0;
+        for (const [query, detail, field] of [
+            [{ queue: 'someday' }, 'Invalid queue.', 'queue'],
+            [{ order: 'newest' }, 'Invalid order.', 'order'],
+            [{ cycleMonth: '2020-01', order: 'queue' }, 'The calling order applies to the current calling month only.', 'order'],
+            [{ cycleMonth: '2020-01', queue: 'retry' }, 'Call status filters apply to the current calling month only.', 'queue'],
+        ]) {
+            const invalid = responseRecorder();
+            await listController({ user: queueManager, query }, invalid.res);
+            assert.equal(invalid.state.status, 400, JSON.stringify(query));
+            assert.deepEqual(invalid.state.body, { message: 'Scheme calling request failed.', detail, field });
+        }
+        assert.equal(calls.length, 0, 'refused before any query');
+    });
+});
+
+test('list rows carry the calculated pending amount and the calling group; figures the page cannot stand behind are null, never zero', async () => {
+    const rows = [
+        { task_id: 1, branch_id: 7, pending_installments: 2, installment_amount: '5000.00', pending_amount: '10000.00', queue_group: 'not_called' },
+        { task_id: 2, branch_id: 7, pending_installments: 3, installment_amount: null, pending_amount: null, queue_group: 'callback_due' },
+        /* A canned row of the older shape, without the two columns. */
+        { task_id: 3, branch_id: 7 },
+    ];
+    const nullPending = { accounts: null, customers: null, installments: null, amount: null, amount_accounts: null };
+    const nullQueue = { callback_due: null, not_called: null, retry: null, waiting: null, closed: null };
+    const lastGood = '2026-10-02T05:11:10.000Z';
+
+    await withRegisterQueries({ rows, syncLog: [{ status: 'running', finished_at: null, last_good_at: lastGood }] }, async (calls) => {
+        const result = await list({ user: queueManager, dueStatus: 'pending', order: 'queue' });
+        assert.deepEqual(result.rows.map((row) => [row.task_id, row.pending_amount, row.queue_group]),
+            [[1, 10000, 'not_called'], [2, null, 'callback_due'], [3, null, null]], 'NUMERIC arrives as text and leaves as a number; an absent column is null, never NaN');
+        assert.equal(result.rows[0].installment_amount, 5000);
+        assert.deepEqual(result.sync, { status: 'running', finished_at: null, last_good_at: lastGood });
+        assert.ok(squash(calls.find(({ sql }) => /scheme_calling_sync_log/.test(sql)).sql)
+            .includes("(SELECT MAX(finished_at) FROM kitty.scheme_calling_sync_log WHERE status IN ('success','partial')) AS last_good_at FROM kitty.scheme_calling_sync_log ORDER BY started_at DESC LIMIT 1"),
+        'the last run that brought data, in the sync-log statement list() already runs');
+    });
+    await withRegisterQueries({ syncLog: [{ status: 'success' }] }, async () => {
+        assert.deepEqual((await list({ user: queueManager })).sync, { status: 'success', last_good_at: null }, 'a canned row without the column reads null');
+    });
+    await withRegisterQueries({}, async () => {
+        assert.equal((await list({ user: queueManager })).sync, null, 'no sync run at all');
+    });
+
+    /* A count row of the older shape: every new figure is null. */
+    await withRegisterQueries({ counts: { total: 2, accounts_with_pending: 2 } }, async () => {
+        const result = await list({ user: queueManager, dueStatus: 'pending', order: 'queue' });
+        assert.deepEqual([result.pending, result.queue, result.register], [nullPending, nullQueue, { built: null }]);
+        assert.equal(result.total, 2);
+    });
+
+    /* No pending account is a real zero: installments and amount are 0 with
+       it although their SUMs are NULL over an empty set. */
+    const zeroQueue = { queue_callback_due: 0, queue_not_called: 0, queue_retry: 0, queue_waiting: 0, queue_closed: 0 };
+    await withRegisterQueries({
+        counts: { total: 0, pending_accounts: 0, pending_customers: 0, pending_installments_sum: null, pending_amount: null,
+            pending_amount_accounts: 0, ...zeroQueue, register_built: true },
+    }, async () => {
+        const result = await list({ user: queueManager, dueStatus: 'pending', q: 'nobody' });
+        assert.deepEqual(result.pending, { accounts: 0, customers: 0, installments: 0, amount: 0, amount_accounts: 0 });
+        assert.deepEqual(result.queue, { callback_due: 0, not_called: 0, retry: 0, waiting: 0, closed: 0 });
+    });
+    /* Accounts with no installment amount at all: the amount is unknown. */
+    await withRegisterQueries({
+        counts: { ...QUEUE_COUNTS, pending_accounts: 3, pending_customers: 3, pending_installments_sum: 5, pending_amount: null, pending_amount_accounts: 0 },
+    }, async () => {
+        assert.deepEqual((await list({ user: queueManager, dueStatus: 'pending' })).pending,
+            { accounts: 3, customers: 3, installments: 5, amount: null, amount_accounts: 0 });
+    });
+
+    /* The month's register is not built yet: the same zero counts mean nothing. */
+    await withRegisterQueries({ counts: { total: 0, pending_accounts: 0, ...zeroQueue, register_built: false } }, async () => {
+        const result = await list({ user: queueManager, dueStatus: 'pending', order: 'queue' });
+        assert.deepEqual([result.pending, result.queue, result.register], [null, null, { built: false }]);
+    });
+    /* A scope that matches nothing: an RSO login with no employee number, a manager with no showroom. */
+    for (const [user, kind] of [
+        [{ role: 'user', emp_code: 'ABC', branch_ids: [7], sub: 5 }, 'own'],
+        [{ role: 'user', branch_ids: [7], sub: 5 }, 'own'],
+        [{ role: 'branch_manager', branch_ids: [] }, 'showrooms'],
+    ]) {
+        await withRegisterQueries({ counts: { total: 0, pending_accounts: 0, ...zeroQueue, register_built: true } }, async (calls) => {
+            const result = await list({ user, dueStatus: 'pending', order: 'queue' });
+            assert.match(countsCall(calls).sql, /AND 1=0/);
+            assert.deepEqual(result.scope, { kind, rso_emp_code: null, resolved: false });
+            assert.deepEqual([result.pending, result.queue], [null, null], `${user.role}: no figures, not zeros`);
+        });
+    }
+    /* None of the viewer's showrooms has scheme data. */
+    await withRegisterQueries({ counts: { total: 0, pending_accounts: 0, ...zeroQueue, register_built: true }, branchSync: [{ branch_id: 7, coverage_state: 'missing' }] }, async () => {
+        const result = await list({ user: queueManager, dueStatus: 'pending', order: 'queue' });
+        assert.deepEqual([result.coverage.eligibleShowrooms, result.coverage.coveredShowrooms], [1, 0]);
+        assert.deepEqual([result.pending, result.queue], [null, null]);
+        assert.deepEqual(result.register, { built: true });
+    });
+});
+
+test('a past register has no calling group: neither list statement holds the CASE or a LATERAL, queue is null and the rows read NULL', async () => {
+    await withRegisterQueries({
+        counts: { total: 7, pending_accounts: 7, pending_customers: 6, pending_installments_sum: 7, pending_amount: '7000.00', pending_amount_accounts: 7, register_built: true },
+        rows: [{ task_id: 10, branch_id: 7, pending_installments: 1, installment_amount: '1000.00', pending_amount: '1000.00', queue_group: null }],
+        historical: [{ branch_id: 7 }],
+    }, async (calls) => {
+        const result = await list({ user: queueManager, cycleMonth: '2020-01', dueStatus: 'pending' });
+        const counts = countsCall(calls);
+        const data = rowsCall(calls);
+        assertParametersMatch([counts, data]);
+        for (const { sql } of [counts, data]) {
+            assert.doesNotMatch(sql, /LATERAL/);
+            assert.doesNotMatch(sql, /'callback_due'|'not_called'|'waiting'/, 'no calling group in a read-only register');
+        }
+        assert.doesNotMatch(counts.sql, /crm\.customers|queue_/);
+        assert.match(data.sql, /t\.pending_installments \* t\.installment_amount AS pending_amount,\s+NULL::text AS queue_group/);
+        assert.equal(result.queue, null, 'not applicable, never zeros');
+        assert.deepEqual(result.pending, { accounts: 7, customers: 6, installments: 7, amount: 7000, amount_accounts: 7 });
+        assert.deepEqual(result.rows.map((row) => [row.pending_amount, row.queue_group]), [[1000, null]]);
+        assert.deepEqual(result.register, { built: true });
+        assert.equal(result.editable, false);
+    });
+});
+
+test('scheme detail is untouched by the calling order: its statements hold no calling group and its task carries neither new field', async () => {
+    await withDetailQueries({}, async ({ calls }) => {
+        const result = await detail({ user: { role: 'super_admin' }, taskId: 99 });
+        for (const { sql } of calls) {
+            assert.doesNotMatch(sql, /queue_group|'callback_due'|'not_called'|LATERAL/);
+            assert.doesNotMatch(sql, /AS pending_amount/);
+        }
+        assert.equal(Object.hasOwn(result.task, 'queue_group'), false);
+        assert.equal(Object.hasOwn(result.task, 'pending_amount'), false);
+        assert.deepEqual(Object.keys(result), ['task', 'accounts', 'call_history', 'customer_profile', 'contact_masked', 'editable', 'callable']);
+    });
+});
+
+test('warehouses: list coverage counts selling showrooms only, and filter options offer a warehouse only when it has scheme data', async () => {
+    const roster = [
+        { id: 7, code: 'CHK', name: 'Covered showroom', city: 'Synthetic', active_since: '2026-01-01', sells: true },
+        /* No sells property: a roster row without it is a selling showroom. */
+        { id: 8, code: 'GBA', name: 'Showroom with no scheme data', city: 'Synthetic', active_since: '2026-01-01' },
+        { id: 13, code: 'WHS', name: 'Warehouse with no scheme data', city: 'Synthetic', active_since: '2020-01-01', sells: false },
+        { id: 14, code: 'WH2', name: 'Warehouse with scheme data', city: 'Synthetic', active_since: '2020-01-01', sells: false },
+        { id: 15, code: 'WH3', name: 'Warehouse not trading', city: 'Synthetic', active_since: null, sells: false },
+    ];
+    const branchSync = [
+        { branch_id: 7, coverage_state: 'covered' }, { branch_id: 8, coverage_state: 'missing' },
+        { branch_id: 13, coverage_state: 'missing' }, { branch_id: 14, coverage_state: 'covered' },
+    ];
+    const admin = { role: 'super_admin' };
+    const missingShowroom = { id: 8, code: 'GBA', name: 'Showroom with no scheme data' };
+
+    await withRegisterQueries({ roster, branchSync }, async (calls) => {
+        const result = await list({ user: admin, dueStatus: 'pending' });
+        assert.deepEqual(result.coverage, { eligibleShowrooms: 2, coveredShowrooms: 1, missingShowrooms: [missingShowroom], complete: false },
+            'two warehouses without scheme data are not missing showrooms');
+        assert.equal(calls.length, 5, 'no statement is added for the rule');
+        assert.deepEqual(calls.find(({ sql }) => /scheme_calling_branch_sync/.test(sql)).params, [[7, 8, 13, 14, 15]]);
+        assert.equal(result.pending.accounts, 19);
+
+        calls.length = 0;
+        const options = await filterOptions({ user: admin });
+        assert.deepEqual(options.showrooms.map((row) => [row.showroom_code, row.coverage_state]),
+            [['CHK', 'covered'], ['GBA', 'missing'], ['WH2', 'covered']], 'a selling showroom is always offered; a warehouse only when covered');
+        assert.deepEqual(Object.keys(options.showrooms[0]), ['branch_id', 'showroom_code', 'name', 'active_since', 'coverage_state']);
+        assert.equal(calls.length, 3, 'branch sync, RSO list and cycle list: no statement is added (the roster is cached)');
+        assert.equal(calls.some(({ sql }) => /sells/.test(sql)), false);
+    });
+
+    /* A covered warehouse does not make a manager's showrooms covered. */
+    await withRegisterQueries({
+        roster: roster.filter((row) => [8, 14].includes(row.id)), branchSync,
+        counts: { total: 0, pending_accounts: 0, register_built: true },
+    }, async () => {
+        const result = await list({ user: { role: 'branch_manager', branch_ids: [8, 14] }, dueStatus: 'pending', order: 'queue' });
+        assert.deepEqual(result.coverage, { eligibleShowrooms: 1, coveredShowrooms: 0, missingShowrooms: [missingShowroom], complete: false });
+        assert.deepEqual([result.pending, result.queue], [null, null]);
+    });
+    /* A viewer whose roster holds warehouses only expects no showroom, so nothing is missing. */
+    await withRegisterQueries({ roster: roster.filter((row) => row.sells === false), branchSync }, async () => {
+        const result = await list({ user: { role: 'branch_manager', branch_ids: [13, 14, 15] }, dueStatus: 'pending' });
+        assert.deepEqual(result.coverage, { eligibleShowrooms: 0, coveredShowrooms: 0, missingShowrooms: [], complete: true });
+        assert.equal(result.pending.accounts, 19);
+    });
+
+    /* A past cycle: covered means the branch had tasks in that cycle. */
+    await withRegisterQueries({ roster, historical: [{ branch_id: 7 }, { branch_id: 14 }], counts: { total: 1, register_built: true } }, async (calls) => {
+        const options = await filterOptions({ user: admin, cycleMonth: '2026-07' });
+        assert.deepEqual(options.showrooms.map((row) => [row.showroom_code, row.coverage_state]),
+            [['CHK', 'covered'], ['GBA', 'missing'], ['WH2', 'covered']]);
+        assert.equal(calls.length, 4, 'roster, branches of the cycle, RSO list and cycle list');
+        const past = await list({ user: admin, cycleMonth: '2026-07' });
+        assert.deepEqual(past.coverage, { eligibleShowrooms: 2, coveredShowrooms: 1, missingShowrooms: [missingShowroom], complete: false });
+    });
+});
+
+/* ─── Call sheet: the lean read of an opened account ─────────────────────── */
+
+const isHistoryQuery = (sql) => /FROM crm\.scheme_call_events e/.test(sql) && /JOIN crm\.scheme_call_tasks ht ON ht\.id=e\.task_id/.test(sql);
+const isSiblingsQuery = (sql) => /FROM crm\.scheme_call_tasks s\b/.test(sql);
+
+/* Exactly three statements exist for a call sheet; anything else, such as the
+   Kitty account history or the customer context detail() reads, fails. */
+const withCallSheetQueries = async ({ task = schemeTask(), taskVisible = () => true, history = [], siblings = [] } = {}, work) => {
+    resetContactColumnCache();
+    const original = { query: pool.query, connect: pool.connect };
+    const calls = [];
+    pool.query = async (sql, params = []) => {
+        calls.push({ sql, params });
+        if (isTaskQuery(sql)) return { rows: /AND 1=0/.test(sql) || !taskVisible(params) ? [] : [task] };
+        if (isHistoryQuery(sql)) return { rows: history };
+        if (isSiblingsQuery(sql)) return { rows: siblings };
+        throw new Error(`Unexpected query: ${sql}`);
+    };
+    pool.connect = async () => { throw new Error('a call sheet read must not open a transaction'); };
+    try { return await work(calls); } finally { Object.assign(pool, original); }
+};
+
+test('call sheet: an opened account reads exactly the task, the customer history and the other pending accounts, each inside the viewer scope', async () => {
+    const cycleStart = `${currentCycleMonth()}-01`;
+    const history = [
+        { event_id: 5, task_id: 98, cycle_month: '2026-09', account_number: 'A-98', call_status: 'no_answer', call_result: 'switched_off', customer_outcome: null },
+    ];
+    const siblings = [
+        { task_id: '101', scheme_group_id: 'G1', account_number: 'A-101', scheme_type: 'YGS 8', installment_amount: '2500.00',
+            pending_installments: 2, pending_amount: '5000.00', draw_date: '2026-10-10', last_payment_date: '2026-08-12' },
+        { task_id: '102', scheme_group_id: 'G2', account_number: 'A-102', scheme_type: null, installment_amount: null,
+            pending_installments: 1, pending_amount: null, draw_date: null, last_payment_date: null },
+    ];
+    for (const { user, taskParams, historyParams, siblingParams, scopeSql } of [
+        {
+            user: { role: 'user', emp_code: 'E42', branch_ids: [7], sub: 5 },
+            taskParams: [99, 42], historyParams: [7, '0012', 42], siblingParams: [7, '0012', cycleStart, 99, 42],
+            scopeSql: 'AND s.rso_emp_code=$5',
+        },
+        {
+            user: { role: 'branch_manager', branch_ids: [7] },
+            taskParams: [99, [7]], historyParams: [7, '0012', [7]], siblingParams: [7, '0012', cycleStart, 99, [7]],
+            scopeSql: 'AND s.branch_id=ANY($5::int[])',
+        },
+        {
+            user: { role: 'super_admin' },
+            taskParams: [99], historyParams: [7, '0012'], siblingParams: [7, '0012', cycleStart, 99], scopeSql: '',
+        },
+    ]) {
+        await withCallSheetQueries({ history, siblings }, async (calls) => {
+            const result = await callSheet({ user, taskId: '99' });
+            assertParametersMatch(calls);
+            assert.equal(calls.length, 3, `${user.role}: the task, the history and the siblings, nothing else`);
+            assert.ok(isTaskQuery(calls[0].sql), 'the scoped task is read first');
+            assert.deepEqual(calls[0].params, taskParams);
+            assert.equal(calls.some(({ sql }) => /kitty\.scheme_customer_accounts/.test(sql)), false, 'no Kitty account history');
+            assert.equal(calls.some(({ sql }) => /crm\.v_customers|payments\.|sales\./.test(sql)), false, 'no customer context');
+
+            const historyCall = calls.find(({ sql }) => isHistoryQuery(sql));
+            assert.deepEqual(historyCall.params, historyParams);
+            const siblingsCall = calls.find(({ sql }) => isSiblingsQuery(sql));
+            assert.deepEqual(siblingsCall.params, siblingParams, 'the cycle is bound as the first day of the task\'s own month');
+            assert.equal(squash(siblingsCall.sql), squash(`
+                SELECT s.id AS task_id, s.scheme_group_id, s.scheme_account_no AS account_number, s.scheme_type,
+                       s.installment_amount, s.pending_installments,
+                       s.pending_installments * s.installment_amount AS pending_amount,
+                       to_char(s.draw_date,'YYYY-MM-DD') AS draw_date,
+                       to_char(s.last_payment_date,'YYYY-MM-DD') AS last_payment_date
+                  FROM crm.scheme_call_tasks s
+                 WHERE s.branch_id=$1 AND s.customer_id=$2 AND s.cycle_month=$3::date AND s.id<>$4
+                   AND s.pending_installments > 0 AND s.source_active=TRUE ${scopeSql}
+                 ORDER BY s.draw_date ASC NULLS LAST, s.id`));
+
+            assert.deepEqual(Object.keys(result), ['task', 'call_history', 'siblings', 'contact_masked', 'editable', 'callable', 'customer360']);
+            assert.equal(result.task.task_id, 99);
+            assert.equal(Object.hasOwn(result.task, 'pending_amount') || Object.hasOwn(result.task, 'queue_group'), false);
+            assert.deepEqual(result.call_history, history);
+            assert.deepEqual(result.siblings, [
+                { task_id: 101, scheme_group_id: 'G1', account_number: 'A-101', scheme_type: 'YGS 8', installment_amount: 2500,
+                    pending_installments: 2, pending_amount: 5000, draw_date: '2026-10-10', last_payment_date: '2026-08-12' },
+                { task_id: 102, scheme_group_id: 'G2', account_number: 'A-102', scheme_type: null, installment_amount: null,
+                    pending_installments: 1, pending_amount: null, draw_date: null, last_payment_date: null },
+            ], 'amounts leave as numbers; an account with no installment amount has no pending amount');
+            assert.deepEqual([result.editable, result.callable, result.contact_masked], [true, true, false]);
+
+            /* The history is the statement detail() reads, text and values. */
+            await withDetailQueries({}, async ({ calls: detailCalls }) => {
+                await detail({ user, taskId: 99 });
+                const detailHistory = detailCalls.find(({ sql }) => isHistoryQuery(sql));
+                assert.equal(squash(historyCall.sql), squash(detailHistory.sql), `${user.role}: the same call history statement as detail()`);
+                assert.deepEqual(historyCall.params, detailHistory.params);
+            });
+        });
+    }
+});
+
+test('call sheet: 404 outside the viewer scope, read-only for a past month or an inactive account, not callable for do not contact, Customer 360 only where the viewer can open it', async () => {
+    await withCallSheetQueries({}, async (calls) => {
+        await assert.rejects(callSheet({ user: { role: 'user', emp_code: 'ABC', branch_ids: [7], sub: 5 }, taskId: 99 }), (error) => error.status === 404);
+        assert.equal(calls.length, 1, 'nothing is read for a task the viewer cannot see');
+        assert.match(calls[0].sql, /AND 1=0/);
+        assert.deepEqual(calls[0].params, [99]);
+    });
+    await withCallSheetQueries({ taskVisible: (params) => Array.isArray(params[1]) && params[1].includes(7) }, async (calls) => {
+        await assert.rejects(callSheet({ user: { role: 'branch_manager', branch_ids: [9] }, taskId: 99 }), (error) => error.status === 404);
+        assert.equal(calls.length, 1);
+        await assert.rejects(callSheet({ user: { role: 'super_admin' }, taskId: 'abc' }), (error) => error.status === 400);
+        assert.equal(calls.length, 1, 'an invalid task id is refused before any query');
+    });
+
+    const admin = { role: 'super_admin' };
+    await withCallSheetQueries({ task: { ...schemeTask(), cycle_month: '2020-01' } }, async (calls) => {
+        const past = await callSheet({ user: admin, taskId: 99 });
+        assert.deepEqual([past.editable, past.callable], [false, false], 'a previous month is read-only');
+        assert.equal(calls.find(({ sql }) => isSiblingsQuery(sql)).params[2], '2020-01-01', 'siblings are of the task\'s own register');
+    });
+    await withCallSheetQueries({ task: { ...schemeTask(), source_active: false } }, async () => {
+        const inactive = await callSheet({ user: admin, taskId: 99 });
+        assert.deepEqual([inactive.editable, inactive.callable], [false, false]);
+    });
+    await withCallSheetQueries({ task: { ...schemeTask(), contact_restriction: { restriction: 'do_not_contact', reason: 'Asked to stop' } } }, async () => {
+        const restricted = await callSheet({ user: admin, taskId: 99 });
+        assert.deepEqual([restricted.editable, restricted.callable], [true, false], 'a payment can still be recorded, a call cannot');
+        assert.equal(restricted.task.contact_restriction.restricted, true);
+    });
+
+    /* The task sits at showroom 7. Decided without a query. */
+    for (const [user, expected] of [
+        [{ role: 'super_admin' }, true],
+        [{ role: 'admin' }, true],
+        [{ role: 'branch_manager', branch_ids: [7] }, true],
+        [{ role: 'manager', branch_ids: [7] }, true],
+        [{ role: 'floor_manager', branch_ids: [7] }, true],
+        [{ role: 'user', emp_code: 'E42', branch_ids: [7], sub: 5 }, true],
+        [{ role: 'user', emp_code: 'E42', branch_ids: ['7'], sub: 5 }, true],
+        [{ role: 'user', emp_code: 'E42', branch_ids: [9], sub: 5 }, false],
+        [{ role: 'user', emp_code: 'E42', sub: 5 }, false],
+    ]) {
+        await withCallSheetQueries({}, async (calls) => {
+            const result = await callSheet({ user, taskId: 99 });
+            assert.equal(result.customer360, expected, JSON.stringify(user));
+            assert.equal(calls.length, 3, 'no query decides it');
+        });
+    }
+});
+
+test('controller: the call sheet is returned as read; a task outside the scope is 404 and a bad id 400, with no database detail', async () => {
+    await withCallSheetQueries({ taskVisible: (params) => params.length === 1 }, async (calls) => {
+        const ok = responseRecorder();
+        await callSheetController({ user: { role: 'super_admin' }, params: { taskId: '99' } }, ok.res);
+        assert.equal(ok.state.status, 200, JSON.stringify(ok.state.body));
+        assert.deepEqual([ok.state.body.task.task_id, ok.state.body.siblings, ok.state.body.customer360], [99, [], true]);
+
+        const outside = responseRecorder();
+        await callSheetController({ user: { role: 'branch_manager', branch_ids: [9] }, params: { taskId: '99' } }, outside.res);
+        assert.equal(outside.state.status, 404);
+        assert.deepEqual(outside.state.body, { message: 'Scheme calling request failed.', detail: 'Scheme calling task not found or outside your access.' });
+
+        calls.length = 0;
+        const invalid = responseRecorder();
+        await callSheetController({ user: { role: 'super_admin' }, params: { taskId: 'summary' } }, invalid.res);
+        assert.equal(invalid.state.status, 400);
+        assert.deepEqual(invalid.state.body, { message: 'Scheme calling request failed.', detail: 'taskId must be a positive integer.' });
+        assert.equal(calls.length, 0);
+    });
+    const originalQuery = pool.query;
+    const originalError = console.error;
+    try {
+        pool.query = async () => { throw new Error('relation secret_table does not exist'); };
+        console.error = () => {};
+        const failed = responseRecorder();
+        await callSheetController({ user: { role: 'super_admin' }, params: { taskId: '99' } }, failed.res);
+        assert.equal(failed.state.status, 500);
+        assert.deepEqual(failed.state.body, { message: 'Scheme calling request failed.' });
+    } finally {
+        pool.query = originalQuery;
+        console.error = originalError;
     }
 });
 
