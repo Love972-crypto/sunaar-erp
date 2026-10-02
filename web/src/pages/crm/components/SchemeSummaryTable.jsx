@@ -313,11 +313,11 @@ function MySummaryTable({ summary }) {
 export default function SchemeSummaryTable({ view, query, user, filters, onFilters, onOpenRsos, onOpenList }) {
     /* The page keeps the RSO-wise filters; without them the table keeps its own. */
     const [localFilters, setLocalFilters] = useState(SUMMARY_FILTERS);
-    const summary = query?.data || null;
+    const summary = query.data || null;
     const retry = <Button label="Retry" variant="ghost" onClick={() => query.refetch()} />;
 
     if (!summary) {
-        if (query?.error) {
+        if (query.error) {
             return (
                 <div className="scheme-call-summary">
                     <Banner tone="danger" title={query.error} action={retry} />
@@ -332,15 +332,17 @@ export default function SchemeSummaryTable({ view, query, user, filters, onFilte
         );
     }
 
-    /* A login that cannot be identified gets its banner and nothing else: no table, no zeros. */
-    const unresolved = scopeUnresolved(summary);
     /* An RSO login sees its own figures only, whichever tab it is given. */
     const own = summary.scope?.kind === 'own' || isOwnLogin(user);
-    let table = null;
-    if (unresolved) table = null;
-    else if (own) table = <MySummaryTable summary={summary} />;
-    else if (view === 'showrooms') table = <ShowroomTable summary={summary} onOpenRsos={onOpenRsos} />;
-    else {
+    let table;
+    if (scopeUnresolved(summary)) {
+        /* A login that cannot be identified gets its banner and nothing else: no table, no zeros. */
+        table = null;
+    } else if (own) {
+        table = <MySummaryTable summary={summary} />;
+    } else if (view === 'showrooms') {
+        table = <ShowroomTable summary={summary} onOpenRsos={onOpenRsos} />;
+    } else {
         table = (
             <RsoTable
                 summary={summary}
