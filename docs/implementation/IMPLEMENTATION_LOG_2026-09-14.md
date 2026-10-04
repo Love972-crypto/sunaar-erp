@@ -4028,3 +4028,39 @@ Every backend run used the safe runner with `DOTENV_CONFIG_PATH=NUL` and a loopb
 - **Owner questions, batch 23:** whether JewelDB shows the coming draw date before the draw; a list of draw dates in place of the calendar.
 - A repeated `withDrawDates` parameter is read as not asked, and `drawDate[toString]=x` answers 500, as `callStatus[toString]=x` already does (Express's query parser). The screen sends neither.
 - The follow-ups of 2-Oct-2026 above still stand.
+
+## 4 October 2026 (afternoon) - What Is Sold: orders unblocked, vendor by name, Vendor Tag ID, photos
+
+**Status:** implemented and tested locally. **Verified:** no. Nothing was checked on real data, and nothing was deployed by the AI. The owner's words and the decisions D1 to D6 are in `OWNER_DECISIONS_2026-09-14.md`, batch 24.
+
+### Implemented
+
+1. **Norm mapping by name (D2).** `autoMapReplacementCodesTx` (`orderCapacity.service.js`) maps a design code with no mapping row to the active PCS norm product named like the piece, in its category, records it as reviewed by the person sending with `AUTO_MAPPING_REASON`, and writes a `vendor_norm_mapping_reviewed` audit event. What Is Sold calls it in the send, under the capacity gate, and in the preview, whose transaction is no longer `READ ONLY` and is still always rolled back. The capacity check is unchanged.
+2. **Vendor by exact name (D3).** In the What Is Sold query a sales vendor with no saved mapping resolves to the one active portal account of exactly its name (`mapping_source` `exact_name`); `VENDOR_NOT_MAPPED` applies only when there is not exactly one. A send saves that mapping (`persistExactNameMappings`, `ON CONFLICT DO NOTHING`). This replaces a rule set while building the screen ("an exact active portal account is only a mapping suggestion"), which was never an owner decision.
+3. **Change vendor (D4)** on every piece still to be sent that has a recipient; the recipient line says "matched by name" when no mapping was saved.
+4. **VENDOR TAG ID (D5)** in the opened piece, beside the internal tag.
+5. **Photos (D6).** New table `sales.what_is_sold_photos` (migration `2026_10_04_what_is_sold_photos.sql`, in `migrate.js`, which now lists 44 files), keyed by the piece's `source_line_key` (the value `buildReplacementLine` computes and `vendors.order_items.source_line_key` stores). Upload of up to 5 photos per piece (JPG, PNG or WEBP, 8 MB each, converted to WebP like advance-order photos), the limit held under a per-piece advisory lock; list, delete and view for super_admin, admin and inventory (`whatIsSoldPhotos.service.js`, `sales.routes.js`). Photos are served on short-lived signed links under their own key (`productPhotoLinks.js`); a vendor link names its vendor, and the vendor route serves a photo only while its piece is a line of a sent order of that vendor. The order detail gives a replacement line `primary_photo_url` and `photo_urls` (one query), the vendor order page shows them as a strip that opens the lightbox, and the order PDF prints the first photo. On What Is Sold the opened piece shows its photos (`components/WhatIsSoldPhotos.jsx`), with Add photos and a Remove that asks in the page dialog. Only the opened piece reads its photos.
+
+Files: `backend/src/services/orderCapacity.service.js`, `backend/src/services/whatIsSold.service.js`, `backend/src/services/whatIsSoldPhotos.service.js` (new), `backend/src/services/productPhotoLinks.js`, `backend/src/services/vendorOrder.service.js`, `backend/src/services/vendorOrderPdf.service.js`, `backend/src/routes/sales.routes.js`, `backend/db/migrations/2026_10_04_what_is_sold_photos.sql` (new), `backend/db/migrate.js`, `web/src/pages/sales/WhatIsSold.jsx`, `web/src/pages/sales/components/WhatIsSoldPhotos.jsx` and `whatIsSoldPhotosModel.js` (new), `web/src/anvatrix/piece-photos.css` (new), `web/src/api/sales.js`, `web/src/pages/vendors/VendorOrderDetail.jsx`; tests `backend/test/whatIsSold.service.test.js`, `whatIsSold.postgres.test.js`, `whatIsSoldPhotos.test.js` (new), `vendorOrder.replacement.test.js`, `vendorOrderExport.test.js`, `web/test/what-is-sold-photos.test.mjs` (new), `web/test/what-is-sold-photos.browser.mjs` (new). Documents: OWNER_DECISIONS batch 24, MASTER_TRACKER (approved table), RELEASE_NOTES_2026-10, `docs/deploy/PUBLISH_STEPS_2026-10-04.md`.
+
+### Tested
+
+| Check | Result |
+|---|---|
+| Whole backend runner, safe loopback environment | Exit 0. **179 files, 1,855 tests, 1,570 pass, 0 fail, 285 skip** (PostgreSQL suites, no test database) |
+| Web unit tests, `npm test` | **879 pass, 0 fail** |
+| `npx vite build` into a scratch folder | Exit 0, 407 modules |
+| The What Is Sold list SQL and the name-based norm mapping on PGlite (PostgreSQL 17, synthetic rows, scratch script) | Pass: exact name resolves, a saved mapping wins, two accounts of the name or an inactive one stay blocked; the norm mapping takes the piece's category, maps once, is audited, rolls back with its transaction and leaves a retired mapping alone. The photo agent applied the migration twice on PGlite and ran its insert, list, vendor-ownership, order-detail and PDF queries |
+| Browser fixtures | **4 of 4 pass:** `what-is-sold-photos` (new: Vendor Tag ID, matched by name, Change vendor on a ready piece, photos read only when opened, 3 uploaded in one POST, full at 5, remove after the dialog, never `window.confirm`, lightbox, 390 without sideways scroll, the vendor's strip of 3 photos), `replacement-retry`, `vendor-order-detail`, `vendor-orders-list` |
+
+### Not run
+
+- The PostgreSQL suites, including the updated `whatIsSold.postgres.test.js` (no local cluster).
+- Anything on real data: whether the norm product names match the sold product names in practice, the real capacity outcome after the mapping, and the upload of a real phone photo.
+- The order PDF with a piece photo was checked by its unit test only, not opened.
+
+### Follow-ups
+
+- A signed photo link lives 4 to 5 hours; a page left open longer shows "No photo" on a piece photo until it is reloaded. The shared `SafeProductImg` recovers catalog links only.
+- The vendor order list's cover thumbnail still uses catalogue photos, so a replacement order shows no cover there.
+- A photo removed after the order was sent disappears for the vendor too; removal keeps no history.

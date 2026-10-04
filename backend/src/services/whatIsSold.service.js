@@ -21,6 +21,7 @@ import {
 } from './vendorOrder.service.js';
 import {
     lockCapacityTx, beginOrderRequestTx, finishOrderBatchRequestTx, authorizeStockBranchTx, recordCapacityRejection,
+    autoMapReplacementCodesTx,
 } from './orderCapacity.service.js';
 
 export const ELIGIBILITY_RULES = Object.freeze({
@@ -372,6 +373,11 @@ portal_resolved AS (
                    THEN w.portal_vendor_id_snapshot
                WHEN vm.id IS NOT NULL AND vm.is_active AND mapped_account.is_active
                    THEN mapped_account.id
+               /* Owner decision 4-Oct-2026: a sales vendor with no saved mapping
+                  goes to the one active portal account of exactly its name; a
+                  send saves that mapping (persistExactNameMappings). */
+               WHEN vm.id IS NULL AND exact_account.active_match_count = 1
+                   THEN exact_account.active_vendor_id
                ELSE NULL
            END AS portal_vendor_id,
            CASE
@@ -380,12 +386,15 @@ portal_resolved AS (
                    THEN BTRIM(w.portal_vendor_name_snapshot)
                WHEN vm.id IS NOT NULL AND vm.is_active AND mapped_account.is_active
                    THEN mapped_account.vendor_name
+               WHEN vm.id IS NULL AND exact_account.active_match_count = 1
+                   THEN exact_account.active_vendor_name
                ELSE NULL
            END AS portal_vendor_name,
            CASE
                WHEN w.workflow_status IN ('ordered', 'skipped')
                     AND w.portal_vendor_id_snapshot IS NOT NULL THEN 'order_snapshot'
                WHEN vm.id IS NOT NULL AND vm.is_active AND mapped_account.is_active THEN 'explicit'
+               WHEN vm.id IS NULL AND exact_account.active_match_count = 1 THEN 'exact_name'
                ELSE NULL
            END AS mapping_source,
            CASE
@@ -440,7 +449,7 @@ readiness_items AS (
                WHEN p.source_mapping_id IS NOT NULL AND NOT COALESCE(p.mapped_account_active, FALSE) THEN 'VENDOR_ACCOUNT_INACTIVE'
                WHEN p.source_mapping_id IS NULL AND p.exact_active_match_count = 0 AND p.exact_account_match_count > 0 THEN 'VENDOR_ACCOUNT_INACTIVE'
                WHEN p.source_mapping_id IS NULL AND p.exact_active_match_count > 1 THEN 'VENDOR_MAPPING_AMBIGUOUS'
-               WHEN p.source_mapping_id IS NULL THEN 'VENDOR_NOT_MAPPED'
+               WHEN p.source_mapping_id IS NULL AND p.exact_active_match_count <> 1 THEN 'VENDOR_NOT_MAPPED'
                WHEN p.portal_vendor_id IS NULL THEN 'VENDOR_NOT_MAPPED'
                WHEN NULLIF(BTRIM(COALESCE(p.vendor_tag_id, '')), '') IS NULL THEN 'MISSING_VENDOR_PRODUCT_CODE'
                WHEN CHAR_LENGTH(BTRIM(p.vendor_tag_id)) > 80 THEN 'INVALID_VENDOR_PRODUCT_CODE'
@@ -461,8 +470,7 @@ readiness_items AS (
                WHEN p.source_mapping_id IS NOT NULL AND NOT COALESCE(p.mapped_account_active, FALSE) THEN 'The mapped vendor portal account is inactive.'
                WHEN p.source_mapping_id IS NULL AND p.exact_active_match_count = 0 AND p.exact_account_match_count > 0 THEN 'The matching vendor portal account is inactive.'
                WHEN p.source_mapping_id IS NULL AND p.exact_active_match_count > 1 THEN 'Multiple active portal accounts have this name; select an explicit mapping.'
-               WHEN p.source_mapping_id IS NULL AND p.exact_active_match_count = 1 THEN 'Confirm and save the suggested portal vendor mapping before sending.'
-               WHEN p.source_mapping_id IS NULL THEN 'Map this sales vendor to an active portal account.'
+               WHEN p.source_mapping_id IS NULL AND p.exact_active_match_count <> 1 THEN 'Map this sales vendor to an active portal account.'
                WHEN p.portal_vendor_id IS NULL THEN 'Map this sales vendor to an active portal account.'
                WHEN NULLIF(BTRIM(COALESCE(p.vendor_tag_id, '')), '') IS NULL THEN 'Vendor Product Code is missing.'
                WHEN CHAR_LENGTH(BTRIM(p.vendor_tag_id)) > 80 THEN 'Vendor Product Code exceeds the portal limit of 80 characters.'
@@ -1441,6 +1449,33 @@ export const groupReplacementRows = (rows) => {
     ));
 };
 
+/* A send keeps the recipient it resolved by exact name (owner decision
+   4-Oct-2026) as a saved mapping, so a later account of the same name or a
+   rename cannot move this vendor's next pieces. A mapping saved meanwhile
+   is left as it is. */
+const persistExactNameMappings = async (client, rows, actor) => {
+    const byVendor = new Map();
+    for (const row of rows) {
+        const name = String(row.vendor_name || '').trim();
+        if (row.mapping_source !== 'exact_name' || !name || numericOrNull(row.portal_vendor_id) === null) continue;
+        if (!byVendor.has(name.toUpperCase())) byVendor.set(name.toUpperCase(), { name, vendorId: Number(row.portal_vendor_id) });
+    }
+    if (!byVendor.size) return;
+    const actorType = ['admin', 'employee'].includes(actor?.account_type) ? actor.account_type : null;
+    const actorId = Number.isInteger(Number(actor?.sub)) ? Number(actor.sub) : null;
+    const actorName = actor?.full_name || actor?.email || actor?.emp_code || actor?.role || 'Unknown user';
+    for (const { name, vendorId } of byVendor.values()) {
+        await client.query(`
+            INSERT INTO vendors.source_vendor_mappings
+                (source_system, raw_vendor_name, normalized_vendor_name, vendor_id, is_active,
+                 created_by_type, created_by_id, created_by_name,
+                 updated_by_type, updated_by_id, updated_by_name)
+            VALUES ($1, $2, UPPER(BTRIM($2)), $3, TRUE, $4, $5, $6, $4, $5, $6)
+            ON CONFLICT (source_system, normalized_vendor_name) DO NOTHING
+        `, [SOURCE_VENDOR_SYSTEM, name, vendorId, actorType, actorId, actorName]);
+    }
+};
+
 export const setWhatIsSoldVendorMapping = async (body, actor) => {
     const request = normalizeVendorMappingRequest(body);
     await ensureSchema();
@@ -1525,6 +1560,7 @@ const defaultSendDependencies = Object.freeze({
     retireCurrentRows,
     insertTransitions,
     createOrder: createAndSendReplacementOrderTx,
+    autoMapCodes: autoMapReplacementCodesTx,
     notifyOrder: notifyReplacementOrderSent,
     createBatchId: () => crypto.randomUUID(),
     lockCapacityTx,
@@ -1704,6 +1740,10 @@ export const sendWhatIsSoldToVendors = async (body, actor, overrides = {}) => {
         }
 
         const groups = groupReplacementRows(eligibleRows);
+        /* A design code with no norm mapping is mapped by name first (owner
+           decision 4-Oct-2026), under the capacity gate this send holds. */
+        await dependencies.autoMapCodes(client, groups, actor);
+        await persistExactNameMappings(client, eligibleRows, actor);
         const batchId = dependencies.createBatchId();
         const ordersByGroup = new Map();
         for (const group of groups) {
@@ -1794,6 +1834,7 @@ const defaultPreviewDependencies = Object.freeze({
     connect: () => pool.connect(),
     getSyncFreshness,
     findResolvedEligibleItems,
+    autoMapCodes: autoMapReplacementCodesTx,
     previewCapacity: previewReplacementOrderCapacityTx,
 });
 
@@ -1820,7 +1861,9 @@ const previewQueueBlock = (item, row) => {
 
 /**
  * Capacity preview for a What Is Sold send: a dry run that is always rolled
- * back and never takes the capacity gate or a lock.
+ * back and never takes the capacity gate or a lock. It maps a design code by
+ * name as the send would (autoMapReplacementCodesTx), so its transaction is
+ * not READ ONLY; the rollback discards that mapping with everything else.
  *
  * It resolves the selected pieces exactly as a send does, groups them by
  * portal vendor and showroom, and runs the order capacity check over lines
@@ -1835,7 +1878,7 @@ export const previewWhatIsSoldCapacity = async (body, actor, overrides = {}) => 
     await dependencies.ensureSchema();
     const client = await dependencies.connect();
     try {
-        await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+        await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
         const from = request.items.reduce((value, item) => item.saleDate < value ? item.saleDate : value, request.items[0].saleDate);
         const to = request.items.reduce((value, item) => item.saleDate > value ? item.saleDate : value, request.items[0].saleDate);
         const freshness = await dependencies.getSyncFreshness(from, to, client);
@@ -1855,6 +1898,7 @@ export const previewWhatIsSoldCapacity = async (body, actor, overrides = {}) => 
         }
 
         const groups = groupReplacementRows(candidates);
+        if (groups.length) await dependencies.autoMapCodes(client, groups, actor);
         const capacity = groups.length
             ? await dependencies.previewCapacity(client, {
                 groups: groups.map(({ vendorId, branchId, lines }) => ({ vendorId, branchId, lines })),

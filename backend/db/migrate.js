@@ -33,6 +33,10 @@ const run = async () => {
         'sales-schema.sql',
         'migrations/2026_09_14_sales_audit_identity.sql', // Existing audit events: full source identity and immutable evidence
         'migrations/2026_09_14_sales_audit_reviews.sql', // Coordinated rollout: append-only source-anchored reviews
+        /* Needs only the sales schema from sales-schema.sql. Apply before the
+           What Is Sold photo endpoints; until then they answer 409
+           STORAGE_NOT_CONFIGURED and order lines carry no piece photos. */
+        'migrations/2026_10_04_what_is_sold_photos.sql', // Approved (4-Oct-2026) up to 5 photos per What Is Sold piece
         'payments-schema.sql',
         'payments-views.sql',
         /* OB-23: the one SQL form of the shared "reachable mobile" rule

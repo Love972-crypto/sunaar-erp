@@ -286,6 +286,8 @@ test('inventory can track a replacement order globally and NULL product_id stays
                 rowCount: 1,
             };
         }
+        /* The line's What Is Sold piece photos (4-Oct-2026): none yet. */
+        if (sql.includes('FROM sales.what_is_sold_photos')) return { rows: [], rowCount: 0 };
         throw new Error(`Unexpected SQL: ${sql}`);
     };
 
@@ -300,7 +302,13 @@ test('inventory can track a replacement order globally and NULL product_id stays
             'central inventory users retain global access only to replacement orders');
         assert.doesNotMatch(calls[1], /source_line_key/,
             'public order detail SQL does not select the private source occurrence key');
-        assert.equal(calls.length, 2, 'no vendors.product_photos lookup runs for a custom replacement line');
+        /* No vendors.product_photos lookup for a custom replacement line; its
+           photos come from the sold piece, found in the database by the key
+           the line read above never selects. */
+        assert.equal(calls.length, 3, 'no vendors.product_photos lookup runs for a custom replacement line');
+        assert.match(calls[2], /FROM sales\.what_is_sold_photos/);
+        assert.doesNotMatch(calls[2], /vendors\.product_photos/);
+        assert.deepEqual(order.items[0].photo_urls, []);
 
         const vendorOrder = await getOrder(88, { vendorId: 12 });
         assert.equal(vendorOrder.source_batch_id, undefined);

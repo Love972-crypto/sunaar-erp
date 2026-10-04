@@ -1,0 +1,137 @@
+/* Photos of a sold piece (owner request 4-Oct-2026). Tokens only.
+     .wis-photos            What Is Sold row details (pages/sales/components/WhatIsSoldPhotos.jsx)
+     .order-item-card__thumbs  a vendor order line that carries several piece
+                            photos (pages/vendors/VendorOrderDetail.jsx); a
+                            catalog line never renders it, so it looks as before.
+   Imported by both components directly, like floor-report.css. */
+
+.wis-photos {
+    display: grid;
+    gap: var(--space-2);
+    min-width: 0;
+}
+
+.wis-photos__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1-5) var(--space-2);
+    min-width: 0;
+}
+
+.wis-photos__title {
+    font-size: var(--fs-sm);
+    font-weight: var(--font-weight-label);
+    color: var(--ink);
+}
+
+.wis-photos__count {
+    font-size: var(--fs-xs);
+    color: var(--ink-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+/* The Add button sits at the row's end; on a narrow row it wraps under. */
+.wis-photos__head > .ax-btn {
+    margin-left: auto;
+}
+
+.wis-photos__note {
+    margin: 0;
+    font-size: var(--fs-xs);
+    color: var(--ink-muted);
+    overflow-wrap: anywhere;
+}
+
+.wis-photos__error {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    margin: 0;
+    font-size: var(--fs-xs);
+    color: var(--danger);
+    overflow-wrap: anywhere;
+}
+
+.wis-photos__grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(calc(var(--control-height-lg) * 2), 1fr));
+    gap: var(--space-2);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.wis-photos__item {
+    position: relative;
+    min-width: 0;
+}
+
+/* The thumbnail opens the lightbox, so it is a real button; control chrome
+   reset like .order-item-card__photo. */
+.wis-photos__thumb.ax-btn,
+.order-item-card__thumb.ax-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    min-width: 0;
+    min-height: 0;
+    height: auto;
+    aspect-ratio: 1 / 1;
+    padding: var(--space-0);
+    border: var(--app-border-width) solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface-sunken);
+    box-shadow: none;
+    overflow: hidden;
+    cursor: zoom-in;
+}
+
+.wis-photos__thumb.ax-btn:hover:not(:disabled),
+.order-item-card__thumb.ax-btn:hover:not(:disabled) {
+    background: var(--surface-sunken);
+    border-color: var(--border-strong);
+}
+
+.wis-photos__thumb.ax-btn:focus-visible,
+.order-item-card__thumb.ax-btn:focus-visible {
+    outline: calc(var(--app-border-width) * 2) solid var(--brand);
+    outline-offset: calc(var(--app-border-width) * -2);
+}
+
+.wis-photos__thumb img,
+.order-item-card__thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.wis-photos__thumb .safe-img--empty,
+.order-item-card__thumb .safe-img--empty {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    font-size: var(--fs-2xs);
+    color: var(--ink-subtle);
+}
+
+.wis-photos__remove.ax-iconbtn {
+    position: absolute;
+    top: var(--space-1);
+    right: var(--space-1);
+    background: var(--surface);
+    border-color: var(--border);
+}
+
+/* Vendor order line: the piece's photos under the card photo, five across
+   at most (a piece has at most five), on desktop and phone alike. */
+.order-item-card__thumbs {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: var(--space-1);
+    padding: var(--space-1-5) var(--space-3) 0;
+}

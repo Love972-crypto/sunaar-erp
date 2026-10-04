@@ -116,12 +116,37 @@ const safeFileToken = (value, fallback) => (
 /**
  * Primary photo bytes for every line item, keyed by the item's own id.
  *
- * Catalog lines resolve through product_id; replacement lines carry no
- * catalog product, so they fall back to the snapshot file path the way
- * getOrder() does for its URLs.
+ * Catalog lines resolve through product_id. Replacement lines carry no
+ * catalog product: their photo is the first one staff added to the sold
+ * piece on What Is Sold, found through the line's source_line_key in one
+ * query for every such line (as getOrder() does for its URLs), and
+ * otherwise the snapshot file path.
  */
 const loadItemPhotoBytes = async (items) => {
     const byItemId = new Map();
+
+    const replacementIds = [...new Set(
+        items.filter((item) => !(Number(item?.product_id) > 0))
+            .map((item) => Number(item?.id)).filter((id) => Number.isSafeInteger(id) && id > 0),
+    )];
+    const byLine = new Map();
+    if (replacementIds.length) {
+        try {
+            const { rows } = await pool.query(
+                `SELECT DISTINCT ON (oi.id) oi.id AS order_item_id, photo.file_data
+                   FROM sales.what_is_sold_photos photo
+                   JOIN vendors.order_items oi ON oi.source_line_key = photo.source_line_key
+                  WHERE oi.id = ANY($1::int[])
+                    AND oi.product_id IS NULL
+                  ORDER BY oi.id, photo.sort_order, photo.id`,
+                [replacementIds],
+            );
+            for (const row of rows) if (row.file_data) byLine.set(Number(row.order_item_id), row.file_data);
+        } catch (error) {
+            /* Before the photo table exists the line prints "No photo". */
+            if (error?.code !== '42P01') throw error;
+        }
+    }
 
     const productIds = [...new Set(
         items.map((item) => Number(item?.product_id)).filter((id) => Number.isFinite(id) && id > 0),
@@ -149,6 +174,8 @@ const loadItemPhotoBytes = async (items) => {
     for (const item of items) {
         const fromProduct = byProduct.get(Number(item?.product_id));
         if (fromProduct) { byItemId.set(item.id, fromProduct); continue; }
+        const fromPiece = byLine.get(Number(item?.id));
+        if (fromPiece) { byItemId.set(item.id, fromPiece); continue; }
 
         const snapshot = text(item?.snapshot_primary_photo);
         if (snapshot && uploadFileExistsSync(snapshot)) {

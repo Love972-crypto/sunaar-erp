@@ -331,13 +331,15 @@ test('PostgreSQL eligibility CTE handles returns, resales, duplicates, and inclu
         assert.equal(reopened.vendor_tag_id, `${prefix}_VT_D0`);
         assert.equal(Number(reopened.net_weight), 11.25);
         assert.equal(reopened.branch_id, null);
-        assert.equal(reopened.portal_vendor_id, null, 'exact name must not auto-resolve a portal recipient');
+        /* Owner decision 4-Oct-2026: the one active account of exactly this
+           name is the recipient; the piece is still blocked, by its showroom. */
+        assert.equal(Number(reopened.portal_vendor_id), Number(exactAccount.rows[0].id), 'exact name resolves the portal recipient');
         assert.equal(Number(reopened.suggested_portal_vendor_id), Number(exactAccount.rows[0].id));
         assert.equal(reopened.suggested_portal_vendor_name, vendor);
-        assert.equal(reopened.mapping_source, null);
+        assert.equal(reopened.mapping_source, 'exact_name');
         assert.equal(reopened.queue_status, 'blocked');
         assert.equal(reopened.ready_to_send, false);
-        assert.equal(reopened.block_reason_code, 'VENDOR_NOT_MAPPED');
+        assert.equal(reopened.block_reason_code, 'MISSING_BRANCH_MAPPING');
 
         const dispatched = result.rows.find((row) => row.tag_id.toUpperCase() === tag('DISPATCHED'));
         assert.equal(dispatched.portal_order_status, 'dispatched');
@@ -462,13 +464,15 @@ test('PostgreSQL capacity preview names an unmapped piece, sums one scope across
             { tagId: 'W06-TAG-A1', vendorName: 'W06 Source A', code: 'W06-A1', portalVendorId: 7 },
             { tagId: 'W06-TAG-A2', vendorName: 'W06 Source A', code: 'W06-A2', portalVendorId: 7 },
             { tagId: 'W06-TAG-B1', vendorName: 'W06 Source B', code: 'W06-B1', portalVendorId: 8 },
-            { tagId: 'W06-TAG-B2', vendorName: 'W06 Source B', code: 'W06-B2-UNMAPPED', portalVendorId: 8 },
+            /* No norm product is named 'BANGLE CUSTOM', so the name match (owner
+               decision 4-Oct-2026) leaves this code unmapped. */
+            { tagId: 'W06-TAG-B2', vendorName: 'W06 Source B', code: 'W06-B2-UNMAPPED', portalVendorId: 8, product: 'BANGLE CUSTOM' },
         ];
         for (const piece of pieces) {
             await db.query(`INSERT INTO sales.transactions(sale_date, code, invno, tagid, qty, _main_category, cat, vendorname, vendortagno,
                     gw, nw, dmdwt, age, age_in_ho, _branch_id)
-                VALUES ($1::date, 'W06', $2, $3, 1, 'pjws', 'BANGLE', $4, $5, 12, 10, 0, 10, 10, 1)`,
-            [yesterday, `INV-${piece.tagId}`, piece.tagId, piece.vendorName, piece.code]);
+                VALUES ($1::date, 'W06', $2, $3, 1, 'pjws', $6, $4, $5, 12, 10, 0, 10, 10, 1)`,
+            [yesterday, `INV-${piece.tagId}`, piece.tagId, piece.vendorName, piece.code, piece.product || 'BANGLE']);
         }
         await db.query(`INSERT INTO sales.sync_log(month_key, target_date, sync_kind, source, status, started_at, finished_at)
             VALUES ($1, $2::date, 'month', 'midnight-cron', 'success', NOW(), NOW())`, [yesterday.slice(0, 7), yesterday]);
@@ -487,7 +491,8 @@ test('PostgreSQL capacity preview names an unmapped piece, sums one scope across
                 (SELECT COUNT(*)::int FROM inventory.order_commitments) AS commitments,
                 (SELECT COALESCE(SUM(committed_pcs - cancelled_pcs - reflected_pcs), 0)::int FROM inventory.order_commitments) AS outstanding_pcs,
                 (SELECT COUNT(*)::int FROM audit.stock_order_events) AS audit_events,
-                (SELECT COUNT(*)::int FROM sales.replenishment_action_log) AS actions`)).rows[0];
+                (SELECT COUNT(*)::int FROM sales.replenishment_action_log) AS actions,
+                (SELECT COUNT(*)::int FROM inventory.vendor_product_norm_mappings) AS mappings`)).rows[0];
         const sequences = async () => (await db.query(`SELECT
                 (SELECT last_value FROM vendors.orders_id_seq)::int AS orders,
                 (SELECT last_value FROM vendors.order_items_id_seq)::int AS order_items`)).rows[0];

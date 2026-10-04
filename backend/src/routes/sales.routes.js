@@ -3,8 +3,14 @@ import { requireAuth, requireRole } from '../middleware/auth.middleware.js';
 import { requireExport } from '../middleware/exportPolicy.js';
 import * as ctrl from '../controllers/sales.controller.js';
 import * as whatIsSold from '../controllers/whatIsSold.controller.js';
+import * as wisPhotos from '../services/whatIsSoldPhotos.service.js';
 
 const router = Router();
+/* What Is Sold photos in a plain <img src>: a short-lived signed link opens
+   one photo without the bearer token (OQ-17, U244), so these two run before
+   requireAuth. A request with no link goes on to the signed-in routes below. */
+router.get('/what-is-sold/photos/:photoId/image',        wisPhotos.signedStaffPhoto);
+router.get('/what-is-sold/vendor-photos/:photoId/image', wisPhotos.signedVendorPhoto);
 router.use(requireAuth);
 
 /* All sales sync operations are admin-only. */
@@ -35,6 +41,14 @@ router.post('/what-is-sold/capacity-preview', allowReplenishment, whatIsSold.cap
 router.post('/what-is-sold/send-to-vendor',  allowReplenishment, whatIsSold.sendToVendor);
 router.post('/what-is-sold/actions',         allowReplenishment, whatIsSold.applyActions);
 router.get ('/what-is-sold',                 allowReplenishment, whatIsSold.list);
+/* Photos of a sold piece (owner request 4-Oct-2026, at most 5 per piece).
+   Reading, adding and removing them is for the roles that read and send What
+   Is Sold. The vendor reaches a photo only through its own order lines. */
+router.get   ('/what-is-sold/photos',                       allowReplenishment, wisPhotos.list);
+router.post  ('/what-is-sold/photos',                       allowReplenishment, wisPhotos.receivePhotos, wisPhotos.upload);
+router.delete('/what-is-sold/photos/:photoId',              allowReplenishment, wisPhotos.remove);
+router.get   ('/what-is-sold/photos/:photoId/image',        allowReplenishment, wisPhotos.staffPhoto);
+router.get   ('/what-is-sold/vendor-photos/:photoId/image', requireRole('vendor'), wisPhotos.vendorPhoto);
 
 router.get('/insights',         allowRead, ctrl.getOverviewInsights);
 router.get('/insights/:cat',    allowRead, ctrl.getCategoryInsights);

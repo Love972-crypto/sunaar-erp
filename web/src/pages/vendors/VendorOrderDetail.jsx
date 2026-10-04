@@ -42,6 +42,7 @@ import { queryClient, invalidateOrderCapacityViews } from '../../api/queryClient
 import { useClientPager } from '../../components/shared/useClientPager.js';
 import { PhotoLightbox } from '../../components/ui/PhotoLightbox.jsx';
 import { SafeProductImg } from '../../components/vendor/SafeProductImg.jsx';
+import '../../anvatrix/piece-photos.css';
 import { IconRefresh, IconCheck, IconX, IconArrowL, IconDownload, IconTruck } from '../../components/ui/Icons.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { isShowroomOrderRole } from '../../utils/permissions.js';
@@ -974,7 +975,22 @@ export const VendorOrderDetail = () => {
   order.vendor_instructions || order.manager_remarks :
   order.manager_remarks;
   const vendorReplyLabel = order.status === 'rejected_by_vendor' ? 'Vendor rejection' : 'Vendor reply';
-  const photoItems = (order.items || []).filter((entry) => entry.primary_photo_url);
+  /* Every photo the lightbox pages through, line by line: a catalog line's
+     one photo, and every photo staff added to a replacement line's sold piece
+     on What Is Sold (photo_urls, first = primary_photo_url). */
+  const photoEntries = (order.items || []).flatMap((entry) => {
+    const urls = Array.isArray(entry.photo_urls) && entry.photo_urls.length ?
+    entry.photo_urls :
+    entry.primary_photo_url ? [entry.primary_photo_url] : [];
+    const caption = `${entry.snapshot_name} · ${entry.snapshot_vendor_tag_id}`;
+    return urls.map((url, index) => urls.length > 1 ?
+    { itemId: entry.id, url, alt: `${entry.snapshot_name}, photo ${index + 1} of ${urls.length}`, caption: `${caption} · photo ${index + 1} of ${urls.length}` } :
+    { itemId: entry.id, url, alt: entry.snapshot_name, caption });
+  });
+  const openItemPhoto = (itemId, photoNumber = 0) => {
+    const first = photoEntries.findIndex((entry) => entry.itemId === itemId);
+    if (first >= 0) setLightboxIdx(first + photoNumber);
+  };
 
   /* Completion is commercial: it closes the order, it does not receive
      stock. Outstanding pieces stay committed until a receipt is verified
@@ -1274,12 +1290,26 @@ export const VendorOrderDetail = () => {
                         className="order-item-card__photo"
                         aria-label={`Open photo of ${item.snapshot_name}`}
                         disabled={!item.primary_photo_url}
-                        onClick={() => {
-                          const photoIndex = photoItems.findIndex((entry) => entry.id === item.id);
-                          if (photoIndex >= 0) setLightboxIdx(photoIndex);
-                        }}>
+                        onClick={() => openItemPhoto(item.id)}>
                                                 <SafeProductImg src={item.primary_photo_url} alt={item.snapshot_name} />
                                             </Button>
+                                            {/* A sold piece with several photos: every one,
+                        as a strip that opens the same lightbox. */}
+                                            {Array.isArray(item.photo_urls) && item.photo_urls.length > 1 &&
+                      <div className="order-item-card__thumbs" role="group" aria-label={`${item.photo_urls.length} photos of ${item.snapshot_name}`}>
+                                                    {item.photo_urls.map((url, index) =>
+                        <Button
+                          key={url}
+                          type="button"
+                          variant="ghost"
+                          className="order-item-card__thumb"
+                          aria-label={`Open photo ${index + 1} of ${item.photo_urls.length} of ${item.snapshot_name}`}
+                          onClick={() => openItemPhoto(item.id, index)}>
+                                                            <SafeProductImg src={url} alt="" />
+                                                        </Button>
+                        )}
+                                                </div>
+                      }
                                             <div className="order-item-card__body">
                                                 <div className="order-item-card__head">
                                                     <div className="order-item-card__title" title={item.snapshot_name}>
@@ -1513,7 +1543,7 @@ export const VendorOrderDetail = () => {
             <PhotoLightbox
         open={lightboxIdx !== null}
         onClose={() => setLightboxIdx(null)}
-        photos={photoItems.map((it) => ({ url: it.primary_photo_url, alt: it.snapshot_name, caption: `${it.snapshot_name} · ${it.snapshot_vendor_tag_id}` }))}
+        photos={photoEntries.map(({ url, alt, caption }) => ({ url, alt, caption }))}
         index={lightboxIdx ?? 0}
         onIndexChange={setLightboxIdx} />
       

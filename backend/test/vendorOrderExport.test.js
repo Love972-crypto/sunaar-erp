@@ -500,6 +500,8 @@ const installOwnedOrderStub = (calls, ownerVendorId = 12) => {
         if (/FROM vendors\.product_photos/i.test(sql)) {
             throw new Error('NULL product_id must not trigger a product photo query');
         }
+        /* A replacement line's What Is Sold piece photos (4-Oct-2026): none here. */
+        if (/FROM sales\.what_is_sold_photos/i.test(sql)) return { rows: [], rowCount: 0 };
         throw new Error(`Unexpected SQL: ${sql}`);
     };
 };
@@ -524,13 +526,16 @@ test('exportOrderXlsx enforces vendor ownership and skips photo lookup for repla
         const notOwned = await exportOrderXlsx(88, { vendorId: 77 });
         assert.equal(notOwned, null);
 
-        assert.equal(calls.length, 3);
+        assert.equal(calls.length, 4);
         assert.match(calls[0].sql, /o\.vendor_id = \$2/);
         assert.deepEqual(calls[0].params, [88, 12]);
         assert.match(calls[1].sql, /FROM vendors\.order_items/);
         assert.deepEqual(calls[1].params, [88]);
-        assert.match(calls[2].sql, /o\.vendor_id = \$2/);
-        assert.deepEqual(calls[2].params, [88, 77]);
+        /* The replacement line's piece photos, one lookup for the order. */
+        assert.match(calls[2].sql, /FROM sales\.what_is_sold_photos/);
+        assert.deepEqual(calls[2].params, [88]);
+        assert.match(calls[3].sql, /o\.vendor_id = \$2/);
+        assert.deepEqual(calls[3].params, [88, 77]);
         assert.equal(
             calls.some(({ sql }) => /FROM vendors\.product_photos/i.test(sql)),
             false,
@@ -1048,6 +1053,7 @@ test('staff order detail omits vendor email and mobile outside the vendor-contac
     const read = (scope) => withQuery(async (sql) => {
         if (/FROM vendors\.orders o/i.test(sql)) return { rows: [{ ...detail }], rowCount: 1 };
         if (/FROM vendors\.order_items/i.test(sql)) return { rows: [databaseItem], rowCount: 1 };
+        if (/FROM sales\.what_is_sold_photos/i.test(sql)) return { rows: [], rowCount: 0 };
         throw new Error(`Unexpected SQL: ${sql}`);
     }, () => getOrder(88, scope));
     for (const role of ['branch_manager', 'manager', 'floor_manager']) {

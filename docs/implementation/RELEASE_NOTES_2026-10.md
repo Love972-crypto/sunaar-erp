@@ -57,3 +57,13 @@ Staff call the accounts of one draw at a time: first the 10-Oct draw, then the 1
 - The Showroom-wise and RSO-wise tabs are unchanged.
 
 Sources: `web/src/pages/crm/SchemeCalling.jsx` and `web/src/pages/crm/schemeCallingModel.js` (the filter and its words), `web/src/anvatrix/Fields.jsx` (the calendar marks and the "All draw dates" button), `backend/src/services/schemeCalling.service.js` (the `drawDate` filter and the draw dates of the list). Owner decisions: `OWNER_DECISIONS_2026-09-14.md`, batch 23.
+
+## What Is Sold: orders go through, vendor by name, photos (owner request, 4-Oct-2026)
+
+- **Orders no longer stop at "norm-product mapping".** A sold design is now counted under the norm product of the same name in its category, automatically. The norm check itself is unchanged: if the norm is full, the screen says so.
+- **The vendor is found by name.** When the sales vendor's name matches exactly one active vendor portal account, that account is the recipient without "Save vendor mapping"; the recipient line says "matched by name". The first order saves it.
+- **"Change vendor"** is on every piece still to be sent, not only on blocked ones.
+- **VENDOR TAG ID** is shown in the opened piece, beside the internal tag.
+- **Photos:** open a piece and choose "Add photos" to add up to 5. The vendor sees them on the order (and the first one in the order PDF). A photo can be removed; the screen asks first.
+
+Sources: `web/src/pages/sales/WhatIsSold.jsx` and `components/WhatIsSoldPhotos.jsx`, `backend/src/services/whatIsSold.service.js`, `orderCapacity.service.js`, `whatIsSoldPhotos.service.js`, `vendorOrder.service.js`. Owner decisions: `OWNER_DECISIONS_2026-09-14.md`, batch 24.

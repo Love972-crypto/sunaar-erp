@@ -23,7 +23,9 @@ import {
     replacementSourceItems,
     sendWhatIsSoldToVendors,
 } from '../src/services/whatIsSold.service.js';
-import { beginOrderRequestTx, finishOrderBatchRequestTx, lockCapacityTx } from '../src/services/orderCapacity.service.js';
+import {
+    AUTO_MAPPING_REASON, autoMapReplacementCodesTx, beginOrderRequestTx, finishOrderBatchRequestTx, lockCapacityTx,
+} from '../src/services/orderCapacity.service.js';
 import { capacityFailure } from '../src/services/orderCapacity.rules.js';
 import { PAGINATION_PAGE_SIZE } from '../src/utils/pagination.js';
 import {
@@ -282,8 +284,11 @@ test('list query resolves explicit vendor mapping, live portal status, and open 
     assert.match(query.text, /LEFT JOIN vendors\.orders portal_order/);
     assert.match(query.text, /AS suggested_portal_vendor_id/);
     assert.match(query.text, /AS suggested_portal_vendor_name/);
-    assert.match(query.text, /Confirm and save the suggested portal vendor mapping before sending/);
-    assert.doesNotMatch(query.text, /THEN 'exact_name'/);
+    /* Owner decision 4-Oct-2026: one active account of exactly the vendor's name is the recipient. */
+    assert.doesNotMatch(query.text, /Confirm and save the suggested portal vendor mapping before sending/);
+    assert.match(query.text, /THEN 'exact_name'/);
+    assert.match(query.text, /WHEN vm\.id IS NULL AND exact_account\.active_match_count = 1\s+THEN exact_account\.active_vendor_id/);
+    assert.match(query.text, /WHEN p\.source_mapping_id IS NULL AND p\.exact_active_match_count <> 1 THEN 'VENDOR_NOT_MAPPED'/);
     assert.match(query.text, /COALESCE\(portal_order\.vendor_instructions, w\.vendor_instructions_snapshot, portal_order\.manager_remarks\)/);
     assert.match(query.text, /queue_status IN \('ready', 'blocked'\)/);
     assert.match(query.text, /INVALID_DIAMOND_SPEC/);
@@ -295,22 +300,43 @@ test('list query resolves explicit vendor mapping, live portal status, and open 
     assert.match(query.text, /Vendor rejected order/);
 });
 
-test('an exact active portal account is only a mapping suggestion, never a send recipient', () => {
+test('an exact active portal account is the recipient by name (owner decision 4-Oct-2026)', () => {
     const row = mapWhatIsSoldRow({
         source_sale_date: '2026-07-19', branch_code: 'BR1', invoice_no: 'INV1', tag_id: 'TAG1',
-        workflow_status: 'pending', queue_status: 'blocked', ready_to_send: false,
-        block_reason_code: 'VENDOR_NOT_MAPPED',
-        portal_vendor_id: null, portal_vendor_name: null, mapping_source: null,
+        workflow_status: 'pending', queue_status: 'ready', ready_to_send: true,
+        block_reason_code: null,
+        portal_vendor_id: 17, portal_vendor_name: 'Exact Vendor Account', mapping_source: 'exact_name',
         suggested_portal_vendor_id: 17, suggested_portal_vendor_name: 'Exact Vendor Account',
         current_eligible: true,
     });
-    assert.equal(row.portalVendorId, null);
-    assert.equal(row.portalVendorName, '');
-    assert.equal(row.mappingSource, null);
-    assert.equal(row.suggestedPortalVendorId, 17);
-    assert.equal(row.suggestedPortalVendorName, 'Exact Vendor Account');
-    assert.equal(row.readyToSend, false);
-    assert.equal(row.blockReasonCode, 'VENDOR_NOT_MAPPED');
+    assert.equal(row.portalVendorId, 17);
+    assert.equal(row.portalVendorName, 'Exact Vendor Account');
+    assert.equal(row.mappingSource, 'exact_name');
+    assert.equal(row.readyToSend, true);
+    assert.equal(row.blockReasonCode, null);
+});
+
+test('a send saves a recipient resolved by exact name as the vendor mapping, once per vendor', async () => {
+    const rows = [
+        { ...resolvedRow('TAG1'), mapping_source: 'exact_name' },
+        { ...resolvedRow('TAG2'), mapping_source: 'exact_name' },
+        { ...resolvedRow('TAG3', { vendorId: 8 }), vendor_name: 'Mapped Vendor', mapping_source: 'explicit' },
+    ];
+    const harness = createSendHarness({ rows });
+    const client = await harness.dependencies.connect();
+    const saved = [];
+    const answer = client.query;
+    client.query = async (sql, params = []) => {
+        if (/INSERT INTO vendors\.source_vendor_mappings/.test(String(sql))) saved.push({ sql: String(sql), params });
+        return answer(sql, params);
+    };
+    await sendWhatIsSoldToVendors({
+        items: [sendItem('TAG1'), sendItem('TAG2'), sendItem('TAG3', 'BR1', 'INV-TAG3', 8)],
+        vendorInstructions: 'Make the same designs',
+    }, capacityActor, harness.dependencies);
+    assert.equal(saved.length, 1, 'one mapping for the one vendor resolved by name');
+    assert.deepEqual(saved[0].params, ['sales.transactions', 'Source Vendor', 7, 'admin', 1, 'Capacity Fixture']);
+    assert.match(saved[0].sql, /ON CONFLICT \(source_system, normalized_vendor_name\) DO NOTHING/, 'a mapping saved meanwhile is kept');
 });
 
 test('replacement lines use Vendor Product Code and never expose the internal Tag ID', () => {
@@ -741,7 +767,10 @@ const istDay = (date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolk
    slab 12 of norm product 11) with verified stock, and `incoming` outstanding
    pcs from other orders. Only the replacement codes listed in `mappedCodes`
    have a reviewed norm-product mapping for their vendor. */
-const capacityReads = ({ mappedCodes, norm = 10, stock = 7, incoming = 1 }) => {
+/* namedNormProducts: the active PCS norm products the name match reads
+   ({ id, name, main_category }). A mapping the name match inserts is kept in
+   autoMapped and read back like a reviewed one. */
+const capacityReads = ({ mappedCodes, norm = 10, stock = 7, incoming = 1, namedNormProducts = [], autoMapped = [] }) => {
     const asOf = new Date(Date.now() - 1000);
     const scope = {
         id: 10, branch_id: 1, norm_product_id: 11, norm_slab_id: 12, measurement_basis: 'net_weight_g', state: 'active',
@@ -757,9 +786,25 @@ const capacityReads = ({ mappedCodes, norm = 10, stock = 7, incoming = 1 }) => {
            (a warehouse is uncapped); BR1 is a selling showroom, so sells: true
            keeps every capacity check below in force. */
         if (/FROM core\.v_active_branches\b[\s\S]*?\bWHERE\b/.test(sql)) return result([{ id: Number(params[0]), code: 'BR1', active_since: '2020-01-01', sells: true }]);
+        if (/^SELECT vendor_id,replacement_product_code FROM inventory\.vendor_product_norm_mappings/.test(sql.trim())) {
+            const [vendorIds, codes] = params;
+            return result([...mappedCodes, ...autoMapped]
+                .filter(({ vendorId, code }) => vendorIds.map(Number).includes(vendorId) && codes.includes(code))
+                .map(({ vendorId, code }) => ({ vendor_id: vendorId, replacement_product_code: code })));
+        }
+        if (/FROM inventory\.stock_norm_products\s+WHERE is_active=TRUE/.test(sql)) {
+            return result(namedNormProducts.filter((product) => params[0].includes(String(product.name).trim().toUpperCase())));
+        }
+        if (/^INSERT INTO inventory\.vendor_product_norm_mappings/.test(sql.trim())) {
+            const [vendorId, code, normProductId, reviewedByType, reviewedById, reason] = params;
+            autoMapped.push({ vendorId: Number(vendorId), code });
+            return result([{ id: 300 + autoMapped.length, vendor_id: vendorId, vendor_product_id: null, replacement_product_code: code,
+                norm_product_id: normProductId, is_active: true, reviewed_by_type: reviewedByType, reviewed_by_id: reviewedById, review_reason: reason }]);
+        }
+        if (/^INSERT INTO audit\.stock_order_events/.test(sql.trim())) return result([]);
         if (/FROM inventory\.vendor_product_norm_mappings m/.test(sql)) {
             const [vendorIds, , codes] = params;
-            return result(mappedCodes
+            return result([...mappedCodes, ...autoMapped]
                 .filter(({ vendorId, code }) => vendorIds.map(Number).includes(vendorId) && codes.includes(code))
                 .map(({ vendorId, code }, index) => ({
                     id: 90 + index, vendor_id: vendorId, vendor_product_id: null, replacement_product_code: code,
@@ -940,7 +985,10 @@ test('capacity preview names an unmapped piece, sums one scope across vendor gro
     assert.deepEqual(result.scopes.map(({ scopeId, requested, allowance, code }) => ({ scopeId, requested, allowance, code })),
         [{ scopeId: 10, requested: 3, allowance: 2, code: 'NORM_CAP_EXCEEDED' }]);
 
-    assert.equal(statements[0].text, 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    /* Not READ ONLY: the preview may map a design code by name (owner
+       decision 4-Oct-2026). TAG4's name has no norm product here, so nothing
+       is written, and the transaction is rolled back regardless. */
+    assert.equal(statements[0].text, 'BEGIN ISOLATION LEVEL REPEATABLE READ');
     assert.equal(statements.at(-1).text, 'ROLLBACK');
     assert.equal(statements.some(({ text }) => text === 'COMMIT'), false);
     assert.equal(released, 1);
@@ -976,7 +1024,46 @@ test('capacity preview reports the sync gate for the batch and still rolls back'
         }),
         (err) => err.status === 409 && err.code === 'SYNC_NOT_READY',
     );
-    assert.deepEqual(statements, ['BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY', 'ROLLBACK']);
+    assert.deepEqual(statements, ['BEGIN ISOLATION LEVEL REPEATABLE READ', 'ROLLBACK']);
+});
+
+/* Owner decision 4-Oct-2026: a design code with no norm mapping is mapped by
+   name to the active PCS norm product of the piece's category. A preview
+   maps inside its rolled-back transaction; only a send keeps the mapping. */
+test('capacity preview maps a design code by name inside its rolled-back transaction', async () => {
+    const rows = [resolvedRow('TAG1'), resolvedRow('TAG2')];
+    const items = [sendItem('TAG1'), sendItem('TAG2')];
+    const autoMapped = [];
+    const reads = capacityReads({
+        mappedCodes: [{ vendorId: 7, code: 'VC-TAG1' }], norm: 20, autoMapped,
+        namedNormProducts: [{ id: 11, name: 'Bangle', main_category: 'PJWS' }, { id: 31, name: 'BANGLE', main_category: 'gold-plain' }],
+    });
+    const { result, statements, released } = await previewRun({ rows, items, reads });
+    assert.equal(result.ready, true, JSON.stringify(result.items));
+    assert.deepEqual(result.items.map((item) => [item.tagId, item.code, item.requested]), [['TAG1', null, 2], ['TAG2', null, 2]]);
+    assert.deepEqual(autoMapped, [{ vendorId: 7, code: 'VC-TAG2' }], 'only the code with no mapping row is mapped, once');
+    const insert = statements.find((statement) => /^INSERT INTO inventory\.vendor_product_norm_mappings/.test(statement.text));
+    assert.deepEqual(insert.params, [7, 'VC-TAG2', 11, 'admin', capacityActor.sub, AUTO_MAPPING_REASON],
+        'the norm product of the piece category (pjws), not the gold-plain one of the same name');
+    assert.ok(statements.some((statement) => /^INSERT INTO audit\.stock_order_events/.test(statement.text)), 'the mapping is audited');
+    assert.equal(statements[0].text, 'BEGIN ISOLATION LEVEL REPEATABLE READ');
+    assert.equal(statements.at(-1).text, 'ROLLBACK', 'the preview rolls the mapping back');
+    assert.equal(released, 1);
+});
+
+test('the name match leaves a code alone when it has a mapping row, and maps nothing for a name with no norm product', async () => {
+    const autoMapped = [];
+    const statements = [];
+    const reads = capacityReads({ mappedCodes: [{ vendorId: 7, code: 'VC-TAG1' }], autoMapped, namedNormProducts: [] });
+    const client = { query: async (sql, params = []) => { statements.push(String(sql).trim()); return reads(String(sql), params); } };
+    const groups = groupReplacementRows([resolvedRow('TAG1'), resolvedRow('TAG2')]);
+    assert.deepEqual(await autoMapReplacementCodesTx(client, groups, capacityActor), []);
+    assert.deepEqual(autoMapped, []);
+    assert.equal(statements.filter((statement) => /^INSERT/.test(statement)).length, 0);
+    /* No reviewer to record: nothing is read or written. */
+    statements.length = 0;
+    assert.deepEqual(await autoMapReplacementCodesTx(client, groups, { account_type: 'admin' }), []);
+    assert.deepEqual(statements, []);
 });
 
 /* The row enforceOrderCapacityTx reads for a staged replacement line: the

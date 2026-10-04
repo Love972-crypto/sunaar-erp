@@ -518,3 +518,18 @@ The owner gave the request and named the control (a date picker). D1 to D8 are t
 | A list in place of the calendar | The same dates could be offered as a list ("10-Oct-2026 · 312 accounts"). The owner asked for a date picker, so the calendar was built. |
 
 Nothing in this batch was checked on real data, and nothing was deployed.
+
+## Twenty-fourth batch (4-Oct-2026, What Is Sold: orders blocked, vendor mapping, photos)
+
+The owner could not send a What Is Sold order: the send drawer refused the piece with PRODUCT_MAPPING_MISSING ("The order item needs an explicit reviewed norm-product mapping"). The owner's words, in order: **"yaha dekho ye kyo aa rha h error order nhi lga paa rha hu"**, **"yaha muje vendor tag id bhi chaiye"**, **"ek yaha photo upload ka bhi option dedo sath he vendor ko phot bhi dikhe"**, **"yaha Vendor apne aap he map ho jaye menual map na krna pde sath he vedor change krne ka bhi option mil jaye"**. Asked how the block should be removed, the owner chose the name match over a new mapping screen and over removing the capacity check.
+
+| Topic | Decision |
+|---|---|
+| D1. Why the orders were blocked | Every What Is Sold piece is checked against the showroom norm, and that needs a norm mapping for the vendor's design code. No screen could make one for a sold design code (Capacity Review maps catalogue products only), so every unmapped code was refused. |
+| D2. Norm mapping by name | **A design code with no mapping is mapped by name**: to the active PCS norm product whose name is the piece's product name, in the piece's category (the lowest id if two share both). This is the rule of the 24-Sep bulk review of catalogue products. A code that already has a mapping row, active or retired, is left alone; a name with no norm product stays blocked as before. The mapping is recorded as reviewed by the person sending, with the reason "Auto review: the sold design name matches the norm product (What Is Sold)." The capacity check itself is unchanged. |
+| D3. Vendor mapped by name | **A sales vendor with no saved mapping goes to the one active portal account of exactly its name** (spaces and letter case ignored), without a manual save. The first send saves that mapping. Two active accounts of the name, or only an inactive one, still stop the piece. This replaces the earlier rule, set while building the screen and never an owner decision, that an exact-name account was only a suggestion. The owner confirmed that AMIT DIAMONDS' portal account is #72 ("test"). |
+| D4. Change vendor | **"Change vendor" is offered on every piece still to be sent** that has a recipient, not only on blocked ones. Saving it changes the mapping of that sales vendor for its future pieces, as before. |
+| D5. Vendor Tag ID | The opened piece shows **VENDOR TAG ID** (the vendor's product code) beside the internal tag. |
+| D6. Photos | **Up to 5 photos per sold piece**, uploaded on What Is Sold, shown to the vendor in the portal order. The owner approved **one new table** for them ("Haan, bana do"), created by a migration. |
+
+Nothing in this batch was checked on real data. The orders that now pass the name match still face the real capacity check (norm, stock, incoming).

@@ -210,6 +210,33 @@ export const salesApi = {
                     saleDate, branchCode, invoiceNo, tagId,
                 })}`).then((r) => r.data),
 
+    /* Photos of one sold piece (owner request 4-Oct-2026, at most 5). The
+     * piece is named by its sale key, like the history read. Every call
+     * answers { photos: [{ id, url, ... }], limit, remaining }; each url is a
+     * short-lived signed link a plain <img> can load. */
+    whatIsSoldPhotos: ({ saleDate, branchCode, invoiceNo, tagId } = {}) =>
+        api.get(`/sales/what-is-sold/photos${buildQS({
+                    saleDate, branchCode, invoiceNo, tagId,
+                })}`).then((r) => r.data),
+
+    /* Multipart: the piece fields, then one `photos` part per file.
+     * onUploadProgress receives axios progress events. */
+    whatIsSoldAddPhotos: ({ saleDate, branchCode, invoiceNo, tagId } = {}, files = [], { onUploadProgress } = {}) => {
+        const form = new FormData();
+        form.append('saleDate', saleDate ?? '');
+        form.append('branchCode', branchCode ?? '');
+        form.append('invoiceNo', invoiceNo ?? '');
+        form.append('tagId', tagId ?? '');
+        for (const file of files) form.append('photos', file);
+        return api.post('/sales/what-is-sold/photos', form, { timeout: 120_000, onUploadProgress })
+            .then((r) => r.data);
+    },
+
+    whatIsSoldRemovePhoto: (photoId, { saleDate, branchCode, invoiceNo, tagId } = {}) =>
+        api.delete(`/sales/what-is-sold/photos/${encodeURIComponent(photoId)}${buildQS({
+                    saleDate, branchCode, invoiceNo, tagId,
+                })}`).then((r) => r.data),
+
     whatIsSoldExportXlsx: ({ from, to, category, branch, vendor, status, q, sortBy } = {}) =>
         api.get(`/sales/what-is-sold/export.xlsx${buildQS({
                     from, to, category, branch, vendor, status, q, sortBy,

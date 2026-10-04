@@ -1547,6 +1547,64 @@ export const reviewVendorNormMapping = async (input, actor) => {
     finally { client.release(); }
 };
 
+/* Owner decision 4-Oct-2026 (OWNER_DECISIONS batch 24): a design sent from
+   What Is Sold carries only the vendor's product code, and no screen maps such
+   a code to a norm product. Its mapping is made by name, the rule of the
+   24-Sep bulk review of catalogue products: the active PCS norm product whose
+   name is the piece's product name, in the piece's category (the lowest id if
+   two share both). A code that already has a mapping row, active or retired,
+   is left as it is; a name that matches no norm product stays unmapped, and
+   the send is refused with PRODUCT_MAPPING_MISSING as before. The mapping is
+   recorded as reviewed by the person sending, with AUTO_MAPPING_REASON. A
+   preview runs this inside its own transaction and rolls it back with
+   everything else; only a send keeps it. */
+export const AUTO_MAPPING_REASON = 'Auto review: the sold design name matches the norm product (What Is Sold).';
+
+/** groups: [{ vendorId, lines: [{ vendorProductCode, productName, category }] }]
+ * (the replacement lines What Is Sold builds). Returns the mapping rows it added. */
+export const autoMapReplacementCodesTx = async (client, groups, actor) => {
+    const reviewerId = Number(actor?.sub);
+    if (!Number.isSafeInteger(reviewerId) || reviewerId <= 0 || !actor?.account_type) return [];
+    const wanted = new Map();
+    for (const group of Array.isArray(groups) ? groups : []) {
+        const vendorId = Number(group?.vendorId);
+        if (!Number.isSafeInteger(vendorId) || vendorId <= 0) continue;
+        for (const line of Array.isArray(group?.lines) ? group.lines : []) {
+            const code = String(line?.vendorProductCode ?? '').trim();
+            const name = String(line?.productName ?? '').trim().toUpperCase();
+            const lineCategory = category(line?.category);
+            if (!code || !name || !lineCategory) continue;
+            const key = `${vendorId}\u001f${code}`;
+            if (!wanted.has(key)) wanted.set(key, { vendorId, code, name, category: lineCategory });
+        }
+    }
+    if (!wanted.size) return [];
+    const entries = [...wanted.values()];
+    const { rows: existing } = await client.query(`SELECT vendor_id,replacement_product_code FROM inventory.vendor_product_norm_mappings
+        WHERE vendor_product_id IS NULL AND vendor_id=ANY($1::int[]) AND replacement_product_code=ANY($2::text[])`,
+    [unique(entries.map((entry) => entry.vendorId)), unique(entries.map((entry) => entry.code))]);
+    const mapped = new Set(existing.map((row) => `${Number(row.vendor_id)}\u001f${row.replacement_product_code}`));
+    const missing = entries.filter((entry) => !mapped.has(`${entry.vendorId}\u001f${entry.code}`));
+    if (!missing.length) return [];
+    const { rows: normProducts } = await client.query(`SELECT id,name,main_category FROM inventory.stock_norm_products
+        WHERE is_active=TRUE AND COALESCE(norm_type,'product')='product' AND UPPER(BTRIM(name))=ANY($1::text[])
+        ORDER BY id`, [unique(missing.map((entry) => entry.name))]);
+    const added = [];
+    for (const entry of missing) {
+        const product = normProducts.find((row) => String(row.name).trim().toUpperCase() === entry.name && category(row.main_category) === entry.category);
+        if (!product) continue;
+        const { rows } = await client.query(`INSERT INTO inventory.vendor_product_norm_mappings
+                (vendor_id,vendor_product_id,replacement_product_code,norm_product_id,reviewed_by_type,reviewed_by_id,review_reason)
+            VALUES ($1,NULL,$2,$3,$4,$5,$6)
+            ON CONFLICT (vendor_id,replacement_product_code) WHERE vendor_product_id IS NULL DO NOTHING
+            RETURNING *`, [entry.vendorId, entry.code, Number(product.id), actor.account_type, reviewerId, AUTO_MAPPING_REASON]);
+        if (!rows[0]) continue;
+        await writeStockOrderEventTx(client, { event: 'vendor_norm_mapping_reviewed', actor, reason: AUTO_MAPPING_REASON, before: null, after: rows[0] });
+        added.push(rows[0]);
+    }
+    return added;
+};
+
 /* The reviewed stock basis (OQ-09), checked before any connection: stock_basis
    'on_hand_all_tags' (the default) takes no filter; 'eligible_tags' needs
    stock_eligibility_column and a non-empty stock_eligible_values list. A

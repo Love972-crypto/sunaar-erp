@@ -75,6 +75,7 @@ import {
 } from './stockReceipt.service.js';
 import { canSeeVendorContacts } from './vendor.service.js';
 import { VENDOR_AVAILABILITY_CONSUMING_STATUSES, orderPhotoUrl } from './vendorProduct.service.js';
+import { whatIsSoldPhotoUrl } from './productPhotoLinks.js';
 
 /* Wrap broadcastEvent so SSE plumbing failures (rare) never bubble up
    and abort an API call that has already committed. The event is a
@@ -3402,8 +3403,49 @@ export const getOrder = async (id, { vendorId, actor } = {}) => {
     }
     const photoViewer = vendorId ? { viewer: 'vendor' } : { viewer: 'staff', actorRole: actor?.role ?? null };
 
+    /* A replacement line's photos are the ones staff added to its sold piece
+       on What Is Sold (owner request 4-Oct-2026), found by the line's
+       source_line_key: one query for every replacement line, joined in the
+       database, so the key itself never reaches this response. Each URL is a
+       signed link on the viewer's own route; a vendor link is bound to this
+       order's vendor. Before the photo table exists the lines simply have
+       none. */
+    const replacementLineIds = items.rows.filter((it) => !it.product_id).map((it) => it.id);
+    const piecePhotosByLine = new Map();
+    if (replacementLineIds.length) {
+        let pieceRows = [];
+        try {
+            ({ rows: pieceRows } = await pool.query(
+                `SELECT oi.id AS order_item_id, photo.id AS photo_id
+                   FROM sales.what_is_sold_photos photo
+                   JOIN vendors.order_items oi ON oi.source_line_key = photo.source_line_key
+                  WHERE oi.order_id = $1
+                    AND oi.product_id IS NULL
+                  ORDER BY oi.id, photo.sort_order, photo.id`,
+                [id],
+            ));
+        } catch (error) {
+            if (error?.code !== '42P01') throw error;
+        }
+        for (const row of pieceRows) {
+            const lineId = Number(row.order_item_id);
+            if (!piecePhotosByLine.has(lineId)) piecePhotosByLine.set(lineId, []);
+            piecePhotosByLine.get(lineId).push(row.photo_id);
+        }
+    }
+    const piecePhotoViewer = vendorId ? { audience: 'vendor', vendorId } : { audience: 'staff' };
+
     for (const it of items.rows) {
-        const photo = it.product_id ? photoByProduct.get(it.product_id) : undefined;
+        if (!it.product_id) {
+            /* Replacement line: every photo of its piece, in order; the first
+               is the card's photo. No photo → null and an empty list. */
+            it.photo_urls = (piecePhotosByLine.get(Number(it.id)) || [])
+                .map((photoId) => whatIsSoldPhotoUrl(photoId, piecePhotoViewer))
+                .filter(Boolean);
+            it.primary_photo_url = it.photo_urls[0] ?? null;
+            continue;
+        }
+        const photo = photoByProduct.get(it.product_id);
         if (photo) {
             /* A signed link for this viewer's route, whatever the product's
                current status (U254(b)); null only when the photo has no id to
@@ -3411,8 +3453,8 @@ export const getOrder = async (id, { vendorId, actor } = {}) => {
                not a way round it. */
             it.primary_photo_url = orderPhotoUrl(photo.id, { productStatus: photo.product_status, ...photoViewer });
         } else {
-            /* No current photo (the product's photos were hard-deleted; a
-               replacement line stores no snapshot photo). Since OQ-17 (U244)
+            /* No current photo (the product's photos were hard-deleted).
+               Since OQ-17 (U244)
                the legacy /api/uploads mount serves a file only with a signed
                link for a photo row that still holds that path, and no such
                row exists here, so an /api/uploads URL could only 404: no URL,

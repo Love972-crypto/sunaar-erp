@@ -9,6 +9,7 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { canApproveVendorOrders } from '../../utils/permissions.js';
+import { WhatIsSoldPhotos } from './components/WhatIsSoldPhotos.jsx';
 import {
   ResponsiveGrid } from
 '../../components/shared/index.js';
@@ -204,6 +205,16 @@ const VENDOR_MAPPING_BLOCK_CODES = new Set([
 );
 
 const canResolveWithVendorMapping = (row) => VENDOR_MAPPING_BLOCK_CODES.has(row?.blockReasonCode);
+
+/* A piece still to be sent can have its vendor changed whenever it has a
+   recipient (owner request 4-Oct-2026), and mapped when a vendor block stops it. */
+const canChangeVendor = (row, queueStatus) => Boolean(row?.vendorName) && (
+  queueStatus === 'blocked' && canResolveWithVendorMapping(row) ||
+  ['ready', 'blocked'].includes(queueStatus) && Boolean(row?.portalVendorId));
+
+/* The recipient's account line: "Account #72", and "matched by name" when no
+   mapping was saved and the one active account of the vendor's name is used. */
+const recipientAccountText = (row) => `Account #${row.portalVendorId}${row.mappingSource === 'exact_name' ? ' · matched by name' : ''}`;
 
 const portalQueueStatus = (status) => ({
   sent_to_vendor: 'sent',
@@ -468,6 +479,9 @@ export const WhatIsSold = () => {
     [capacityPreview]
   );
 
+  /* The opened piece. Only it mounts its photos, so a page of rows reads
+     no photos until one is opened (RecordList keeps every row body). */
+  const [openRowId, setOpenRowId] = useState(null);
   const [mappingRow, setMappingRow] = useState(null);
   const [mappingVendorId, setMappingVendorId] = useState('');
   const [mappingError, setMappingError] = useState('');
@@ -852,7 +866,7 @@ export const WhatIsSold = () => {
 
 
         }
-                {queueStatus === 'blocked' && canResolveWithVendorMapping(row) && <Button label={
+                {canChangeVendor(row, queueStatus) && <Button label={
 
         row.portalVendorId ? 'Change vendor' : 'Map vendor'} variant="secondary" size="sm" onClick={() => openMapping(row)} disabled={!actionsReady} />
 
@@ -905,7 +919,7 @@ export const WhatIsSold = () => {
         row.suggestedPortalVendorName ? `Suggested: ${row.suggestedPortalVendorName}` : 'Not mapped')}
                     </strong>
                     <small>{row.portalVendorId ?
-        `Account #${row.portalVendorId}` :
+        recipientAccountText(row) :
         row.suggestedPortalVendorId ?
         `Account #${row.suggestedPortalVendorId} · Save mapping` :
         `Source: ${row.vendorName || '-'}`}</small>
@@ -987,7 +1001,7 @@ export const WhatIsSold = () => {
       {
         key: 'recipient', label: 'PORTAL RECIPIENT',
         value: row.portalVendorName ?
-        `${row.portalVendorName} · Account #${row.portalVendorId}` :
+        `${row.portalVendorName} · ${recipientAccountText(row)}` :
         row.suggestedPortalVendorName ?
         `Suggested: ${row.suggestedPortalVendorName} · Account #${row.suggestedPortalVendorId} · Save mapping` :
         'Not mapped'
@@ -997,6 +1011,7 @@ export const WhatIsSold = () => {
         key: 'order', label: 'PORTAL ORDER',
         value: `${row.portalOrderNo}${portalStatusLabel(row) ? ` · ${portalStatusLabel(row)}` : ''}`
       }] : []),
+      { key: 'vendorTag', label: 'VENDOR TAG ID', value: vendorProductCode(row) || '-' },
       { key: 'internalTag', label: 'INTERNAL TAG', value: row.tagId || '-' },
       { key: 'sale', label: 'SALE', value: `${formatDate(row.saleDate)} · Invoice ${row.invoiceNo || '-'}` },
       {
@@ -1267,6 +1282,8 @@ export const WhatIsSold = () => {
                           </label>
                         </div>
                         <RecordList
+                          openId={openRowId}
+                          onOpenChange={(next) => setOpenRowId(next)}
                           items={rows.map((row) => {
                             const id = sourceId(row);
                             const card = mobileCard(row);
@@ -1278,6 +1295,8 @@ export const WhatIsSold = () => {
                               meta: card.meta,
                               figure: statusLabel(rowQueueStatus(row)),
                               facts: (card.fields || []).map((f) => ({ k: f.label, v: f.value })),
+                              /* Up to 5 photos of the piece; the vendor sees them on the order (owner request 4-Oct-2026). */
+                              detail: openRowId === id ? <WhatIsSoldPhotos piece={row} canEdit={canApproveVendorOrders(user)} /> : null,
                               actions: (
                                 <>
                                   {selectable ? (
@@ -1560,6 +1579,13 @@ export const WhatIsSold = () => {
                                 <span>Future sold pieces with this source vendor name will use the selected active vendor account. Saving a vendor mapping does not send an order.</span>
                             </div>
                         </div>
+                        {mappingRow.mappingSource === 'exact_name' &&
+          <div className="wis-block-reason">
+                                <span>MATCHED BY NAME</span>
+                                <strong>{mappingRow.portalVendorName || `Portal account #${mappingRow.portalVendorId}`}</strong>
+                                <small>This vendor's pieces go to the one active portal account of the same name, without a saved mapping. To send them elsewhere, choose another account and save.</small>
+                            </div>
+          }
                         {mappingRow.suggestedPortalVendorId && !mappingRow.portalVendorId &&
           <div className="wis-block-reason">
                                 <span>EXACT-NAME SUGGESTION</span>
