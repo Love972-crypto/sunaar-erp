@@ -1,19 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { inspect } from 'node:util';
 import {
-    ANSWER_LABELS, CALL_RESULT_OPTIONS, CONNECTED_ANSWER_OPTIONS, DEFAULT_FILTERS, DISCARD_CONSEQUENCE, EMPTY_FORM,
+    ANSWER_LABELS, CALL_RESULT_OPTIONS, CONNECTED_ANSWER_OPTIONS, DEFAULT_FILTERS, DISCARD_CONSEQUENCE, DRAW_DATE_ALL,
+    DRAW_DATE_MARKS_LABEL, EMPTY_FORM,
     EXPORT_COLUMNS, LAST_REFRESH, NO_CALL, NO_CALL_ANSWER_OPTIONS, NO_DATA, NO_EMPLOYEE_CODE_TEXT, NOT_AVAILABLE, NOT_EDITABLE_TEXT, NOT_OPEN,
     NOT_OPEN_SR, QUEUE_GROUPS, QUEUE_LABELS, RESULT_LABELS, SUMMARY_FILTERS,
     accountFacts, answerGroupFor, applySavedCall, calendarDate, callControl, callHistory, callLabel, callStatusOptions,
     callText, canDrill, chooseAnswer, chooseResult, clearFocus, compactRupeesText, countText, coverageText, csvNumber,
-    customer360Path, customerFocusOf, customerLabel, dateFieldFor, dayMonth, draftSubject, drawDatePassed, drillFilters, dueMeta,
+    customer360Path, customerFocusOf, customerLabel, dateFieldFor, dayMonth, draftSubject, drawDateMarks, drawDateOpenTo,
+    drawDatePassed, drillFilters, dueMeta,
     exportFileName, exportFilterLines, exportMeta, exportParams, filterChips, filterRsoRows, focusBannerText,
     formError, freshnessLine, hasFilters, hasManyShowrooms, initialFilters, instantText, isCustomerFocus, isDirty,
     isDoNotContactChoice, isOlderBasis, lastCall, listBanners, listEmpty, listParams, listTiles, mobileText,
-    monthLabel, mySummary, newRequestKey, pendingSumText, promiseText, queueGroupOf, remarkFieldFor, requestBody,
+    monthLabel, mySummary, nearestDrawDates, newRequestKey, pendingSumText, promiseText, queueGroupOf, remarkFieldFor, requestBody,
     resultOptionsFor, rovingIndex, rowBadge, rowFigure, rowMetaLines, rsoDrill, rsoFooter, rsoOptions, rsoRowMatches,
-    rsoRowName, rsoRowStale, rsoView, rupeesText, saveBody, saveToast, searchText, showroomDrill, showroomFooter, showroomOptions,
+    rsoRowName, rsoRowStale, rsoView, rupeesText, sameFilters, saveBody, saveToast, searchText, showroomDrill, showroomFooter, showroomOptions,
     showroomRowName, siblingBlock, siblingLine, sortRsoRows, sortShowroomRows, staleNotice, staleShowroomIds, statusLabel, statusOf,
     summaryBanners, summaryCaption, summaryCell, summaryColumns, summaryCsv, summaryEmpty, summaryExport, summaryExportMeta,
     summaryFileName, summaryFilterLines, summaryMonths, summaryNote, summaryRowKey, summaryShowroomOptions, tabsFor, taskBasis, todayIso, withShowroom,
@@ -574,10 +577,30 @@ const OPTIONS = {
     ],
 };
 
+/* A list response's drawDates: seven draw dates, one with a single account. */
+const DRAW_DATES = {
+    dates: [
+        { draw_date: '2026-08-20', accounts: 3 }, { draw_date: '2026-09-18', accounts: 212 }, { draw_date: '2026-10-10', accounts: 312 },
+        { draw_date: '2026-10-13', accounts: 1 }, { draw_date: '2026-10-16', accounts: 40 }, { draw_date: '2026-11-05', accounts: 1234 },
+        { draw_date: '2026-12-01', accounts: 7 },
+    ],
+    undated: 4,
+};
+
+/* Values that are not a YYYY-MM-DD date: another order or shape, a date with a
+   time or a space, a month or a day that does not exist, and no string at all. */
+const NOT_A_DATE = ['10-10-2026', '10-Oct-2026', '2026-10-1', '2026/10/10', '2026-10-10T00:00:00.000Z', ' 2026-10-10', '2026-10-10 ',
+    '2026-13-01', '2026-00-10', '2026-02-30', '2027-02-29', 'soon', 20261010, true, null, undefined, ['2026-10-10'],
+    new Date('2026-10-10T00:00:00Z')];
+
 test('the screen always asks for the pending list in calling order; the export never sends order or page', () => {
-    assert.deepEqual(listParams(DEFAULT_FILTERS, 1), { branchId: '', rso: '', queue: '', q: '', customerId: '', dueStatus: 'pending', order: 'queue', page: 1 });
+    assert.deepEqual(DEFAULT_FILTERS, { branchId: '', rso: '', queue: '', drawDate: '', q: '', customerId: '' });
+    assert.equal(Object.values(DEFAULT_FILTERS).every((value) => value === ''), true, 'every filter is a string and starts empty');
+    assert.equal(Object.isFrozen(DEFAULT_FILTERS), true);
+    assert.deepEqual(listParams(DEFAULT_FILTERS, 1),
+        { branchId: '', rso: '', queue: '', drawDate: '', q: '', customerId: '', dueStatus: 'pending', order: 'queue', withDrawDates: 1, page: 1 });
     assert.deepEqual(listParams({ branchId: '7', rso: '153', queue: 'retry', q: ' asha ', customerId: '' }, 3),
-        { branchId: '7', rso: '153', queue: 'retry', q: 'asha', customerId: '', dueStatus: 'pending', order: 'queue', page: 3 });
+        { branchId: '7', rso: '153', queue: 'retry', drawDate: '', q: 'asha', customerId: '', dueStatus: 'pending', order: 'queue', withDrawDates: 1, page: 3 });
     /* A customer focus lists every open account of the customer. */
     const focus = { ...DEFAULT_FILTERS, branchId: '7', customerId: '00041' };
     assert.equal(listParams(focus).dueStatus, 'all');
@@ -587,13 +610,40 @@ test('the screen always asks for the pending list in calling order; the export n
     assert.equal(listParams({ ...DEFAULT_FILTERS, customerId: '00041' }).dueStatus, 'pending');
     assert.equal(listParams({ ...DEFAULT_FILTERS, queue: 'bogus' }).queue, '', 'an unknown call status is not sent');
     const exported = exportParams({ branchId: '7', rso: 'unassigned', queue: 'callback_due', q: '98765 43210', customerId: '' });
-    assert.deepEqual(exported, { branchId: '7', rso: 'unassigned', queue: 'callback_due', q: '9876543210', customerId: '', dueStatus: 'pending' });
+    assert.deepEqual(exported, { branchId: '7', rso: 'unassigned', queue: 'callback_due', drawDate: '', q: '9876543210', customerId: '', dueStatus: 'pending' });
     for (const params of [listParams(focus, 2), exported, exportParams(focus)]) {
         assert.equal('cycleMonth' in params, false, 'the page never sends cycleMonth');
         assert.equal('callStatus' in params || 'callbackStatus' in params, false);
     }
     assert.equal('order' in exportParams(focus) || 'page' in exportParams(focus), false);
     assert.equal(exportParams(focus).dueStatus, 'all');
+});
+
+test('a draw date narrows the screen and the export alike; only the screen asks for the draw dates', () => {
+    const filters = { ...DEFAULT_FILTERS, branchId: '7', queue: 'retry', drawDate: '2026-10-10' };
+    assert.deepEqual(listParams(filters, 2),
+        { branchId: '7', rso: '', queue: 'retry', drawDate: '2026-10-10', q: '', customerId: '', dueStatus: 'pending', order: 'queue', withDrawDates: 1, page: 2 });
+    assert.deepEqual(exportParams(filters),
+        { branchId: '7', rso: '', queue: 'retry', drawDate: '2026-10-10', q: '', customerId: '', dueStatus: 'pending' });
+    assert.equal(listParams(DEFAULT_FILTERS).withDrawDates, 1, 'the calendar is marked before a date is chosen');
+    /* The export walks every page, so it never asks for the draw dates. */
+    for (const value of [filters, DEFAULT_FILTERS, { ...DEFAULT_FILTERS, branchId: '7', customerId: '00041', drawDate: '2026-10-10' }]) {
+        assert.equal('withDrawDates' in exportParams(value), false);
+    }
+    /* A draw date that has passed is a date like any other, and a customer focus keeps it. */
+    assert.equal(listParams({ ...DEFAULT_FILTERS, drawDate: '2026-09-18' }).drawDate, '2026-09-18');
+    assert.equal(listParams({ ...DEFAULT_FILTERS, drawDate: '2028-02-29' }).drawDate, '2028-02-29', 'a leap day exists');
+    const focus = listParams({ ...DEFAULT_FILTERS, branchId: '7', customerId: '00041', drawDate: '2026-10-10' });
+    assert.deepEqual([focus.customerId, focus.dueStatus, focus.drawDate], ['00041', 'all', '2026-10-10']);
+    assert.equal(hasFilters({ ...DEFAULT_FILTERS, drawDate: '2026-10-10' }), true);
+    /* Anything that is not a YYYY-MM-DD date is never sent and is no filter. */
+    for (const value of NOT_A_DATE) {
+        const bad = { ...DEFAULT_FILTERS, drawDate: value };
+        assert.equal(listParams(bad).drawDate, '', `${inspect(value)} is not sent by the screen`);
+        assert.equal(exportParams(bad).drawDate, '', `${inspect(value)} is not sent by the export`);
+        assert.equal(hasFilters(bad), false, `${inspect(value)} narrows nothing`);
+    }
+    assert.equal(hasFilters({ ...DEFAULT_FILTERS, queue: 'retry', drawDate: 'soon' }), true, 'the other filters still count');
 });
 
 test('links keep working: customer focus, ?dueStatus=pending and the callback links', () => {
@@ -605,8 +655,11 @@ test('links keep working: customer focus, ?dueStatus=pending and the callback li
     assert.equal(initialFilters('callbackStatus=overdue', null).queue, 'callback_due');
     assert.equal(initialFilters('?callbackStatus=tomorrow', null).queue, '');
     const state = { customerFocus: { customerId: '00041', branchId: 7 } };
-    assert.deepEqual(initialFilters('', state), { branchId: '7', rso: '', queue: '', q: '', customerId: '00041' });
+    assert.deepEqual(initialFilters('', state), { branchId: '7', rso: '', queue: '', drawDate: '', q: '', customerId: '00041' });
     assert.equal(initialFilters('', { customerFocus: { customerId: '00041', branchId: 7, callbackStatus: 'overdue' } }).queue, 'callback_due');
+    /* No link opens the page on a draw date: it is chosen on the page. */
+    assert.deepEqual(initialFilters('?drawDate=2026-10-10', null), DEFAULT_FILTERS);
+    assert.equal(initialFilters('', { customerFocus: { customerId: '00041', branchId: 7, drawDate: '2026-10-10' } }).drawDate, '');
     assert.deepEqual(customerFocusOf(state), { customerId: '00041', branchId: '7' });
     assert.equal(customerFocusOf({ customerFocus: { customerId: '00041' } }), null, 'a focus needs its showroom');
     assert.equal(customerFocusOf({ customerFocus: { customerId: '', branchId: 7 } }), null);
@@ -621,11 +674,41 @@ test('a customer focus is customer and showroom together', () => {
     assert.equal(isCustomerFocus({ ...focus, branchId: '' }), false);
     assert.deepEqual(clearFocus(focus), { branchId: '', rso: '', queue: 'retry', q: 'asha', customerId: '' });
     assert.deepEqual(withShowroom(focus, 9), { branchId: '9', rso: '', queue: 'retry', q: 'asha', customerId: '' }, 'changing the showroom leaves the focus');
-    assert.deepEqual(drillFilters({ branchId: 9, rso: 201 }), { branchId: '9', rso: '201', queue: '', q: '', customerId: '' });
+    assert.deepEqual(drillFilters({ branchId: 9, rso: 201 }), { branchId: '9', rso: '201', queue: '', drawDate: '', q: '', customerId: '' });
     assert.equal(hasFilters(DEFAULT_FILTERS), false);
     assert.equal(hasFilters({ ...DEFAULT_FILTERS, q: '   ' }), false);
     assert.equal(hasFilters({ ...DEFAULT_FILTERS, queue: 'retry' }), true);
     assert.equal(hasFilters({ ...DEFAULT_FILTERS, customerId: '00041' }), false, 'a customer without a showroom filters nothing');
+    /* Leaving the focus and changing the showroom keep the draw date; a drill-down starts without one. */
+    const dated = { ...focus, drawDate: '2026-10-10' };
+    assert.deepEqual(clearFocus(dated), { branchId: '', rso: '', queue: 'retry', drawDate: '2026-10-10', q: 'asha', customerId: '' });
+    assert.deepEqual(withShowroom(dated, 9), { branchId: '9', rso: '', queue: 'retry', drawDate: '2026-10-10', q: 'asha', customerId: '' });
+    assert.equal(drillFilters({ branchId: 9 }).drawDate, '');
+});
+
+test('a draw date is one of the filters the page compares, so Clear all removes it', () => {
+    /* sameFilters is what the page compares with: two sets of filters are the
+       same when every key of DEFAULT_FILTERS matches. A change to the same
+       filters is not applied, and another page of the same filters keeps the
+       list on screen. */
+    const dated = { ...DEFAULT_FILTERS, drawDate: '2026-10-10' };
+    /* Clear all, and Clear filters in the empty state, apply a copy of DEFAULT_FILTERS. */
+    const cleared = { ...DEFAULT_FILTERS };
+    assert.equal(sameFilters(cleared, dated), false, 'a list narrowed only by its draw date is cleared');
+    assert.equal(sameFilters(cleared, DEFAULT_FILTERS), true);
+    assert.equal(sameFilters(cleared, { ...DEFAULT_FILTERS, drawDate: undefined }), true, 'no draw date is the empty string');
+    assert.equal(cleared.drawDate, '');
+    assert.equal(hasFilters(cleared), false);
+    assert.deepEqual(filterChips(cleared, { options: OPTIONS }), []);
+    assert.equal(listParams(cleared).drawDate, '');
+    /* Another draw date is a change of filters: it asks before it discards a call note. */
+    assert.equal(sameFilters({ ...dated, drawDate: '2026-10-13' }, dated), false);
+    assert.equal(sameFilters({ ...dated }, dated), true);
+    /* The request parameters are compared the same way: the list of one draw
+       date never stays on screen under another, and its own pages do. */
+    assert.equal(sameFilters(listParams(dated, 1), listParams(dated, 2)), true);
+    assert.equal(sameFilters(listParams(dated), listParams({ ...dated, drawDate: '2026-10-13' })), false);
+    assert.equal(sameFilters(listParams(dated), listParams(cleared)), false);
 });
 
 test('the selects have an empty default and name a drilled value that is not in the options', () => {
@@ -660,22 +743,119 @@ test('the selects have an empty default and name a drilled value that is not in 
     assert.equal(rsoOptions(OPTIONS, { ...DEFAULT_FILTERS, rso: 'unassigned' }).filter((item) => item.value === 'unassigned').length, 1);
 });
 
+test('the Draw date calendar marks each date that has accounts with its count', () => {
+    assert.equal(DRAW_DATE_ALL, 'All draw dates');
+    assert.equal(DRAW_DATE_MARKS_LABEL, 'Marked dates have accounts in this list.');
+    assert.deepEqual(drawDateMarks(DRAW_DATES), {
+        '2026-08-20': '3 accounts', '2026-09-18': '212 accounts', '2026-10-10': '312 accounts', '2026-10-13': '1 account',
+        '2026-10-16': '40 accounts', '2026-11-05': '1,234 accounts', '2026-12-01': '7 accounts',
+    });
+    assert.equal(drawDateMarks(DRAW_DATES)['2026-10-13'], '1 account', 'one account is singular');
+    assert.equal('undated' in drawDateMarks(DRAW_DATES), false, 'accounts with no draw date have no day to mark');
+    /* Not asked for, or the figures are not known: no day is marked. */
+    assert.deepEqual(drawDateMarks(null), {});
+    assert.deepEqual(drawDateMarks(undefined), {});
+    assert.deepEqual(drawDateMarks(), {});
+    for (const value of [{}, { dates: null, undated: 4 }, { dates: [], undated: 0 }, { dates: 'none' }, 'text', 5]) assert.deepEqual(drawDateMarks(value), {});
+    /* A mark needs a real date and a count above zero: a count that is missing
+       never reads "0 accounts", and only the calendar day of a date is read. */
+    const odd = drawDateMarks({ dates: [
+        { draw_date: '2026-10-10', accounts: null }, { draw_date: '2026-10-11' }, { draw_date: '2026-10-12', accounts: 0 },
+        { draw_date: '2026-10-14', accounts: '' }, { draw_date: null, accounts: 4 }, { draw_date: '2026-02-30', accounts: 2 },
+        { draw_date: 'soon', accounts: 2 }, null, { draw_date: '2026-10-13T00:00:00.000Z', accounts: '2' },
+    ] });
+    assert.deepEqual(odd, { '2026-10-13': '2 accounts' });
+    assert.equal(Object.keys(drawDateMarks(DRAW_DATES)).every((key) => /^\d{4}-\d{2}-\d{2}$/.test(key)), true, 'the keys are the days the calendar draws');
+});
+
+test('the calendar opens on the next draw date, else on the last one', () => {
+    /* A date on or after today exists: the first of them. */
+    assert.equal(drawDateOpenTo(DRAW_DATES, TODAY), '2026-10-10');
+    assert.equal(drawDateOpenTo(DRAW_DATES, '2026-10-11'), '2026-10-13');
+    assert.equal(drawDateOpenTo(DRAW_DATES, '2026-07-01'), '2026-08-20');
+    /* Today itself is a draw date: it has not passed. */
+    assert.equal(drawDateOpenTo(DRAW_DATES, '2026-10-10'), '2026-10-10');
+    assert.equal(drawDateOpenTo(DRAW_DATES, '2026-12-01'), '2026-12-01');
+    /* Only past dates: the latest of them. */
+    assert.equal(drawDateOpenTo(DRAW_DATES, '2026-12-02'), '2026-12-01');
+    assert.equal(drawDateOpenTo({ dates: [{ draw_date: '2026-09-18', accounts: 212 }] }, TODAY), '2026-09-18');
+    /* None: the calendar keeps its own month. */
+    for (const value of [null, undefined, {}, { dates: [], undated: 4 }, { dates: [{ draw_date: '2026-10-10', accounts: 0 }] }]) {
+        assert.equal(drawDateOpenTo(value, TODAY), null);
+    }
+    /* The order the dates arrive in does not matter. */
+    const shuffled = { dates: [DRAW_DATES.dates[5], DRAW_DATES.dates[0], DRAW_DATES.dates[3], DRAW_DATES.dates[2]] };
+    assert.equal(drawDateOpenTo(shuffled, TODAY), '2026-10-10');
+    assert.equal(drawDateOpenTo(shuffled, '2027-01-01'), '2026-11-05');
+    /* Today defaults to the India day. */
+    assert.equal(drawDateOpenTo({ dates: [{ draw_date: '2000-01-01', accounts: 1 }, { draw_date: '2999-01-01', accounts: 1 }] }), '2999-01-01');
+    assert.equal(drawDateOpenTo({ dates: [{ draw_date: '2000-01-01', accounts: 1 }] }), '2000-01-01');
+});
+
+test('the nearest draw dates are counted in days, the later one first on a tie', () => {
+    /* From 12-Oct: 13-Oct is 1 day, 10-Oct 2, 16-Oct 4, 05-Nov and 18-Sep 24 each, 01-Dec 50, 20-Aug 53. */
+    assert.deepEqual(nearestDrawDates(DRAW_DATES, '2026-10-12'), ['2026-09-18', '2026-10-10', '2026-10-13', '2026-10-16', '2026-11-05'],
+        'five by default, earliest first');
+    assert.deepEqual(nearestDrawDates(DRAW_DATES, '2026-10-12', 7), DRAW_DATES.dates.map((item) => item.draw_date), 'every date when the limit allows');
+    assert.equal(nearestDrawDates(DRAW_DATES, '2026-10-12', 20).length, 7, 'never more than there are');
+    assert.deepEqual(nearestDrawDates(DRAW_DATES, '2026-10-12', 3), ['2026-10-10', '2026-10-13', '2026-10-16']);
+    assert.deepEqual(nearestDrawDates(DRAW_DATES, '2026-10-12', 1), ['2026-10-13']);
+    assert.deepEqual(nearestDrawDates(DRAW_DATES, '2026-10-12', 0), []);
+    assert.deepEqual(nearestDrawDates(DRAW_DATES, '2026-10-12', -2), [], 'a limit below zero is none, not all but two');
+    /* 18-Sep and 05-Nov are both 24 days away: the limit keeps the later one. */
+    assert.deepEqual(nearestDrawDates(DRAW_DATES, '2026-10-12', 4), ['2026-10-10', '2026-10-13', '2026-10-16', '2026-11-05']);
+    const pair = { dates: [{ draw_date: '2026-10-07', accounts: 5 }, { draw_date: '2026-10-13', accounts: 5 }] };
+    assert.deepEqual(nearestDrawDates(pair, '2026-10-10', 1), ['2026-10-13']);
+    assert.deepEqual(nearestDrawDates(pair, '2026-10-10'), ['2026-10-07', '2026-10-13'], 'both, earliest first');
+    /* Days, not the look of the text: 27-Feb is 2 days from 01-Mar, 04-Mar is 3; 01-Jan is 1 day from 31-Dec. */
+    assert.deepEqual(nearestDrawDates({ dates: [{ draw_date: '2026-02-27', accounts: 1 }, { draw_date: '2026-03-04', accounts: 1 }] }, '2026-03-01', 1), ['2026-02-27']);
+    assert.deepEqual(nearestDrawDates({ dates: [{ draw_date: '2026-12-20', accounts: 1 }, { draw_date: '2027-01-01', accounts: 1 }] }, '2026-12-31', 1), ['2027-01-01']);
+    /* The date itself is not one of its nearest dates. */
+    assert.deepEqual(nearestDrawDates(DRAW_DATES, '2026-10-10', 2), ['2026-10-13', '2026-10-16']);
+    assert.deepEqual(nearestDrawDates({ dates: [{ draw_date: '2026-10-10', accounts: 312 }] }, '2026-10-10'), []);
+    /* All before, all after, an unsorted list. */
+    assert.deepEqual(nearestDrawDates(DRAW_DATES, '2027-03-01', 2), ['2026-11-05', '2026-12-01']);
+    assert.deepEqual(nearestDrawDates(DRAW_DATES, '2026-01-01', 2), ['2026-08-20', '2026-09-18']);
+    assert.deepEqual(nearestDrawDates({ dates: [...DRAW_DATES.dates].reverse() }, '2026-10-12', 3), ['2026-10-10', '2026-10-13', '2026-10-16']);
+    /* No draw dates, or no date to measure from: none. */
+    for (const value of [null, undefined, {}, { dates: [], undated: 0 }]) assert.deepEqual(nearestDrawDates(value, '2026-10-12'), []);
+    for (const value of NOT_A_DATE) assert.deepEqual(nearestDrawDates(DRAW_DATES, value), [], `nothing is near ${inspect(value)}`);
+    assert.equal(DRAW_DATES.dates[0].draw_date, '2026-08-20', 'the response is not changed');
+});
+
 test('the applied filters show as chips; a customer focus is one chip', () => {
     assert.deepEqual(filterChips(DEFAULT_FILTERS, { options: OPTIONS }), []);
-    const filters = { branchId: '9', rso: '201', queue: 'retry', q: ' asha ', customerId: '' };
+    const filters = { branchId: '9', rso: '201', queue: 'retry', drawDate: '2026-10-10', q: ' asha ', customerId: '' };
     const chips = filterChips(filters, { options: OPTIONS });
     assert.deepEqual(chips.map((item) => [item.key, item.label]), [
-        ['branchId', 'Showroom: GBA · Gomti'], ['rso', 'RSO: Sunita · EMP 201'], ['queue', 'Call status: Try again'], ['q', 'Search: asha'],
+        ['branchId', 'Showroom: GBA · Gomti'], ['rso', 'RSO: Sunita · EMP 201'], ['queue', 'Call status: Try again'],
+        ['drawDate', 'Draw date: 10-Oct-2026'], ['q', 'Search: asha'],
     ]);
     assert.equal(chips[0].removeLabel, 'Remove Showroom: GBA · Gomti filter');
     assert.deepEqual(chips[0].next, { ...filters, branchId: '', rso: '' }, 'removing the showroom removes its RSO');
     assert.deepEqual(chips[1].next, { ...filters, rso: '' });
     assert.deepEqual(chips[2].next, { ...filters, queue: '' });
-    assert.deepEqual(chips[3].next, { ...filters, q: '' });
+    assert.deepEqual(chips[3].next, { ...filters, drawDate: '' }, 'removing the draw date leaves the other filters');
+    assert.equal(chips[3].removeLabel, 'Remove Draw date: 10-Oct-2026 filter');
+    assert.deepEqual(chips[4].next, { ...filters, q: '' });
+    assert.deepEqual(chips.filter((item) => item.key !== 'drawDate').map((item) => item.next.drawDate), Array(4).fill('2026-10-10'),
+        'removing another chip keeps the draw date');
+    /* The draw date alone is one chip, printed as stored; removing it clears the list's filters. */
+    const dated = filterChips({ ...DEFAULT_FILTERS, drawDate: '2026-09-18' }, { options: OPTIONS });
+    assert.deepEqual(dated.map((item) => [item.key, item.label]), [['drawDate', 'Draw date: 18-Sep-2026']]);
+    assert.deepEqual(dated[0].next, DEFAULT_FILTERS);
+    for (const value of NOT_A_DATE) {
+        assert.deepEqual(filterChips({ ...DEFAULT_FILTERS, drawDate: value }, { options: OPTIONS }), [], `${inspect(value)} makes no chip`);
+    }
     const focus = { ...DEFAULT_FILTERS, branchId: '7', customerId: '00041' };
     const focusChips = filterChips(focus, { options: OPTIONS, rows: [row()] });
     assert.deepEqual(focusChips.map((item) => item.label), ['Customer 00041 · CHK']);
     assert.deepEqual(focusChips[0].next, DEFAULT_FILTERS, 'removing it clears customer and showroom together');
+    /* Under a customer focus the draw date is the second chip, and each chip leaves the other. */
+    const datedFocus = filterChips({ ...focus, drawDate: '2026-10-13' }, { options: OPTIONS, rows: [row()] });
+    assert.deepEqual(datedFocus.map((item) => [item.key, item.label]), [['customer', 'Customer 00041 · CHK'], ['drawDate', 'Draw date: 13-Oct-2026']]);
+    assert.deepEqual(datedFocus[0].next, { ...DEFAULT_FILTERS, drawDate: '2026-10-13' });
+    assert.deepEqual(datedFocus[1].next, focus);
     assert.equal(filterChips(focus, { options: OPTIONS, rows: [] })[0].label, 'Customer 00041 · CHK', 'the code comes from the options when no row is loaded');
     assert.equal(filterChips(focus, {})[0].label, 'Customer 00041', 'never undefined');
     assert.equal(focusBannerText(focus, [row()], OPTIONS),
@@ -779,6 +959,78 @@ test('the empty state never claims nothing is pending when it cannot know', () =
         'a login without an employee code gets its banner, not an empty state');
 });
 
+test('an empty draw date says so, and names the nearest draw dates that have accounts', () => {
+    const CLEAR = { action: 'clear', actionLabel: 'Clear filters' };
+    const empty = { ...LIST, total: 0, drawDate: '2026-10-12', drawDates: DRAW_DATES };
+    const dated = { ...DEFAULT_FILTERS, drawDate: '2026-10-12' };
+    /* The draw date alone: the body names it, then at most five dates around it. */
+    assert.deepEqual(listEmpty(empty, dated), {
+        title: 'No accounts to call',
+        body: 'No pending account has its draw on 12-Oct-2026. Nearest draw dates: 18-Sep-2026, 10-Oct-2026, 13-Oct-2026, 16-Oct-2026, 05-Nov-2026.',
+        ...CLEAR,
+    });
+    /* Two draw dates, one on each side of the chosen date; a date before both reads the same way. */
+    const two = { dates: [{ draw_date: '2026-09-18', accounts: 212 }, { draw_date: '2026-10-13', accounts: 96 }], undated: 0 };
+    assert.deepEqual(listEmpty({ ...empty, drawDates: two }, { ...DEFAULT_FILTERS, drawDate: '2026-10-10' }), {
+        title: 'No accounts to call',
+        body: 'No pending account has its draw on 10-Oct-2026. Nearest draw dates: 18-Sep-2026, 13-Oct-2026.',
+        ...CLEAR,
+    });
+    assert.equal(listEmpty({ ...empty, drawDates: two }, { ...DEFAULT_FILTERS, drawDate: '2026-09-01' }).body,
+        'No pending account has its draw on 01-Sep-2026. Nearest draw dates: 18-Sep-2026, 13-Oct-2026.');
+    /* No hint when the response names no draw date, or has no drawDates at all. */
+    const bare = { title: 'No accounts to call', body: 'No pending account has its draw on 12-Oct-2026.', ...CLEAR };
+    assert.deepEqual(listEmpty({ ...empty, drawDates: { dates: [], undated: 4 } }, dated), bare);
+    assert.deepEqual(listEmpty({ ...empty, drawDates: null }, dated), bare);
+    assert.deepEqual(listEmpty({ ...LIST, total: 0 }, dated), bare, 'an older response without drawDates');
+    assert.deepEqual(listEmpty({ ...empty, drawDates: { dates: [{ draw_date: '2026-10-13', accounts: null }], undated: 0 } }, dated), bare,
+        'a date without a count is not named');
+    /* With other filters the body is the filters' sentence, with the same hint and the same button. */
+    for (const other of [{ queue: 'retry' }, { branchId: '7' }, { rso: '153' }, { q: 'asha' }]) {
+        assert.deepEqual(listEmpty(empty, { ...dated, ...other }), {
+            title: 'No accounts to call',
+            body: 'No pending account matches these filters. Nearest draw dates: 18-Sep-2026, 10-Oct-2026, 13-Oct-2026, 16-Oct-2026, 05-Nov-2026.',
+            ...CLEAR,
+        }, JSON.stringify(other));
+    }
+    assert.deepEqual(listEmpty({ ...empty, drawDates: null }, { ...dated, queue: 'retry' }),
+        { title: 'No accounts to call', body: 'No pending account matches these filters.', ...CLEAR });
+    /* The draw dates are counted without the Call status, so the chosen date
+       can be among them. The list is then empty because of the Call status:
+       no other date is offered in its place, and the chosen date is never
+       named as its own nearest date. */
+    const chosen = { ...DEFAULT_FILTERS, queue: 'callback_due', drawDate: '2026-10-10' };
+    assert.equal(listEmpty(empty, chosen).body, 'No pending account matches these filters.',
+        'the chosen date has accounts of its own: no hint');
+    assert.equal(listEmpty({ ...empty, drawDates: { dates: [{ draw_date: '2026-10-10', accounts: 312 }], undated: 0 } }, chosen).body,
+        'No pending account matches these filters.', 'no other draw date: no hint');
+    assert.equal(listEmpty(empty, { ...chosen, drawDate: '2026-10-12' }).body,
+        'No pending account matches these filters. Nearest draw dates: 18-Sep-2026, 10-Oct-2026, 13-Oct-2026, 16-Oct-2026, 05-Nov-2026.',
+        'a date with no account of its own still names the nearest');
+    /* Under a customer focus a draw date is one of the filters: the same sentence and the same button. */
+    const focus = { ...DEFAULT_FILTERS, branchId: '7', customerId: '00041' };
+    assert.deepEqual(listEmpty({ ...empty, drawDates: two }, { ...focus, drawDate: '2026-10-10' }), {
+        title: 'No accounts to call', body: 'No pending account matches these filters. Nearest draw dates: 18-Sep-2026, 13-Oct-2026.', ...CLEAR,
+    });
+    assert.deepEqual(listEmpty({ ...empty, drawDates: null }, { ...focus, drawDate: '2026-10-10' }),
+        { title: 'No accounts to call', body: 'No pending account matches these filters.', ...CLEAR });
+    /* Without a draw date nothing changes: the focus keeps its own words and
+       button, and no body gains the hint. */
+    assert.deepEqual(listEmpty(empty, focus), {
+        title: 'No accounts to call', body: 'This customer has no open scheme account this month.', action: 'showAll', actionLabel: 'Show all pending accounts',
+    });
+    assert.equal(listEmpty(empty, { ...DEFAULT_FILTERS, queue: 'retry' }).body, 'No pending account matches these filters.');
+    assert.equal(listEmpty(empty, DEFAULT_FILTERS).body, 'No open account has a pending installment right now.');
+    for (const value of NOT_A_DATE) {
+        assert.deepEqual(listEmpty(empty, { ...DEFAULT_FILTERS, drawDate: value }), listEmpty(empty, DEFAULT_FILTERS), `${inspect(value)} is no draw date`);
+    }
+    /* A list being prepared and a login that cannot be identified keep their banner only. */
+    assert.equal(listEmpty({ ...empty, register: { built: false } }, dated), null);
+    assert.equal(listEmpty({ ...empty, scope: { kind: 'own', rso_emp_code: null, resolved: false } }, dated), null);
+    /* No body prints a missing value. */
+    assert.equal(/undefined|null|NaN/.test(JSON.stringify([listEmpty(empty, dated), listEmpty({ ...empty, drawDates: null }, chosen)])), false);
+});
+
 /* ---------- CSV export of the calling list ---------- */
 
 test('the list CSV keeps its columns and gains the calculated pending amount', () => {
@@ -816,14 +1068,23 @@ test('the list CSV keeps its columns and gains the calculated pending amount', (
 
 test('the list CSV preamble names the filters in order and the coverage', () => {
     assert.deepEqual(exportFilterLines(DEFAULT_FILTERS, { options: OPTIONS }), [
-        ['Showroom', 'All showrooms'], ['RSO', 'All RSOs'], ['Call status', 'All call statuses'], ['Search', 'None'], ['Customer ID', null],
+        ['Showroom', 'All showrooms'], ['RSO', 'All RSOs'], ['Call status', 'All call statuses'], ['Draw date', 'All draw dates'],
+        ['Search', 'None'], ['Customer ID', null],
     ]);
-    assert.deepEqual(exportFilterLines({ branchId: '9', rso: 'unassigned', queue: 'callback_due', q: '98765 43210', customerId: '' }, { options: OPTIONS }), [
-        ['Showroom', 'GBA · Gomti'], ['RSO', 'No RSO on the account'], ['Call status', 'Callbacks due'], ['Search', '9876543210'], ['Customer ID', null],
+    const applied = { branchId: '9', rso: 'unassigned', queue: 'callback_due', drawDate: '2026-10-10', q: '98765 43210', customerId: '' };
+    assert.deepEqual(exportFilterLines(applied, { options: OPTIONS }), [
+        ['Showroom', 'GBA · Gomti'], ['RSO', 'No RSO on the account'], ['Call status', 'Callbacks due'], ['Draw date', '10-Oct-2026'],
+        ['Search', '9876543210'], ['Customer ID', null],
     ]);
+    assert.deepEqual(exportFilterLines({ ...applied, drawDate: '' }, { options: OPTIONS })[3], ['Draw date', DRAW_DATE_ALL]);
+    for (const value of NOT_A_DATE) {
+        assert.deepEqual(exportFilterLines({ ...applied, drawDate: value }, { options: OPTIONS })[3], ['Draw date', 'All draw dates'],
+            `${inspect(value)} is not sent, so the file names every draw date`);
+    }
     const focusLines = exportFilterLines({ ...DEFAULT_FILTERS, branchId: '7', customerId: '00041' }, { options: OPTIONS });
     assert.deepEqual(focusLines[2], ['Call status', 'All accounts of this customer']);
-    assert.deepEqual(focusLines[4], ['Customer ID', '00041']);
+    assert.deepEqual(focusLines[3], ['Draw date', 'All draw dates']);
+    assert.deepEqual(focusLines[5], ['Customer ID', '00041']);
     const coverage = { complete: false, coveredShowrooms: 1, eligibleShowrooms: 2, missingShowrooms: [{ id: 2, code: 'QB' }] };
     assert.equal(coverageText(coverage), '1 of 2 eligible showrooms · no source data: QB · missing showrooms are not counted as zero');
     assert.equal(coverageText({ complete: true, coveredShowrooms: 2, eligibleShowrooms: 2 }), 'Complete · 2 of 2 eligible showrooms');
@@ -836,14 +1097,28 @@ test('the list CSV preamble names the filters in order and the coverage', () => 
     const text = toReportCsv(meta, [row()], EXPORT_COLUMNS);
     const lines = text.split('\n');
     const at = (key) => lines.findIndex((line) => line.startsWith(`# ${key},`));
-    assert.ok(at('Filter: Showroom') < at('Filter: RSO') && at('Filter: RSO') < at('Filter: Call status')
-        && at('Filter: Call status') < at('Filter: Search') && at('Filter: Search') < at('Filter: Customer ID'));
+    assert.ok(at('Filter: Showroom') >= 0 && at('Filter: Showroom') < at('Filter: RSO') && at('Filter: RSO') < at('Filter: Call status')
+        && at('Filter: Call status') < at('Filter: Draw date') && at('Filter: Draw date') < at('Filter: Search')
+        && at('Filter: Search') < at('Filter: Customer ID'));
+    assert.ok(lines.includes('# Filter: Draw date,All draw dates'), 'an unfiltered draw date still reads as a choice');
     assert.ok(lines.includes('# As of,2026-10-02 10:50:00 IST'));
     assert.ok(lines.includes('# Rows,1'));
     assert.equal(/Installment status|Callbacks|Calling month/.test(lines.filter((line) => line.startsWith('# Filter')).join('\n')), false,
         'the removed filters are not named');
+    assert.ok(toReportCsv(exportMeta(exportFilterLines(applied, { options: OPTIONS }), {}), [row()], EXPORT_COLUMNS).split('\n')
+        .includes('# Filter: Draw date,10-Oct-2026'), 'the applied draw date is printed as stored');
+    /* The file name: the call status and the draw date, each only when applied. */
     assert.equal(exportFileName('2026-10', DEFAULT_FILTERS, TODAY), 'scheme-calling-2026-10-2026-10-02.csv');
     assert.equal(exportFileName('2026-10', { ...DEFAULT_FILTERS, queue: 'callback_due' }, TODAY), 'scheme-calling-2026-10-callback_due-2026-10-02.csv');
+    assert.equal(exportFileName('2026-10', { ...DEFAULT_FILTERS, drawDate: '2026-10-10' }, TODAY), 'scheme-calling-2026-10-draw-2026-10-10-2026-10-02.csv');
+    assert.equal(exportFileName('2026-10', { ...DEFAULT_FILTERS, queue: 'callback_due', drawDate: '2026-10-10' }, TODAY),
+        'scheme-calling-2026-10-callback_due-draw-2026-10-10-2026-10-02.csv', 'the draw date comes after the call status');
+    assert.equal(exportFileName('2026-10', { ...DEFAULT_FILTERS, drawDate: TODAY }, TODAY), 'scheme-calling-2026-10-draw-2026-10-02-2026-10-02.csv',
+        'a draw today is still named apart from the day of the download');
+    assert.equal(exportFileName(undefined, { ...DEFAULT_FILTERS, drawDate: '2026-10-10' }, TODAY), 'scheme-calling-draw-2026-10-10-2026-10-02.csv');
+    for (const value of NOT_A_DATE) {
+        assert.equal(exportFileName('2026-10', { ...DEFAULT_FILTERS, queue: 'retry', drawDate: value }, TODAY), 'scheme-calling-2026-10-retry-2026-10-02.csv');
+    }
 });
 
 /* ---------- Summary tabs ---------- */
@@ -1043,8 +1318,8 @@ test('RSO rows: order, names, drill-down and the showroom filter', () => {
         { branch_id: 7, showroom_code: 'CHK', rso_emp_code: 4, rso_name: 'asha', pending: pending(1, 100, 0) },
     ]);
     assert.deepEqual(tied.map((item) => `${item.rso_name}/${item.showroom_code}`), ['asha/CHK', 'Bina/CHK', 'Bina/GBA'], 'ties by name, then showroom');
-    assert.deepEqual(rsoDrill(SUMMARY.rsos[0]), { branchId: '7', rso: '153', queue: '', q: '', customerId: '' });
-    assert.deepEqual(rsoDrill(SUMMARY.rsos[1]), { branchId: '7', rso: 'unassigned', queue: '', q: '', customerId: '' }, 'Unassigned drills with rso=unassigned');
+    assert.deepEqual(rsoDrill(SUMMARY.rsos[0]), { branchId: '7', rso: '153', queue: '', drawDate: '', q: '', customerId: '' });
+    assert.deepEqual(rsoDrill(SUMMARY.rsos[1]), { branchId: '7', rso: 'unassigned', queue: '', drawDate: '', q: '', customerId: '' }, 'Unassigned drills with rso=unassigned');
     assert.equal(canDrill(SUMMARY.rsos[1]), true);
     assert.equal(canDrill(SUMMARY.rsos[3]), false, 'collection only');
     assert.equal(canDrill(SUMMARY.rsos[4]), false, 'off the roster');
@@ -1265,6 +1540,38 @@ test('an empty summary table says why, and offers Clear filters only when filter
     assert.deepEqual(summaryEmpty('rsos', { filtered: true }), {
         title: 'No RSO found', body: 'No RSO matches this showroom and search.', action: 'clear', actionLabel: 'Clear filters',
     });
+});
+
+/* ---------- The list request as it leaves the browser ---------- */
+
+test('the list request carries the draw date; only the screen asks for the draw dates', async () => {
+    /* api/schemeCalling.js with a recorder in place of the axios client, as in
+       norm-governance-api.test.mjs: no request leaves the process. */
+    const source = readFileSync(new URL('../src/api/schemeCalling.js', import.meta.url), 'utf8');
+    const clientImport = "import { api } from './client.js';";
+    assert.ok(source.includes(clientImport));
+    const stub = 'export const calls = []; const api = { get: async (url, options) => { calls.push({ url, options }); return { data: { ok: true } }; } };';
+    const { schemeCallingApi, calls } = await import(`data:text/javascript;base64,${Buffer.from(source.replace(clientImport, stub)).toString('base64')}`);
+    const sent = async (params) => {
+        assert.deepEqual(await schemeCallingApi.list(params), { ok: true }, 'returns response.data');
+        const url = new URL(calls.at(-1).url, 'http://fixture');
+        assert.equal(url.pathname, '/crm/scheme-calling');
+        return Object.fromEntries(url.searchParams);
+    };
+    const dated = { ...DEFAULT_FILTERS, queue: 'retry', drawDate: '2026-10-10' };
+    assert.deepEqual(await sent(listParams(dated, 2)),
+        { dueStatus: 'pending', queue: 'retry', order: 'queue', drawDate: '2026-10-10', withDrawDates: '1', page: '2' });
+    /* No draw date: the parameter is left out, and the calendar's dates are still asked for. */
+    assert.deepEqual(await sent(listParams(DEFAULT_FILTERS)), { dueStatus: 'pending', order: 'queue', withDrawDates: '1', page: '1' });
+    assert.deepEqual(await sent(listParams({ ...DEFAULT_FILTERS, drawDate: 'soon' })), { dueStatus: 'pending', order: 'queue', withDrawDates: '1', page: '1' });
+    /* The export's walk over every page: the draw date, never withDrawDates or order. */
+    assert.deepEqual(await sent({ ...exportParams(dated), page: 3 }), { dueStatus: 'pending', queue: 'retry', drawDate: '2026-10-10', page: '3' });
+    assert.deepEqual(await sent({ ...exportParams(DEFAULT_FILTERS), page: 1 }), { dueStatus: 'pending', page: '1' });
+    /* Every other parameter still goes through. */
+    assert.deepEqual(await sent({ cycleMonth: '2026-09', branchId: 7, rso: 153, callStatus: 'busy', callbackStatus: 'overdue', q: 'asha', customerId: '00041' }),
+        { cycleMonth: '2026-09', branchId: '7', rso: '153', callStatus: 'busy', callbackStatus: 'overdue', q: 'asha', customerId: '00041' });
+    assert.equal(calls.at(-1).options.timeout, 60_000);
+    assert.deepEqual(await sent(), {});
 });
 
 test('the model imports only .js modules, so node can load it without a bundler', () => {

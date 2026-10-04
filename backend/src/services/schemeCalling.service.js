@@ -20,7 +20,11 @@
      register status every filter, report and callback rule reads
      (registerStatusOf; the table is in 2026_09_13_customer_workflows.sql).
      The outcome 'do_not_contact' needs a remark and marks the customer do
-     not contact in the same transaction (OQ-06). */
+     not contact in the same transaction (OQ-06).
+   - Draw date (owner request 4-Oct-2026): the list can be narrowed to the
+     accounts whose draw is on one date, in any calling month, and on request
+     it also returns the draw dates the same list holds, for the calendar of
+     that filter. */
 
 import { createHash } from 'node:crypto';
 
@@ -327,6 +331,30 @@ const parseQueue = (value, cycle) => {
     return queue;
 };
 
+/* ─── Draw date (owner request 4-Oct-2026) ──────────────────────────────
+   Staff call the accounts of one draw at a time, so the list can be narrowed
+   to one draw date and can report the draw dates it holds, which the
+   filter's calendar marks. draw_date is a calendar date as JewelDB stores
+   it: it is compared and printed as a date, never moved through a time
+   zone. */
+
+/* A plain column filter, so it is accepted for any calling month. Absent or
+   empty: no filter. PostgreSQL has no year 0000, so that year is refused
+   here and never reaches the database. */
+const parseDrawDate = (value) => {
+    const date = String(value ?? '').trim();
+    if (!date) return null;
+    if (!isRealYmd(date) || date.startsWith('0000')) {
+        fail('drawDate must be a valid YYYY-MM-DD date.', 400, { field: 'drawDate' });
+    }
+    return date;
+};
+
+/* The draw dates of the list are read only when the caller asks (the screen
+   sends withDrawDates=1; a walk over every page for the CSV export does
+   not). */
+const wantsDrawDates = (value) => value === true || ['1', 'true'].includes(String(value ?? '').trim().toLowerCase());
+
 const ALL_SHOWROOM_ROLES = ['super_admin', 'admin'];
 const SHOWROOM_MANAGER_ROLES = ['branch_manager', 'manager', 'floor_manager'];
 
@@ -483,6 +511,18 @@ const pendingFiguresOf = (row, installmentsKey) => {
     };
 };
 
+/* The draw dates of a list as its statement returns them: one row per date
+   in date order, then one for the accounts with no draw date. A list where
+   every account has a date has no such row, which is a real zero. */
+const drawDatesOf = (rows) => {
+    const undated = rows.find((row) => row.draw_date == null);
+    return {
+        dates: rows.filter((row) => row.draw_date != null)
+            .map((row) => ({ draw_date: row.draw_date, accounts: numberOrNull(row.accounts) })),
+        undated: undated ? numberOrNull(undated.accounts) : 0,
+    };
+};
+
 /* The latest sync run, with the finish time of the last run that brought
    data (a running or failed run has none to show as "updated"). That run is
    found through the started_at index, newest first: the log only grows and
@@ -499,7 +539,7 @@ const SYNC_LOG_SQL = `
              ORDER BY started_at DESC LIMIT 1`;
 const syncOf = (row) => (row ? { ...row, last_good_at: row.last_good_at ?? null } : null);
 
-const buildListQuery = ({ user, cycle, branchId, rso, callStatus, dueStatus, callbackStatus, q, customerId }) => {
+const buildListQuery = ({ user, cycle, branchId, rso, callStatus, dueStatus, callbackStatus, q, customerId, drawDate }) => {
     const params = [`${cycle}-01`, coverageCutoffFor(cycle)];
     let index = 3;
     const scope = scopeFor(user, 't', index);
@@ -551,10 +591,21 @@ const buildListQuery = ({ user, cycle, branchId, rso, callStatus, dueStatus, cal
         params.push(`%${q}%`);
         index += 1;
     }
+    /* The list over every draw date: what the calendar of the Draw date
+       filter counts. The draw date is the last list filter to bind, so its
+       value is the only one this form leaves out and every placeholder
+       above keeps its number whether or not a date is chosen. */
+    const allDrawDates = { params: [...params], where: `${predicates.join(' AND ')} ${scope.sql}` };
+    if (drawDate) {
+        predicates.push(`t.draw_date=$${index}::date`);
+        params.push(drawDate);
+        index += 1;
+    }
     return {
         params,
         nextIndex: index,
         where: `${predicates.join(' AND ')} ${scope.sql}`,
+        allDrawDates,
     };
 };
 
@@ -572,6 +623,8 @@ const listWith = async ({
     customerId: rawCustomerId,
     queue: rawQueue,
     order: rawOrder,
+    drawDate: rawDrawDate,
+    withDrawDates: rawWithDrawDates,
     page = 1,
 } = {}, contactColumns = true) => {
     const cycle = parseCycle(cycleMonth);
@@ -582,12 +635,14 @@ const listWith = async ({
     const callbackStatus = parseCallbackStatus(rawCallbackStatus, cycle);
     const queue = parseQueue(rawQueue, cycle);
     const order = parseOrder(rawOrder, cycle);
+    const drawDate = parseDrawDate(rawDrawDate);
+    const withDrawDates = wantsDrawDates(rawWithDrawDates);
     const q = String(rawQ || '').trim().slice(0, 100);
     const customerId = String(rawCustomerId || '').trim().slice(0, 200);
     if (customerId && branchId === null) fail('A showroom is required for an exact customer filter.');
     const safePage = Math.max(1, Math.trunc(Number(page) || 1));
     const offset = (safePage - 1) * PAGINATION_PAGE_SIZE;
-    const built = buildListQuery({ user, cycle, branchId, rso, callStatus, dueStatus, callbackStatus, q, customerId });
+    const built = buildListQuery({ user, cycle, branchId, rso, callStatus, dueStatus, callbackStatus, q, customerId, drawDate });
     /* The Call status filter is the one bound value after the list filters.
        It narrows the rows and their total only: the counts describe the list
        without it, so the page's tiles do not move when a status is chosen. */
@@ -612,8 +667,29 @@ const listWith = async ({
                    `)}` : '';
     const queueTotalSql = queue ? `,
                    COUNT(*) FILTER (WHERE (${queueGroup}) = $${queueIndex})::int AS queue_total` : '';
+    /* The draw dates of the same list, for the calendar of the Draw date
+       filter: one row per date and one for the accounts with none. Every
+       list filter and the scope apply except the draw date itself and the
+       Call status, so the calendar marks the dates there are to choose from.
+       The latest call and the carried promise are joined, as in the counts,
+       only when a filter reads a call (callStatus or callbackStatus). $2,
+       the cutoff date, is bound with the list filters whether or not one of
+       them reads it, and PostgreSQL refuses a bound value no clause reads
+       (42P18): the counts and the rows read it in their own text, this
+       statement in a predicate that is always true. */
+    const readsCalls = Boolean(callStatus || callbackStatus);
+    const drawDatesSql = withDrawDates ? `
+            ${readsCalls ? latestEventCte : ''}
+            SELECT to_char(t.draw_date,'YYYY-MM-DD') AS draw_date, COUNT(*)::int AS accounts
+              FROM crm.scheme_call_tasks t
+              ${readsCalls ? 'LEFT JOIN latest_event ev ON ev.task_id=t.id' : ''}
+              ${readsCalls ? carriedJoin : ''}
+             WHERE ${built.allDrawDates.where}
+               AND $2::date IS NOT NULL
+             GROUP BY t.draw_date
+             ORDER BY t.draw_date ASC NULLS LAST` : null;
 
-    const [summaryResult, rowsResult, roster, syncResult] = await Promise.all([
+    const [summaryResult, rowsResult, roster, syncResult, drawDatesResult] = await Promise.all([
         pool.query(`
             ${latestEventCte}
             SELECT COUNT(*)::int AS total,
@@ -648,6 +724,7 @@ const listWith = async ({
         [...filterParams, PAGINATION_PAGE_SIZE, offset]),
         rosterFor(user),
         pool.query(SYNC_LOG_SQL),
+        drawDatesSql ? pool.query(drawDatesSql, built.allDrawDates.params) : null,
     ]);
 
     const presentIds = new Set();
@@ -690,12 +767,15 @@ const listWith = async ({
        has not arrived (for none of the viewer's showrooms, or for the selling
        showroom the list is filtered to). Pending accounts that are in the
        list are always counted: they are the rows under the tiles (a
-       showroom's last-known accounts, an RSO's own accounts elsewhere). */
+       showroom's last-known accounts, an RSO's own accounts elsewhere).
+       The rule is asked of two lists: the tiles' list, which a chosen draw
+       date narrows, and the calendar's, the same list over every draw date. */
     const filteredShowroom = branchId === null ? null : roster.find((branch) => Number(branch.id) === branchId);
     const sourceMissing = (coverage.eligibleShowrooms > 0 && coverage.coveredShowrooms === 0)
         || (Boolean(filteredShowroom) && filteredShowroom.sells !== false && !presentIds.has(branchId));
-    const figuresKnown = registerBuilt !== false && scope.resolved
-        && !(sourceMissing && !(Number(counts.pending_accounts) > 0));
+    const known = (holdsAccounts) => registerBuilt !== false && scope.resolved && !(sourceMissing && !holdsAccounts);
+    const figuresKnown = known(Number(counts.pending_accounts) > 0);
+    const drawDateRows = drawDatesResult ? drawDatesResult.rows : null;
     return {
         rows: rowsResult.rows.map((row) => ({
             ...withContactState(user, normalizeTask(row), contactColumns),
@@ -730,6 +810,15 @@ const listWith = async ({
            calls to work, so it has no groups: null, never 0. */
         queue: figuresKnown && carried
             ? Object.fromEntries(QUEUE_GROUPS.map((group) => [group, numberOrNull(counts[`queue_${group}`])])) : null,
+        /* The draw date the list is narrowed to, and the draw dates the same
+           list holds without that filter and without the Call status. The
+           draw dates are null when they were not asked for and when they are
+           not known: never an empty calendar that reads as "no draws". That
+           is judged on their own list, not on the tiles' count, so a chosen
+           date with no account leaves the calendar of a showroom's
+           last-known accounts as it was. */
+        drawDate,
+        drawDates: drawDateRows && known(drawDateRows.length > 0) ? drawDatesOf(drawDateRows) : null,
         register: { built: registerBuilt },
         scope,
         coverage,

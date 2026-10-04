@@ -177,6 +177,41 @@
 @container (max-width: 599px) {
   .ax-appbar-tools .ax-field.ax-appbar-sort { display: none; }
 }
+/* DateField marks (the draw dates of Scheme Calling, 4-Oct-2026): a day that
+   has records behind it. It follows the bundle's data-has="true" on a month
+   or year cell (brand ink, 600) and adds a dot, because a day cell is small.
+   The dot takes the day's own text colour, and the brand ink stays off a
+   selected, other-month or blocked day, so each keeps the look it has. */
+.ax-dp-day[data-has="true"] {
+  position: relative;
+  font-weight: 600;
+}
+.ax-dp-day[data-has="true"]:not([aria-selected="true"], [data-outside="true"], [disabled]) { color: var(--brand-ink); }
+.ax-dp-day[data-has="true"]::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 4px;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  border-radius: 50%;
+  background: currentColor;
+}
+/* A touch day is 44px tall (bundle.css): the dot keeps its distance from the
+   number instead of dropping to the foot of the cell. */
+@media (pointer: coarse) {
+  .ax-dp-day[data-has="true"]::after { bottom: 9px; }
+}
+/* The line under the day grid that says what a marked day is. A foot below
+   it stands one step off, so the foot's top border does not touch the text. */
+.ax-dp-note {
+  margin: var(--space-2) 0 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-muted);
+}
+.ax-dp-note + .ax-pop-foot { margin-top: var(--space-2); }
 .ax-stat-missing {
   font-size: 15px;
   line-height: 22px;

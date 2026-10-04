@@ -36,3 +36,24 @@ Staff said the Scheme Calling screen was too complex for calling. It now shows o
 - **Long names no longer run into the next column.** The two cards under Manual numbers now take the full width, a long parameter or RSO name wraps inside its own column, and "Set by" shows the name with the date and time on a second line.
 
 Sources: `web/src/pages/crm/SchemeCalling.jsx`, `web/src/pages/crm/schemeCallingModel.js`, `web/src/pages/crm/components/SchemeCallPanel.jsx` and `SchemeSummaryTable.jsx` (the screen and its words), `backend/src/services/schemeCalling.service.js` and `backend/src/routes/crm.routes.js` (the list, the summary and the opened-account reads), `web/src/pages/targets/ManualScores.jsx` and `web/src/anvatrix/set-targets-bridge.css` (the Manual numbers table). Owner decisions: `OWNER_DECISIONS_2026-09-14.md`, batch 22.
+
+## Scheme Calling: call by draw date (owner request, 4-Oct-2026)
+
+Staff call the accounts of one draw at a time: first the 10-Oct draw, then the 13-Oct draw. The Calling list now has a filter for that.
+
+**What callers will see**
+
+- **A new "Draw date" filter** in the filter row of the Calling list, after Call status. It is a calendar. Until a date is chosen it reads "All draw dates". On a phone it is inside "Filters" with the other filters.
+- **The calendar marks the dates that have accounts.** A marked date has a dot under it, and the line under the calendar says "Marked dates have accounts in this list." The calendar opens on the month of the next draw date.
+- **Choose a date and the list shows only that draw.** The four numbers on top (Pending accounts, Pending amount, Not called yet, Callbacks due) and Export CSV follow the chosen date too. Inside the date the accounts stay in calling order.
+- **Removing the date.** Tap the ✕ on the "Draw date: 10-Oct-2026" chip, or open the calendar and tap "All draw dates", or tap "Clear all".
+- **A date with no account** says so and names the nearest draw dates that do have accounts.
+- **An unsaved call note is safe.** Changing the draw date asks first, like every other filter.
+
+**Good to know**
+
+- The draw date is the one the showroom software (JewelDB) sends for each account. If JewelDB shows the next draw date only after that draw is entered, that date will have no accounts until then; the marks in the calendar always show which dates the data holds.
+- The marks do not follow the Call status filter. With "Not called yet" chosen, a marked date can be empty once all of its accounts have been called.
+- The Showroom-wise and RSO-wise tabs are unchanged.
+
+Sources: `web/src/pages/crm/SchemeCalling.jsx` and `web/src/pages/crm/schemeCallingModel.js` (the filter and its words), `web/src/anvatrix/Fields.jsx` (the calendar marks and the "All draw dates" button), `backend/src/services/schemeCalling.service.js` (the `drawDate` filter and the draw dates of the list). Owner decisions: `OWNER_DECISIONS_2026-09-14.md`, batch 23.

@@ -492,3 +492,29 @@ Nothing in this batch was checked on real data, and nothing was deployed.
 | Long names in the table | A long parameter or RSO name wraps inside its own column. It no longer runs into the next column. |
 | Width of the two cards | "Set a number" and "Numbers set this month" each take the full width of the section, one under the other. The four fields of "Set a number" sit on one line on a computer, two by two on a tablet and one per line on a phone. |
 | "Set by" | Two lines: the name, then the date and time on a line of its own that never breaks. |
+
+## Twenty-third batch (4-Oct-2026, Scheme Calling: call by draw date)
+
+The owner's request, word for word: **"Schemen Calling me ek calling List me esa kuch option chaiye jaha hum Draw Date ke hisab se calling kr paye jese 18 Sep ki draw date nikal gyi ab 10 Oct ko Draw aayega to 10 Oct walo ko call kre oaye fir uske baad 13 Oct ko Drwa h to 13 ko call kr paye. ab yaha date picker le skte h ki jo date selet kre us date me jiska drwa h uska list show ho"** (in the Calling list of Scheme Calling we need a way to call by draw date. The 18 Sep draw has passed; the next draw comes on 10 Oct, so we should be able to call the 10 Oct accounts, and after that the 13 Oct ones. A date picker can go here: whichever date is selected, the list shows the accounts whose draw is on that date.)
+
+The owner gave the request and named the control (a date picker). D1 to D8 are the decisions taken from those words to build it.
+
+| Topic | Decision |
+|---|---|
+| D1. The control | A calendar date picker named **Draw date**, in the filter row of the Calling list after Call status, for every login (admin, manager, RSO). With no date chosen it reads "All draw dates". On a phone it is in the Filters sheet with the other filters. |
+| D2. What a chosen date does | The list shows only the accounts whose draw date is that date. The draw date is the one JewelDB sends for the account (`DRAWDATE`), printed as stored. The four tiles, the pager and Export CSV follow the chosen date, as they follow Showroom and RSO. A chip "Draw date: 10-Oct-2026" shows it; the chip, "All draw dates" in the calendar and "Clear all" each remove it. |
+| D3. Which dates have accounts | The calendar marks every date that has accounts in the list (a dot; the day's tooltip says how many) and says "Marked dates have accounts in this list." It opens on the month of the next draw date. Any date can still be chosen. |
+| D4. Marks and Call status | The marks count the list without the Call status filter, as the tiles do. A marked date can therefore be empty under a Call status. |
+| D5. A date with no account | "No pending account has its draw on 13-Oct-2026.", then the nearest draw dates that have accounts, and a "Clear filters" button. The nearest dates are left out when the chosen date itself has accounts and it is the Call status that leaves the list empty. |
+| D6. Order | Unchanged. Inside a chosen draw date the accounts are in calling order. |
+| D7. An unsaved call note | Changing the draw date asks before it discards an unsaved call note, as every other filter does. |
+| D8. What was not built | The filter is not on the Showroom-wise and RSO-wise tabs. No link opens the list on a draw date. One date at a time, not a range. |
+
+**Still open - for the owner.** None of these is built.
+
+| Question | Why it is asked |
+|---|---|
+| Does JewelDB show the coming draw date before the draw happens? | The filter reads the draw date JewelDB sends for each account. If JewelDB moves an account to the next draw date only after that draw is entered, choosing 10-Oct before that finds nothing, and the calendar will show only the dates the data holds. This was not checked on real data. |
+| A list in place of the calendar | The same dates could be offered as a list ("10-Oct-2026 · 312 accounts"). The owner asked for a date picker, so the calendar was built. |
+
+Nothing in this batch was checked on real data, and nothing was deployed.

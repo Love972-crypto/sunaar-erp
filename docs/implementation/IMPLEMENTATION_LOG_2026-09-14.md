@@ -3948,3 +3948,83 @@ Neither page, neither fixture and no shared CSS rule was changed by this work: e
 - A payment date, once picked, can only be removed by choosing another answer: the shared date field has no clear control.
 - A warehouse that has collection rows is in its own row and in the month total, but is not counted in the "From n of m showrooms" note on a month total.
 - `HANDOVER_2026-09.md` still says pagination is 15 rows and names Pearl & Platinum as the palette; both lines predate OWNER_DECISIONS batch 18 and were not part of this change.
+
+## 4 October 2026 - Scheme Calling: call by draw date (owner request)
+
+**Status:** implemented and tested locally. **Review:** four read-only reviewers (backend, page, shared date picker, tests and rules), and a skeptic for each who tried to refute every finding from the code. 11 findings, all confirmed: 1 rated major by its reviewer and minor by its skeptic, 7 minor, 3 nits. Three of them were the same defect seen from three angles, so 9 distinct: 8 fixed, 1 recorded as a follow-up (see "Review findings" below). **Verified:** no. Nothing in this entry was checked on real data, no member of staff has used it, and nothing was deployed by the AI.
+
+**The request.** The owner's words and the decisions D1 to D8 taken from them are in `OWNER_DECISIONS_2026-09-14.md`, batch 23. In short: on the Calling list, a date picker; the list shows the accounts whose draw is on the date chosen, so staff can call the 10-Oct draw, then the 13-Oct draw.
+
+**How the work ran.** Three builders in parallel (backend; model and API client; shared date picker), then one agent wired the page and the browser fixtures, then an independent verifier and the review. The verifier's run stopped part-way when the AI account reached its usage limit; what it had run is under "Tested". The review fixes and the final check were made by the lead AI after that.
+
+### Implemented
+
+1. **The Draw date filter (D1, D2, D7).** A calendar named "Draw date" in the filter row of the Calling list, after Call status, for every login; "All draw dates" until a date is chosen; inside the Filters sheet on a phone. A chosen date narrows the rows, the total, the four tiles, the pager and Export CSV to the accounts whose `draw_date` (JewelDB `DRAWDATE`, printed as stored) is that date. A chip "Draw date: 10-Oct-2026" shows it; the chip, "All draw dates" in the calendar, "Clear all" and the empty state's "Clear filters" each remove it. A change of date goes through the same unsaved-note guard as every other filter (the dialog, never `window.confirm`).
+2. **The calendar marks (D3, D4).** Every date that has accounts in the list has a dot; its tooltip is "312 accounts" and its accessible name "10 Oct 2026, 312 accounts". The line "Marked dates have accounts in this list." sits under the days. With no date chosen the calendar opens on the month of the first draw date on or after today (else the latest one before it); with a date chosen, on that date's month. The marks count the list without the draw date and without the Call status, so a marked date can be empty under a Call status.
+3. **A date with no account (D5).** "No pending account has its draw on 13-Oct-2026." when the draw date is the only filter, "No pending account matches these filters." with other filters, then "Nearest draw dates: ..." (up to five, the closest in days, printed in date order) and "Clear filters". The nearest dates are left out when the chosen date itself has accounts and the Call status is what empties the list. The dates in the sentence never break across lines on a phone (`keepDates`).
+4. **Export.** The list CSV carries the draw date: the request sends it, the preamble has a "Draw date" filter line ("10-Oct-2026" or "All draw dates"), and the file name gains a `draw-2026-10-10` part. The export never asks for the calendar's dates.
+5. **Backend.** `GET /api/crm/scheme-calling` takes two new optional parameters. `drawDate` (YYYY-MM-DD, any calling month; anything else is a 400 with field `drawDate`) is bound as the last list filter, so every other placeholder keeps its number, and it narrows rows, total and counts. `withDrawDates=1` adds one statement to the same `Promise.all`: the list's WHERE without the draw date and without the Call status, grouped by `draw_date`; the latest call and the carried promise are joined only when `callStatus` or `callbackStatus` is sent. That statement ends with `AND $2::date IS NOT NULL`, which is always true: `$2` (the cutoff date) is bound with every list, and PostgreSQL refuses a bound value that no clause reads (42P18, or 08P01 for an admin with no filter). The backend builder found this on PGlite: the statement as first specified would have made the screen's list read fail for everyone. The response gains `drawDate` and `drawDates: { dates: [{ draw_date, accounts }], undated }`. `drawDates` is null when it was not asked for, when the register is not built, when the login cannot be identified, and when a showroom's scheme data has not arrived and the list over every draw date holds no account. Without the two parameters every statement, every parameter and every call is what it was before (310 `list()` calls recorded before and after the change and compared).
+6. **Shared date picker.** `DateField` (`web/src/anvatrix/Fields.jsx`) takes four optional props: `marks`, `marksLabel`, `openTo`, `clearLabel`. Without them its output is unchanged (688 rendered comparisons against the committed file). Its phone sheet is now titled by the label, else the aria label, else "Date", so an unlabelled Tools date filter between 600 and 904px is titled by its aria label. `ToolsFilter` (`Chrome.jsx`) passes the four props through. The mark's CSS is in `layer.css`, tokens only.
+7. **Shared menu placement.** `placePop` keeps the lower edge of a menu that is taller than the room under its trigger, and not flipped, 4px inside the window (the calendar with its note and "All draw dates" is about 370px tall). A menu that fits is where it was, and a menu whose trigger has left the window upwards still leaves with it. It reaches every SelectField, MultiSelect and DateField menu, and acts only in a low window.
+8. `sameFilters` (the comparison of two sets of list filters) moved from the page into `schemeCallingModel.js`, so the page and its unit test use the same function.
+
+No new table, no migration file, no new npm package.
+
+**Built differently from the specification, on purpose.**
+
+- The calendar's null rule: the specification tied `drawDates` to the tiles' figures-known rule; it is judged on its own list instead (review fix, see below).
+- The always-true `$2` predicate (item 5).
+- A draw date counts only when it is a real calendar date, as on the server: "2026-02-30" is not sent and makes no chip.
+- The calendar opens on the selected date's month only when `openTo` is passed, so no other `DateField` in the app changes. On this page, while the list is loading or names no draw date, it reopens on the month it was left on.
+- A marked day keeps the brand ink off selected, other-month and blocked days; two CSS rules beyond the specification place the dot on a 44px touch day and space the note from the foot.
+- The calendar popover is 220px wide, not the bundle's 300px: `placePop` sizes it from the field. The note fits on one line.
+
+**Review findings and what was done.**
+
+| Finding | Done |
+|---|---|
+| A chosen date with no account blanked the calendar's marks and the nearest dates for a showroom whose scheme data had not arrived (found by three reviewers) | Fixed in the service: the calendar is judged on its own list. Unit test added; the PGlite case 16 now expects the calendar |
+| "Nearest draw dates" was offered under a Call status when the chosen date had accounts of its own | Fixed in `listEmpty` |
+| With a date chosen the calendar could open partly below a low window (1366 x 768 screen), hiding "All draw dates" | Fixed in `placePop`; four unit tests in `select-menu-edge.test.mjs` and a browser step at 1366 x 650 |
+| The fixture had stopped running axe on the calendar with a date chosen, after it failed on an older shared defect | axe runs there again; the older defect is declared by rule and selector (`KNOWN_A11Y`), and `assertKnownStillMatched` fails the run once it is fixed |
+| The browser mock ordered rows inside a calling group by their place in the fixture, not as the server does | The mock follows the server's order; three expected orders corrected (the skeptic ran the server's ORDER BY on the fixture rows in PostgreSQL) |
+| The documents described three filters and two list parameters | This entry, OWNER_DECISIONS batch 23, RELEASE_NOTES, SCREEN_COVERAGE, HANDOVER and MASTER_TRACKER |
+| Seven line citations in `metric-dictionary.md` pointed at the wrong lines | Corrected |
+| The model test compared filters with its own copy of the page's function | `sameFilters` moved into the model |
+| On a touch screen the Draw date text is 15px beside the selects' 14px | Not changed: it is a shared rule older than this change, on about 15 screens. Follow-up |
+
+**Files.** `backend/src/services/schemeCalling.service.js`, `backend/src/controllers/schemeCalling.controller.js`, `backend/src/routes/crm.routes.js` (comment only), `backend/test/schemeCallingService.test.js`, `web/src/api/schemeCalling.js`, `web/src/pages/crm/SchemeCalling.jsx`, `web/src/pages/crm/schemeCallingModel.js`, `web/src/anvatrix/Fields.jsx`, `web/src/anvatrix/Chrome.jsx`, `web/src/anvatrix/layer.css`, `web/test/scheme-calling-model.test.mjs`, `web/test/anvatrix-date-field.test.mjs` (new), `web/test/select-menu-edge.test.mjs`, `web/test/scheme-calling-mock.mjs`, `web/test/scheme-calling-context.browser.mjs`, `web/test/scheme-calling-celebrations.browser.mjs`, `web/test/crm-exports.browser.mjs`. Documents: this entry, `OWNER_DECISIONS_2026-09-14.md` (batch 23), `RELEASE_NOTES_2026-10.md`, `SCREEN_COVERAGE.md`, `HANDOVER_2026-09.md`, `MASTER_TRACKER.md`, `metric-dictionary.md`, `SCHEME_CALLING_PROGRESS.md`, `docs/deploy/PUBLISH_STEPS_2026-10-04.md` (new).
+
+### Tested - the final check of 4-Oct-2026
+
+Every backend run used the safe runner with `DOTENV_CONFIG_PATH=NUL` and a loopback host that has no database; `blocked_network_attempts` 0 and `blocked_dotenv_reads` 0. Every browser run was fixture mode: invented data, no backend, no database, one browser at a time. All rows below ran after the review fixes unless they say otherwise.
+
+| Check | Result |
+|---|---|
+| Web unit tests, from `web/`: `npm test` | Exit 0. **872 tests, 872 pass, 0 fail, 0 skipped** (852 before this change) |
+| Production build, from `web/`: `npx vite build` into a scratch folder, not `web/dist` | Exit 0, 404 modules, built in 33.2 s |
+| Backend, from `backend/`: `node test/run-tests.mjs schemeCalling` | Exit 0. 3 files, 68 tests, 63 pass, 0 fail, 5 skip: `schemeCallingService` 49 tests (44 pass, 5 PostgreSQL skips), `schemeCallingSource` 6/6, `schemeCallingSummary` 13/13 |
+| Whole backend runner: `node test/run-tests.mjs` | Exit 0. **178 files, 1,836 tests, 1,551 pass, 0 fail, 285 skip.** Every skip is a PostgreSQL test with no test database; no database was opened |
+| The real `list()` on an in-process PostgreSQL 17.5 (PGlite), synthetic rows, from a scratch harness outside the repository, with the runner's guard loaded | **19 of 19 cases pass**, each with several assertions: the draw date alone and with a Call status, the calendar under every list filter, manager, RSO and unidentified logins, a past register, refused dates, the first specified SQL refused by PostgreSQL and the sent statement running, a sweep of logins x filters x dates x Call status, a showroom without today's data (case 16, updated for the review fix, and case 19), a draw date of 60 accounts over two pages with the export walk, and the session time zone |
+| Browser fixtures: `node test/run-fixtures.mjs scheme-calling crm-exports crm-workflows filter-alignment follow-ups-call-steps org-search-integration` | 7 selected: 6 pass, 1 fail. The fail was `scheme-calling-celebrations`: one paging step expected the order the mock used to give, not the server's (a try again is listed by its oldest attempt first). The step was corrected and the fixture run again on its own: **pass**. So **7 of 7 pass**: `scheme-calling-context` (106 s, with the new low-window step and axe on the calendar with a date chosen), `scheme-calling-celebrations`, `crm-exports`, `crm-workflows`, and three fixtures of other screens that use the shared date picker or menus: `filter-alignment`, `follow-ups-call-steps`, `org-search-integration` |
+| Before the review fixes, the independent verifier | `scheme-calling-context`, `scheme-calling-celebrations`, `crm-exports`, `org-report`: pass. `sales-reporting`: **fail**, on two Sales dashboard checks that the fixture itself lists as "behaviour the pre-batch-18 pages had and the approved ones do not (owner decision needed)": the closed showroom control's tooltip (DASH-21) and the LM figure for all selected showrooms. Neither involves the date picker or Scheme Calling, so it is believed to be older than this change; that was not proven by a run on the old code |
+| Before the review fixes, the page builder | `scheme-calling-context` also passed with today moved to 25-Oct, 1-Nov and 31-Dec (draw dates in the next month and across the year end), and twelve deliberate defects injected into the page each made a fixture fail |
+| Screenshots looked at | The filter row at 1440 (five controls on one line, one height), the open calendar (marks and note), a chosen date with its chip and its tiles, the calendar with a date chosen and "All draw dates", the empty state with the nearest dates, the phone Filters sheet and calendar sheet at 360, the calendar in a 1366 x 650 window (over its own field, "All draw dates" inside the window), and the list at 1440 with each group in the server's order. Nothing misaligned, clipped or overlapping was seen |
+| Git, read-only | HEAD `74a5679`. Nothing was committed or pushed by the AI |
+
+### Not run
+
+- The PostgreSQL suites (no local cluster on this machine): the 285 skips above.
+- axe in the dark and AI themes (there the calendar's marked day was checked for colour and contrast only); the phone sheets in those themes.
+- Widths between 600 and 900 (a tablet in portrait), where the four filters may need a third line.
+- Speed on real volumes. On 30,000 synthetic accounts in PGlite the calendar statement took about 1 to 20 ms beside about 600 to 800 ms for the list's own two statements; PGlite timings are indicative only.
+- Anything on real data, including whether JewelDB holds the coming draw date before that draw. Nothing was deployed.
+
+### Follow-ups
+
+- **The shared DateField's selected day** is a `<button>` with `aria-selected`, which axe rates critical (`aria-allowed-attr`), in every calendar of the app. The fix is `aria-pressed`, with the selected style restated in `layer.css` and the fixtures that read `aria-selected` on a day updated. Until then it is declared as known in `scheme-calling-context.browser.mjs` (`KNOWN_A11Y`); `assertKnownStillMatched` fails that fixture once the defect is gone, and the entry is removed then.
+- **Text size on touch screens:** a Tools date filter's text is 15px beside the selects' 14px, because the layer.css rule "Tools text stays 14px" covers `.ax-appbar-select` only. It applies to every Tools date filter (about 15 screens).
+- **`sales-reporting.browser.mjs` is red** on two checks that wait for an owner decision (see "Tested").
+- **Owner questions, batch 23:** whether JewelDB shows the coming draw date before the draw; a list of draw dates in place of the calendar.
+- A repeated `withDrawDates` parameter is read as not asked, and `drawDate[toString]=x` answers 500, as `callStatus[toString]=x` already does (Express's query parser). The screen sends neither.
+- The follow-ups of 2-Oct-2026 above still stand.

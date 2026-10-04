@@ -112,18 +112,64 @@ export const queueGroupOf = (row, day = istDay()) => {
 
 const pendingAmountOf = (row) => (row.installment_amount == null ? null : row.pending_installments * row.installment_amount);
 
+/* Ascending with a missing value last, as the server's ASC NULLS LAST. */
+const nullsLast = (left, right, compare) => (left == null || right == null ? (left == null) - (right == null) : compare(left, right));
+const byText = (left, right) => (left < right ? -1 : Number(left > right));
+
+/* The server's calling order (queueOrderSql in schemeCalling.service.js):
+   accounts with a pending installment first, then the group; a callback due
+   by its promised date and an attempt to repeat by the oldest attempt; then a
+   passed draw date first, the draw date with none last, the name and the
+   task. Inside a draw date the accounts are therefore in calling order, and
+   inside a group of one draw date in name order. */
+const callingOrder = (day) => {
+    const owing = (row) => (row.pending_installments == null ? 2 : Number(!(row.pending_installments > 0)));
+    const promised = (row) => (row.latest_event_id == null && row.carried_call_status ? row.carried_follow_up_date : row.follow_up_date) || null;
+    const attempt = (row) => (row.last_called_at ? Date.parse(row.last_called_at) : null);
+    /* (pending > 0 AND draw date before today) DESC NULLS LAST: true, false, unknown. */
+    const passed = (row) => {
+        const pending = row.pending_installments == null ? null : row.pending_installments > 0;
+        const before = row.draw_date ? row.draw_date < day : null;
+        if (pending === false || before === false) return 1;
+        return pending && before ? 0 : 2;
+    };
+    return (left, right) => owing(left) - owing(right)
+        || QUEUE_GROUPS.indexOf(left.queue_group) - QUEUE_GROUPS.indexOf(right.queue_group)
+        || (left.queue_group === 'callback_due' ? nullsLast(promised(left), promised(right), byText) : 0)
+        || (left.queue_group === 'retry' ? nullsLast(attempt(left), attempt(right), (a, b) => a - b) : 0)
+        || passed(left) - passed(right)
+        || nullsLast(left.draw_date || null, right.draw_date || null, byText)
+        || nullsLast(left.customer_name || null, right.customer_name || null, (a, b) => a.localeCompare(b, 'en'))
+        || Number(left.task_id) - Number(right.task_id);
+};
+
 const matchesSearch = (row, q) => {
     if (!q) return true;
     const text = q.toLowerCase();
     return [row.customer_name, row.mobile, row.account_number].some((value) => String(value ?? '').toLowerCase().includes(text));
 };
 
+/* The draw dates of a list as the server sends them: one entry per date,
+   earliest first, each with its number of accounts, and the number of
+   accounts that have no draw date (a real 0 when every account has one). */
+const drawDatesOf = (rows) => {
+    const counts = new Map();
+    rows.filter((row) => row.draw_date != null).forEach((row) => counts.set(row.draw_date, (counts.get(row.draw_date) || 0) + 1));
+    return {
+        dates: [...counts.keys()].sort().map((date) => ({ draw_date: date, accounts: counts.get(date) })),
+        undated: rows.filter((row) => row.draw_date == null).length,
+    };
+};
+
 /** GET /crm/scheme-calling. `rows` are every account of the register within
- *  the viewer's scope; `params` is the request's URLSearchParams. The Call
- *  status filter (`queue`) narrows the rows and the total only: `pending` and
- *  `queue` describe the list without it. extras: { scope, coverage, sync,
- *  register, editable, perPage }. A register that is not built, or a login
- *  the register cannot identify, has no rows and null figures (never zeros). */
+ *  the viewer's scope; `params` is the request's URLSearchParams. The Draw
+ *  date filter (`drawDate`) narrows the rows, the total and the figures. The
+ *  Call status filter (`queue`) narrows the rows and the total only:
+ *  `pending` and `queue` describe the list without it. With `withDrawDates`
+ *  the response carries `drawDates`, the draw dates of the same list without
+ *  those two filters. extras: { scope, coverage, sync, register, editable,
+ *  perPage }. A register that is not built, or a login the register cannot
+ *  identify, has no rows and null figures and draw dates (never zeros). */
 export const listBody = (rows, params, extras = {}) => {
     const scope = extras.scope || { kind: 'all', rso_emp_code: null, resolved: true };
     const register = extras.register || { built: true };
@@ -132,7 +178,9 @@ export const listBody = (rows, params, extras = {}) => {
     const page = Number(params.get('page')) || 1;
     const blank = scope.resolved === false || register.built === false;
     const focus = params.get('customerId') && params.get('branchId');
-    const base = (blank ? [] : rows).filter((row) => {
+    const drawDate = params.get('drawDate') || null;
+    /* The list over every draw date: what the calendar of the Draw date filter counts. */
+    const everyDraw = (blank ? [] : rows).filter((row) => {
         if (params.get('branchId') && String(row.branch_id) !== params.get('branchId')) return false;
         if (params.get('rso') === 'unassigned' && row.rso_emp_code != null) return false;
         if (params.get('rso') && params.get('rso') !== 'unassigned' && String(row.rso_emp_code) !== params.get('rso')) return false;
@@ -140,13 +188,15 @@ export const listBody = (rows, params, extras = {}) => {
         if (params.get('dueStatus') === 'pending' && !(row.pending_installments > 0)) return false;
         return matchesSearch(row, params.get('q'));
     }).map((row) => ({ ...row, pending_amount: pendingAmountOf(row), queue_group: queueGroupOf(row, day) }));
+    const base = drawDate ? everyDraw.filter((row) => row.draw_date === drawDate) : everyDraw;
     const owing = base.filter((row) => row.pending_installments > 0);
     const priced = owing.filter((row) => row.pending_amount !== null);
     const group = params.get('queue');
     let listed = group ? base.filter((row) => row.queue_group === group) : base;
     if (params.get('order') === 'queue') {
+        const order = callingOrder(day);
         listed = listed.map((row, index) => ({ row, index }))
-            .sort((a, b) => QUEUE_GROUPS.indexOf(a.row.queue_group) - QUEUE_GROUPS.indexOf(b.row.queue_group) || a.index - b.index)
+            .sort((a, b) => order(a.row, b.row) || a.index - b.index)
             .map(({ row }) => row);
     }
     const count = (name) => owing.filter((row) => row.queue_group === name).length;
@@ -173,6 +223,8 @@ export const listBody = (rows, params, extras = {}) => {
             amount_accounts: priced.length,
         },
         queue: blank ? null : Object.fromEntries(QUEUE_GROUPS.map((name) => [name, count(name)])),
+        drawDate,
+        drawDates: blank || !['1', 'true'].includes(params.get('withDrawDates')) ? null : drawDatesOf(everyDraw),
         register,
         scope,
         coverage: extras.coverage || { eligibleShowrooms: 1, coveredShowrooms: 1, missingShowrooms: [], complete: true },

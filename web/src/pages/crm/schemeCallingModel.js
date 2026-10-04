@@ -75,6 +75,15 @@ export const todayIso = (now = new Date()) => {
 /** The YYYY-MM-DD at the start of a value, or ''. */
 export const dayPart = (value) => (hasValue(value) ? /^\d{4}-\d{2}-\d{2}/.exec(String(value))?.[0] || '' : '');
 
+/* The service's isRealYmd: a YYYY-MM-DD string and nothing more, whose month
+   and day exist. "2026-02-30" and "2026-10-10T00:00:00Z" are not one. */
+const YMD = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+const isRealYmd = (value) => {
+    if (typeof value !== 'string' || !YMD.test(value)) return false;
+    const [year, month, day] = value.split('-').map(Number);
+    return day <= new Date(Date.UTC(year, month, 0)).getUTCDate();
+};
+
 /** A calendar date as "10-Oct-2026" with no time-zone shift, or null. For
  *  draw_date, last_payment_date, follow_up_date and carried_follow_up_date. */
 export const calendarDate = (value) => {
@@ -761,8 +770,16 @@ export const tabsFor = (user) => (isOwnLogin(user)
 /* ---------- Filters of the calling list ---------- */
 
 /** The list's filters: all strings. `q` is the applied search; a customer
- *  focus is customerId together with branchId. */
-export const DEFAULT_FILTERS = Object.freeze({ branchId: '', rso: '', queue: '', q: '', customerId: '' });
+ *  focus is customerId together with branchId; `drawDate` is a YYYY-MM-DD
+ *  draw date, or '' for every draw date. */
+export const DEFAULT_FILTERS = Object.freeze({ branchId: '', rso: '', queue: '', drawDate: '', q: '', customerId: '' });
+
+const FILTER_KEYS = Object.keys(DEFAULT_FILTERS);
+
+/** True when two sets of filters are the same: every key of DEFAULT_FILTERS
+ *  matches, a missing value reading as ''. The page compares a change of
+ *  filters with it, and the parameters of two list requests. */
+export const sameFilters = (left, right) => FILTER_KEYS.every((key) => String(left?.[key] ?? '') === String(right?.[key] ?? ''));
 
 /** The RSO filter value for accounts with no RSO code. */
 export const RSO_UNASSIGNED = 'unassigned';
@@ -770,9 +787,13 @@ export const RSO_UNASSIGNED = 'unassigned';
 /** True when the list shows one customer's accounts (the server needs the showroom too). */
 export const isCustomerFocus = (filters) => Boolean(filters?.customerId && filters?.branchId);
 
+/* The draw date the list is narrowed to, or ''. A value that is not a real
+   YYYY-MM-DD date is no filter: it is not sent and it makes no chip. */
+const drawDateOf = (filters) => (isRealYmd(filters?.drawDate) ? filters.drawDate : '');
+
 /** True when any filter narrows the list. */
 export const hasFilters = (filters) => Boolean(
-    filters?.branchId || filters?.rso || filters?.queue || searchText(filters?.q) || isCustomerFocus(filters),
+    filters?.branchId || filters?.rso || filters?.queue || drawDateOf(filters) || searchText(filters?.q) || isCustomerFocus(filters),
 );
 
 /** The filters without the customer focus: customer, showroom and its RSO go
@@ -794,6 +815,7 @@ const appliedFilters = (filters = {}) => {
         branchId: filters.branchId || '',
         rso: filters.rso || '',
         queue: QUEUE_GROUPS.includes(filters.queue) ? filters.queue : '',
+        drawDate: drawDateOf(filters),
         q: searchText(filters.q),
         customerId: focus ? String(filters.customerId) : '',
         /* Only a customer focus lists accounts with nothing pending. */
@@ -802,13 +824,16 @@ const appliedFilters = (filters = {}) => {
 };
 
 /** The list request of the SCREEN: the filters, the pending list (every open
- *  account under a customer focus) and the calling order. Never a cycleMonth:
+ *  account under a customer focus), the calling order and withDrawDates, which
+ *  asks for the draw dates the Draw date calendar marks. Never a cycleMonth:
  *  the server picks the current register. */
-export const listParams = (filters, page = 1) => ({ ...appliedFilters(filters), order: 'queue', page });
+export const listParams = (filters, page = 1) => ({ ...appliedFilters(filters), order: 'queue', withDrawDates: 1, page });
 
-/** The list request of the CSV export: the same filters with no `order` and
- *  no `page`. The calling order moves when a call is saved, so a walk over
- *  every page keeps the server's stable order. */
+/** The list request of the CSV export: the same filters with no `order`, no
+ *  `withDrawDates` and no `page`. The calling order moves when a call is
+ *  saved, so a walk over every page keeps the server's stable order; the draw
+ *  dates are for the screen's calendar, and the walk would read them again
+ *  with every page. */
 export const exportParams = (filters) => appliedFilters(filters);
 
 const positiveId = (value) => {
@@ -896,6 +921,62 @@ export const callStatusOptions = (filters) => [
     ...QUEUE_GROUPS.map((value) => ({ value, label: QUEUE_LABELS[value] })),
 ];
 
+/* The Draw date filter (owner request 4-Oct-2026): the list of one draw date,
+   chosen in a calendar that marks the dates that have accounts. */
+
+/** The Draw date picker with no date chosen: its placeholder, and the label
+ *  of the button that clears a chosen date. */
+export const DRAW_DATE_ALL = 'All draw dates';
+
+/** The line under the days of the Draw date calendar. */
+export const DRAW_DATE_MARKS_LABEL = 'Marked dates have accounts in this list.';
+
+/* A YYYY-MM-DD as a count of days, so two dates can be ordered and subtracted. */
+const dayNumber = (date) => Date.parse(`${date}T00:00:00Z`) / 86_400_000;
+
+/* The draw dates the list response names in `drawDates`, earliest first, as
+   [{ date, accounts }]: a real date with a count above zero. An entry without
+   a count is left out, never read as 0. None while drawDates is null (it was
+   not asked for, or the figures are not known). */
+const drawDateList = (drawDates) => (Array.isArray(drawDates?.dates) ? drawDates.dates : [])
+    .map((item) => ({ date: dayPart(item?.draw_date), accounts: item?.accounts }))
+    .filter((item) => isRealYmd(item.date) && known(item.accounts) && Number(item.accounts) > 0)
+    .sort((left, right) => dayNumber(left.date) - dayNumber(right.date));
+
+/** The marks of the Draw date calendar as { 'YYYY-MM-DD': '312 accounts' }:
+ *  one for each draw date the list response names, with its number of
+ *  accounts (a marked day's title and the end of its aria-label).
+ *  `drawDates` is the response's; {} while it is null, so no day is marked
+ *  and none reads "0 accounts". */
+export const drawDateMarks = (drawDates) => Object.fromEntries(
+    drawDateList(drawDates).map(({ date, accounts }) => [date, `${fullN(accounts)} ${plural(accounts, 'account')}`]),
+);
+
+/** The date the Draw date calendar opens on while no date is chosen: the
+ *  first draw date on or after today, else the latest one before it, else
+ *  null (the response names no draw date, and the calendar keeps its own
+ *  month). */
+export const drawDateOpenTo = (drawDates, today = todayIso()) => {
+    const dates = drawDateList(drawDates).map((item) => item.date);
+    return dates.find((date) => date >= today) || dates.at(-1) || null;
+};
+
+/** Up to `limit` draw dates that have accounts, the closest to `around` in
+ *  whole days, as YYYY-MM-DD, earliest first. When two are equally far the
+ *  later one is taken first. `around` itself is never one of them: these are
+ *  the dates to choose instead of it. None when `around` is not a date. */
+export const nearestDrawDates = (drawDates, around, limit = 5) => {
+    if (!isRealYmd(around)) return [];
+    const from = dayNumber(around);
+    const distance = (date) => Math.abs(dayNumber(date) - from);
+    return drawDateList(drawDates)
+        .map((item) => item.date)
+        .filter((date) => date !== around)
+        .sort((left, right) => distance(left) - distance(right) || dayNumber(right) - dayNumber(left))
+        .slice(0, Math.max(0, limit))
+        .sort((left, right) => dayNumber(left) - dayNumber(right));
+};
+
 /** The showroom code of a customer focus: from the first row, else the
  *  filter options, else null. */
 export const focusShowroomCode = (filters, rows, options) => {
@@ -908,11 +989,13 @@ export const focusShowroomCode = (filters, rows, options) => {
 
 const chip = (key, label, next) => ({ key, label, removeLabel: `Remove ${label} filter`, next });
 
-/** The applied-filter chips as [{ key, label, removeLabel, next }]: `next` is
- *  the filters after that chip is removed (apply it through the unsaved-note
- *  guard); removeLabel is the chip's title and aria-label. A customer focus
- *  is ONE chip ("Customer 00041 · CHK") and removing it clears customer and
- *  showroom together. context: { options, rows, summary }. */
+/** The applied-filter chips as [{ key, label, removeLabel, next }], in the
+ *  order Showroom (or the customer), RSO, Call status, Draw date, Search.
+ *  `next` is the filters after that chip is removed (apply it through the
+ *  unsaved-note guard); removeLabel is the chip's title and aria-label. A
+ *  customer focus is ONE chip ("Customer 00041 · CHK") and removing it clears
+ *  customer and showroom together. The draw date chip reads "Draw date:
+ *  10-Oct-2026". context: { options, rows, summary }. */
 export const filterChips = (filters, { options, rows, summary } = {}) => {
     const chips = [];
     const optionLabel = (list, value) => list.find((item) => item.value === value)?.label || value;
@@ -928,6 +1011,9 @@ export const filterChips = (filters, { options, rows, summary } = {}) => {
     }
     if (QUEUE_GROUPS.includes(filters?.queue)) {
         chips.push(chip('queue', `Call status: ${QUEUE_LABELS[filters.queue]}`, { ...filters, queue: '' }));
+    }
+    if (drawDateOf(filters)) {
+        chips.push(chip('drawDate', `Draw date: ${calendarDate(filters.drawDate)}`, { ...filters, drawDate: '' }));
     }
     if (searchText(filters?.q)) chips.push(chip('q', `Search: ${String(filters.q).trim()}`, { ...filters, q: '' }));
     return chips;
@@ -1029,11 +1115,32 @@ export const focusBannerText = (filters, rows, options) => (
  *  null when nothing should be said: a login that cannot be identified and a
  *  list that is still being prepared each have their banner instead, and
  *  neither may read "No accounts to call". action is 'showAll', 'clear' or
- *  null. The body never claims nothing is pending while a showroom has no
- *  data. */
+ *  null. Without a filter the body never claims nothing is pending while a
+ *  showroom has no data. With a draw date applied the action is always
+ *  'clear'; the body names the date when it is the only filter, and ends
+ *  with the nearest draw dates that have accounts ("Nearest draw dates:
+ *  18-Sep-2026, 13-Oct-2026.") when the response names any other. That hint
+ *  is left out when the chosen date is itself one of the response's draw
+ *  dates: the draw dates are counted without the Call status, so the list is
+ *  then empty because of the Call status, and another date would be no
+ *  fuller. */
 export const listEmpty = (data, filters) => {
     if (scopeUnresolved(data) || data?.register?.built === false) return null;
     const title = 'No accounts to call';
+    const drawDate = drawDateOf(filters);
+    if (drawDate) {
+        const body = hasFilters({ ...filters, drawDate: '' })
+            ? 'No pending account matches these filters.'
+            : `No pending account has its draw on ${calendarDate(drawDate)}.`;
+        const listed = drawDateList(data?.drawDates).some((item) => item.date === drawDate);
+        const nearest = listed ? [] : nearestDrawDates(data?.drawDates, drawDate).map(calendarDate);
+        return {
+            title,
+            body: nearest.length ? `${body} Nearest draw dates: ${nearest.join(', ')}.` : body,
+            action: 'clear',
+            actionLabel: 'Clear filters',
+        };
+    }
     if (isCustomerFocus(filters)) {
         return { title, body: 'This customer has no open scheme account this month.', action: 'showAll', actionLabel: SHOW_ALL_LABEL };
     }
@@ -1101,8 +1208,8 @@ export const EXPORT_COLUMNS = Object.freeze([
 ]);
 
 /** The filter lines of the list CSV, in this order: Showroom, RSO, Call
- *  status, Search, Customer ID (left out when there is no customer focus).
- *  context: { options, summary }. */
+ *  status, Draw date ("10-Oct-2026" or "All draw dates"), Search, Customer ID
+ *  (left out when there is no customer focus). context: { options, summary }. */
 export const exportFilterLines = (filters, { options, summary } = {}) => {
     const applied = appliedFilters(filters);
     const labelOf = (list, value) => list.find((item) => item.value === String(value))?.label || String(value);
@@ -1110,6 +1217,7 @@ export const exportFilterLines = (filters, { options, summary } = {}) => {
         ['Showroom', labelOf(showroomOptions(options, filters, summary), applied.branchId)],
         ['RSO', labelOf(rsoOptions(options, filters, summary), applied.rso)],
         ['Call status', labelOf(callStatusOptions(filters), applied.queue)],
+        ['Draw date', calendarDate(applied.drawDate) || DRAW_DATE_ALL],
         ['Search', applied.q || 'None'],
         ['Customer ID', applied.customerId || null],
     ];
@@ -1143,10 +1251,16 @@ export const exportMeta = (lines, firstPage) => ({
     ],
 });
 
-/** "scheme-calling-2026-10-callback_due-2026-10-02.csv". cycleMonth is the response's. */
-export const exportFileName = (cycleMonth, filters, today = todayIso()) => (
-    ['scheme-calling', cycleMonth, QUEUE_GROUPS.includes(filters?.queue) ? filters.queue : null, today].filter(Boolean).join('-') + '.csv'
-);
+/** "scheme-calling-2026-10-callback_due-draw-2026-10-10-2026-10-02.csv". The
+ *  call status and the draw date ("draw-2026-10-10") are named only when
+ *  applied. cycleMonth is the response's. */
+export const exportFileName = (cycleMonth, filters, today = todayIso()) => {
+    const drawDate = drawDateOf(filters);
+    return [
+        'scheme-calling', cycleMonth, QUEUE_GROUPS.includes(filters?.queue) ? filters.queue : null,
+        drawDate ? `draw-${drawDate}` : null, today,
+    ].filter(Boolean).join('-') + '.csv';
+};
 
 /* ---------- Summary tabs: showroom-wise, RSO-wise, My summary ---------- */
 

@@ -46,3 +46,37 @@ test('a phone window never gets a menu wider than itself', () => {
     const { left, width } = place({ left: 8, right: 352, top: 60, bottom: 100 }, 360);
     assert.ok(left >= 8 && left + width <= 352, `${left} + ${width}`);
 });
+
+/* A menu taller than the room under its trigger stays inside the window
+ * (4-Oct-2026).
+ *
+ *   The Draw date calendar of Scheme Calling, with its note and its
+ *   "All draw dates" button, is about 370px tall. In a low window it was not
+ *   flipped and ran past the lower edge, where a fixed menu cannot be scrolled
+ *   to. placePop now holds its lower edge 4px inside the window.
+ */
+const placeTop = ({ top, bottom }, height, innerHeight) => {
+    globalThis.window = { innerWidth: 1280, innerHeight };
+    globalThis.document = { documentElement: { clientWidth: 1280 } };
+    const pop = { offsetHeight: height, style: {} };
+    placePop({ getBoundingClientRect: () => ({ left: 400, right: 600, width: 200, top, bottom }) }, pop);
+    return parseFloat(pop.style.top);
+};
+
+test('a menu too tall for the room under its trigger keeps its lower edge inside the window', () => {
+    const top = placeTop({ top: 274, bottom: 310 }, 370, 650);
+    assert.equal(top, 276);
+    assert.ok(top + 370 <= 650 - 4, `menu ends at ${top + 370}`);
+});
+
+test('a menu that fits under its trigger is where it was', () => {
+    assert.equal(placeTop({ top: 100, bottom: 136 }, 300, 800), 140);
+});
+
+test('a menu whose trigger has left the window upwards still leaves with it', () => {
+    assert.equal(placeTop({ top: -60, bottom: -24 }, 300, 800), -20);
+});
+
+test('a menu with more room above than below is still flipped above its trigger', () => {
+    assert.equal(placeTop({ top: 600, bottom: 636 }, 300, 800), 296);
+});

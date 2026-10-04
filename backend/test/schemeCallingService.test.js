@@ -1884,7 +1884,7 @@ test('list: order and queue are validated on their fields before any query, a pa
         assert.match(rowsCall(calls).sql, /END\) = \$4\s+ORDER BY \(t\.pending_installments > 0\) DESC NULLS LAST/);
         assert.deepEqual(Object.keys(forwarded.state.body), [
             'rows', 'total', 'page', 'perPage', 'pages', 'cycleMonth', 'editable', 'kpis', 'callbacks',
-            'pending', 'queue', 'register', 'scope', 'coverage', 'sync', 'contact_restriction_storage',
+            'pending', 'queue', 'drawDate', 'drawDates', 'register', 'scope', 'coverage', 'sync', 'contact_restriction_storage',
         ]);
 
         calls.length = 0;
@@ -2122,6 +2122,428 @@ test('warehouses: list coverage counts selling showrooms only, and filter option
         assert.equal(calls.length, 4, 'roster, branches of the cycle, RSO list and cycle list');
         const past = await list({ user: admin, cycleMonth: '2026-07' });
         assert.deepEqual(past.coverage, { eligibleShowrooms: 2, coveredShowrooms: 1, missingShowrooms: [missingShowroom], complete: false });
+    });
+});
+
+/* ═══ Draw date filter and the draw dates of the list (owner request 4-Oct-2026) ═══
+   Staff call the accounts of one draw at a time. ?drawDate= narrows the list,
+   its total and every count to the accounts whose draw is on that date, and
+   ?withDrawDates=1 adds one statement that counts the same list per draw
+   date, without the draw date itself and without the Call status, for the
+   calendar of the filter. Without the two parameters list() runs what it ran
+   before. The SQL is checked as text here; that every statement runs on
+   PostgreSQL with exactly the values it binds, on real rows and inside each
+   viewer's scope, is proven by the disposable PostgreSQL test "the Draw date
+   filter and the draw dates of the list" at the end of this file. */
+
+const isDrawDatesQuery = (sql) => /COUNT\(\*\)::int AS accounts\b/.test(sql);
+const drawDatesCall = (calls) => calls.find(({ sql }) => isDrawDatesQuery(sql));
+const whereOf = (sql) => squash(sql.slice(sql.lastIndexOf('WHERE t.cycle_month=$1::date')));
+const statementKind = (sql) => {
+    if (isCountsQuery(sql)) return 'counts';
+    if (isRowsQuery(sql)) return 'rows';
+    if (isDrawDatesQuery(sql)) return 'draw dates';
+    if (/FROM core\.v_active_branches/.test(sql)) return 'roster';
+    if (/FROM kitty\.scheme_calling_sync_log/.test(sql)) return 'sync log';
+    if (/FROM kitty\.scheme_calling_branch_sync/.test(sql)) return 'branch sync';
+    return 'other';
+};
+
+/* The draw dates statement, written out here so the service's own builder is
+   compared with the contract, not with itself. Its last predicate reads $2:
+   the list binds that date whether or not a filter reads it, and PostgreSQL
+   refuses a bound value no clause reads (42P18). */
+const DRAW_DATES_SELECT = "SELECT to_char(t.draw_date,'YYYY-MM-DD') AS draw_date, COUNT(*)::int AS accounts FROM crm.scheme_call_tasks t";
+const DRAW_DATES_GROUP = 'AND $2::date IS NOT NULL GROUP BY t.draw_date ORDER BY t.draw_date ASC NULLS LAST';
+
+/* withRegisterQueries plus the one statement the calendar adds; every other
+   statement stays as strict as there. */
+const withDrawDateQueries = async ({ drawDates = [], ...register } = {}, work) => withRegisterQueries(register, async (calls) => {
+    const strict = pool.query;
+    pool.query = async (sql, params = []) => {
+        if (!isDrawDatesQuery(sql)) return strict(sql, params);
+        calls.push({ sql, params });
+        return { rows: drawDates };
+    };
+    return work(calls);
+});
+
+test('list without drawDate and withDrawDates: the same five statements with the same parameters, and both response keys are null', async () => {
+    const cycleStart = `${currentCycleMonth()}-01`;
+    const filters = { user: queueManager, dueStatus: 'pending', order: 'queue', queue: 'retry', q: 'synthetic' };
+    await withRegisterQueries({ counts: { ...QUEUE_COUNTS, queue_total: 4 } }, async (calls) => {
+        const plain = await list(filters);
+        assert.deepEqual(calls.map(({ sql }) => statementKind(sql)), ['counts', 'rows', 'roster', 'sync log', 'branch sync'], 'no statement is added');
+        assertParametersMatch([countsCall(calls), rowsCall(calls)]);
+        assert.deepEqual(countsCall(calls).params, [cycleStart, businessDay(0), [7], '%synthetic%', 'retry']);
+        assert.deepEqual(rowsCall(calls).params, [cycleStart, businessDay(0), [7], '%synthetic%', 'retry', PAGINATION_PAGE_SIZE, 0]);
+        assert.equal(whereOf(countsCall(calls).sql), 'WHERE t.cycle_month=$1::date AND t.source_active=TRUE AND t.pending_installments > 0'
+            + ' AND ( t.customer_name ILIKE $4 OR t.mobile_number ILIKE $4 OR t.customer_id ILIKE $4 OR t.scheme_group_id ILIKE $4 OR t.scheme_account_no ILIKE $4 )'
+            + ' AND t.branch_id=ANY($3::int[])');
+        assert.match(rowsCall(calls).sql, /END\) = \$5\s+ORDER BY[\s\S]+LIMIT \$6 OFFSET \$7\s*$/);
+        for (const { sql } of calls) assert.doesNotMatch(sql, /t\.draw_date=|AS accounts\b|\$2::date IS NOT NULL/);
+        assert.deepEqual([plain.drawDate, plain.drawDates], [null, null]);
+        assert.deepEqual([plain.total, plain.pending.accounts, plain.queue.retry], [4, 19, 4]);
+
+        /* An absent, empty or blank value is no filter and no request: the
+           statements are the ones above, text and parameters. */
+        const recorded = calls.map(({ sql, params }) => ({ sql, params }));
+        for (const blank of [
+            { drawDate: undefined, withDrawDates: undefined }, { drawDate: null, withDrawDates: null }, { drawDate: '', withDrawDates: '' },
+            { drawDate: '   ', withDrawDates: '0' }, { withDrawDates: 'false' }, { withDrawDates: false }, { withDrawDates: 0 }, { withDrawDates: 'yes' },
+        ]) {
+            invalidateRoster();
+            calls.length = 0;
+            const result = await list({ ...filters, ...blank });
+            assert.deepEqual(calls.map(({ sql, params }) => ({ sql, params })), recorded, JSON.stringify(blank));
+            assert.deepEqual([result.drawDate, result.drawDates], [null, null], JSON.stringify(blank));
+        }
+    });
+});
+
+test('list Draw date filter: drawDate is the last list filter to bind, sits in the where of the rows and of the counts, and is accepted for any month', async () => {
+    const cycleStart = `${currentCycleMonth()}-01`;
+    const today = businessDay(0);
+    const drawDay = businessDay(6);
+    const pendingWhere = 'WHERE t.cycle_month=$1::date AND t.source_active=TRUE AND t.pending_installments > 0';
+    await withRegisterQueries({ counts: { ...QUEUE_COUNTS, queue_total: 4 }, historical: [{ branch_id: 7 }] }, async (calls) => {
+        /* An admin has no scope value: the draw date is $3. */
+        const all = await list({ user: { role: 'admin' }, dueStatus: 'pending', drawDate: drawDay });
+        assertParametersMatch([countsCall(calls), rowsCall(calls)]);
+        assert.deepEqual(countsCall(calls).params, [cycleStart, today, drawDay]);
+        assert.deepEqual(rowsCall(calls).params, [cycleStart, today, drawDay, PAGINATION_PAGE_SIZE, 0]);
+        assert.equal(whereOf(countsCall(calls).sql), `${pendingWhere} AND t.draw_date=$3::date`, 'the counts describe the chosen draw date');
+        assert.ok(whereOf(rowsCall(calls).sql).startsWith(`${pendingWhere} AND t.draw_date=$3::date ORDER BY`), whereOf(rowsCall(calls).sql).slice(0, 200));
+        assert.match(rowsCall(calls).sql, /LIMIT \$4 OFFSET \$5\s*$/);
+        assert.equal(calls.length, 5, 'the filter adds no statement');
+        assert.deepEqual([all.drawDate, all.drawDates], [drawDay, null], 'the applied filter is named; the calendar was not asked for');
+
+        /* A manager: the scope is $3, the draw date $4. */
+        calls.length = 0;
+        await list({ user: queueManager, dueStatus: 'pending', drawDate: drawDay });
+        assertParametersMatch([countsCall(calls), rowsCall(calls)]);
+        assert.deepEqual(countsCall(calls).params, [cycleStart, today, [7], drawDay]);
+        assert.equal(whereOf(countsCall(calls).sql), `${pendingWhere} AND t.draw_date=$4::date AND t.branch_id=ANY($3::int[])`);
+        assert.match(rowsCall(calls).sql, /LIMIT \$5 OFFSET \$6\s*$/);
+
+        /* With a search: the search keeps $4, the draw date follows it. */
+        calls.length = 0;
+        await list({ user: queueManager, dueStatus: 'pending', q: 'synthetic', drawDate: drawDay });
+        assertParametersMatch([countsCall(calls), rowsCall(calls)]);
+        assert.deepEqual(countsCall(calls).params, [cycleStart, today, [7], '%synthetic%', drawDay]);
+        assert.equal(whereOf(countsCall(calls).sql), `${pendingWhere}`
+            + ' AND ( t.customer_name ILIKE $4 OR t.mobile_number ILIKE $4 OR t.customer_id ILIKE $4 OR t.scheme_group_id ILIKE $4 OR t.scheme_account_no ILIKE $4 )'
+            + ' AND t.draw_date=$5::date AND t.branch_id=ANY($3::int[])');
+
+        /* With a Call status: its value stays the one bound after the list
+           filters, so it follows the draw date; LIMIT and OFFSET follow it.
+           The counts keep the draw date and leave the Call status out. */
+        calls.length = 0;
+        const group = await list({ user: queueManager, dueStatus: 'pending', order: 'queue', drawDate: drawDay, queue: 'retry', page: 2 });
+        assertParametersMatch([countsCall(calls), rowsCall(calls)]);
+        assert.deepEqual(countsCall(calls).params, [cycleStart, today, [7], drawDay, 'retry']);
+        assert.deepEqual(rowsCall(calls).params, [cycleStart, today, [7], drawDay, 'retry', PAGINATION_PAGE_SIZE, PAGINATION_PAGE_SIZE]);
+        assert.equal(whereOf(countsCall(calls).sql), `${pendingWhere} AND t.draw_date=$4::date AND t.branch_id=ANY($3::int[])`);
+        assert.ok(whereOf(rowsCall(calls).sql).startsWith(`${pendingWhere} AND t.draw_date=$4::date AND t.branch_id=ANY($3::int[]) AND (${QUEUE_CASE_SQL}) = $5 ORDER BY`),
+            whereOf(rowsCall(calls).sql).slice(0, 200));
+        assert.ok(squash(countsCall(calls).sql).includes(`COUNT(*) FILTER (WHERE (${QUEUE_CASE_SQL}) = $5)::int AS queue_total`));
+        assert.match(rowsCall(calls).sql, /LIMIT \$6 OFFSET \$7\s*$/);
+        assert.deepEqual([group.total, group.kpis.total, group.pending.accounts, group.drawDate], [4, 4, 19, drawDay]);
+
+        /* Every list filter at once: the draw date is still the last of them. */
+        calls.length = 0;
+        await list({ user: queueManager, branchId: 7, rso: 42, q: 'synthetic', drawDate: ` ${drawDay} `, queue: 'closed' });
+        assertParametersMatch([countsCall(calls), rowsCall(calls)]);
+        assert.deepEqual(countsCall(calls).params, [cycleStart, today, [7], 7, 42, '%synthetic%', drawDay, 'closed'], 'the value is bound trimmed');
+        assert.deepEqual(rowsCall(calls).params.slice(-4), [drawDay, 'closed', PAGINATION_PAGE_SIZE, 0]);
+        assert.match(rowsCall(calls).sql, /t\.draw_date=\$7::date/);
+        assert.match(rowsCall(calls).sql, /END\) = \$8/);
+
+        /* An RSO: their own code is $3. */
+        calls.length = 0;
+        await list({ user: { role: 'user', emp_code: 'E42', branch_ids: [7], sub: 5 }, dueStatus: 'pending', drawDate: drawDay });
+        assert.deepEqual(countsCall(calls).params, [cycleStart, today, 42, drawDay]);
+        assert.equal(whereOf(countsCall(calls).sql), `${pendingWhere} AND t.draw_date=$4::date AND t.rso_emp_code=$3`);
+
+        /* A plain column filter: a past register takes it too, and a date
+           outside the calling month is not an error. */
+        calls.length = 0;
+        const past = await list({ user: queueManager, cycleMonth: '2020-01', drawDate: '2019-12-18' });
+        assertParametersMatch([countsCall(calls), rowsCall(calls)]);
+        assert.deepEqual(countsCall(calls).params, ['2020-01-01', '2020-01-31', [7], '2019-12-18']);
+        assert.equal(whereOf(countsCall(calls).sql), 'WHERE t.cycle_month=$1::date AND t.draw_date=$4::date AND t.branch_id=ANY($3::int[])');
+        assert.deepEqual([past.drawDate, past.editable], ['2019-12-18', false]);
+    });
+});
+
+test('list: a drawDate that is not a real calendar date is 400 on its field before any query', async () => {
+    await withRegisterQueries({}, async (calls) => {
+        for (const drawDate of [
+            '2026-02-30', '10-10-2026', 'abc', '2026-13-01', '2026-02-29', '2026-2-3', '2026-10-10T00:00:00', '20261010',
+            /* PostgreSQL has no year 0000. */
+            '0000-01-01',
+            ['2026-10-10', '2026-10-13'], { date: '2026-10-10' }, 20261010,
+        ]) {
+            for (const input of [{ drawDate }, { drawDate, withDrawDates: '1' }, { cycleMonth: '2020-01', drawDate }]) {
+                await assert.rejects(list({ user: queueManager, ...input }),
+                    (error) => error.status === 400 && error.field === 'drawDate' && error.message === 'drawDate must be a valid YYYY-MM-DD date.',
+                    JSON.stringify(input));
+            }
+        }
+        assert.equal(calls.length, 0, 'refused before any query');
+
+        /* Real dates, a leap day among them, are bound as sent. */
+        for (const drawDate of ['2028-02-29', '2026-12-31', '0001-01-01']) {
+            calls.length = 0;
+            const result = await list({ user: queueManager, drawDate });
+            assert.equal(countsCall(calls).params.at(-1), drawDate);
+            assert.equal(result.drawDate, drawDate);
+        }
+    });
+});
+
+test('list withDrawDates: one more statement counts the same list per draw date, without the draw date and the Call status; the calendar is null when not asked for or not known', async () => {
+    const cycleStart = `${currentCycleMonth()}-01`;
+    const today = businessDay(0);
+    const drawDay = businessDay(6);
+    const calendarRows = [{ draw_date: businessDay(-16), accounts: 212 }, { draw_date: drawDay, accounts: 312 }, { draw_date: null, accounts: 4 }];
+    const calendar = {
+        dates: [{ draw_date: businessDay(-16), accounts: 212 }, { draw_date: drawDay, accounts: 312 }],
+        undated: 4,
+    };
+    const pendingWhere = 'WHERE t.cycle_month=$1::date AND t.source_active=TRUE AND t.pending_installments > 0';
+    const screen = { user: queueManager, dueStatus: 'pending', order: 'queue', drawDate: drawDay, queue: 'retry' };
+
+    await withDrawDateQueries({ drawDates: calendarRows, counts: { ...QUEUE_COUNTS, queue_total: 4 } }, async (calls) => {
+        await list(screen);
+        const without = calls.map(({ sql, params }) => ({ sql, params }));
+        assert.equal(drawDatesCall(calls), undefined);
+
+        invalidateRoster();
+        calls.length = 0;
+        const result = await list({ ...screen, withDrawDates: '1' });
+        assert.deepEqual(calls.map(({ sql }) => statementKind(sql)), ['counts', 'rows', 'roster', 'sync log', 'draw dates', 'branch sync'],
+            'one statement more, last of the reads that run together');
+        assert.deepEqual(calls.filter(({ sql }) => !isDrawDatesQuery(sql)).map(({ sql, params }) => ({ sql, params })), without,
+            'the other statements are the ones a call without the calendar runs');
+
+        /* The exact statement: the list where without the draw date ($4) and
+           without the Call status ($5), and none of their values. */
+        const drawDates = drawDatesCall(calls);
+        assert.equal(squash(drawDates.sql), `${DRAW_DATES_SELECT} ${pendingWhere} AND t.branch_id=ANY($3::int[]) ${DRAW_DATES_GROUP}`);
+        assert.deepEqual(drawDates.params, [cycleStart, today, [7]], 'no draw date value, no Call status value');
+        assert.deepEqual(countsCall(calls).params, [cycleStart, today, [7], drawDay, 'retry']);
+        assertParametersMatch([countsCall(calls), rowsCall(calls), drawDates]);
+        assert.doesNotMatch(drawDates.sql, /latest_event|LATERAL|crm\.customers|core\.branches|LIMIT|OFFSET/);
+
+        assert.deepEqual([result.drawDate, result.drawDates], [drawDay, calendar], 'dated rows in the order read; the row without a date is the undated count');
+        assert.deepEqual([result.total, result.pending.accounts, result.queue.retry], [4, 19, 4], 'the rest of the response is untouched');
+
+        /* An admin binds no scope: the statement reads $1 and $2 only. */
+        calls.length = 0;
+        await list({ user: { role: 'admin' }, dueStatus: 'pending', order: 'queue', withDrawDates: 1, queue: 'waiting' });
+        assert.equal(squash(drawDatesCall(calls).sql), `${DRAW_DATES_SELECT} ${pendingWhere} ${DRAW_DATES_GROUP}`);
+        assert.deepEqual(drawDatesCall(calls).params, [cycleStart, today]);
+        assertParametersMatch([drawDatesCall(calls)]);
+
+        /* Every other list filter reaches the calendar with its own number. */
+        calls.length = 0;
+        await list({ user: queueManager, branchId: 7, rso: 42, q: 'synthetic', drawDate: drawDay, queue: 'closed', withDrawDates: true });
+        assert.equal(squash(drawDatesCall(calls).sql), `${DRAW_DATES_SELECT} WHERE t.cycle_month=$1::date AND t.source_active=TRUE AND t.branch_id=$4 AND t.rso_emp_code=$5`
+            + ' AND ( t.customer_name ILIKE $6 OR t.mobile_number ILIKE $6 OR t.customer_id ILIKE $6 OR t.scheme_group_id ILIKE $6 OR t.scheme_account_no ILIKE $6 )'
+            + ` AND t.branch_id=ANY($3::int[]) ${DRAW_DATES_GROUP}`);
+        assert.deepEqual(drawDatesCall(calls).params, [cycleStart, today, [7], 7, 42, '%synthetic%']);
+        assert.deepEqual(countsCall(calls).params, [cycleStart, today, [7], 7, 42, '%synthetic%', drawDay, 'closed']);
+        assertParametersMatch([countsCall(calls), rowsCall(calls), drawDatesCall(calls)]);
+
+        /* A filter that reads the cutoff date itself, a customer focus, an
+           RSO and a past register. */
+        calls.length = 0;
+        await list({ user: queueManager, dueStatus: 'overdue', withDrawDates: '1' });
+        assert.equal(squash(drawDatesCall(calls).sql),
+            `${DRAW_DATES_SELECT} ${pendingWhere} AND t.draw_date < $2::date AND t.branch_id=ANY($3::int[]) ${DRAW_DATES_GROUP}`);
+        calls.length = 0;
+        await list({ user: queueManager, branchId: 7, customerId: '0012', rso: 'unassigned', withDrawDates: '1' });
+        assert.deepEqual(drawDatesCall(calls).params, [cycleStart, today, [7], 7, '0012']);
+        assertParametersMatch([drawDatesCall(calls)]);
+        calls.length = 0;
+        await list({ user: { role: 'user', emp_code: 'E42', branch_ids: [7], sub: 5 }, dueStatus: 'pending', withDrawDates: '1', drawDate: drawDay });
+        assert.equal(squash(drawDatesCall(calls).sql), `${DRAW_DATES_SELECT} ${pendingWhere} AND t.rso_emp_code=$3 ${DRAW_DATES_GROUP}`);
+        assert.deepEqual(drawDatesCall(calls).params, [cycleStart, today, 42]);
+        calls.length = 0;
+        const past = await list({ user: queueManager, cycleMonth: '2020-01', drawDate: '2020-01-18', withDrawDates: '1' });
+        assert.equal(squash(drawDatesCall(calls).sql), `${DRAW_DATES_SELECT} WHERE t.cycle_month=$1::date AND t.branch_id=ANY($3::int[]) ${DRAW_DATES_GROUP}`);
+        assert.deepEqual(drawDatesCall(calls).params, ['2020-01-01', '2020-01-31', [7]]);
+        assertParametersMatch([countsCall(calls), rowsCall(calls), drawDatesCall(calls)]);
+        assert.deepEqual([past.drawDates, past.queue], [calendar, null], 'a past register has a calendar and no calling group');
+
+        /* What asks for it: 1 or true. Anything else does not. */
+        for (const withDrawDates of [1, '1', 'true', 'TRUE', ' 1 ', true]) {
+            calls.length = 0;
+            const asked = await list({ user: queueManager, dueStatus: 'pending', withDrawDates });
+            assert.ok(drawDatesCall(calls), JSON.stringify(withDrawDates));
+            assert.deepEqual(asked.drawDates, calendar, JSON.stringify(withDrawDates));
+        }
+        for (const withDrawDates of [undefined, null, '', '0', 0, 'false', false, 'yes', '2', ['1', '1']]) {
+            calls.length = 0;
+            const notAsked = await list({ user: queueManager, dueStatus: 'pending', withDrawDates });
+            assert.equal(drawDatesCall(calls), undefined, JSON.stringify(withDrawDates));
+            assert.equal(notAsked.drawDates, null, JSON.stringify(withDrawDates));
+        }
+    });
+
+    /* Every account has a draw date: no undated row is a real zero. An empty
+       list is an empty calendar, because its figures are known. */
+    await withDrawDateQueries({ drawDates: [{ draw_date: drawDay, accounts: '7' }] }, async () => {
+        assert.deepEqual((await list({ user: queueManager, dueStatus: 'pending', withDrawDates: '1' })).drawDates,
+            { dates: [{ draw_date: drawDay, accounts: 7 }], undated: 0 });
+    });
+    const zeroQueue = { queue_callback_due: 0, queue_not_called: 0, queue_retry: 0, queue_waiting: 0, queue_closed: 0 };
+    const zeroCounts = { total: 0, pending_accounts: 0, pending_customers: 0, pending_installments_sum: null, pending_amount: null, pending_amount_accounts: 0, ...zeroQueue };
+    await withDrawDateQueries({ drawDates: [], counts: { ...zeroCounts, register_built: true } }, async () => {
+        const empty = await list({ user: queueManager, dueStatus: 'pending', q: 'nobody', withDrawDates: '1' });
+        assert.deepEqual([empty.pending.accounts, empty.drawDates], [0, { dates: [], undated: 0 }]);
+    });
+    await withDrawDateQueries({ drawDates: [{ draw_date: null, accounts: 3 }] }, async () => {
+        assert.deepEqual((await list({ user: queueManager, rso: 'unassigned', withDrawDates: '1' })).drawDates, { dates: [], undated: 3 });
+    });
+
+    /* Figures the page cannot stand behind are null, never an empty calendar
+       that reads as "no draws", although the statement ran and returned rows:
+       the month's register is not built, */
+    await withDrawDateQueries({ drawDates: calendarRows, counts: { ...zeroCounts, register_built: false } }, async (calls) => {
+        const result = await list({ user: queueManager, dueStatus: 'pending', order: 'queue', withDrawDates: '1', drawDate: drawDay });
+        assert.ok(drawDatesCall(calls));
+        assert.deepEqual([result.register, result.pending, result.queue, result.drawDates, result.drawDate], [{ built: false }, null, null, null, drawDay]);
+    });
+    /* the viewer's scope matches nothing, */
+    for (const [user, kind] of [
+        [{ role: 'user', emp_code: 'ABC', branch_ids: [7], sub: 5 }, 'own'],
+        [{ role: 'user', branch_ids: [7], sub: 5 }, 'own'],
+        [{ role: 'branch_manager', branch_ids: [] }, 'showrooms'],
+    ]) {
+        await withDrawDateQueries({ drawDates: calendarRows, counts: { ...zeroCounts, register_built: true } }, async (calls) => {
+            const result = await list({ user, dueStatus: 'pending', order: 'queue', withDrawDates: '1' });
+            assert.equal(squash(drawDatesCall(calls).sql), `${DRAW_DATES_SELECT} ${pendingWhere} AND 1=0 ${DRAW_DATES_GROUP}`, 'the calendar reads inside the same scope');
+            assert.deepEqual(drawDatesCall(calls).params, [cycleStart, today]);
+            assert.deepEqual(result.scope, { kind, rso_emp_code: null, resolved: false });
+            assert.deepEqual([result.pending, result.drawDates], [null, null], `${user.role}: no calendar, not an empty one`);
+        });
+    }
+    /* or the scheme data has not arrived and the list holds no account.
+       Last-known accounts that are listed have their dates. */
+    await withDrawDateQueries({ drawDates: [], counts: { ...zeroCounts, register_built: true }, branchSync: [{ branch_id: 7, coverage_state: 'missing' }] }, async () => {
+        const result = await list({ user: queueManager, dueStatus: 'pending', withDrawDates: '1' });
+        assert.deepEqual([result.coverage.coveredShowrooms, result.pending, result.drawDates], [0, null, null]);
+    });
+    await withDrawDateQueries({ drawDates: calendarRows, branchSync: [{ branch_id: 7, coverage_state: 'missing' }] }, async () => {
+        const result = await list({ user: queueManager, dueStatus: 'pending', withDrawDates: '1' });
+        assert.deepEqual([result.coverage.coveredShowrooms, result.pending.accounts, result.drawDates], [0, 19, calendar]);
+    });
+    /* The calendar is judged on its own list, the one over every draw date:
+       a chosen date with no pending account leaves the tiles without figures
+       and the calendar of the last-known accounts as it was. */
+    await withDrawDateQueries({ drawDates: calendarRows, counts: { ...zeroCounts, register_built: true }, branchSync: [{ branch_id: 7, coverage_state: 'missing' }] }, async () => {
+        const result = await list({ user: queueManager, dueStatus: 'pending', order: 'queue', withDrawDates: '1', drawDate: businessDay(1) });
+        assert.deepEqual([result.coverage.coveredShowrooms, result.pending, result.queue, result.drawDates], [0, null, null, calendar]);
+    });
+});
+
+test('list withDrawDates: the latest call and the carried promise are joined into the draw dates statement only when callStatus or callbackStatus is sent', async () => {
+    const cycleStart = `${currentCycleMonth()}-01`;
+    const today = businessDay(0);
+    /* The CTE and the carried-promise join, as the counts statement of the same call holds them. */
+    const cteOf = (calls) => {
+        const counts = squash(countsCall(calls).sql);
+        return counts.slice(0, counts.indexOf(' SELECT COUNT(*)::int AS total'));
+    };
+    const lateralOf = (calls) => squash(countsCall(calls).sql).match(/LEFT JOIN LATERAL \(.+?\) lv ON TRUE/)[0];
+
+    await withDrawDateQueries({ historical: [{ branch_id: 7 }] }, async (calls) => {
+        /* No such filter: the tasks alone. */
+        for (const filters of [{}, { dueStatus: 'pending' }, { dueStatus: 'overdue', branchId: 7, rso: 42, q: 'x' }, { queue: 'retry', order: 'queue' }, { drawDate: businessDay(6) }]) {
+            calls.length = 0;
+            await list({ user: queueManager, withDrawDates: '1', ...filters });
+            assert.doesNotMatch(drawDatesCall(calls).sql, /latest_event|LATERAL|\bev\.|\blv\./, JSON.stringify(filters));
+            assertParametersMatch([drawDatesCall(calls)]);
+        }
+
+        /* callStatus reads the latest call: the CTE and the joins of the counts. */
+        calls.length = 0;
+        await list({ user: queueManager, withDrawDates: '1', callStatus: 'no_answer', drawDate: businessDay(6), queue: 'retry' });
+        assert.match(cteOf(calls), /^WITH latest_event AS \(/);
+        assert.equal(squash(drawDatesCall(calls).sql), `${cteOf(calls)} ${DRAW_DATES_SELECT} LEFT JOIN latest_event ev ON ev.task_id=t.id ${lateralOf(calls)}`
+            + ` WHERE t.cycle_month=$1::date AND t.source_active=TRUE AND COALESCE(ev.call_status,'pending')=$4 AND t.branch_id=ANY($3::int[]) ${DRAW_DATES_GROUP}`);
+        assert.deepEqual(drawDatesCall(calls).params, [cycleStart, today, [7], 'no_answer']);
+        assertParametersMatch([countsCall(calls), rowsCall(calls), drawDatesCall(calls)]);
+
+        /* callbackStatus reads the latest call and the promise carried from last month. */
+        for (const callbackStatus of ['due_today', 'overdue']) {
+            calls.length = 0;
+            await list({ user: queueManager, withDrawDates: '1', callbackStatus, dueStatus: 'pending' });
+            assert.equal(squash(drawDatesCall(calls).sql), `${cteOf(calls)} ${DRAW_DATES_SELECT} LEFT JOIN latest_event ev ON ev.task_id=t.id ${lateralOf(calls)}`
+                + ` WHERE t.cycle_month=$1::date AND t.source_active=TRUE AND t.pending_installments > 0 AND ${squash(callbackPredicate(callbackStatus, 'ev', '$2', '$1'))}`
+                + ` AND t.branch_id=ANY($3::int[]) ${DRAW_DATES_GROUP}`, callbackStatus);
+            assert.deepEqual(drawDatesCall(calls).params, [cycleStart, today, [7]], 'the callback filter binds no value');
+            assertParametersMatch([drawDatesCall(calls)]);
+        }
+
+        /* A past register reads no carried promise, here as in its list. */
+        calls.length = 0;
+        await list({ user: queueManager, cycleMonth: '2020-01', withDrawDates: '1', callStatus: 'paid_resolved' });
+        assert.equal(squash(drawDatesCall(calls).sql), `${cteOf(calls)} ${DRAW_DATES_SELECT} LEFT JOIN latest_event ev ON ev.task_id=t.id`
+            + ` WHERE t.cycle_month=$1::date AND COALESCE(ev.call_status,'pending')=$4 AND t.branch_id=ANY($3::int[]) ${DRAW_DATES_GROUP}`);
+        assert.deepEqual(drawDatesCall(calls).params, ['2020-01-01', '2020-01-31', [7], 'paid_resolved']);
+
+        /* The customer row and the showroom are never joined: no filter of the list reads them. */
+        for (const filters of [{ callStatus: 'busy' }, { callbackStatus: 'due_today' }, { queue: 'closed', order: 'queue' }]) {
+            calls.length = 0;
+            await list({ user: queueManager, withDrawDates: '1', ...filters });
+            assert.doesNotMatch(drawDatesCall(calls).sql, /crm\.customers|core\.branches/, JSON.stringify(filters));
+        }
+    });
+});
+
+test('controller: the register list forwards drawDate and withDrawDates, and a bad drawDate reaches the client on its field', async () => {
+    const drawDay = businessDay(6);
+    const calendarRows = [{ draw_date: businessDay(-16), accounts: 212 }, { draw_date: drawDay, accounts: 312 }, { draw_date: null, accounts: 4 }];
+    await withDrawDateQueries({ drawDates: calendarRows }, async (calls) => {
+        const forwarded = responseRecorder();
+        await listController({ user: queueManager, query: { dueStatus: 'pending', order: 'queue', drawDate: drawDay, withDrawDates: '1' } }, forwarded.res);
+        assert.equal(forwarded.state.status, 200, JSON.stringify(forwarded.state.body));
+        assert.equal(countsCall(calls).params.at(-1), drawDay, 'req.query.drawDate reaches the list filters');
+        assert.match(rowsCall(calls).sql, /t\.draw_date=\$4::date/);
+        assert.ok(drawDatesCall(calls), 'req.query.withDrawDates asks for the draw dates');
+        assert.equal(forwarded.state.body.drawDate, drawDay);
+        assert.deepEqual(forwarded.state.body.drawDates, {
+            dates: [{ draw_date: businessDay(-16), accounts: 212 }, { draw_date: drawDay, accounts: 312 }],
+            undated: 4,
+        });
+        assert.deepEqual(Object.keys(forwarded.state.body), [
+            'rows', 'total', 'page', 'perPage', 'pages', 'cycleMonth', 'editable', 'kpis', 'callbacks',
+            'pending', 'queue', 'drawDate', 'drawDates', 'register', 'scope', 'coverage', 'sync', 'contact_restriction_storage',
+        ]);
+
+        /* Neither parameter in the URL: no filter and no extra read. */
+        calls.length = 0;
+        const plain = responseRecorder();
+        await listController({ user: queueManager, query: { dueStatus: 'pending', order: 'queue' } }, plain.res);
+        assert.equal(plain.state.status, 200);
+        assert.equal(drawDatesCall(calls), undefined);
+        assert.doesNotMatch(rowsCall(calls).sql, /t\.draw_date=/);
+        assert.deepEqual([plain.state.body.drawDate, plain.state.body.drawDates], [null, null]);
+
+        /* A forwarded value is validated, never silently dropped. */
+        calls.length = 0;
+        for (const drawDate of ['2026-02-30', '10-10-2026', 'abc', '2026-13-01']) {
+            const invalid = responseRecorder();
+            await listController({ user: queueManager, query: { drawDate, withDrawDates: '1' } }, invalid.res);
+            assert.equal(invalid.state.status, 400, drawDate);
+            assert.deepEqual(invalid.state.body, {
+                message: 'Scheme calling request failed.', detail: 'drawDate must be a valid YYYY-MM-DD date.', field: 'drawDate',
+            }, drawDate);
+        }
+        assert.equal(calls.length, 0, 'refused before any query');
     });
 });
 
@@ -2688,6 +3110,128 @@ test('disposable PostgreSQL: the calling order, the Call status filter, the summ
         invalidateRoster();
         resetContactColumnCache();
         if (owned) await db.query('DROP SCHEMA IF EXISTS collections, payments, kitty, crm, core, hr CASCADE').catch(() => {});
+        await db.end();
+    }
+});
+
+/* The Draw date filter and the draw dates statement (owner request
+   4-Oct-2026) on real rows. The stubbed tests above pin their text; this one
+   proves they execute on PostgreSQL with exactly the values they bind (a
+   bound value no clause reads is refused, 42P18), that the draw dates ignore
+   the chosen date and the Call status, and that each viewer receives only
+   the draw dates of their own accounts. */
+test('disposable PostgreSQL: the Draw date filter and the draw dates of the list run on real rows inside each viewer scope', {
+    skip: schemeTestSkip,
+    timeout: 60000,
+}, async (t) => {
+    const db = await openSchemeTestDatabase();
+    const originalQuery = pool.query;
+    const originalConnect = pool.connect;
+    let owned = false;
+    try {
+        if (!(await isEmptyDatabase(db))) { t.skip('Requested test database is not empty; no changes made.'); return; }
+        owned = true;
+        const { homeTaskId, awayTaskId } = await createSchemeFixture(db);
+        const cycle = currentCycleMonth();
+        const cycleStart = `${cycle}-01`;
+        const previous = previousMonth(cycle);
+        const today = businessDay(0);
+        /* A draw date that has passed, one inside the next week, a later one,
+           and the draw date of an account in last month's register. */
+        const [passedDay, soonDay, laterDay, lastMonthDay] = [businessDay(-16), businessDay(6), businessDay(9), businessDay(-40)];
+        /* What list() reads beyond the fixture: the roster view, the sync
+           tables and the contact restriction columns. */
+        await db.query(`ALTER TABLE core.branches ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT TRUE;
+            CREATE VIEW core.v_active_branches AS
+                SELECT b.id, b.code, b.name, NULL::text AS city, b.is_active, DATE '2020-01-01' AS active_since, b.sells FROM core.branches b;
+            CREATE TABLE kitty.scheme_calling_sync_log (id BIGSERIAL PRIMARY KEY, status TEXT, started_at TIMESTAMPTZ, finished_at TIMESTAMPTZ,
+                raw_rows INTEGER, normalized_rows INTEGER, actionable_rows INTEGER, missing_branch_ids JSONB, error TEXT);
+            CREATE TABLE kitty.scheme_calling_branch_sync (branch_id INTEGER, coverage_state TEXT);
+            ALTER TABLE crm.customers ADD COLUMN contact_restriction TEXT NOT NULL DEFAULT 'unknown',
+                ADD COLUMN contact_restriction_reason TEXT, ADD COLUMN contact_restriction_source TEXT,
+                ADD COLUMN contact_restriction_updated_at TIMESTAMPTZ, ADD COLUMN contact_restriction_updated_by_type TEXT,
+                ADD COLUMN contact_restriction_updated_by_id INTEGER, ADD COLUMN contact_restriction_updated_by_name TEXT;
+            INSERT INTO kitty.scheme_calling_branch_sync VALUES (7, 'covered'), (9, 'covered');`);
+
+        /* The fixture's two accounts (home and away, RSO 42) have no draw date.
+           These have one; soonClear has nothing pending. Last month's register
+           holds the passed account with a payment promised for today. */
+        const { rows: added } = await db.query(`INSERT INTO crm.scheme_call_tasks
+                (cycle_month, scheme_account_key, branch_id, customer_id, customer_name, scheme_group_id, scheme_account_no, rso_name, rso_emp_code, installment_amount, pending_installments, draw_date)
+            VALUES ($1::date, 'passed',    7, '0055', 'CUSTA', 'G3', 'A3', 'Scheme RSO', 42, 1000, 2, $2::date),
+                   ($1::date, 'soon',      7, '0066', 'CUSTB', 'G3', 'A4', 'Other RSO',  43, 500,  1, $3::date),
+                   ($1::date, 'soonAway',  9, '0077', 'CUSTC', 'G3', 'A5', 'Other RSO',  43, 700,  1, $3::date),
+                   ($1::date, 'soonClear', 7, '0088', 'CUSTD', 'G3', 'A6', 'Scheme RSO', 42, 300,  0, $3::date),
+                   ($1::date, 'later',     7, '0099', 'CUSTE', 'G3', 'A7', 'Scheme RSO', 42, NULL, 1, $4::date),
+                   (($1::date - INTERVAL '1 month')::date, 'passed', 7, '0055', 'CUSTA', 'G3', 'A3', 'Scheme RSO', 42, 1000, 1, $5::date)
+            RETURNING id, scheme_account_key, to_char(cycle_month,'YYYY-MM') AS cycle_month`, [cycleStart, passedDay, soonDay, laterDay, lastMonthDay]);
+        const id = { home: homeTaskId, away: awayTaskId };
+        for (const row of added) id[row.cycle_month === cycle ? row.scheme_account_key : 'lastMonth'] = Number(row.id);
+        await db.query(`INSERT INTO crm.scheme_call_events (task_id, call_status, follow_up_date, created_at) VALUES
+                ($1, 'no_answer', NULL, NOW() - INTERVAL '3 hours'),
+                ($2, 'payment_promised', $3::date, ($4::date - INTERVAL '1 day'))`, [id.soon, id.lastMonth, today, cycleStart]);
+
+        pool.query = (sql, params) => db.query(sql, params);
+        pool.connect = async () => { throw new Error('a register read must not open a transaction'); };
+        invalidateRoster();
+        resetContactColumnCache();
+        const admin = { role: 'super_admin' };
+        const ids = (rows) => rows.map((row) => row.task_id);
+        const drawDates = (dated, undated) => ({ dates: dated.map(([day, accounts]) => ({ draw_date: day, accounts })), undated });
+        const pendingList = { dueStatus: 'pending', order: 'queue', withDrawDates: '1' };
+
+        /* ── The draw dates of the pending list, and of every account. ── */
+        const whole = await list({ user: admin, ...pendingList });
+        assert.deepEqual(whole.drawDates, drawDates([[passedDay, 1], [soonDay, 2], [laterDay, 1]], 2), 'home and away have no draw date');
+        assert.deepEqual([whole.total, whole.pending.accounts, whole.drawDate], [6, 6, null]);
+        assert.deepEqual((await list({ user: admin, withDrawDates: '1' })).drawDates, drawDates([[passedDay, 1], [soonDay, 3], [laterDay, 1]], 2),
+            'with every account listed, the one with nothing pending is on its date too');
+
+        /* ── The filter narrows the rows, the total and the tiles; the draw
+           dates do not move with the chosen date or the Call status. ── */
+        const onDay = await list({ user: admin, dueStatus: 'pending', drawDate: soonDay, withDrawDates: '1' });
+        assert.deepEqual(ids(onDay.rows), [id.soon, id.soonAway]);
+        assert.deepEqual(onDay.rows.map((row) => row.draw_date), [soonDay, soonDay], 'printed as stored');
+        assert.deepEqual([onDay.total, onDay.kpis.total, onDay.drawDate], [2, 2, soonDay]);
+        assert.deepEqual(onDay.pending, { accounts: 2, customers: 2, installments: 2, amount: 1200, amount_accounts: 2 });
+        assert.deepEqual(onDay.drawDates, whole.drawDates);
+        const retry = await list({ user: admin, ...pendingList, drawDate: soonDay, queue: 'retry' });
+        assert.deepEqual([ids(retry.rows), retry.total], [[id.soon], 1]);
+        assert.deepEqual([retry.pending, retry.queue], [onDay.pending, { callback_due: 0, not_called: 1, retry: 1, waiting: 0, closed: 0 }],
+            'the tiles describe the chosen draw date without the Call status');
+        assert.deepEqual(retry.drawDates, whole.drawDates);
+        const nobody = await list({ user: admin, ...pendingList, drawDate: businessDay(1) });
+        assert.deepEqual([nobody.total, nobody.pending.accounts, nobody.drawDates], [0, 0, whole.drawDates], 'no account on that date; the dates that have some');
+
+        /* ── A filter that reads a call: the latest call and the promise
+           carried from last month are joined into the draw dates statement. ── */
+        const noAnswer = await list({ user: admin, callStatus: 'no_answer', withDrawDates: '1' });
+        assert.deepEqual([ids(noAnswer.rows), noAnswer.drawDates], [[id.soon], drawDates([[soonDay, 1]], 0)]);
+        const dueToday = await list({ user: admin, callbackStatus: 'due_today', withDrawDates: '1' });
+        assert.deepEqual([ids(dueToday.rows), dueToday.drawDates], [[id.passed], drawDates([[passedDay, 1]], 0)], 'promised last month for today');
+
+        /* ── Scope: a manager their showroom, an RSO their own accounts at
+           every showroom, a login with no employee number nothing. ── */
+        assert.deepEqual((await list({ user: { role: 'branch_manager', branch_ids: [7] }, ...pendingList })).drawDates,
+            drawDates([[passedDay, 1], [soonDay, 1], [laterDay, 1]], 1));
+        const awayList = await list({ user: { role: 'manager', branch_ids: [9] }, ...pendingList, drawDate: soonDay });
+        assert.deepEqual([ids(awayList.rows), awayList.drawDates], [[id.soonAway], drawDates([[soonDay, 1]], 1)]);
+        const own = await list({ user: { role: 'user', emp_code: 'E42', branch_ids: [7], sub: 5 }, ...pendingList, drawDate: passedDay });
+        assert.deepEqual([ids(own.rows), own.drawDates], [[id.passed], drawDates([[passedDay, 1], [laterDay, 1]], 2)], 'home and away are theirs and have no date');
+        assert.deepEqual((await list({ user: { role: 'user', emp_code: '43', branch_ids: [7], sub: 6 }, ...pendingList })).drawDates, drawDates([[soonDay, 2]], 0));
+        const noCode = await list({ user: { role: 'user', emp_code: 'ABC', branch_ids: [7], sub: 7 }, ...pendingList, drawDate: soonDay });
+        assert.deepEqual([noCode.total, noCode.pending, noCode.drawDates, noCode.drawDate], [0, null, null, soonDay], 'no draw dates, not an empty list of them');
+
+        /* ── Any calling month: last month's register has its own draw dates. ── */
+        const past = await list({ user: admin, cycleMonth: previous, drawDate: lastMonthDay, withDrawDates: '1' });
+        assert.deepEqual([ids(past.rows), past.drawDates, past.editable], [[id.lastMonth], drawDates([[lastMonthDay, 1]], 0), false]);
+        await assert.rejects(list({ user: admin, drawDate: '2026-02-30' }), (error) => error.status === 400 && error.field === 'drawDate');
+    } finally {
+        pool.query = originalQuery;
+        pool.connect = originalConnect;
+        invalidateRoster();
+        resetContactColumnCache();
+        if (owned) await dropSchemeFixture(db).catch(() => {});
         await db.end();
     }
 });

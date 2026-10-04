@@ -4,7 +4,9 @@
  *   - Customer follow-ups: full filtered export over 3 mocked pages
  *   - Scheme calling: full filtered export over 3 mocked pages, the Call
  *     status filter on the one register route, coverage and source refresh in
- *     the metadata (the screen of the owner's request of 2-Oct-2026)
+ *     the metadata (the screen of the owner's request of 2-Oct-2026); a draw
+ *     date picked in the Draw date calendar (owner request 4-Oct-2026) is
+ *     carried by every export page, named in the metadata and the file name
  *   - Follow-up MIS agents export uses the shared preamble
  *   - Celebrations: metadata rows and the 366-day picker limit
  * Asserts: CSV rows equal total, metadata header present, '0012' stays text,
@@ -79,12 +81,15 @@ const ACCOUNTS = 120;
 /* The calling month is this month in India: the page lists the current
    register only, so a fixed month would go stale when the month turns. */
 const SCHEME_MONTH = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date()).slice(0, 7);
+/* Every account has its draw on this one date, so the Draw date filter keeps
+   all of them or none. */
+const SCHEME_DRAW_DATE = '2026-09-25';
 const account = (n) => ({
     task_id: 500 + n, cycle_month: SCHEME_MONTH, branch_id: 999, showroom_code: 'QA', customer_id: n === 1 ? '0012' : String(n).padStart(5, '0'),
     customer_name: `Synthetic Scheme Customer ${n}`, mobile: '0987654321', scheme_group_id: 'G01', account_number: String(n).padStart(6, '0'),
     scheme_type: 'Monthly', scheme_amount: 1000, enrollment_date: '2026-01-05', maturity_date: '2026-12-05', rso_name: 'Synthetic RSO', rso_emp_code: 7,
     installment_amount: 1000, total_installments: 11, paid_installments: 8, maturity_amount: n === 3 ? null : 8000, last_payment_date: '2026-08-05',
-    draw_no: 9, draw_date: '2026-09-25', pending_installments: 1, has_pending: true, call_status: n === 2 ? 'follow_up' : 'pending', latest_event_id: n === 2 ? 9002 : null,
+    draw_no: 9, draw_date: SCHEME_DRAW_DATE, pending_installments: 1, has_pending: true, call_status: n === 2 ? 'follow_up' : 'pending', latest_event_id: n === 2 ? 9002 : null,
     call_result: n === 2 ? 'connected' : null, customer_outcome: n === 2 ? 'follow_up' : null,
     remark: n === 2 ? '=HYPERLINK("http://example.invalid")' : null, follow_up_date: n === 2 ? '2026-09-19' : null, last_called_by: n === 2 ? 'Scheme Agent' : null,
     last_called_at: n === 2 ? '2026-09-18T05:00:00Z' : null,
@@ -93,15 +98,26 @@ const account = (n) => ({
        and the group of the calling order. */
     pending_amount: n === 4 ? null : 1000, queue_group: n === 2 ? 'callback_due' : 'not_called',
 });
+/* The Draw date filter (drawDate) keeps the accounts of that draw: every one
+   of them on SCHEME_DRAW_DATE, none on any other date. The screen's request
+   also asks for the draw dates of the list (withDrawDates), which the Draw
+   date calendar marks; the export's pages never do. */
 const schemeList = (params) => {
     const page = Number(params.get('page')) || 1;
-    const rows = Array.from({ length: Math.max(0, Math.min(50, ACCOUNTS - (page - 1) * 50)) }, (_, i) => account((page - 1) * 50 + i + 1));
+    const drawDate = params.get('drawDate') || null;
+    const listed = !drawDate || drawDate === SCHEME_DRAW_DATE ? ACCOUNTS : 0;
+    /* One account has a call and one has no installment amount: every figure
+       that leaves one out counts the others. */
+    const others = Math.max(0, listed - 1);
+    const rows = Array.from({ length: Math.max(0, Math.min(50, listed - (page - 1) * 50)) }, (_, i) => account((page - 1) * 50 + i + 1));
     return {
-        rows, total: ACCOUNTS, page, perPage: 50, pages: Math.ceil(ACCOUNTS / 50), cycleMonth: SCHEME_MONTH, editable: true,
-        kpis: { total: ACCOUNTS, accounts_with_pending: ACCOUNTS, pending_installments: ACCOUNTS, overdue: 0, due_soon: ACCOUNTS, contacted: 1, untouched: ACCOUNTS - 1 },
-        callbacks: { callbacks_due_today: 1, callbacks_overdue: 0 },
-        pending: { accounts: ACCOUNTS, customers: ACCOUNTS, installments: ACCOUNTS, amount: (ACCOUNTS - 1) * 1000, amount_accounts: ACCOUNTS - 1 },
-        queue: { callback_due: 1, not_called: ACCOUNTS - 1, retry: 0, waiting: 0, closed: 0 },
+        rows, total: listed, page, perPage: 50, pages: Math.max(1, Math.ceil(listed / 50)), cycleMonth: SCHEME_MONTH, editable: true,
+        kpis: { total: listed, accounts_with_pending: listed, pending_installments: listed, overdue: 0, due_soon: listed, contacted: listed - others, untouched: others },
+        callbacks: { callbacks_due_today: listed - others, callbacks_overdue: 0 },
+        pending: { accounts: listed, customers: listed, installments: listed, amount: others * 1000, amount_accounts: others },
+        queue: { callback_due: listed - others, not_called: others, retry: 0, waiting: 0, closed: 0 },
+        drawDate,
+        drawDates: params.get('withDrawDates') === '1' ? { dates: [{ draw_date: SCHEME_DRAW_DATE, accounts: ACCOUNTS }], undated: 0 } : null,
         register: { built: true },
         scope: { kind: 'all', rso_emp_code: null, resolved: true },
         coverage: { eligibleShowrooms: 2, coveredShowrooms: 1, missingShowrooms: [{ id: 998, code: 'QB' }], complete: false },
@@ -133,6 +149,13 @@ try {
         URL.createObjectURL = (blob) => {
             try { blob.text().then((text) => window.__downloads.push(text)); } catch { /* not a Blob */ }
             return createObjectURL(blob);
+        };
+        /* The file name of each download: a CSV leaves through a link that carries it. */
+        window.__downloadNames = [];
+        const click = HTMLAnchorElement.prototype.click;
+        HTMLAnchorElement.prototype.click = function recordedClick(...args) {
+            if (this.download) window.__downloadNames.push(this.download);
+            return click.apply(this, args);
         };
     }, user);
     await context.route('**/*', async (route) => {
@@ -185,6 +208,18 @@ try {
     const choose = async (label, option, scope = page) => {
         await scope.getByRole('combobox', { name: label, exact: true }).click();
         await page.getByRole('option', { name: option, exact: true }).click();
+    };
+    /* The anvatrix DateField opens a month picker. Its heading names the month
+       on show, and its Previous month and Next month buttons step to any
+       other, however far the date is from today. */
+    const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const showMonth = async (pop, year, month) => {
+        for (let step = 0; step < 60; step++) {
+            const [shownMonth, shownYear] = (await pop.locator('.ax-dp-switch').innerText()).trim().split(/\s+/);
+            const delta = (year - Number(shownYear)) * 12 + (month - 1 - MONTHS.indexOf(shownMonth));
+            if (delta === 0) break;
+            await pop.getByRole('button', { name: delta < 0 ? 'Previous month' : 'Next month', exact: true }).click();
+        }
     };
 
     /* 1. Customer follow-ups: applied filters, 3 pages, 120 rows. */
@@ -277,13 +312,15 @@ try {
     assert.equal(parsed.meta.Report, 'Scheme calling queue');
     /* Owner request 2-Oct-2026: the list is this month's pending accounts
        only, so the Installment status and Callbacks filters are gone. The
-       filter lines are Showroom, RSO, Call status and Search, in that order
-       (Customer ID is written only under a customer focus). */
+       filter lines are Showroom, RSO, Call status, Draw date (owner request
+       4-Oct-2026) and Search, in that order (Customer ID is written only
+       under a customer focus). */
     assert.deepEqual(Object.keys(parsed.meta).filter((key) => key.startsWith('Filter: ')),
-        ['Filter: Showroom', 'Filter: RSO', 'Filter: Call status', 'Filter: Search'], 'the filter lines, in order');
+        ['Filter: Showroom', 'Filter: RSO', 'Filter: Call status', 'Filter: Draw date', 'Filter: Search'], 'the filter lines, in order');
     assert.equal(parsed.meta['Filter: Showroom'], 'All showrooms');
     assert.equal(parsed.meta['Filter: RSO'], 'All RSOs');
     assert.equal(parsed.meta['Filter: Call status'], 'All call statuses');
+    assert.equal(parsed.meta['Filter: Draw date'], 'All draw dates');
     assert.equal(parsed.meta['Filter: Search'], 'None');
     assert.equal(parsed.meta['As of'], '2026-09-18 09:00:00 IST', 'as-of is the source refresh in IST');
     assert.equal(parsed.meta.Coverage, '1 of 2 eligible showrooms · no source data: QB · missing showrooms are not counted as zero');
@@ -311,13 +348,17 @@ try {
     assert.deepEqual(calls.map((r) => r.page), ['1', '2', '3']);
     /* The export walks every page in the server's own stable order: it names
        no month (the server picks the current register) and never asks for the
-       calling order, which moves when a call is saved. The screen's own
-       request does ask for it. */
+       calling order, which moves when a call is saved, or for the draw dates
+       of the list (withDrawDates), which only the Draw date calendar reads.
+       The screen's own request does ask for both. */
     assert.ok(calls.every((r) => r.dueStatus === 'pending' && r.order === undefined && r.cycleMonth === undefined && r.queue === undefined),
         `scheme export pages use the applied filters, with no order and no month: ${JSON.stringify(calls)}`);
+    assert.ok(calls.every((r) => r.withDrawDates === undefined && r.drawDate === undefined),
+        `with no draw date chosen the export pages name none, and never ask for the draw dates: ${JSON.stringify(calls)}`);
     const screenCalls = listRequests('/crm/scheme-calling').slice(0, before);
     assert.ok(screenCalls.length > 0 && screenCalls.every((r) => r.order === 'queue' && r.dueStatus === 'pending' && r.cycleMonth === undefined),
         `the screen asks for the pending list in calling order: ${JSON.stringify(screenCalls)}`);
+    assert.ok(screenCalls.every((r) => r.withDrawDates === '1' && r.drawDate === undefined), `the screen asks for the draw dates of its list: ${JSON.stringify(screenCalls)}`);
 
     /* 2b. The Call status filter narrows the ONE register route (the separate
            /crm/scheme-calling/callbacks sub-route was removed, and the
@@ -343,6 +384,48 @@ try {
     assert.equal(listRequests('/crm/scheme-calling/summary').length, 0, 'the list export never reads the summary');
     report.checks.push({ step: 'scheme calling export: register route with the Call status filter, 3 pages, coverage and as-of', status: 'pass' });
 
+    /* 2c. The Draw date filter (owner request 4-Oct-2026): a date picked in
+           the calendar narrows the export as it narrows the screen. Every
+           export page carries drawDate beside the Call status already
+           applied and none asks for the draw dates of the list; the metadata
+           and the file name both name the date. */
+    assert.doesNotMatch(await page.evaluate(() => window.__downloadNames.at(-1)), /draw-/, 'with no draw date chosen the file name names none');
+    const drawDateField = page.getByRole('group', { name: 'Calling list filters', exact: true }).getByRole('textbox', { name: 'Draw date', exact: true });
+    const [drawYear, drawMonth, drawDay] = SCHEME_DRAW_DATE.split('-').map(Number);
+    before = listRequests('/crm/scheme-calling').length;
+    await drawDateField.click();
+    const calendar = page.locator('.ax-dp-pop');
+    await calendar.waitFor();
+    await showMonth(calendar, drawYear, drawMonth);
+    /* The one draw date is a marked day, named in full with its number of accounts. */
+    await calendar.locator('.ax-dp-day:not([data-outside])')
+        .and(page.getByRole('button', { name: `${drawDay} ${MONTHS[drawMonth - 1]} ${drawYear}, ${ACCOUNTS} accounts`, exact: true })).click();
+    await calendar.waitFor({ state: 'detached' });
+    assert.equal(await drawDateField.inputValue(), '25-Sep-2026', 'the field shows the chosen date');
+    await page.waitForFunction(() => true);
+    await page.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Export CSV' && !b.disabled && b.offsetParent));
+    await page.waitForTimeout(500);
+    const datedScreenCalls = listRequests('/crm/scheme-calling').slice(before);
+    assert.ok(datedScreenCalls.length > 0 && datedScreenCalls.every((r) => r.drawDate === SCHEME_DRAW_DATE && r.withDrawDates === '1' && r.queue === 'callback_due' && r.order === 'queue'),
+        `the screen reads the list of that draw and still asks for the draw dates: ${JSON.stringify(datedScreenCalls)}`);
+    before = listRequests('/crm/scheme-calling').length;
+    take = await nextDownload();
+    await exportButton().click();
+    csv = await take();
+    parsed = splitReport(csv);
+    assert.equal(parsed.meta['Filter: Draw date'], '25-Sep-2026', 'the metadata names the draw date as the screen prints it');
+    assert.equal(parsed.meta['Filter: Call status'], 'Callbacks due', 'the Call status stays applied');
+    assert.equal(parsed.meta.Rows, String(ACCOUNTS));
+    assert.equal(parsed.body.length, ACCOUNTS);
+    assert.ok(parsed.body.every((r) => r[scol('Draw Date')] === SCHEME_DRAW_DATE), 'every exported account has its draw on that date');
+    calls = listRequests('/crm/scheme-calling').slice(before);
+    assert.deepEqual(calls.map((r) => r.page), ['1', '2', '3']);
+    assert.ok(calls.every((r) => r.drawDate === SCHEME_DRAW_DATE && r.withDrawDates === undefined && r.queue === 'callback_due' && r.dueStatus === 'pending' && r.order === undefined && r.cycleMonth === undefined),
+        `every export page carries the draw date and none asks for the draw dates: ${JSON.stringify(calls)}`);
+    assert.match(await page.evaluate(() => window.__downloadNames.at(-1)), new RegExp(`^scheme-calling-${SCHEME_MONTH}-callback_due-draw-${SCHEME_DRAW_DATE}-\\d{4}-\\d{2}-\\d{2}\\.csv$`),
+        'the file name names the Call status and the draw date');
+    report.checks.push({ step: 'scheme calling export: the Draw date filter on every export page, in the metadata and the file name', status: 'pass' });
+
     for (const width of [360, 1440]) {
         await page.setViewportSize({ width, height: 900 });
         await page.goto(`${base}/crm/scheme-calling`);
@@ -358,18 +441,12 @@ try {
     await page.getByText('Synthetic Celebrant 1', { exact: true }).first().waitFor();
     /* The anvatrix DateField has no min/max attributes: the limits are the
        days its month picker disables. Probe each edge day and its neighbour. */
-    const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     const toolbar = page.getByRole('group', { name: 'Celebrations filters', exact: true });
     const dayDisabled = async (label, ymd) => {
         const [year, month, day] = ymd.split('-').map(Number);
         await toolbar.getByRole('textbox', { name: label, exact: true }).click();
         const pop = page.locator('.ax-dp-head').last().locator('..');
-        for (let step = 0; step < 60; step++) {
-            const [shownMonth, shownYear] = (await pop.locator('.ax-dp-switch').innerText()).trim().split(/\s+/);
-            const delta = (year - Number(shownYear)) * 12 + (month - 1 - MONTHS.indexOf(shownMonth));
-            if (delta === 0) break;
-            await pop.getByRole('button', { name: delta < 0 ? 'Previous month' : 'Next month', exact: true }).click();
-        }
+        await showMonth(pop, year, month);
         const disabled = await pop.locator('.ax-dp-day:not([data-outside])').getByText(String(day), { exact: true }).isDisabled();
         await page.keyboard.press('Escape');
         await pop.waitFor({ state: 'detached' });

@@ -170,7 +170,15 @@ export function placePop(anchor, pop) {
        visible when their trigger sits inside a FormDrawer / Drawer scrim.
        --z-dropdown (200) paints under --z-overlay (300). */
     pop.style.zIndex = 'calc(var(--z-overlay) + 1)';
-    pop.style.top = flip ? `${Math.max(8, rect.top - height - 4)}px` : `${rect.bottom + 4}px`;
+    /* A menu taller than the room under its trigger and not flipped (a
+       calendar with its note and foot in a low window, 4-Oct-2026) ran past
+       the window's lower edge, where a fixed menu cannot be scrolled to. Its
+       lower edge is held 4px inside the window, over the trigger if it must.
+       A menu that fits is where it was, and one whose trigger has left the
+       window upwards still leaves with it. */
+    pop.style.top = flip
+        ? `${Math.max(8, rect.top - height - 4)}px`
+        : `${Math.min(rect.bottom + 4, Math.max(8, window.innerHeight - height - 4))}px`;
 }
 
 function useAnchorPortal() {
@@ -484,6 +492,9 @@ const toYmd = (date) => {
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 };
 
+/* A marked day is named in full, then by what it holds: "10 Oct 2026, 312 accounts". */
+const markedDayName = (date, mark) => [`${date.getDate()} ${MONTHS_SHORT[date.getMonth()]} ${date.getFullYear()}`, mark].filter(Boolean).join(', ');
+
 export function DateField({
     label,
     ariaLabel,
@@ -496,6 +507,10 @@ export function DateField({
     placeholder,
     min,
     max,
+    marks,
+    marksLabel,
+    openTo,
+    clearLabel,
     disabled = false,
     error,
     help,
@@ -506,6 +521,7 @@ export function DateField({
     const selected = value ? toDate(value) : null;
     const minDate = min ? toDate(min) : null;
     const maxDate = max ? toDate(max) : null;
+    const openDate = openTo ? toDate(openTo) : null;
     const [open, setOpen] = useState(false);
     const [cursor, setCursor] = useState(() => selected || new Date());
     const [rangeStart, setRangeStart] = useState(start ? toDate(start) : null);
@@ -513,8 +529,15 @@ export function DateField({
     const [time, setTime] = useState('16:20:55');
     const sheet = useMedia('(max-width: 904px)');
     const portalNode = useAnchorPortal();
+    /* marks is { 'YYYY-MM-DD': 'label' }: the days that hold something. The
+       note under the grid explains them, so it shows only when there are any. */
+    const hasMarks = Boolean(marks) && Object.keys(marks).length > 0;
+    const hasNote = Boolean(marksLabel) && hasMarks;
+    const canClear = Boolean(clearLabel) && !range && Boolean(selected);
     const close = () => setOpen(false);
     useOutside(open && !sheet, [anchorRef, popRef], close);
+    /* The note and the clear button change the popover's height, so it is
+       placed again when either comes or goes. */
     useLayoutEffect(() => {
         if (!open || sheet || !anchorRef.current || !popRef.current) return undefined;
         const move = () => placePop(anchorRef.current, popRef.current);
@@ -525,7 +548,16 @@ export function DateField({
             window.removeEventListener('scroll', move, true);
             window.removeEventListener('resize', move);
         };
-    }, [open, sheet, cursor]);
+    }, [open, sheet, cursor, hasNote, canClear]);
+
+    /* With openTo the calendar is turned to a month each time the picker
+       opens: the selected date's, or openTo's while no date is selected, so a
+       date cleared or chosen again from outside never opens on a stale month.
+       Without openTo it stays on the month it was left on. */
+    const openPicker = () => {
+        if (!open && openDate) setCursor((range ? rangeStart : selected) || openDate);
+        setOpen(true);
+    };
 
     const display = range
         ? (formatRange(rangeStart, rangeEnd) || placeholder || 'dd-MMM-yyyy – dd-MMM-yyyy')
@@ -580,6 +612,8 @@ export function DateField({
                         ? sameDay(date, rangeStart) || sameDay(date, rangeEnd)
                         : sameDay(date, selected);
                     const blocked = !dayAllowed(date);
+                    const mark = hasMarks ? marks[toYmd(date)] : undefined;
+                    const marked = mark != null;
                     return (
                         <button
                             key={date.toISOString()}
@@ -588,6 +622,9 @@ export function DateField({
                             data-outside={outside || undefined}
                             data-today={sameDay(date, today) || undefined}
                             data-range={inRange || undefined}
+                            data-has={marked || undefined}
+                            title={mark || undefined}
+                            aria-label={marked ? markedDayName(date, mark) : undefined}
                             aria-selected={isSelected || undefined}
                             disabled={blocked || undefined}
                             onClick={() => pickDay(date)}
@@ -597,19 +634,23 @@ export function DateField({
                     );
                 })}
             </div>
+            {hasNote ? <p className="ax-dp-note">{marksLabel}</p> : null}
             {withTime ? (
                 <div className="ax-dp-time">
                     <span className="ax-dp-time-label">Time</span>
                     <input className="ax-dp-time-input" value={time} aria-label="Time" onChange={(event) => setTime(event.target.value)} />
                 </div>
             ) : null}
-            {needsDone ? (
+            {needsDone || canClear ? (
                 <div className="ax-pop-foot">
-                    <Button label="Done" onClick={() => {
-                        if (range) onChange?.({ start: toYmd(rangeStart), end: toYmd(rangeEnd) });
-                        else onChange?.(toYmd(selected));
-                        close();
-                    }} />
+                    {canClear ? <Button label={clearLabel} variant="ghost" onClick={() => { onChange?.(''); close(); }} /> : null}
+                    {needsDone ? (
+                        <Button label="Done" onClick={() => {
+                            if (range) onChange?.({ start: toYmd(rangeStart), end: toYmd(rangeEnd) });
+                            else onChange?.(toYmd(selected));
+                            close();
+                        }} />
+                    ) : null}
                 </div>
             ) : null}
         </div>
@@ -629,16 +670,16 @@ export function DateField({
                         aria-label={ariaLabel || label || 'Date'}
                         aria-describedby={describedBy}
                         aria-invalid={error ? 'true' : undefined}
-                        onClick={() => { if (!disabled) setOpen(true); }}
+                        onClick={() => { if (!disabled) openPicker(); }}
                         onKeyDown={(event) => {
                             if (disabled) return;
-                            if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setOpen(true); }
+                            if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openPicker(); }
                             if (event.key === 'Escape') { if (open) event.preventDefault(); close(); }
                         }}
                     />
                     <span className="ax-combo-caret"><Icon name="calendar" size={18} /></span>
                     {open && sheet ? (
-                        <Sheet open title={label || 'Date'} onClose={close}>{panel}</Sheet>
+                        <Sheet open title={label || ariaLabel || 'Date'} onClose={close}>{panel}</Sheet>
                     ) : null}
                     {open && !sheet ? createPortal(panel, portalNode) : null}
                 </div>

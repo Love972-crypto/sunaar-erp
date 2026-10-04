@@ -24,8 +24,10 @@
  *     Callbacks due on the one register route (U273). After a save the card
  *     closes and the row shows its new badge; a second save is based on the
  *     first; an unsaved note survives a tab switch, a failed save and a
- *     conflict, and every way of dropping it asks first. Opening the page
- *     reads the list and the filter options only.
+ *     conflict, and every way of dropping it asks first, a date picked in
+ *     the Draw date calendar (owner request 4-Oct-2026) included. Opening the
+ *     page reads the list and the filter options only; the list request asks
+ *     for the draw dates that calendar marks.
  *   - Pearl colours (U277): the Scheme Calling customer-focus banner uses the
  *     Banner's info tokens and the call form is a line-bordered surface
  *     panel (canvas '.step'), not the emerald tint.
@@ -325,9 +327,12 @@ try {
         }
     };
     /* The anvatrix DateField is a read-only input that opens a month picker;
-       a user picks the day there (it cannot be typed). */
+       a user picks the day there (it cannot be typed). A day the calendar
+       marks (a draw date of Scheme Calling) is named in full with what it
+       holds, "12 Oct 2026, 4 accounts": with `mark` the day is found by that
+       name. */
     const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    const pickDate = async (field, ymd) => {
+    const pickDate = async (field, ymd, mark = null) => {
         const [year, monthNo, day] = ymd.split('-').map(Number);
         await field.click();
         const pop = page.locator('.ax-dp-head').last().locator('..');
@@ -338,7 +343,10 @@ try {
             if (delta === 0) break;
             await pop.getByRole('button', { name: delta < 0 ? 'Previous month' : 'Next month', exact: true }).click();
         }
-        await pop.locator('.ax-dp-day:not([data-outside])').getByText(String(day), { exact: true }).click();
+        const days = pop.locator('.ax-dp-day:not([data-outside])');
+        await (mark
+            ? days.and(page.getByRole('button', { name: `${day} ${MONTHS[monthNo - 1]} ${year}, ${mark}`, exact: true }))
+            : days.getByText(String(day), { exact: true })).click();
         await pop.waitFor({ state: 'detached' });
     };
     const choose = async (scope, label, option) => {
@@ -653,7 +661,10 @@ try {
     /* Opening the page reads the list and the filter options only: the
        summary waits for its tab, and no account is read until its card opens
        (the recorder would hold any other register route). The request names
-       no month, and asks for the pending list in calling order. */
+       no month, and asks for the pending list in calling order. It names no
+       draw date and asks for the draw dates of its list (withDrawDates), which
+       the Draw date calendar marks: they come with the list, not from a
+       route of their own. */
     report.schemeListRequests.length = 0;
     await page.goto(`${base}/crm/scheme-calling`);
     await schemeListLoaded();
@@ -662,6 +673,7 @@ try {
     const firstRead = schemeReads().at(-1);
     assert.deepEqual([firstRead.dueStatus, firstRead.order, firstRead.queue, firstRead.callbackStatus, firstRead.cycleMonth], ['pending', 'queue', undefined, undefined, undefined],
         `the default list request: ${JSON.stringify(firstRead)}`);
+    assert.deepEqual([firstRead.withDrawDates, firstRead.drawDate], ['1', undefined], `the default list request asks for the draw dates and names none: ${JSON.stringify(firstRead)}`);
     assert.equal(await page.evaluate(() => window.location.search), '', 'opening the page adds no query string');
     report.checks.push({ schemeOpenReadsListOnly: 'pass' });
 
@@ -831,18 +843,20 @@ try {
     /* A save that empties the last page under a Call status filter: the list
        steps back to the last page that exists and never claims to be empty
        on the way. One account per page here; two accounts are to try again
-       (the one just saved and the one tried yesterday). */
+       (the one tried yesterday and the one just saved). The server lists a
+       try again by its oldest attempt first, so yesterday's is on the first
+       page and the one just saved on the last. */
     schemePerPage = 1;
     readsBefore = schemeReads().length;
     await choose(page, 'Call status', 'Try again');
     assert.equal((await waitForSchemeRead(readsBefore, 'the Call status filter reads the list')).queue, 'retry');
-    await schemeHead('Synthetic Scheme Customer').waitFor();
+    await schemeHead('Retry Scheme Customer').waitFor();
     const pagerStats = async () => (await main().locator('.ax-pager-stats').innerText()).replace(/\s+/g, ' ');
     assert.match(await pagerStats(), /Total pages: 2 ?\| ?Records: 2/, 'two accounts to try again, one per page');
     readsBefore = schemeReads().length;
     await main().getByRole('button', { name: 'Next page', exact: true }).click();
     assert.equal((await waitForSchemeRead(readsBefore, 'the pager reads the second page')).page, '2');
-    profile = await expandScheme('Retry Scheme Customer');
+    profile = await expandScheme('Synthetic Scheme Customer');
     await page.evaluate(() => {
         window.__emptyStates = 0;
         window.__emptyWatch = new MutationObserver(() => { if (document.querySelector('#main-content .ax-empty')) window.__emptyStates += 1; });
@@ -854,31 +868,32 @@ try {
     await profile.getByRole('button', { name: 'Save call', exact: true }).click();
     for (const deadline = Date.now() + 15_000; !schemeReads().slice(readsBefore).some((item) => item.page === '1') && Date.now() < deadline;) await page.waitForTimeout(100);
     assert.deepEqual([...new Set(schemeReads().slice(readsBefore).map((item) => item.page))], ['2', '1'], 'the emptied second page is read, then the list steps back to the first');
-    await schemeHead('Synthetic Scheme Customer').waitFor();
-    assert.equal(await schemeCard('Retry Scheme Customer').count(), 0, 'the paid account left the Try again list');
+    await schemeHead('Retry Scheme Customer').waitFor();
+    assert.equal(await schemeCard('Synthetic Scheme Customer').count(), 0, 'the paid account left the Try again list');
     /* The first page shows at once from the earlier read; its own fresh read then says one page of one. */
     await page.waitForFunction(() => /Total pages:\s*1\b/.test(document.querySelector('#main-content .ax-pager-stats')?.textContent || ''));
     assert.match(await pagerStats(), /Total pages: 1 ?\| ?Records: 1/);
     assert.equal(await page.evaluate(() => { window.__emptyWatch.disconnect(); return window.__emptyStates; }), 0,
         'the list never said "No accounts to call" while an account was still to be tried again');
-    const paidWrite = schemeWrites(44).at(-1);
-    assert.deepEqual([paidWrite.body.status, paidWrite.body.callResult, paidWrite.body.customerOutcome, paidWrite.body.expectedLatestEventId], ['paid_resolved', 'connected', 'paid_resolved', 90],
+    const paidWrite = schemeWrites(41).at(-1);
+    assert.deepEqual([paidWrite.body.status, paidWrite.body.callResult, paidWrite.body.customerOutcome, paidWrite.body.expectedLatestEventId], ['paid_resolved', 'connected', 'paid_resolved', firstEventId],
         'Paid / resolved after Connected, based on the call the row carried');
+    const paidEventId = schemeEvents.at(-1).event_id;
     schemePerPage = 50;
     readsBefore = schemeReads().length;
     await choose(page, 'Call status', 'All call statuses');
     await waitForSchemeRead(readsBefore, 'clearing the Call status filter reads the list');
     await schemeListLoaded();
-    assert.equal(await schemeBadge('Retry Scheme Customer'), 'Paid / resolved');
+    assert.equal(await schemeBadge('Synthetic Scheme Customer'), 'Paid / resolved');
     report.checks.push({ schemeLastPageStepsBack: 'pass', schemeNoEmptyFlashOnStepBack: 'pass' });
 
-    /* The second save of the same account: Connected, then Do not contact,
+    /* A later save of the same account: Connected, then Do not contact,
        which needs a reason. */
     profile = await expandScheme('Synthetic Scheme Customer');
     const earlier = profile.getByRole('region', { name: 'Earlier calls to this customer', exact: true });
     await earlier.locator('li').first().waitFor();
-    assert.match((await earlier.locator('li').first().innerText()).replace(/\s+/g, ' '), /^A\/C 1041 · Switched off · .+ IST · QA Admin/, 'the saved call leads Earlier calls');
-    assert.match((await profile.innerText()).replace(/\s+/g, ' '), /Last call: Switched off · .+ IST · QA Admin/);
+    assert.match((await earlier.locator('li').first().innerText()).replace(/\s+/g, ' '), /^A\/C 1041 · Connected · Paid \/ resolved · .+ IST · QA Admin/, 'the last saved call leads Earlier calls');
+    assert.match((await profile.innerText()).replace(/\s+/g, ' '), /Last call: Connected · Paid \/ resolved · .+ IST · QA Admin/);
     assert.deepEqual(await picked(profile, 'Call result'), [], 'a reopened account starts with nothing chosen');
     await pick(profile, 'Call result', 'Connected');
     await pick(profile, "Customer's answer", 'Do not contact');
@@ -898,6 +913,29 @@ try {
     await leave.getByRole('button', { name: 'Cancel', exact: true }).click();
     assert.ok(page.url().endsWith('/crm/scheme-calling'), 'Cancel stays on the page');
     report.checks.push({ schemeLeaveGuard: 'pass' });
+    /* A date picked in the Draw date calendar (owner request 4-Oct-2026)
+       would change the list's filters, so with the note typed it asks first
+       too, in the page's own dialog and never in window.confirm. Cancel
+       leaves the filters, the list and the note as they were. Every account
+       here has its draw on one date, which the calendar marks. */
+    readsBefore = schemeReads().length;
+    const drawDateField = page.getByRole('group', { name: 'Calling list filters', exact: true }).getByRole('textbox', { name: 'Draw date', exact: true });
+    assert.deepEqual([await drawDateField.inputValue(), await drawDateField.getAttribute('placeholder')], ['', 'All draw dates']);
+    await pickDate(drawDateField, istDay(8), '4 accounts');
+    const drawDateDiscard = page.getByRole('alertdialog', { name: 'Discard unsaved call note?', exact: true });
+    await drawDateDiscard.waitFor();
+    assert.match((await drawDateDiscard.innerText()).replace(/\s+/g, ' '),
+        /The call note for Synthetic Scheme Customer has not been saved\. Changing the filters closes the account and discards the note\./);
+    assert.equal(await page.evaluate(() => window.__confirmCalls), 0, 'the question is the page dialog, not window.confirm');
+    await drawDateDiscard.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await drawDateDiscard.waitFor({ state: 'hidden' });
+    await page.waitForTimeout(600);
+    assert.equal(schemeReads().length, readsBefore, 'Cancel reads no list');
+    assert.equal(await drawDateField.inputValue(), '', 'Cancel leaves the Draw date as it was');
+    assert.equal(await main().getByRole('group', { name: 'Applied filters', exact: true }).count(), 0, 'Cancel applied no filter');
+    assert.deepEqual([await picked(profile, 'Call result'), await picked(profile, "Customer's answer"), await profile.getByLabel('Reason').inputValue()],
+        [['Connected'], ['Do not contact'], 'Asked us to stop calling'], 'the whole note is still there after Cancel');
+    report.checks.push({ schemeDrawDateAsksFirst: 'pass' });
     /* With a note typed, an RSO name on RSO-wise would change the list's
        filters: it asks first, and Cancel changes nothing. */
     /* Calls have been saved since the summary was read, so a summary tab
@@ -929,7 +967,7 @@ try {
     schemeWrite = schemeWrites(41).at(-1);
     assert.deepEqual([schemeWrite.body.status, schemeWrite.body.callResult, schemeWrite.body.customerOutcome, schemeWrite.body.remark],
         ['do_not_contact', 'connected', 'do_not_contact', 'Asked us to stop calling']);
-    assert.equal(schemeWrite.body.expectedLatestEventId, firstEventId, "the second save is based on the first save's event");
+    assert.equal(schemeWrite.body.expectedLatestEventId, paidEventId, "the save is based on the account's latest event, the payment");
     await page.waitForFunction(() => document.querySelectorAll('#main-content .scheme-call-profile').length === 0);
     assert.equal(await schemeBadge('Synthetic Scheme Customer'), 'Do not contact');
     report.checks.push({ schemeTwoStep: 'pass', schemeDoNotContactReason: 'pass', schemeRestrictedNoCall: 'pass', schemeCarriedCallback: 'pass',
@@ -1038,6 +1076,8 @@ try {
     assert.deepEqual([...new Set(report.schemeListRequests.map((item) => item.endpoint))].sort(), ['/crm/scheme-calling', '/crm/scheme-calling/summary'],
         'no other register route is read');
     assert.ok(report.schemeListRequests.every((item) => item.cycleMonth === undefined && item.callbackStatus === undefined), 'no request names a month or a callback status');
+    assert.ok(schemeReads().length > 0 && schemeReads().every((item) => item.withDrawDates === '1' && item.drawDate === undefined),
+        "every list read is the screen's: it asks for the draw dates of its list, and no draw date was applied");
     assert.deepEqual(report.unexpectedWrites, [], 'only the writes under test left the pages');
     assert.equal(await page.evaluate(() => window.__confirmCalls), 0, 'window.confirm is never used');
     assert.deepEqual(report.pageErrors, []);

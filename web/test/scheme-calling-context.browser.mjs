@@ -16,6 +16,14 @@
  * (GET /crm/scheme-calling/:id/calls); the old detail route stays mocked and
  * must not be read at all.
  *
+ * Owner request 4-Oct-2026: the Calling list has a Draw date filter, a
+ * calendar that marks the dates that have accounts. It is driven here on a
+ * wide screen and in the phone Filters sheet: the marked days, a picked date
+ * narrowing the rows, the tiles and the pager, its chip, clearing it by the
+ * chip and by "All draw dates", the empty state with the nearest draw dates
+ * and the unsaved-note guard. The filter row (search, selects, Draw date)
+ * must share one top edge and one height.
+ *
  * Every /api call is answered with synthetic data (scheme-calling-mock.mjs);
  * every other origin is aborted. Nothing is saved: the realtime ticket POST
  * is the one write allowed (helpers/liveEvents.mjs) and any other write
@@ -29,7 +37,7 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';
-import { checkAccessibility } from './helpers/axe.mjs';
+import { assertKnownStillMatched, checkAccessibility } from './helpers/axe.mjs';
 import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
 import { wrappedLabels } from './helpers/label-lines.mjs';
 import { answerLiveEvents } from './helpers/liveEvents.mjs';
@@ -51,13 +59,39 @@ const empty = { rows: [], total: 0, pages: 0, page: 1, perPage: 15 };
 /* An instant on a day `offset` days from today, at an India wall-clock time. */
 const at = (offset, time) => `${istDay(offset)}T${time}:00+05:30`;
 
+/* The draws of the register, as in the owner's example of 4-Oct-2026 (one
+   draw has passed, the next comes in a few days, another follows it), a far
+   one that is always in a later month than today, and a day between two
+   draws on which no account has its draw. Each is a day counted from today,
+   so any of them can fall in the month before or after today's. */
+const DRAW_PASSED = istDay(-1);
+const DRAW_NEXT = istDay(8);
+const DRAW_AFTER = istDay(11);
+const DRAW_FAR = istDay(40);
+const DRAW_NONE = istDay(9);
+
+/* The one accessibility defect axe may report here without failing the run:
+   the shared DateField marks its selected day with aria-selected on a button,
+   in every calendar of the app, and axe rates that critical
+   (aria-allowed-attr). It is older than the Draw date filter and is recorded
+   as a follow-up; every other node of that rule, and every other rule, still
+   fails the run. */
+const KNOWN_A11Y = [{
+    id: 'aria-allowed-attr',
+    selector: '.ax-dp-day[aria-selected="true"]',
+    followUp: 'IMPLEMENTATION_LOG_2026-09-14.md, 4 October 2026, Follow-ups: the DateField selected day',
+}];
+
 /* The register an admin sees: thirteen pending accounts of eleven customers
    in three showrooms, in every group of the calling order, and one account
    with nothing pending (it shows only under a customer focus). Sunita Agarwal
    holds three pending accounts; Kavita Singh's has no installment amount, so
-   its pending amount cannot be calculated. Neha Bajpai's is at Alambagh, a
-   showroom the last refresh did not bring: the server keeps the accounts of
-   its last good refresh in the list, as it keeps them on Showroom-wise. */
+   its pending amount cannot be calculated, and no draw date. Neha Bajpai's is
+   at Alambagh, a showroom the last refresh did not bring: the server keeps
+   the accounts of its last good refresh in the list, as it keeps them on
+   Showroom-wise. Of the pending accounts one has its draw on DRAW_PASSED,
+   seven on DRAW_NEXT (an account's draw date unless it says otherwise),
+   three on DRAW_AFTER and one, Harish Chandra's, on DRAW_FAR. */
 const ROWS = [
     account({ task_id: 4101, customer_id: '00041', customer_name: 'Sunita Agarwal', mobile: '9000000101', account_number: '1234', installment_amount: 5000,
         pending_installments: 2, paid_installments: 5, call_status: 'payment_promised', call_result: 'connected', customer_outcome: 'payment_promised',
@@ -65,16 +99,17 @@ const ROWS = [
     account({ task_id: 4102, customer_id: '00058', customer_name: 'Rakesh Verma', mobile: '9000000102', account_number: '2207', scheme_group_id: '9', installment_amount: 2000,
         carried_call_status: 'follow_up', carried_follow_up_date: istDay(), carried_remark: 'Call after 6 pm', carried_from_cycle: monthBack(1) }),
     account({ task_id: 4103, customer_id: '00077', customer_name: 'Meena Gupta', mobile: '9000000103', account_number: '1890', scheme_group_id: '7', installment_amount: 2500,
-        draw_date: istDay(-1) }),
+        draw_date: DRAW_PASSED }),
     account({ task_id: 4104, customer_id: '00102', customer_name: 'Imran Ansari', mobile: '9000000104', account_number: '3051', scheme_group_id: '15', pending_installments: 3,
-        paid_installments: 4 }),
+        paid_installments: 4, draw_date: DRAW_AFTER }),
     account({ task_id: 4105, customer_id: '00131', customer_name: 'Kavita Singh', mobile: '9000000105', account_number: '0412', scheme_group_id: '4', installment_amount: null,
-        pending_installments: 2, paid_installments: 6 }),
+        pending_installments: 2, paid_installments: 6, draw_date: null }),
     account({ task_id: 4111, customer_id: '00041', customer_name: 'Sunita Agarwal', mobile: '9000000101', account_number: '1300', installment_amount: 2500,
         pending_installments: 2, paid_installments: 3 }),
     account({ task_id: 4112, customer_id: '00041', customer_name: 'Sunita Agarwal', mobile: '9000000101', account_number: '1415', scheme_group_id: '14', installment_amount: 5000 }),
     account({ task_id: 4106, customer_id: '00164', customer_name: 'Deepak Yadav', mobile: '9000000106', account_number: '2764', scheme_group_id: '11', rso_name: 'Rohit Singh',
-        rso_emp_code: 187, call_status: 'no_answer', call_result: 'switched_off', latest_event_id: 9002, last_called_by: 'Rohit Singh', last_called_at: at(-1, '16:20') }),
+        rso_emp_code: 187, call_status: 'no_answer', call_result: 'switched_off', latest_event_id: 9002, last_called_by: 'Rohit Singh', last_called_at: at(-1, '16:20'),
+        draw_date: DRAW_AFTER }),
     account({ task_id: 4107, customer_id: '00188', customer_name: 'Farah Siddiqui', mobile: '9000000107', account_number: '0935', scheme_group_id: '6', rso_name: 'Rohit Singh',
         rso_emp_code: 187, installment_amount: 1500, pending_installments: 2, paid_installments: 6, call_status: 'busy', call_result: 'busy', latest_event_id: 9003,
         last_called_by: 'Rohit Singh', last_called_at: at(-1, '16:35') }),
@@ -84,9 +119,10 @@ const ROWS = [
         last_called_at: at(-2, '12:05') }),
     account({ task_id: 4109, branch_id: 902, showroom_code: 'GMT', customer_id: '00231', customer_name: 'Pooja Srivastava', mobile: '9000000109', account_number: '5126',
         scheme_group_id: '8', rso_name: 'Pooja Mishra', rso_emp_code: 204, installment_amount: 2000, call_status: 'paid_resolved', call_result: 'connected',
-        customer_outcome: 'paid_resolved', latest_event_id: 9005, remark: 'Paid at the counter today', last_called_by: 'Pooja Mishra', last_called_at: at(0, '09:40') }),
+        customer_outcome: 'paid_resolved', latest_event_id: 9005, remark: 'Paid at the counter today', last_called_by: 'Pooja Mishra', last_called_at: at(0, '09:40'),
+        draw_date: DRAW_AFTER }),
     account({ task_id: 4110, branch_id: 902, showroom_code: 'GMT', customer_id: '00256', customer_name: 'Harish Chandra', mobile: '9000000110', account_number: '6088',
-        scheme_group_id: '2', rso_name: null, rso_emp_code: null, pending_installments: 4, paid_installments: 3, contact_restriction: doNotContact }),
+        scheme_group_id: '2', rso_name: null, rso_emp_code: null, pending_installments: 4, paid_installments: 3, contact_restriction: doNotContact, draw_date: DRAW_FAR }),
     account({ task_id: 4113, customer_id: '00041', customer_name: 'Sunita Agarwal', mobile: '9000000101', account_number: '0998', scheme_group_id: '5', installment_amount: 2500,
         pending_installments: 0, has_pending: false, paid_installments: 11, last_payment_date: istDay(-6) }),
     account({ task_id: 4114, branch_id: 903, showroom_code: 'ALM', customer_id: '00310', customer_name: 'Neha Bajpai', mobile: '9000000114', account_number: '7301',
@@ -343,7 +379,114 @@ try {
         if (extra > 0) await page.setViewportSize(size);
         report.shots.push(name);
     };
-    const axe = (page, label) => checkAccessibility(page, label, report.accessibility);
+    const axe = (page, label, options) => checkAccessibility(page, label, report.accessibility, options);
+    /* The account numbers of the rows on screen, in their order. */
+    const accountsOf = (page) => mainOf(page).locator('.ax-list-card .ax-list-head .scheme-call-row__line:first-child').evaluateAll((lines) => (
+        lines.map((line) => /A\/C (\S+)/.exec(line.textContent)[1])
+    ));
+    /* The list has answered with this many rows (0: its empty state shows). */
+    const listShows = (page, count) => page.waitForFunction((rows) => (
+        document.querySelectorAll('#main-content .ax-list-card').length === rows && (rows > 0 || document.querySelector('#main-content .ax-empty'))
+    ), count);
+    /* The applied-filter chips as text, with Clear all when it shows. */
+    const chipsOf = async (page) => {
+        const group = mainOf(page).getByRole('group', { name: 'Applied filters', exact: true });
+        return (await group.count()) ? group.getByRole('button').evaluateAll((buttons) => buttons.map((button) => button.textContent.replace(/\s+/g, ' ').trim())) : [];
+    };
+    const spread = (values) => Math.max(...values) - Math.min(...values);
+    /* The controls of the filter row: the search box, the selects and the Draw date field. */
+    const toolsGeometry = (page) => page.getByRole('group', { name: 'Calling list filters', exact: true }).evaluate((bar) => (
+        [...bar.querySelectorAll('.ax-search input, .ax-field-input')].filter((node) => node.getClientRects().length > 0).map((node) => {
+            const box = node.getBoundingClientRect();
+            return { label: node.getAttribute('aria-label') || node.getAttribute('placeholder'), y: box.top, x: box.left, w: box.width, h: box.height };
+        })
+    ));
+    /* The owner rejects a filter row whose controls differ in top edge or height. */
+    const assertOneRow = (controls, label) => {
+        assert.ok(spread(controls.map((control) => control.h)) <= 1, `the filter controls share one height (${label}): ${JSON.stringify(controls)}`);
+        assert.ok(spread(controls.map((control) => control.y)) <= 1, `the filter controls share one top edge (${label}): ${JSON.stringify(controls)}`);
+    };
+
+    /* ---------- The Draw date picker ----------
+       Its calendar is a popover on a wide screen and a sheet of its own on a
+       phone. The month on show is read from the calendar's heading and
+       stepped with its Previous month and Next month buttons, so a draw date
+       in the month before or after today's is reached the same way on any
+       day of any month. A day is found by its accessible name among the days
+       of the month on show: its number, or for a marked day its full date and
+       what it holds ("12 Oct 2026, 7 accounts"). */
+    const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const drawFieldOf = (scope) => scope.getByRole('textbox', { name: 'Draw date', exact: true });
+    const monthShown = async (calendar) => text(await calendar.locator('.ax-dp-switch').innerText());
+    const showMonth = async (calendar, day) => {
+        const wanted = Number(day.slice(0, 4)) * 12 + Number(day.slice(5, 7)) - 1;
+        for (let step = 0; step < 24; step += 1) {
+            const [name, year] = (await monthShown(calendar)).split(' ');
+            const shown = Number(year) * 12 + SHORT_MONTHS.indexOf(name);
+            if (shown === wanted) return;
+            await calendar.getByRole('button', { name: shown > wanted ? 'Previous month' : 'Next month', exact: true }).click();
+        }
+        assert.fail(`the calendar did not reach the month of ${day}`);
+    };
+    const markedName = (day, mark) => `${Number(day.slice(8, 10))} ${SHORT_MONTHS[Number(day.slice(5, 7)) - 1]} ${day.slice(0, 4)}, ${mark}`;
+    const dayOf = (page, calendar, day, mark = null) => calendar.locator('.ax-dp-day:not([data-outside])')
+        .and(page.getByRole('button', { name: mark ? markedName(day, mark) : String(Number(day.slice(8, 10))), exact: true }));
+    /* Steps to the day's month and returns the day; it must be there once. */
+    const findDay = async (page, calendar, day, mark = null) => {
+        await showMonth(calendar, day);
+        const button = dayOf(page, calendar, day, mark);
+        assert.equal(await button.count(), 1, `${day} is one day of ${await monthShown(calendar)}${mark ? `, marked with its ${mark}` : ', not marked'}`);
+        return button;
+    };
+    /* The marked days of the month on show, by their names. */
+    const marksShown = (calendar) => calendar.locator('.ax-dp-day[data-has="true"]:not([data-outside])')
+        .evaluateAll((days) => days.map((day) => day.getAttribute('aria-label')));
+    /* How a day is drawn: its mark attributes, its text colour beside the
+       brand ink resolved in the same place, and the dot under a marked day. */
+    const dayLook = (button) => button.evaluate((node) => {
+        const probe = document.createElement('span');
+        probe.style.color = 'var(--brand-ink)';
+        node.parentElement.appendChild(probe);
+        const brandInk = getComputedStyle(probe).color;
+        probe.remove();
+        const own = getComputedStyle(node);
+        const dot = getComputedStyle(node, '::after');
+        return {
+            has: node.getAttribute('data-has'), title: node.getAttribute('title'), name: node.getAttribute('aria-label'), selected: node.getAttribute('aria-selected'),
+            weight: own.fontWeight, colour: own.color, brandInk, height: node.getBoundingClientRect().height,
+            dot: { content: dot.content, width: dot.width, height: dot.height, colour: dot.backgroundColor, bottom: dot.bottom },
+        };
+    });
+    /* A marked day: bold in the brand ink, a 4px dot of the same colour under its number. */
+    const assertMarked = (look, mark, label) => {
+        assert.deepEqual([look.has, look.title], ['true', mark], `${label}: the day carries the mark and its count as a title: ${JSON.stringify(look)}`);
+        assert.equal(look.weight, '600', `${label}: a marked day is bold`);
+        assert.deepEqual([look.dot.content, look.dot.width, look.dot.height, look.dot.colour], ['""', '4px', '4px', look.colour],
+            `${label}: a 4px dot in the day's own colour: ${JSON.stringify(look)}`);
+    };
+    /* The box of a popover or sheet, and whether the viewport holds all of it. */
+    const boxOf = (target) => target.evaluate((node) => {
+        const box = node.getBoundingClientRect();
+        return {
+            left: box.left, right: box.right, top: box.top, bottom: box.bottom, viewport: [innerWidth, innerHeight],
+            inside: box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight,
+        };
+    });
+    /* Everything in `target` that reaches past the left or right edge of the viewport. */
+    const spillsOf = (target) => target.evaluate((root) => [root, ...root.querySelectorAll('*')].map((node) => {
+        const box = node.getBoundingClientRect();
+        return box.width > 0 && (box.left < -0.5 || box.right > innerWidth + 0.5)
+            ? `${node.tagName.toLowerCase()}.${String(node.className).split(' ')[0]} ${Math.round(box.left)}..${Math.round(box.right)}` : null;
+    }).filter(Boolean));
+    /* A capture of the screen as it is: an open calendar is a layer over the page. */
+    const shot = async (page, name) => {
+        await page.evaluate(() => Promise.race([
+            Promise.allSettled(document.getAnimations().map((animation) => animation.finished)),
+            new Promise((resolve) => { setTimeout(resolve, 2000); }),
+        ]));
+        await page.screenshot({ path: path.join(output, name) });
+        report.shots.push(name);
+    };
 
     /* ═══ SCH-01: what the page reads ═══ */
     const page = await openSession('admin');
@@ -401,10 +544,9 @@ try {
     let place = await tilesPlace(page);
     assert.ok(place.tilesTop < place.toolsTop, `on a wide screen the tiles come first: ${JSON.stringify(place)}`);
     /* Calling order: callbacks due, not called yet, try again, a later date, done. */
-    const order = await mainOf(page).locator('.ax-list-card .ax-list-head .scheme-call-row__line:first-child').evaluateAll((lines) => (
-        lines.map((line) => /A\/C (\S+)/.exec(line.textContent)[1])
-    ));
-    assert.deepEqual(order, ['1234', '2207', '1890', '3051', '0412', '1300', '1415', '7301', '2764', '0935', '4410', '5126', '6088'], 'the rows are in calling order');
+    /* Inside a group the server's own order: a passed draw date first, then
+       the draw date (none last), then the name. */
+    assert.deepEqual(await accountsOf(page), ['1234', '2207', '1890', '7301', '1300', '1415', '3051', '0412', '2764', '0935', '4410', '5126', '6088'], 'the rows are in calling order');
     let parts = await rowParts(page, '1234');
     assert.equal(parts.title, 'Sunita Agarwal');
     assert.deepEqual(parts.lines, [
@@ -443,24 +585,45 @@ try {
         "an account of a showroom without data today is still listed, under that banner");
     assert.equal(await page.getByRole('button', { name: 'Export CSV', exact: true }).count(), 1, 'one Export CSV button');
     assert.match(text(await mainOf(page).locator('.ax-pager').innerText()), /Records: 13/, 'the pager counts the records');
-    /* The filter row: the search box and the three selects share one top
-       edge and one height (the owner rejects a row that does not). */
-    const toolsGeometry = () => page.getByRole('group', { name: 'Calling list filters', exact: true }).evaluate((bar) => (
-        [...bar.querySelectorAll('.ax-search input, .ax-field-input')].filter((node) => node.getClientRects().length > 0).map((node) => {
-            const box = node.getBoundingClientRect();
-            return { label: node.getAttribute('aria-label') || node.getAttribute('placeholder'), y: box.top, x: box.left, w: box.width, h: box.height };
-        })
-    ));
-    const spread = (values) => Math.max(...values) - Math.min(...values);
-    const controls = await toolsGeometry();
-    assert.deepEqual(controls.map((control) => control.label), ['Search', 'Showroom', 'RSO', 'Call status'], 'the search and three selects');
-    assert.ok(spread(controls.map((control) => control.h)) <= 1, `the filter controls share one height: ${JSON.stringify(controls)}`);
-    assert.ok(spread(controls.map((control) => control.y)) <= 1, `the filter controls share one top edge: ${JSON.stringify(controls)}`);
+    /* The filter row: the search box, the three selects and the Draw date
+       field share one top edge and one height (the owner rejects a row that
+       does not), and none lies over the next. */
+    const controls = await toolsGeometry(page);
+    assert.deepEqual(controls.map((control) => control.label), ['Search', 'Showroom', 'RSO', 'Call status', 'Draw date'], 'the search, three selects and the Draw date field');
+    assertOneRow(controls, 'admin 1440');
+    for (let index = 1; index < controls.length; index += 1) {
+        assert.ok(controls[index].x >= controls[index - 1].x + controls[index - 1].w, `the filter controls follow each other without overlap: ${JSON.stringify(controls)}`);
+    }
     report.filterRow = controls;
     await noOverflow(page, 'list 1440');
     await axe(page, 'calling list 1440');
     await fullShot(page, 'after-list-1440.png');
-    report.checks.push({ item: 'calling list 1440', tiles: 'pass', order: 'pass', rows: 'pass', filterRowAligned: 'pass' });
+    await page.getByRole('group', { name: 'Calling list filters', exact: true }).screenshot({ path: path.join(output, 'after-filter-row-1440.png') });
+    report.shots.push('after-filter-row-1440.png');
+    /* On a laptop the same row may break after the search box, never inside
+       the filters: each line of controls shares its top edge and its height,
+       and there are at most two lines. */
+    report.filterRowByWidth = {};
+    for (const width of [1366, 1280, 1024]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.waitForFunction((wanted) => innerWidth === wanted, width);
+        const measured = await toolsGeometry(page);
+        const lines = [];
+        for (const control of measured) {
+            const line = lines.find((candidate) => Math.abs(candidate[0].y - control.y) <= 1);
+            if (line) line.push(control);
+            else lines.push([control]);
+        }
+        report.filterRowByWidth[width] = lines.map((line) => line.map((control) => ({ label: control.label, x: Math.round(control.x), y: Math.round(control.y), w: Math.round(control.w), h: Math.round(control.h) })));
+        assert.deepEqual(measured.map((control) => control.label), ['Search', 'Showroom', 'RSO', 'Call status', 'Draw date'], `the same five controls at ${width}`);
+        assert.ok(spread(measured.map((control) => control.h)) <= 1, `the filter controls share one height at ${width}: ${JSON.stringify(measured)}`);
+        assert.ok(lines.length <= 2, `at most two lines of filter controls at ${width}: ${JSON.stringify(report.filterRowByWidth[width])}`);
+        assert.deepEqual(lines.at(-1).map((control) => control.label).slice(-4), ['Showroom', 'RSO', 'Call status', 'Draw date'], `the four filters stay on one line at ${width}`);
+        await noOverflow(page, `list ${width}`);
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.waitForFunction(() => innerWidth === 1440);
+    report.checks.push({ item: 'calling list 1440', tiles: 'pass', order: 'pass', rows: 'pass', filterRowAligned: 'pass', filterRowOnLaptops: 'pass' });
 
     /* ═══ An opened account ═══ */
     read = sheetRead(4101);
@@ -565,6 +728,335 @@ try {
     await headOf(page, '6088').waitFor();
     assert.ok(report.requests.every((item) => item.cycleMonth === undefined), 'the page never names a month');
     report.checks.push({ item: 'opened account 1440', formFirst: 'pass', facts: 'pass', siblings: 'pass', earlierCalls: 'pass', customer360Link: 'pass', customerFocus: 'pass' });
+
+    /* ═══ The Draw date filter (owner request 4-Oct-2026) ═══
+       Staff call the accounts of one draw at a time: the draw that has
+       passed, then the next one, then the one after it. The calendar marks
+       the dates that have accounts, a picked date narrows the rows, the tiles
+       and the pager, and a date with no account says so and names the nearest
+       dates that have some. */
+    await openList(page);
+    const tools = page.getByRole('group', { name: 'Calling list filters', exact: true });
+    const drawField = drawFieldOf(tools);
+    const calendar = page.locator('.ax-dp-pop');
+    const clearDraw = calendar.locator('.ax-pop-foot').getByRole('button', { name: 'All draw dates', exact: true });
+    const openCalendar = async () => {
+        await drawField.click();
+        await calendar.waitFor();
+    };
+    request = listRequests('admin').at(-1);
+    assert.deepEqual([request.withDrawDates, request.drawDate], ['1', undefined], 'the screen asks for the draw dates of its list and names no draw date');
+    assert.deepEqual([await drawField.inputValue(), await drawField.getAttribute('placeholder')], ['', 'All draw dates'], 'with no date chosen the field reads All draw dates');
+    assert.deepEqual(await chipsOf(page), [], 'no chip before a date is chosen');
+    await openCalendar();
+    assert.equal(await monthShown(calendar), monthName(DRAW_NEXT.slice(0, 7)), 'the calendar opens on the month of the next draw');
+    /* Each draw date is a marked day, named in full with its number of
+       accounts. A day with no account is as it always was. */
+    const MARKS = [[DRAW_PASSED, '1 account'], [DRAW_NEXT, '7 accounts'], [DRAW_AFTER, '3 accounts'], [DRAW_FAR, '1 account']];
+    const marksSeen = new Set();
+    let lightInk = null;
+    for (const [day, mark] of MARKS) {
+        const look = await dayLook(await findDay(page, calendar, day, mark));
+        assertMarked(look, mark, day);
+        assert.deepEqual([look.colour, look.selected, look.dot.bottom], [look.brandInk, null, '4px'], `${day}: a marked day is in the brand ink, its dot at the foot: ${JSON.stringify(look)}`);
+        (await marksShown(calendar)).forEach((name) => marksSeen.add(name));
+        lightInk = look.colour;
+    }
+    assert.deepEqual([...marksSeen].sort(), MARKS.map(([day, mark]) => markedName(day, mark)).sort(), 'only the four draw dates are marked; the account with no draw date marks no day');
+    const plain = await dayLook(await findDay(page, calendar, DRAW_NONE));
+    assert.deepEqual([plain.has, plain.title, plain.name, plain.dot.content], [null, null, null, 'none'], `a day with no account carries no mark: ${JSON.stringify(plain)}`);
+    assert.notEqual(plain.weight, '600', 'and is not bold');
+    await showMonth(calendar, DRAW_NEXT);
+    const note = calendar.locator('.ax-dp-note');
+    assert.equal(text(await note.innerText()), 'Marked dates have accounts in this list.', 'one line under the days says what a mark is');
+    const noteBox = await note.evaluate((line) => {
+        const words = document.createRange();
+        words.selectNodeContents(line);
+        return {
+            top: line.getBoundingClientRect().top,
+            lines: new Set([...words.getClientRects()].map((rect) => Math.round(rect.top))).size,
+            gridBottom: line.parentElement.querySelector('.ax-dp-grid').getBoundingClientRect().bottom,
+        };
+    });
+    assert.ok(noteBox.top >= noteBox.gridBottom && noteBox.lines === 1, `the note is one line under the day grid: ${JSON.stringify(noteBox)}`);
+    assert.deepEqual([await clearDraw.count(), await calendar.locator('.ax-pop-foot').count()], [0, 0], '"All draw dates" is not offered while no date is chosen');
+    let popBox = await boxOf(calendar);
+    assert.ok(popBox.inside, `the calendar is inside the screen: ${JSON.stringify(popBox)}`);
+    await noOverflow(page, 'draw date calendar 1440');
+    /* axe reads the open calendar here with no date chosen, and again below
+       with one chosen (where KNOWN_A11Y applies). */
+    await axe(page, 'draw date calendar 1440');
+    await shot(page, 'after-draw-date-calendar-1440.png');
+    report.drawDate = { marks: [...marksSeen], calendar: popBox, themes: {} };
+    /* The mark is drawn from tokens: in the dark and AI themes a marked day
+       is that theme's own brand ink, and it and the note under the days are
+       readable on the calendar (WCAG AA, 4.5 to 1). */
+    await page.keyboard.press('Escape');
+    await calendar.waitFor({ state: 'detached' });
+    const themeChoice = (name) => page.getByRole('radiogroup', { name: 'Theme', exact: true }).getByRole('radio', { name, exact: true });
+    const contrastIn = (target, selector) => target.evaluate((pop, wanted) => {
+        const channel = (value) => (value / 255 <= 0.03928 ? value / 255 / 12.92 : ((value / 255 + 0.055) / 1.055) ** 2.4);
+        const luminance = (colour) => {
+            const [red, green, blue] = colour.match(/[\d.]+/g).map(Number);
+            return 0.2126 * channel(red) + 0.7152 * channel(green) + 0.0722 * channel(blue);
+        };
+        const ink = luminance(getComputedStyle(pop.querySelector(wanted)).color);
+        const ground = luminance(getComputedStyle(pop).backgroundColor);
+        return Math.round(((Math.max(ink, ground) + 0.05) / (Math.min(ink, ground) + 0.05)) * 100) / 100;
+    }, selector);
+    for (const [theme, choice] of [['dark', 'Dark'], ['ai', 'AI']]) {
+        await themeChoice(choice).click();
+        await page.waitForFunction((wanted) => document.querySelector('.ax-app').getAttribute('data-theme') === wanted, theme);
+        await openCalendar();
+        const themed = await dayLook(await findDay(page, calendar, DRAW_NEXT, '7 accounts'));
+        assertMarked(themed, '7 accounts', `${choice} theme`);
+        assert.equal(themed.colour, themed.brandInk, `${choice} theme: a marked day is in the theme's brand ink: ${JSON.stringify(themed)}`);
+        assert.notEqual(themed.colour, lightInk, `${choice} theme: the mark follows the theme, it is not the light theme's colour`);
+        const contrast = { day: await contrastIn(calendar, '.ax-dp-day[data-has="true"]:not([data-outside])'), note: await contrastIn(calendar, '.ax-dp-note') };
+        assert.ok(contrast.day >= 4.5 && contrast.note >= 4.5, `${choice} theme: the marked day and the note are readable on the calendar: ${JSON.stringify(contrast)}`);
+        report.drawDate.themes[theme] = { colour: themed.colour, contrast };
+        await shot(page, `after-draw-date-calendar-${theme}-1440.png`);
+        await page.keyboard.press('Escape');
+        await calendar.waitFor({ state: 'detached' });
+    }
+    await themeChoice('Light').click();
+    await page.waitForFunction(() => document.querySelector('.ax-app').getAttribute('data-theme') === 'light');
+    await openCalendar();
+
+    /* Picking a date narrows the rows, the tiles and the pager to that draw. */
+    let dayButton = await findDay(page, calendar, DRAW_AFTER, '3 accounts');
+    request = await nextListRequest(page, 'admin', () => dayButton.click());
+    assert.deepEqual([request.drawDate, request.withDrawDates, request.dueStatus, request.order, request.page], [DRAW_AFTER, '1', 'pending', 'queue', '1'], 'the draw date request');
+    await calendar.waitFor({ state: 'detached' });
+    await listShows(page, 3);
+    assert.deepEqual(await accountsOf(page), ['3051', '2764', '5126'], 'only the accounts of that draw, in calling order');
+    assert.equal(await drawField.inputValue(), dayName(DRAW_AFTER), 'the field shows the chosen date as the list prints it');
+    assert.deepEqual((await tilesOf(page)).map((tile) => [tile.value, tile.caption]),
+        [['3', '3 customers'], ['₹6k', '₹6,000 · calculated'], ['1', '1 to try again'], ['0', '0 to call on a later date']], 'the tiles describe the chosen draw');
+    assert.match(text(await mainOf(page).locator('.ax-pager-stats').innerText()), /Total pages: 1 ?\| ?Records: 3 ?\|/, 'the pager counts the accounts of that draw');
+    assert.deepEqual(await chipsOf(page), [`Draw date: ${dayName(DRAW_AFTER)}`], 'the draw date is one chip');
+    assert.equal(await mainOf(page).getByRole('button', { name: `Remove Draw date: ${dayName(DRAW_AFTER)} filter`, exact: true }).count(), 1, 'the chip says what removing it does');
+    assert.match((await rowParts(page, '3051')).lines[1], new RegExp(`^3 installments pending · draw ${dayName(DRAW_AFTER)} · last paid `), 'each row names that draw date');
+    /* With a date in it the field is as tall as the selects, on their top edge. */
+    const datedControls = await toolsGeometry(page);
+    assert.deepEqual(datedControls.map((control) => control.label), ['Search', 'Showroom', 'RSO', 'Call status', 'Draw date']);
+    assertOneRow(datedControls, 'admin 1440, a date chosen');
+    await noOverflow(page, 'draw date chosen 1440');
+    await fullShot(page, 'after-draw-date-chosen-1440.png');
+    /* Opened again, the calendar is on the chosen date's month, the date is
+       selected, and "All draw dates" clears it. The other draws are still
+       marked: the marks are those of the list without the draw date. */
+    await openCalendar();
+    assert.equal(await monthShown(calendar), monthName(DRAW_AFTER.slice(0, 7)), 'opened again, the calendar shows the month of the chosen date');
+    const chosen = await dayLook(await findDay(page, calendar, DRAW_AFTER, '3 accounts'));
+    assertMarked(chosen, '3 accounts', 'the chosen date');
+    assert.equal(chosen.selected, 'true', 'the chosen date is the selected day');
+    assert.notEqual(chosen.colour, chosen.brandInk, `a selected day keeps its own colours: ${JSON.stringify(chosen)}`);
+    await findDay(page, calendar, DRAW_NEXT, '7 accounts');
+    await findDay(page, calendar, DRAW_PASSED, '1 account');
+    await showMonth(calendar, DRAW_AFTER);
+    assert.equal(await clearDraw.count(), 1, 'with a date chosen the calendar offers All draw dates');
+    assert.ok((await clearDraw.getAttribute('class')).split(' ').includes('ax-btn-ghost'), 'All draw dates is a ghost button');
+    const foot = await calendar.evaluate((pop) => {
+        const edge = (selector) => pop.querySelector(selector).getBoundingClientRect();
+        return { noteBottom: edge('.ax-dp-note').bottom, footTop: edge('.ax-pop-foot').top, footBottom: edge('.ax-pop-foot').bottom, popBottom: pop.getBoundingClientRect().bottom };
+    });
+    assert.ok(foot.footTop > foot.noteBottom && foot.footBottom <= foot.popBottom + 1, `All draw dates sits under the note, inside the calendar: ${JSON.stringify(foot)}`);
+    popBox = await boxOf(calendar);
+    assert.ok(popBox.inside, `the calendar with its All draw dates button is inside the screen: ${JSON.stringify(popBox)}`);
+    await axe(page, 'draw date calendar, a date chosen 1440', { known: KNOWN_A11Y });
+    await shot(page, 'after-draw-date-calendar-chosen-1440.png');
+    /* In a low window (a 1366 x 768 screen with the browser's own bars) with
+       the list scrolled a little, there is less room under the field than
+       the calendar with its note and its foot needs, and no more above it:
+       the calendar is not flipped, and its lower edge stays inside the
+       window, so "All draw dates" can still be tapped. */
+    await page.keyboard.press('Escape');
+    await calendar.waitFor({ state: 'detached' });
+    /* The page scrolls in the window or in a shell container: the nearest
+       one that scrolls is moved, so the field sits 280px from the top. */
+    const scrollFieldTo = (target, top) => target.evaluate((wanted) => {
+        const field = document.querySelector('.scheme-call-results .ax-dp input');
+        let node = field.parentElement;
+        while (node && !(node.scrollHeight > node.clientHeight && /auto|scroll/.test(getComputedStyle(node).overflowY))) node = node.parentElement;
+        const scroller = node || document.scrollingElement;
+        if (wanted === null) scroller.scrollTo(0, 0);
+        else scroller.scrollBy(0, field.getBoundingClientRect().top - wanted);
+    }, top);
+    await page.setViewportSize({ width: 1366, height: 650 });
+    await scrollFieldTo(page, 280);
+    await openCalendar();
+    const low = await calendar.evaluate((pop) => {
+        const field = document.querySelector('.scheme-call-results .ax-dp input').getBoundingClientRect();
+        const box = pop.getBoundingClientRect();
+        const clear = pop.querySelector('.ax-pop-foot .ax-btn').getBoundingClientRect();
+        return { fieldTop: field.top, fieldBottom: field.bottom, top: box.top, bottom: box.bottom, clearBottom: clear.bottom, innerHeight };
+    });
+    assert.ok(low.innerHeight - low.fieldBottom < low.bottom - low.top + 8 && low.fieldTop <= low.innerHeight - low.fieldBottom,
+        `the low window leaves too little room under the field and no more above it: ${JSON.stringify(low)}`);
+    assert.ok(low.bottom <= low.innerHeight && low.clearBottom <= low.innerHeight && low.top >= 0,
+        `in a low window the calendar and All draw dates stay inside the window: ${JSON.stringify(low)}`);
+    await shot(page, 'after-draw-date-calendar-low-window-1366.png');
+    await page.keyboard.press('Escape');
+    await calendar.waitFor({ state: 'detached' });
+    await scrollFieldTo(page, null);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openCalendar();
+    await showMonth(calendar, DRAW_AFTER);
+    request = await nextListRequest(page, 'admin', () => clearDraw.click());
+    assert.deepEqual([request.drawDate, request.withDrawDates, request.dueStatus], [undefined, '1', 'pending'], 'All draw dates returns to every draw');
+    await calendar.waitFor({ state: 'detached' });
+    await listShows(page, 13);
+    assert.deepEqual([await drawField.inputValue(), await chipsOf(page)], ['', []], 'the field and the chips are clear again');
+
+    /* The next draw, then a Call status on top of it: the Call status narrows
+       the rows of that draw, and the tiles stay on the draw. */
+    await openCalendar();
+    assert.equal(await monthShown(calendar), monthName(DRAW_NEXT.slice(0, 7)), 'with no date chosen the calendar is back on the month of the next draw');
+    dayButton = await findDay(page, calendar, DRAW_NEXT, '7 accounts');
+    request = await nextListRequest(page, 'admin', () => dayButton.click());
+    assert.equal(request.drawDate, DRAW_NEXT);
+    await listShows(page, 7);
+    assert.deepEqual(await accountsOf(page), ['1234', '2207', '7301', '1300', '1415', '0935', '4410'], 'the accounts of the next draw, in calling order');
+    const NEXT_TILES = [['7', '5 customers'], ['₹29k', '₹29,000 · calculated'], ['3', '1 to try again'], ['2', '1 to call on a later date']];
+    assert.deepEqual((await tilesOf(page)).map((tile) => [tile.value, tile.caption]), NEXT_TILES, 'the tiles of the next draw');
+    request = await nextListRequest(page, 'admin', async () => {
+        await page.getByRole('combobox', { name: 'Call status', exact: true }).click();
+        await page.getByRole('option', { name: 'Not called yet', exact: true }).click();
+    });
+    assert.deepEqual([request.drawDate, request.queue], [DRAW_NEXT, 'not_called'], 'the Call status is sent with the draw date');
+    await listShows(page, 3);
+    assert.deepEqual(await accountsOf(page), ['7301', '1300', '1415'], 'the accounts of that draw not called yet');
+    assert.deepEqual((await tilesOf(page)).map((tile) => [tile.value, tile.caption]), NEXT_TILES, 'a Call status does not move the tiles');
+    assert.deepEqual(await chipsOf(page), ['Call status: Not called yet', `Draw date: ${dayName(DRAW_NEXT)}`, 'Clear all'], 'the Draw date chip follows the Call status chip');
+    /* The calendar counts the draw dates without the Call status. */
+    await openCalendar();
+    await findDay(page, calendar, DRAW_NEXT, '7 accounts');
+    await page.keyboard.press('Escape');
+    await calendar.waitFor({ state: 'detached' });
+    request = await nextListRequest(page, 'admin', () => mainOf(page).getByRole('button', { name: 'Clear all', exact: true }).click());
+    assert.deepEqual([request.drawDate, request.queue], [undefined, undefined], 'Clear all removes the draw date with the other filters');
+    await listShows(page, 13);
+    assert.equal(await drawField.inputValue(), '', 'Clear all empties the Draw date field');
+
+    /* The marks follow the other filters of the list: under an RSO only that
+       RSO's draw dates are marked, and a date none of the RSO's accounts has
+       gives the filters' sentence with the nearest dates that have some. */
+    request = await nextListRequest(page, 'admin', async () => {
+        await page.getByRole('combobox', { name: 'RSO', exact: true }).click();
+        await page.getByRole('option', { name: 'Rohit Singh · EMP 187', exact: true }).click();
+    });
+    assert.equal(request.rso, '187');
+    await listShows(page, 2);
+    await openCalendar();
+    await findDay(page, calendar, DRAW_NEXT, '1 account');
+    await findDay(page, calendar, DRAW_AFTER, '1 account');
+    dayButton = await findDay(page, calendar, DRAW_PASSED);
+    request = await nextListRequest(page, 'admin', () => dayButton.click());
+    assert.deepEqual([request.rso, request.drawDate], ['187', DRAW_PASSED]);
+    await listShows(page, 0);
+    let emptyState = mainOf(page).locator('.ax-empty');
+    assert.deepEqual([text(await emptyState.locator('.ax-empty-title').innerText()), text(await emptyState.locator('.ax-empty-body').innerText())], [
+        'No accounts to call',
+        `No pending account matches these filters. Nearest draw dates: ${dayName(DRAW_NEXT)}, ${dayName(DRAW_AFTER)}.`,
+    ], 'a draw date that finds nothing under another filter');
+    assert.deepEqual(await chipsOf(page), ['RSO: Rohit Singh · EMP 187', `Draw date: ${dayName(DRAW_PASSED)}`, 'Clear all']);
+    request = await nextListRequest(page, 'admin', () => emptyState.getByRole('button', { name: 'Clear filters', exact: true }).click());
+    assert.deepEqual([request.rso, request.drawDate], [undefined, undefined], 'Clear filters removes the draw date too');
+    await listShows(page, 13);
+
+    /* The month the calendar opens on is that of the list's next draw,
+       whatever today's month is: the one account with no RSO has its draw on
+       DRAW_FAR, always a later month than today's. A date chosen there is
+       the month the calendar opens on afterwards, even when another month
+       was stepped to before it closed. */
+    assert.notEqual(DRAW_FAR.slice(0, 7), istDay().slice(0, 7), 'the far draw is in a later month than today');
+    request = await nextListRequest(page, 'admin', async () => {
+        await page.getByRole('combobox', { name: 'RSO', exact: true }).click();
+        await page.getByRole('option', { name: 'No RSO on the account', exact: true }).click();
+    });
+    assert.equal(request.rso, 'unassigned');
+    await listShows(page, 1);
+    await openCalendar();
+    assert.equal(await monthShown(calendar), monthName(DRAW_FAR.slice(0, 7)), "the calendar opens on the month of the list's next draw, not on today's month");
+    assert.deepEqual(await marksShown(calendar), [markedName(DRAW_FAR, '1 account')], 'that draw is the one marked day of its month');
+    dayButton = dayOf(page, calendar, DRAW_FAR, '1 account');
+    request = await nextListRequest(page, 'admin', () => dayButton.click());
+    assert.deepEqual([request.rso, request.drawDate], ['unassigned', DRAW_FAR]);
+    await calendar.waitFor({ state: 'detached' });
+    await listShows(page, 1);
+    assert.deepEqual(await accountsOf(page), ['6088']);
+    await openCalendar();
+    assert.equal(await monthShown(calendar), monthName(DRAW_FAR.slice(0, 7)), 'with a date chosen the calendar opens on its month');
+    await calendar.getByRole('button', { name: 'Previous month', exact: true }).click();
+    assert.notEqual(await monthShown(calendar), monthName(DRAW_FAR.slice(0, 7)), 'Previous month steps the calendar back');
+    await page.keyboard.press('Escape');
+    await calendar.waitFor({ state: 'detached' });
+    assert.equal(await drawField.inputValue(), dayName(DRAW_FAR), 'closing the calendar without picking keeps the chosen date');
+    await openCalendar();
+    assert.equal(await monthShown(calendar), monthName(DRAW_FAR.slice(0, 7)), 'the calendar does not open on a month it was stepped to and left on');
+    await page.keyboard.press('Escape');
+    await calendar.waitFor({ state: 'detached' });
+    request = await nextListRequest(page, 'admin', () => mainOf(page).getByRole('button', { name: 'Clear all', exact: true }).click());
+    assert.deepEqual([request.rso, request.drawDate], [undefined, undefined]);
+    await listShows(page, 13);
+
+    /* A date on which no account has its draw: the list says so and names
+       the nearest draw dates. Nothing is pending on that date, which is a
+       real zero in the tiles, and there is no pager. */
+    await openCalendar();
+    dayButton = await findDay(page, calendar, DRAW_NONE);
+    request = await nextListRequest(page, 'admin', () => dayButton.click());
+    assert.equal(request.drawDate, DRAW_NONE);
+    await listShows(page, 0);
+    emptyState = mainOf(page).locator('.ax-empty');
+    assert.equal(text(await emptyState.locator('.ax-empty-body').innerText()),
+        `No pending account has its draw on ${dayName(DRAW_NONE)}. Nearest draw dates: ${[DRAW_PASSED, DRAW_NEXT, DRAW_AFTER, DRAW_FAR].map(dayName).join(', ')}.`,
+        'an empty draw date names itself and the nearest dates that have accounts, earliest first');
+    assert.deepEqual((await tilesOf(page)).map((tile) => [tile.value, tile.missing]), [['0', false], ['₹0', false], ['0', false], ['0', false]], 'no account on that date: real zeros');
+    assert.equal(await mainOf(page).locator('.ax-pager').count(), 0, 'an empty list has no pager');
+    assert.deepEqual(await chipsOf(page), [`Draw date: ${dayName(DRAW_NONE)}`]);
+    await noOverflow(page, 'draw date empty 1440');
+    await axe(page, 'draw date empty 1440');
+    await fullShot(page, 'after-draw-date-empty-1440.png');
+    request = await nextListRequest(page, 'admin', () => emptyState.getByRole('button', { name: 'Clear filters', exact: true }).click());
+    assert.equal(request.drawDate, undefined);
+    await listShows(page, 13);
+
+    /* A draw date change closes the open card, so with a call note in
+       progress it asks first, like every other filter: Cancel leaves the
+       filters and the note as they were, Discard applies the date. */
+    const noted = await openCard(page, '1890');
+    await noted.getByRole('radiogroup', { name: 'Call result', exact: true }).getByRole('radio', { name: 'Busy', exact: true }).click();
+    const busyChosen = () => cardOf(page, '1890').getByRole('radiogroup', { name: 'Call result', exact: true }).getByRole('radio', { name: 'Busy', exact: true }).getAttribute('aria-checked');
+    assert.equal(await busyChosen(), 'true', 'a call result is chosen: the note is unsaved');
+    const discard = page.getByRole('alertdialog', { name: 'Discard unsaved call note?', exact: true });
+    const readsBefore = listRequests('admin').length;
+    await openCalendar();
+    await (await findDay(page, calendar, DRAW_NEXT, '7 accounts')).click();
+    await discard.waitFor();
+    assert.match(text(await discard.innerText()), /The call note for Meena Gupta has not been saved\. Changing the filters closes the account and discards the note\./, 'the draw date change asks first');
+    await discard.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await discard.waitFor({ state: 'hidden' });
+    await page.waitForTimeout(600);
+    assert.equal(listRequests('admin').length, readsBefore, 'Cancel reads no list');
+    assert.deepEqual([await drawField.inputValue(), await chipsOf(page)], ['', []], 'Cancel leaves the Draw date as it was');
+    assert.deepEqual([await headOf(page, '1890').getAttribute('aria-expanded'), await busyChosen()], ['true', 'true'], 'the card is still open with its note');
+    await openCalendar();
+    await (await findDay(page, calendar, DRAW_NEXT, '7 accounts')).click();
+    await discard.waitFor();
+    request = await nextListRequest(page, 'admin', () => discard.getByRole('button', { name: 'Discard', exact: true }).click());
+    assert.equal(request.drawDate, DRAW_NEXT, 'Discard applies the draw date');
+    await listShows(page, 7);
+    assert.equal(await mainOf(page).locator('.scheme-call-profile').count(), 0, 'the card closed with the filter change');
+    assert.equal(await drawField.inputValue(), dayName(DRAW_NEXT));
+    /* Removing the chip clears the date. */
+    request = await nextListRequest(page, 'admin', () => mainOf(page).getByRole('button', { name: `Remove Draw date: ${dayName(DRAW_NEXT)} filter`, exact: true }).click());
+    assert.equal(request.drawDate, undefined, 'the chip removes the draw date');
+    await listShows(page, 13);
+    assert.deepEqual([await drawField.inputValue(), await chipsOf(page)], ['', []]);
+    assert.ok(listRequests('admin').every((item) => item.withDrawDates === '1'), 'every list read of the screen asks for the draw dates');
+    report.checks.push({ item: 'draw date 1440', marks: 'pass', narrowsRowsTilesPager: 'pass', chip: 'pass', allDrawDates: 'pass', emptyWithNearestDates: 'pass', unsavedNoteGuard: 'pass' });
 
     /* ═══ An open card holds the list still ═══
        The list is in calling order and is read again every 60 seconds, but
@@ -885,7 +1377,124 @@ try {
         await noOverflow(phone, `${tabName} 360`);
         await fullShot(phone, shot);
     }
+    /* The Draw date picker on a phone, at 360 and 390: it is in the Filters
+       sheet under its label, as wide and as tall as the selects above it, and
+       its calendar is a sheet of its own that fits the screen. */
+    report.drawDate.phone = {};
+    for (const [width, height] of [[360, 780], [390, 844]]) {
+        await phone.setViewportSize({ width, height });
+        await openList(phone);
+        const fab = phone.locator('.ax-fab').filter({ hasText: 'Filters' });
+        const filters = phone.getByRole('dialog', { name: 'Filters', exact: true });
+        const phoneField = drawFieldOf(filters);
+        const sheet = phone.getByRole('dialog', { name: 'Draw date', exact: true });
+        const phoneCalendar = sheet.locator('.ax-dp');
+        const phoneClear = sheet.locator('.ax-pop-foot').getByRole('button', { name: 'All draw dates', exact: true });
+        const openFilters = async () => {
+            await fab.click();
+            await filters.waitFor();
+        };
+        const openSheet = async () => {
+            await phoneField.click();
+            await sheet.waitFor();
+            await phoneCalendar.locator('.ax-dp-grid').waitFor();
+        };
+        const closeFilters = async () => {
+            await filters.getByRole('button', { name: 'Done', exact: true }).click();
+            await filters.waitFor({ state: 'hidden' });
+        };
+        assert.equal(text(await fab.innerText()), 'Filters', `the Filters button counts no filter before a date is chosen (${width})`);
+        await openFilters();
+        const fields = await filters.locator('.ax-modal-body > .ax-field').evaluateAll((items) => items.map((item) => {
+            const control = item.querySelector('.ax-field-input');
+            const label = item.querySelector('.ax-field-label');
+            const box = control.getBoundingClientRect();
+            return {
+                label: label && label.getClientRects().length ? label.textContent.trim() : null,
+                labelFor: Boolean(label && label.htmlFor && label.htmlFor === control.id),
+                gap: label ? Math.round(box.top - label.getBoundingClientRect().bottom) : null,
+                name: control.getAttribute('aria-label'),
+                shows: control.tagName === 'INPUT' ? control.value || control.getAttribute('placeholder') : control.textContent.trim(),
+                x: box.left, w: box.width, h: box.height, font: getComputedStyle(control).fontSize,
+            };
+        }));
+        assert.deepEqual(fields.map((field) => [field.label, field.name, field.shows]), [
+            ['Showroom', 'Showroom', 'All showrooms'], ['RSO', 'RSO', 'All RSOs'], ['Call status', 'Call status', 'All call statuses'], ['Draw date', 'Draw date', 'All draw dates'],
+        ], `the Filters sheet holds the three selects and the Draw date picker, each under its label (${width})`);
+        assert.ok(fields.every((field) => field.labelFor), `each label names its control: ${JSON.stringify(fields)}`);
+        assert.ok(spread(fields.map((field) => field.x)) <= 1 && spread(fields.map((field) => field.w)) <= 1 && spread(fields.map((field) => field.h)) <= 1
+            && spread(fields.map((field) => field.gap)) <= 1, `the four controls share one left edge, width, height and label gap (${width}): ${JSON.stringify(fields)}`);
+        assert.ok(fields.every((field) => field.h >= 44), `each control is a 44px target: ${JSON.stringify(fields)}`);
+        assert.deepEqual(await spillsOf(filters), [], `nothing in the Filters sheet reaches past the screen (${width})`);
+        await noOverflow(phone, `filters sheet ${width}`);
+        await shot(phone, `after-draw-date-filters-${width}.png`);
+        /* The calendar: its own sheet, titled by the filter, on the month of the next draw. */
+        await openSheet();
+        assert.equal(await monthShown(phoneCalendar), monthName(DRAW_NEXT.slice(0, 7)), `the calendar sheet opens on the month of the next draw (${width})`);
+        const touchDay = await dayLook(await findDay(phone, phoneCalendar, DRAW_NEXT, '7 accounts'));
+        assertMarked(touchDay, '7 accounts', `the next draw at ${width}`);
+        assert.ok(touchDay.height >= 44 && touchDay.dot.bottom === '9px', `a touch day is a 44px target with its dot under the number: ${JSON.stringify(touchDay)}`);
+        assert.equal(text(await phoneCalendar.locator('.ax-dp-note').innerText()), 'Marked dates have accounts in this list.');
+        assert.equal(await phoneClear.count(), 0, `"All draw dates" is not offered while no date is chosen (${width})`);
+        let sheetBox = await boxOf(sheet);
+        assert.ok(sheetBox.inside, `the calendar sheet is inside the screen (${width}): ${JSON.stringify(sheetBox)}`);
+        assert.deepEqual(await spillsOf(sheet), [], `nothing in the calendar sheet reaches past the screen (${width})`);
+        await noOverflow(phone, `draw date sheet ${width}`);
+        await shot(phone, `after-draw-date-sheet-${width}.png`);
+        /* A picked date closes the calendar and shows in the Filters sheet; the list is that draw's. */
+        const phoneDay = await findDay(phone, phoneCalendar, DRAW_AFTER, '3 accounts');
+        let phoneRequest = await nextListRequest(phone, 'admin', () => phoneDay.click());
+        assert.deepEqual([phoneRequest.drawDate, phoneRequest.withDrawDates], [DRAW_AFTER, '1'], `the draw date request from a phone (${width})`);
+        await sheet.waitFor({ state: 'detached' });
+        assert.equal(await phoneField.inputValue(), dayName(DRAW_AFTER), 'the Filters sheet shows the chosen date');
+        await closeFilters();
+        await listShows(phone, 3);
+        assert.deepEqual(await accountsOf(phone), ['3051', '2764', '5126']);
+        assert.deepEqual((await tilesOf(phone)).map((tile) => tile.value), ['3', '₹6k', '1', '0'], 'the tiles describe the chosen draw on a phone');
+        assert.deepEqual(await chipsOf(phone), [`Draw date: ${dayName(DRAW_AFTER)}`]);
+        assert.equal(text(await fab.innerText()), 'Filters 1', 'the Filters button counts the draw date');
+        await noOverflow(phone, `draw date chosen ${width}`);
+        /* Opened again: the chosen date is selected, and All draw dates clears it. */
+        await openFilters();
+        await openSheet();
+        assert.equal(await monthShown(phoneCalendar), monthName(DRAW_AFTER.slice(0, 7)));
+        assert.equal((await dayLook(await findDay(phone, phoneCalendar, DRAW_AFTER, '3 accounts'))).selected, 'true');
+        assert.equal(await phoneClear.count(), 1, `with a date chosen the calendar sheet offers All draw dates (${width})`);
+        const clearBox = await boxOf(phoneClear);
+        assert.ok(clearBox.inside && clearBox.bottom - clearBox.top >= 44, `All draw dates is a 44px target inside the screen (${width}): ${JSON.stringify(clearBox)}`);
+        sheetBox = await boxOf(sheet);
+        assert.ok(sheetBox.inside, `the calendar sheet with All draw dates is inside the screen (${width}): ${JSON.stringify(sheetBox)}`);
+        assert.deepEqual(await spillsOf(sheet), [], `nothing in the calendar sheet reaches past the screen with a date chosen (${width})`);
+        await shot(phone, `after-draw-date-sheet-chosen-${width}.png`);
+        phoneRequest = await nextListRequest(phone, 'admin', () => phoneClear.click());
+        assert.equal(phoneRequest.drawDate, undefined, 'All draw dates clears the date on a phone');
+        await sheet.waitFor({ state: 'detached' });
+        assert.equal(await phoneField.inputValue(), '');
+        /* A date with no account: the empty state keeps each date whole on a narrow screen. */
+        await openSheet();
+        const emptyDay = await findDay(phone, phoneCalendar, DRAW_NONE);
+        phoneRequest = await nextListRequest(phone, 'admin', () => emptyDay.click());
+        assert.equal(phoneRequest.drawDate, DRAW_NONE);
+        await sheet.waitFor({ state: 'detached' });
+        await closeFilters();
+        await listShows(phone, 0);
+        const phoneEmpty = mainOf(phone).locator('.ax-empty');
+        assert.equal(text(await phoneEmpty.locator('.ax-empty-body').innerText()),
+            `No pending account has its draw on ${dayName(DRAW_NONE)}. Nearest draw dates: ${[DRAW_PASSED, DRAW_NEXT, DRAW_AFTER, DRAW_FAR].map(dayName).join(', ')}.`);
+        const dates = await phoneEmpty.locator('.ax-empty-body span').evaluateAll((spans) => spans.map((span) => ({ text: span.textContent, lines: span.getClientRects().length })));
+        assert.deepEqual(dates.map((date) => date.text), [DRAW_NONE, DRAW_PASSED, DRAW_NEXT, DRAW_AFTER, DRAW_FAR].map(dayName), 'the five dates of the empty state');
+        assert.ok(dates.every((date) => date.lines === 1), `no date breaks at its hyphens (${width}): ${JSON.stringify(dates)}`);
+        assert.deepEqual(await spillsOf(phoneEmpty), [], `the empty state stays inside the screen (${width})`);
+        await noOverflow(phone, `draw date empty ${width}`);
+        await fullShot(phone, `after-draw-date-empty-${width}.png`);
+        phoneRequest = await nextListRequest(phone, 'admin', () => phoneEmpty.getByRole('button', { name: 'Clear filters', exact: true }).click());
+        assert.equal(phoneRequest.drawDate, undefined);
+        await listShows(phone, 13);
+        report.drawDate.phone[width] = { fields, touchDay, sheet: sheetBox };
+    }
+    await phone.setViewportSize({ width: 360, height: 780 });
     report.checks.push({ item: 'phone 360', tilesWithoutCaption: 'pass', noFloatingButtonOverForm: 'pass', twoFigureColumns: 'pass' });
+    report.checks.push({ item: 'draw date on a phone', widths: [360, 390], filtersSheet: 'pass', calendarSheet: 'pass', allDrawDates: 'pass', emptyState: 'pass' });
 
     /* ═══ Phone layout probe and one-line labels (owner, 24-Sep-2026 and
        25-Sep-2026): the list, an opened account with its longest form, and
@@ -986,11 +1595,28 @@ try {
     await sweep(rsoPhone, 'my summary', async () => {
         await (await selectTab(rsoPhone, 'My summary')).locator('.scheme-call-matrix').waitFor();
     }, 'my summary 390');
-    /* On a wide screen the RSO has no Showroom select (one showroom) and no RSO select. */
+    /* On a wide screen the RSO has no Showroom select (one showroom) and no
+       RSO select: the filters are Call status and Draw date, on one row with
+       the search box. The calendar marks the draw dates of the RSO's own
+       accounts only. */
     const rsoWide = await openSession('rso');
     await openList(rsoWide);
+    const rsoControls = await toolsGeometry(rsoWide);
+    assert.deepEqual(rsoControls.map((control) => control.label), ['Search', 'Call status', 'Draw date'], 'an RSO login filters by call status and draw date');
+    assertOneRow(rsoControls, 'RSO 1440');
     assert.deepEqual(await rsoWide.getByRole('group', { name: 'Calling list filters', exact: true }).getByRole('combobox').evaluateAll((boxes) => boxes.map((box) => box.getAttribute('aria-label'))),
-        ['Call status'], 'an RSO login filters by call status only');
+        ['Call status'], 'an RSO login has no Showroom and no RSO select');
+    await drawFieldOf(rsoWide.getByRole('group', { name: 'Calling list filters', exact: true })).click();
+    const rsoCalendar = rsoWide.locator('.ax-dp-pop');
+    await rsoCalendar.waitFor();
+    const rsoMarks = new Set();
+    for (const [day, mark] of [[DRAW_PASSED, '1 account'], [DRAW_NEXT, '4 accounts'], [DRAW_AFTER, '1 account']]) {
+        await findDay(rsoWide, rsoCalendar, day, mark);
+        (await marksShown(rsoCalendar)).forEach((name) => rsoMarks.add(name));
+    }
+    assert.equal(rsoMarks.size, 3, `the RSO's calendar marks the draw dates of the RSO's own accounts: ${JSON.stringify([...rsoMarks])}`);
+    await rsoWide.keyboard.press('Escape');
+    await rsoCalendar.waitFor({ state: 'detached' });
     const ownFacts = await (await openCard(rsoWide, '1234')).locator('.scheme-call-facts dt').evaluateAll((items) => items.map((item) => item.textContent.trim()));
     assert.equal(ownFacts.includes('RSO'), false, 'an RSO login is not told its own name on every account');
     await (await selectTab(rsoWide, 'My summary')).locator('.scheme-call-matrix').waitFor();
@@ -1007,12 +1633,24 @@ try {
     assert.equal(await mainOf(lost).locator('.ax-empty').count(), 0, 'no empty-state text: the list does not claim nothing is pending');
     assert.doesNotMatch(text(await mainOf(lost).innerText()), /No accounts to call|No open account has a pending installment/);
     assert.equal(await mainOf(lost).getByText(NO_EMPLOYEE_CODE, { exact: true }).count(), 1, 'the banner shows once');
+    /* The draw dates cannot be known either: the calendar marks no day and
+       says nothing about marks, so it never reads as "no draws". */
+    await drawFieldOf(lost.getByRole('group', { name: 'Calling list filters', exact: true })).click();
+    const lostCalendar = lost.locator('.ax-dp-pop');
+    await lostCalendar.waitFor();
+    assert.deepEqual([await lostCalendar.locator('.ax-dp-day[data-has]').count(), await lostCalendar.locator('.ax-dp-note').count(), await lostCalendar.locator('.ax-pop-foot').count()],
+        [0, 0, 0], 'no marked day, no note and no All draw dates when the draw dates are not known');
+    await lost.keyboard.press('Escape');
+    await lostCalendar.waitFor({ state: 'detached' });
     const lostPanel = await selectTab(lost, 'My summary');
     await lostPanel.getByText(NO_EMPLOYEE_CODE, { exact: true }).waitFor();
     assert.equal(await lostPanel.locator('table').count(), 0, 'My summary shows only the banner: no table, no zeros');
     assert.equal(await lost.getByRole('button', { name: 'Export CSV', exact: true }).isDisabled(), true, 'nothing to export');
     await axe(lost, 'no employee code 1440');
     report.checks.push({ item: 'RSO login with no employee code', banner: 'pass', noZeros: 'pass', noTable: 'pass' });
+    /* The known defect must still be there to be excused: when the DateField
+       follow-up lands, this fails and KNOWN_A11Y is removed. */
+    assertKnownStillMatched(report.accessibility, KNOWN_A11Y);
 
     assert.deepEqual(labelFailures, [], 'every tile and field label fits one line on a phone');
     report.checks.push({ phoneLayoutProbe: 'pass', widths: [360, 390, 430], oneLineLabels: 'pass', axe: report.accessibility.map((entry) => entry.label) });

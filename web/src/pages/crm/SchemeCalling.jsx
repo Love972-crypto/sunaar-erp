@@ -8,6 +8,11 @@
  * components/SchemeCallPanel.jsx, the summary tabs are
  * components/SchemeSummaryTable.jsx, and every word and figure comes from
  * schemeCallingModel.js.
+ *
+ * Draw date (owner request 4-Oct-2026): the Calling list can be narrowed to
+ * the accounts of one draw date, chosen in a calendar beside the other
+ * filters. The calendar marks the dates that have accounts; those dates come
+ * with the list response (drawDates), so the filter adds no request.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -31,11 +36,12 @@ import { fullN } from '../../utils/numberFormat.js';
 import SchemeCallPanel from './components/SchemeCallPanel.jsx';
 import SchemeSummaryTable, { canExportSummary, exportSummaryCsv } from './components/SchemeSummaryTable.jsx';
 import {
-    DEFAULT_FILTERS, DISCARD_CONSEQUENCE, EXPORT_COLUMNS, SHOW_ALL_LABEL, SUMMARY_FILTERS, applySavedCall,
-    callStatusOptions, clearFocus, customerLabel, draftSubject, exportFileName, exportFilterLines, exportMeta,
-    exportParams, filterChips, focusBannerText, freshnessLine, hasManyShowrooms, hasValue, initialFilters,
-    isCustomerFocus, isOwnLogin, listBanners, listEmpty, listParams, listTiles, rovingIndex, rowBadge, rowFigure,
-    rowKey, rowMetaLines, rsoOptions, showroomOptions, tabsFor, todayIso, withShowroom,
+    DEFAULT_FILTERS, DISCARD_CONSEQUENCE, DRAW_DATE_ALL, DRAW_DATE_MARKS_LABEL, EXPORT_COLUMNS, SHOW_ALL_LABEL,
+    SUMMARY_FILTERS, applySavedCall, callStatusOptions, clearFocus, customerLabel, draftSubject, drawDateMarks,
+    drawDateOpenTo, exportFileName, exportFilterLines, exportMeta, exportParams, filterChips, focusBannerText,
+    freshnessLine, hasManyShowrooms, hasValue, initialFilters, isCustomerFocus, isOwnLogin, listBanners, listEmpty,
+    listParams, listTiles, rovingIndex, rowBadge, rowFigure, rowKey, rowMetaLines, rsoOptions, sameFilters,
+    showroomOptions, tabsFor, todayIso, withShowroom,
 } from './schemeCallingModel.js';
 
 /* Every page of the calling list shares this key prefix; a list request adds its parameters. */
@@ -43,10 +49,6 @@ const LIST_KEY = ['crm', 'scheme-calling', 'list'];
 
 /* The one summary read behind both summary tabs. */
 const SUMMARY_KEY = ['crm', 'scheme-calling', 'summary'];
-
-const FILTER_KEYS = Object.keys(DEFAULT_FILTERS);
-
-const sameFilters = (left, right) => FILTER_KEYS.every((key) => String(left?.[key] ?? '') === String(right?.[key] ?? ''));
 
 /* A list response with the saved call written into its row. */
 const withSavedCall = (list, taskId, result) => (
@@ -471,7 +473,8 @@ export default function SchemeCalling() {
 
     /* On a phone the selects sit behind a floating Filters button. While a
        card is open they are left out, so nothing floats over the call form;
-       the chips still show what is applied. */
+       the chips still show what is applied. The Draw date calendar marks the
+       draw dates the list response names, and opens on the next of them. */
     const selects = phone && cardOpen ? [] : [
         ...(showShowroom ? [{
             key: 'branchId',
@@ -493,6 +496,18 @@ export default function SchemeCalling() {
             value: filters.queue,
             options: callStatusOptions(filters),
             onChange: (value) => changeFilters({ ...filters, queue: String(value ?? '') }),
+        },
+        {
+            key: 'drawDate',
+            type: 'date',
+            label: 'Draw date',
+            placeholder: DRAW_DATE_ALL,
+            value: filters.drawDate,
+            marks: drawDateMarks(data?.drawDates),
+            marksLabel: DRAW_DATE_MARKS_LABEL,
+            openTo: drawDateOpenTo(data?.drawDates, today) || undefined,
+            clearLabel: DRAW_DATE_ALL,
+            onChange: (value) => changeFilters({ ...filters, drawDate: String(value ?? '') }),
         },
     ];
 
@@ -645,7 +660,7 @@ export default function SchemeCalling() {
                             {empty ? (
                                 <EmptyState
                                     title={empty.title}
-                                    body={empty.body}
+                                    body={keepDates(empty.body)}
                                     action={empty.action ? (
                                         <Button
                                             label={empty.actionLabel}

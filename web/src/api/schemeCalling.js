@@ -17,8 +17,21 @@ export const schemeCallingApi = {
        every page (the CSV export) leaves `order` out.
        callbackStatus ('due_today' | 'overdue', current month only) narrows the
        register to promised callbacks. Without cycleMonth the server reads the
-       current register and names it in the response's cycleMonth. */
-    list: ({ cycleMonth, branchId, rso, callStatus, dueStatus, callbackStatus, queue, order, q, page, customerId } = {}) => (
+       current register and names it in the response's cycleMonth.
+       drawDate ('YYYY-MM-DD', any register) narrows the rows, the total and
+       the counts to the accounts whose draw is on that date; the response
+       names it in drawDate. A value that is not a real date is a 400 with
+       field 'drawDate'.
+       withDrawDates (1) asks for the response's drawDates: { dates:
+       [{ draw_date, accounts }], undated }, the draw dates of the same list
+       without its drawDate and queue filters, earliest first, each with its
+       number of accounts, and the number of accounts with no draw date. It is
+       null when it was not asked for or is not known: the register is not
+       built, the login cannot be identified, or a showroom's scheme data has
+       not arrived and that list holds no account. The screen sends it for the
+       Draw date calendar; a walk over every page (the CSV export) leaves it
+       out. */
+    list: ({ cycleMonth, branchId, rso, callStatus, dueStatus, callbackStatus, queue, order, q, page, customerId, drawDate, withDrawDates } = {}) => (
         api.get(`/crm/scheme-calling${buildQS({
             cycleMonth,
             branchId,
@@ -30,6 +43,8 @@ export const schemeCallingApi = {
             order,
             q,
             customerId,
+            drawDate,
+            withDrawDates,
             page,
         })}`, { timeout: 60_000 }).then((response) => response.data)
     ),

@@ -113,7 +113,10 @@ router.get('/scheme-calling/filter-options', allowSchemeCalling, schemeCalling.f
 router.get('/scheme-calling/summary',        allowSchemeCalling, schemeCalling.summary);
 /* The register; ?callbackStatus=due_today|overdue narrows it to promised
    callbacks (CRM-07, current month only); ?queue= narrows it to one calling
-   group and ?order=queue puts it in calling order. */
+   group and ?order=queue puts it in calling order. ?drawDate=YYYY-MM-DD
+   narrows it to the accounts whose draw is on that date (any month), and
+   ?withDrawDates=1 adds the draw dates the list holds, for the calendar of
+   that filter. */
 router.get('/scheme-calling',                allowSchemeCalling, schemeCalling.list);
 router.get('/scheme-calling/:taskId',        allowSchemeCalling, schemeCalling.detail);
 /* The call form's read of an opened account, beside the POST that saves it. */

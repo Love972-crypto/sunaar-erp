@@ -42,6 +42,11 @@ export const list = async (req, res) => {
                the service refuses anything else with field 'queue' / 'order'. */
             queue: req.query.queue,
             order: req.query.order,
+            /* Draw date filter (any month); the service refuses anything but
+               a real YYYY-MM-DD with field 'drawDate'. withDrawDates=1 also
+               asks for the draw dates of the list, for the filter's calendar. */
+            drawDate: req.query.drawDate,
+            withDrawDates: req.query.withDrawDates,
             page,
         }));
     } catch (error) { fail(res, error); }
