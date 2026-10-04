@@ -3671,10 +3671,32 @@
     background: var(--accent);
     border-color: var(--accent);
 }
+/* The tick is drawn, centred in the box. The ✓ glyph in the markup sat off
+   centre: most fonts draw it low and right, and it took the 12px body line
+   box (owner, 4-Oct-2026: "check box center me nahi aata", every page). */
 .ax-check-mark {
-    width: 10px;
-    height: 10px;
-    color: var(--ink-inverse);
+    position: absolute;
+    inset: 0;
+    width: auto;
+    height: auto;
+    font-size: 0;
+    line-height: 0;
+    color: transparent;
+    pointer-events: none;
+}
+.ax-check input:checked ~ .ax-check-mark {
+    display: block;
+}
+.ax-check-mark::after {
+    content: '';
+    position: absolute;
+    top: 45%;
+    left: 50%;
+    width: 4px;
+    height: 8px;
+    border: solid var(--ink-inverse);
+    border-width: 0 2px 2px 0;
+    transform: translate(-50%, -50%) rotate(45deg);
 }
 .ax-check.ax-check-inline {
     min-height: 0;

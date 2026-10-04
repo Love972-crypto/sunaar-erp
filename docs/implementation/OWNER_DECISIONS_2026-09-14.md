@@ -533,3 +533,27 @@ The owner could not send a What Is Sold order: the send drawer refused the piece
 | D6. Photos | **Up to 5 photos per sold piece**, uploaded on What Is Sold, shown to the vendor in the portal order. The owner approved **one new table** for them ("Haan, bana do"), created by a migration. |
 
 Nothing in this batch was checked on real data. The orders that now pass the name match still face the real capacity check (norm, stock, incoming).
+
+## Twenty-fifth batch (4-Oct-2026, evening: What Is Sold is not limited by the norm)
+
+After batch 24 the owner opened the send drawer again. The owner's words, in order:
+
+1. **"yaha dekho ek galti ki h Diamond ko Carat se krte h na Gold and PJWS ko net weight se NW, sath he yaha se hum order kre to norm ki limit ka asar na pde, sathe he vendor name samll me ho ya caps me wo map ho jaye jo vendor ki spelling ya is ystem ke vendor list me nhi h unko map na kre koi issue nhi h but jese VIPIN PVT JEWELLRS yha alikha h but sales data me Vipin Pvt jewellrs ese likha ho match ho jaye apne aap. urget or jaldi ise fix kro"**
+2. With a screenshot of the drawer full of "Incoming pieces for JMI are a lower bound until existing orders are reconciled." notices: **"ye dekho faltu me intni warring dikha di jiska koi mtlb he nhi h kitna scroll krna hota h ek modal me ye dikha skte h agar error h to"**
+3. **"image 2 me dkeho left side me kay order kr rhe uski details aa jaye right side me norms se details aa jaye"**
+4. With a screenshot of "Account #22": **"ye na dikhe dropdown me bhi ese dikhata h"**
+5. **"ek ye check box center me ni aata"**, then **"kahi bi kisi bhi page me check box ko dekho center me aata he ni"**
+
+| Topic | Decision |
+|---|---|
+| D1. No norm limit | **A What Is Sold order is never refused or capped by the norm** (N - S - C), whatever the norm, stock, incoming pieces or norm mapping. As for a warehouse (owner rule 1-Oct-2026), the order holds no commitment, and the uncapped decision is written to the stock-order audit (`order_capacity_committed`, `replacement: true`). A piece is still stopped by the queue checks (it changed, it was already actioned, its recipient changed, a required detail is missing) and by the showroom checks. |
+| D2. What follows from D1 | Accepted as for the warehouse: (a) these pieces are not counted as Incoming in the norm drawer, the cart or the capacity map, so a norm order for the same design can still be suggested; (b) receiving them with a stock receipt, and cancelling one line after the vendor confirms, are refused as for warehouse lines (phase 2, not built; no stock receipt has been recorded yet); (c) a What Is Sold order without a commitment is no longer an "old order to review" (Capacity Review, Order Exceptions, readiness), no longer holds up other orders' norm check, and a legacy review of one is refused (LEGACY_REPLACEMENT_ORDER_UNCAPPED); (d) the "Open pieces by vendor and age" card counts committed lines only, so these pieces are not in it; the order still shows in the stages and the overdue lists. |
+| D3. Norm figures stay, for information | In the send drawer each piece shows its Norm, Stock, Incoming and Allowance on the right, and "Above norm. It is still ordered." when the pieces of its norm are more than the allowance. A piece without figures says why in plain words. The name-based norm mapping of batch 24 (D2) now only feeds these figures: the preview maps inside its rolled-back check, and a send writes no norm mapping. |
+| D4. Carat and net weight | Diamond is measured in carat, PJWS and gold in net weight. The norm already measured diamond by carat; the screen led with net weight. The send drawer and the piece card now show the carat first for a diamond piece and the net weight first for PJWS. |
+| D5. Vendor name | A sales vendor goes to the one active portal account whose name reads the same **ignoring capital and small letters, spaces and punctuation** (dots, commas, hyphens): "Vipin Pvt jewellrs" = "VIPIN PVT JEWELLRS" = "Vipin Pvt. Jewellrs", and "S.K. Jewellers" = "SK JEWELLERS". A different spelling ("Jewellers" for "Jewellrs"), a vendor not in the portal list, or a name two active accounts share is not matched, as the owner said. A saved mapping is still exact. |
+| D6. Fewer notices | The send drawer no longer shows the per-showroom ordering-readiness notices: they are about the norm, which no longer applies here. One line says the norm limit does not apply. If a piece cannot be sent, one red line says "N of M pieces cannot be sent" and **"See why" opens a dialog** with the reasons. |
+| D7. Order line layout | Each piece in the send drawer: **left, what is ordered** (product, Vendor Product Code, quantity, weights); **right, its norm figures**. On a phone the norm figures go under the piece. |
+| D8. No account numbers | "Account #72" is no longer shown on What Is Sold: not on the order group, the recipient, the Change vendor dropdown or the history. The dropdown adds "(#22)" only when two accounts read the same (by the D5 rule), so the right one can still be chosen. |
+| D9. Checkbox | The tick of the shared checkbox (`label.ax-check`, on What Is Sold, Celebrations, Categories, Stock Norms, Set Scoring, Capacity Review and Order Receipts) is drawn in the middle of its box. It was the "✓" character, which most fonts draw low and to the right. |
+
+Nothing in this batch was checked on real data, and nothing was deployed by the AI.

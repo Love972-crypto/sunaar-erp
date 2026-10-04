@@ -85,7 +85,7 @@ Line actions (per-line cancellation, W6-03 / W8-02, owner decision OQ-10; added 
 
 A receipt disposition or reversal that cancels pieces (a return or write-off without replacement, or a reversal that cancels the obligation) settles the order header by the same OQ-10 rule, in the same transaction (cleanup U195).
 
-Approver = `super_admin`, `admin`, `inventory`. Showroom = `manager`, `branch_manager`, `floor_manager`. Vendor = `vendor`. Role strings are the existing strings and are never renamed. What Is Sold replacement orders are created already sent and join at `sent_to_vendor`. Receipts are accepted only while an order is `sent_to_vendor`, `confirmed_by_vendor`, `dispatched` or `completed` (`RECEIVABLE_ORDER_STATUSES`). Dispatch records a date and a reference, and dispatched pieces still hold norm capacity until a receipt is verified and reflected in stock.
+Approver = `super_admin`, `admin`, `inventory`. Showroom = `manager`, `branch_manager`, `floor_manager`. Vendor = `vendor`. Role strings are the existing strings and are never renamed. What Is Sold replacement orders are created already sent and join at `sent_to_vendor`. Receipts are accepted only while an order is `sent_to_vendor`, `confirmed_by_vendor`, `dispatched` or `completed` (`RECEIVABLE_ORDER_STATUSES`). Dispatch records a date and a reference, and dispatched pieces still hold norm capacity until a receipt is verified and reflected in stock. A What Is Sold replacement order is not limited by the norm and holds no commitment (owner decision 4-Oct-2026, OWNER_DECISIONS batch 25), as a warehouse order.
 
 ## Metric dictionary
 

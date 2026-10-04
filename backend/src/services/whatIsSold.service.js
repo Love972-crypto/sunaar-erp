@@ -430,14 +430,16 @@ portal_resolved AS (
         ON vm.source_system = '${SOURCE_VENDOR_SYSTEM}'
        AND vm.normalized_vendor_name = UPPER(BTRIM(COALESCE(w.vendor_name, '')))
       LEFT JOIN vendors.accounts mapped_account ON mapped_account.id = vm.vendor_id
-      LEFT JOIN LATERAL (
-          SELECT COUNT(*)::int AS account_match_count,
+      LEFT JOIN (
+          SELECT ${vendorNameKeySql('va.vendor_name')} AS vendor_key,
+                 COUNT(*)::int AS account_match_count,
                  COUNT(*) FILTER (WHERE va.is_active)::int AS active_match_count,
                  MIN(va.id) FILTER (WHERE va.is_active) AS active_vendor_id,
                  MIN(va.vendor_name) FILTER (WHERE va.is_active) AS active_vendor_name
             FROM vendors.accounts va
-           WHERE UPPER(BTRIM(va.vendor_name)) = UPPER(BTRIM(COALESCE(w.vendor_name, '')))
-      ) exact_account ON TRUE
+           GROUP BY 1
+      ) exact_account ON exact_account.vendor_key = ${vendorNameKeySql('w.vendor_name')}
+                     AND exact_account.vendor_key <> ''
       LEFT JOIN vendors.orders portal_order ON portal_order.id = w.vendor_order_id
 ),
 readiness_items AS (
@@ -1063,6 +1065,17 @@ const sourceKeyParams = (items) => items.flatMap((item) => [
 
 const normalizedSourceVendor = (value) => String(value || '').trim().toUpperCase();
 
+/* The name an exact-name match compares (owner request 4-Oct-2026): case,
+   spaces and punctuation do not count, so the sales vendor "Vipin Pvt.
+   jewellrs" finds the portal account "VIPIN PVT JEWELLRS" and "S.K.
+   JEWELLERS" finds "SK JEWELLERS". A different spelling still finds
+   nothing, letters outside A-Z drop out, and an empty name never matches. A
+   saved mapping still keys on normalizedSourceVendor. The dropdown of
+   WhatIsSold.jsx counts look-alike account names with the same rule. */
+function vendorNameKeySql(expr) {
+    return `REGEXP_REPLACE(UPPER(COALESCE(${expr}, '')), '[^A-Z0-9]+', '', 'g')`;
+}
+
 const lockSalesTransactionsForDecision = (client) => (
     client.query('LOCK TABLE sales.transactions IN SHARE MODE')
 );
@@ -1097,7 +1110,10 @@ const lockVendorResolutionRows = async (client, vendorNames) => {
     await client.query(`
         SELECT account.id
           FROM vendors.accounts account
-         WHERE UPPER(BTRIM(account.vendor_name)) = ANY($1::text[])
+         WHERE ${vendorNameKeySql('account.vendor_name')} IN (
+                SELECT ${vendorNameKeySql('source.name')}
+                  FROM unnest($1::text[]) AS source(name)
+            )
             OR account.id IN (
                 SELECT mapping.vendor_id
                   FROM vendors.source_vendor_mappings mapping
@@ -1560,7 +1576,6 @@ const defaultSendDependencies = Object.freeze({
     retireCurrentRows,
     insertTransitions,
     createOrder: createAndSendReplacementOrderTx,
-    autoMapCodes: autoMapReplacementCodesTx,
     notifyOrder: notifyReplacementOrderSent,
     createBatchId: () => crypto.randomUUID(),
     lockCapacityTx,
@@ -1740,9 +1755,8 @@ export const sendWhatIsSoldToVendors = async (body, actor, overrides = {}) => {
         }
 
         const groups = groupReplacementRows(eligibleRows);
-        /* A design code with no norm mapping is mapped by name first (owner
-           decision 4-Oct-2026), under the capacity gate this send holds. */
-        await dependencies.autoMapCodes(client, groups, actor);
+        /* No norm mapping is needed: a What Is Sold order is not limited by the
+           norm (owner decision 4-Oct-2026, OWNER_DECISIONS batch 25). */
         await persistExactNameMappings(client, eligibleRows, actor);
         const batchId = dependencies.createBatchId();
         const ordersByGroup = new Map();
@@ -1860,17 +1874,23 @@ const previewQueueBlock = (item, row) => {
 };
 
 /**
- * Capacity preview for a What Is Sold send: a dry run that is always rolled
- * back and never takes the capacity gate or a lock. It maps a design code by
- * name as the send would (autoMapReplacementCodesTx), so its transaction is
- * not READ ONLY; the rollback discards that mapping with everything else.
+ * Send preview for What Is Sold: a dry run that is always rolled back and
+ * never takes the capacity gate or a lock. It reports, per piece, whether
+ * the send would accept it (ready, code, message: the queue and showroom
+ * checks the send makes) and the piece's norm figures for information only,
+ * because a What Is Sold order is not limited by the norm (owner decision
+ * 4-Oct-2026, OWNER_DECISIONS batch 25): normCode and normMessage say why
+ * figures are missing or that the piece is over its norm, and never block.
  *
+ * For the figures it maps a design code with no norm mapping to the norm
+ * product of the same name (autoMapReplacementCodesTx), so its transaction
+ * is not READ ONLY; the rollback discards that mapping with everything else.
  * It resolves the selected pieces exactly as a send does, groups them by
- * portal vendor and showroom, and runs the order capacity check over lines
- * that are never inserted. Pieces of one norm scope are summed across vendor
- * groups. Each item reports { saleDate, branchCode, invoiceNo, tagId, ready,
- * code, message, norm, stock, commitments, requested, allowance }. The send
- * still re-validates everything under the capacity gate.
+ * portal vendor and showroom, and reads capacity over lines that are never
+ * inserted. Pieces of one norm scope are summed across vendor groups. Each
+ * item reports { saleDate, branchCode, invoiceNo, tagId, ready, code,
+ * message, normCode, normMessage, norm, stock, commitments, requested,
+ * allowance }.
  */
 export const previewWhatIsSoldCapacity = async (body, actor, overrides = {}) => {
     const dependencies = { ...defaultPreviewDependencies, ...overrides };
@@ -1923,6 +1943,8 @@ export const previewWhatIsSoldCapacity = async (body, actor, overrides = {}) => 
                 ready: !outcome.code,
                 code: outcome.code || null,
                 message: outcome.message || null,
+                normCode: outcome.normCode || null,
+                normMessage: outcome.normMessage || null,
                 scopeId: numericOrNull(outcome.scopeId),
                 norm: numericOrNull(outcome.norm),
                 stock: numericOrNull(outcome.stock),
@@ -1934,6 +1956,7 @@ export const previewWhatIsSoldCapacity = async (body, actor, overrides = {}) => 
         const blocked = items.filter((item) => !item.ready).length;
         return {
             ready: blocked === 0,
+            normLimit: false,
             checkedAt: new Date().toISOString(),
             summary: { pieces: items.length, ready: items.length - blocked, blocked },
             items,

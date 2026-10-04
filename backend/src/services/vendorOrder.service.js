@@ -997,6 +997,8 @@ export const createAndSendReplacementOrderTx = async (client, {
 
     const totalPcs = normalizedLines.reduce((sum, line) => sum + line.quantity, 0);
     try {
+        /* Not limited by the norm (owner decision 4-Oct-2026): for a replacement order this
+           validates the showroom and records the uncapped decision; it commits nothing. */
         await enforceOrderCapacityTx(client, { order, actor, commit: true, newSubmission: true });
     } catch (error) {
         throw attachReplacementFailureItems(error, sourceItems);
@@ -1019,10 +1021,12 @@ export const createAndSendReplacementOrderTx = async (client, {
 };
 
 /* ─── REPLACEMENT CAPACITY PREVIEW ────────────────────────────────────
-   A dry run of createAndSendReplacementOrderTx's capacity decision. It runs
-   the same enforceOrderCapacityTx over lines that are never inserted (its
-   `lines` option: staged rows, checked read-only and never committed), so
-   the caller can hold a READ ONLY snapshot that it always rolls back. */
+   The norm figures of replacement lines, for information: a replacement
+   order is not limited by the norm (owner decision 4-Oct-2026), so
+   createAndSendReplacementOrderTx never checks them. It runs
+   enforceOrderCapacityTx over lines that are never inserted (its `lines`
+   option: staged rows, checked read-only and never committed) in a
+   snapshot the caller always rolls back. */
 
 /* No real order has a negative id, so a read keyed on the preview order (its
    other commitments, its showroom attribution) can never match a real one. */
@@ -1071,17 +1075,26 @@ const capacityFacts = (source) => ({
  *
  * `groups` are [{ vendorId, branchId, lines }] with the same lines
  * createAndSendReplacementOrderTx accepts. The caller owns the transaction
- * (REPEATABLE READ READ ONLY, always rolled back). No capacity gate or row
- * lock is taken; the real send re-validates under the gate.
+ * (REPEATABLE READ, always rolled back). No capacity gate or row lock is
+ * taken.
  *
  * Every line gets its own outcome. Pieces of one norm scope are summed
  * across all groups, because a batch that sends to two vendors for the same
  * showroom consumes one allowance: `requested` is that sum.
  *
- * Returns { ready, lines: [{ sourceLineKey, vendorId, branchId, quantity,
- * ready, code, message, scopeId, norm, stock, commitments, requested,
- * allowance, overNorm }], scopes: [...] }.
+ * A replacement order is not limited by the norm (owner decision
+ * 4-Oct-2026, OWNER_DECISIONS batch 25): the send never checks capacity, so
+ * a norm refusal here is information only. It is reported as normCode and
+ * normMessage and never makes a line not ready. Only what the send still
+ * refuses does (SEND_BLOCKING_CODES): an invalid line, and the showroom
+ * checks enforceOrderCapacityTx makes before its replacement exemption.
+ *
+ * Returns { ready, normLimit: false, lines: [{ sourceLineKey, vendorId,
+ * branchId, quantity, ready, code, message, normCode, normMessage, scopeId,
+ * norm, stock, commitments, requested, allowance, overNorm }], scopes: [...] }.
  */
+const SEND_BLOCKING_CODES = new Set(['INVALID_REPLACEMENT_LINE', 'ORDER_BRANCH_REQUIRED', 'BRANCH_UNMAPPED', 'BRANCH_NOT_TRADING']);
+
 export const previewReplacementOrderCapacityTx = async (client, { groups, actor } = {}, { enforce = enforceOrderCapacityTx } = {}) => {
     if (!client?.query) throw fail(500, 'A transaction client is required.');
     if (!Array.isArray(groups)) throw fail(422, 'Replacement order groups are required.');
@@ -1202,15 +1215,18 @@ export const previewReplacementOrderCapacityTx = async (client, { groups, actor 
     const lines = checked.map((entry) => {
         const scope = entry.facts.scopeId == null ? null : scopes.get(entry.facts.scopeId);
         const facts = scope ? scope.facts : entry.facts;
-        const code = scope ? scope.code : entry.code;
+        const blocking = SEND_BLOCKING_CODES.has(entry.code);
+        const normCode = blocking ? null : ((scope ? scope.code : entry.code) ?? null);
         return {
             sourceLineKey: entry.key,
             vendorId: entry.group.vendorId,
             branchId: entry.group.branchId,
             quantity: entry.quantity,
-            ready: !code,
-            code,
-            message: scope ? scope.message : entry.message,
+            ready: !blocking,
+            code: blocking ? entry.code : null,
+            message: blocking ? entry.message : null,
+            normCode,
+            normMessage: normCode ? ((scope ? scope.message : entry.message) ?? null) : null,
             scopeId: facts.scopeId,
             norm: facts.norm,
             stock: facts.stock,
@@ -1222,13 +1238,13 @@ export const previewReplacementOrderCapacityTx = async (client, { groups, actor 
     });
     return {
         ready: lines.every((line) => line.ready),
+        normLimit: false,
         lines,
         scopes: [...scopes.values()].map((scope) => ({
             scopeId: scope.scopeId,
             branchId: scope.branchId,
-            ready: !scope.code,
-            code: scope.code,
-            message: scope.message,
+            normCode: scope.code ?? null,
+            normMessage: scope.message ?? null,
             norm: scope.facts.norm,
             stock: scope.facts.stock,
             commitments: scope.facts.commitments,
@@ -4562,8 +4578,10 @@ export const normalizeAgeingFilters = (query = {}) => {
    incoming), including pending_approval: that order has never been sent, so
    it has no sent date and, like any line whose order has no sent date, goes
    to 'undated' (No date recorded), never into a day bucket. Lines
-   without a commitment have no known open pieces and are not counted here
-   (the exception queue lists them). One grouped statement with GROUPING SETS
+   without a commitment have no known open pieces and are not counted here:
+   an old one is in the exception queue, and a What Is Sold or warehouse
+   order holds none by design (owner rules 1-Oct and 4-Oct-2026; its order
+   still shows in the stage grid and the overdue views). One grouped statement with GROUPING SETS
    gives each vendor-bucket cell, each vendor total, each bucket total and the
    grand total, so the client never adds ages or stages together. */
 export const OPEN_PIECES_BUCKETS = Object.freeze([

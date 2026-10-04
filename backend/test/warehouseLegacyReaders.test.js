@@ -9,8 +9,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { pool } from '../src/config/db.js';
 import {
-    warehouseBranchSql, orderCountsForBranchSql, isWarehouseBranch, WAREHOUSE_CAPACITY,
-    LEGACY_WAREHOUSE_ORDER_CODE, LEGACY_CLOSED_BRANCH_CODE, LEGACY_BRANCH_ATTRIBUTED_EVENT,
+    warehouseBranchSql, replacementOrderSql, orderCountsForBranchSql, isWarehouseBranch, WAREHOUSE_CAPACITY,
+    LEGACY_WAREHOUSE_ORDER_CODE, LEGACY_REPLACEMENT_ORDER_CODE, LEGACY_CLOSED_BRANCH_CODE, LEGACY_BRANCH_ATTRIBUTED_EVENT,
     enforceOrderCapacityTx, reviewLegacyOrderCommitments, legacyReviewBranchRowTx,
 } from '../src/services/orderCapacity.service.js';
 import { NON_COMMITTING_ORDER_STATUSES } from '../src/services/orderCapacity.rules.js';
@@ -428,5 +428,45 @@ test("Order Exceptions: receipts and the other types are untouched in phase 1 ('
         'advance_direct_done', 'advance_cancelled_after_ho', 'cancellation_requested', 'vendor_confirmation_overdue', 'vendor_dispatch_overdue']) {
         const one = statementFor({ type });
         assert.equal(one.cte.includes('wb.sells'), false, type);
+    }
+});
+
+/* Owner decision 4-Oct-2026 (OWNER_DECISIONS batch 25): a What Is Sold replacement order is not
+   limited by the norm and holds no commitment, so, like a warehouse order, it is never an
+   unreconciled legacy order. An order without a type keeps every check. */
+test('a What Is Sold replacement order is never an unreconciled legacy order: the obligation check and Order Exceptions leave it out', async () => {
+    const REPLACEMENT_EXCLUSION = "AND NOT o.order_type IS NOT DISTINCT FROM 'replacement'";
+    assert.equal(replacementOrderSql('o'), "o.order_type IS NOT DISTINCT FROM 'replacement'", 'NULL-safe: an order with no type stays in');
+    const legacy = { id: 70, order_id: 501, order_vendor_id: 2, order_branch_id: 4, attributed_branch_id: null, product_id: 3, quantity: 2,
+        snapshot_net_weight: 5, snapshot_master_category: 'gold-plain' };
+    const db = setup({ branch: { sells: true }, legacyLines: [legacy] });
+    await assert.rejects(enforceOrderCapacityTx(db.client, { order: db.order, actor }), (error) => error.code === 'LEGACY_COMMITMENTS_UNRECONCILED');
+    const exists = db.calls.find(({ sql }) => sql.includes('AS unresolved') && !sql.includes('unresolved_scopes'));
+    const linesRead = db.calls.find(({ sql }) => sql.includes('SELECT oi.*,o.vendor_id AS order_vendor_id'));
+    for (const { sql } of [exists, linesRead]) {
+        assert.ok(sql.includes(REPLACEMENT_EXCLUSION), 'a replacement order is left out of the uncommitted-line source');
+        assert.ok(sql.indexOf(REPLACEMENT_EXCLUSION) > sql.indexOf('c.id IS NULL'));
+    }
+    const cte = statementFor({ type: 'legacy_commitment_missing' }).cte;
+    const exclusion = cte.indexOf("AND NOT o.order_type IS NOT DISTINCT FROM 'replacement'");
+    assert.ok(exclusion > cte.indexOf('WHERE o.status <> ALL(') && exclusion < cte.indexOf('GROUP BY o.id, attr.branch_id'),
+        "'old orders to review' leaves replacement orders out, as a WHERE conjunct");
+});
+
+/* Owner decision 4-Oct-2026 (OWNER_DECISIONS batch 25): a What Is Sold replacement order is not limited by the
+   norm, so a legacy review of it (an API call, or a Capacity Review page loaded before the change) commits nothing. */
+test('legacy review: a What Is Sold order is refused LEGACY_REPLACEMENT_ORDER_UNCAPPED (409) before anything is read or written', async () => {
+    for (const input of [{}, { disposition: 'commit', apply: true, expected_fingerprint: 'any' }]) {
+        const fixture = legacyReviewFixture({ order: legacyOrder({ branch_id: 4, order_type: 'replacement' }) });
+        await assert.rejects(legacyReview(fixture, input), (error) => {
+            assert.equal(error.code, LEGACY_REPLACEMENT_ORDER_CODE);
+            assert.equal(error.status, 409);
+            assert.deepEqual(error.details, { order_id: 610, replacement: true, uncapped: true });
+            return true;
+        }, JSON.stringify(input));
+        assert.deepEqual(writes(fixture.calls), [], 'no INSERT or UPDATE');
+        assert.equal(fixture.calls.at(-1).sql, 'ROLLBACK');
+        assert.equal(fixture.calls.some(({ sql }) => /order_items|order_capacity_scopes|vendor_product_norm_mappings/.test(sql)), false,
+            'no line, scope or mapping is read');
     }
 });

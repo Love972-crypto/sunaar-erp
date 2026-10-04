@@ -36,7 +36,8 @@ try {
         if (url.pathname === '/api/sales/what-is-sold/capacity-preview' && request.method() === 'POST') {
             previews.push({ sendsSoFar: requests.length, mode: previewMode, payload: request.postDataJSON() });
             if (previewMode === 'blocked') {
-                return route.fulfill({ json: { ready: false, checkedAt: '2026-09-12T06:00:00Z', items: [{ ...previewItem, ready: false, code: 'NORM_ZERO', message: 'Fixture norm is zero.' }] } });
+                /* The norm never blocks a What Is Sold piece (owner decision 4-Oct-2026); a queue change does. */
+                return route.fulfill({ json: { ready: false, normLimit: false, checkedAt: '2026-09-12T06:00:00Z', items: [{ ...previewItem, ready: false, code: 'STALE_ITEMS', message: 'Fixture piece is no longer eligible.' }] } });
             }
             /* U075: the check cannot complete (an outage), or it answers without any piece decisions. */
             if (previewMode === 'unavailable') return route.fulfill({ status: 503, json: { message: 'Fixture capacity outage' } });
@@ -45,7 +46,7 @@ try {
                allowance") and no items key at all. Both must fall to the warning. */
             if (previewMode === 'no-decisions') return route.fulfill({ json: { ready: true, checkedAt: '2026-09-12T06:00:00Z', items: [] } });
             if (previewMode === 'no-items') return route.fulfill({ json: { ready: true, checkedAt: '2026-09-12T06:00:00Z' } });
-            return route.fulfill({ json: { ready: true, checkedAt: '2026-09-12T06:00:00Z', items: [{ ...previewItem, ready: true }] } });
+            return route.fulfill({ json: { ready: true, normLimit: false, checkedAt: '2026-09-12T06:00:00Z', items: [{ ...previewItem, ready: true, normCode: 'NORM_CAP_EXCEEDED', norm: 5, stock: 7, commitments: 0, requested: 1, allowance: 0 }] } });
         }
         if (url.pathname === '/api/sales/what-is-sold/send-to-vendor') {
             requests.push({ payload: request.postDataJSON(), key: request.headers()['idempotency-key'] });
@@ -103,11 +104,17 @@ try {
     await page.setViewportSize({ width: 1440, height: 900 });
     await openQueue();
     await sendOrder();
-    await page.getByText('The piece is within its norm allowance', { exact: true }).waitFor();
+    /* Owner decision 4-Oct-2026: one line says the norm does not apply; the piece's
+       norm figures sit beside it, and over the norm it is still ordered. */
+    await page.getByText('The norm limit does not apply to What Is Sold orders. Norm figures are shown for information.', { exact: true }).waitFor();
     assert.equal(previews.length, 1, 'the first send review checks capacity once');
     assert.deepEqual(previews[0].payload.items.map((item) => item.tagId), ['QA-TAG']);
-    assert.equal(await page.getByText('Capacity could not be checked', { exact: true }).count(), 0);
-    report.checks.push('first send review runs one capacity preview and shows its result before sending');
+    assert.equal(await page.getByText(/You can still send/).count(), 0);
+    const normFacts = page.locator(`${'.ax-drawer-scrim[data-state="open"] .ax-drawer'} .wis-order-line__norm`);
+    assert.match((await normFacts.textContent()).replace(/\s+/g, ' '), /NORM\s*Norm 5 pcs\s*Stock 7 pcs\s*Incoming 0 pcs\s*Allowance 0 pcs\s*Above norm\. It is still ordered\./);
+    assert.equal(await page.getByRole('button', { name: /Create & Send 1 Order/ }).isDisabled(), false, 'over the norm, the piece is still sent');
+    assert.equal(await page.locator('.ax-drawer-scrim[data-state="open"] .wis-order-group legend').textContent(), 'Fixture Vendor', 'no account number');
+    report.checks.push('first send review runs one capacity preview, says the norm does not apply and shows the norm figures beside the piece');
     await page.getByRole('button', { name: /Create & Send 1 Order/ }).click();
     await page.getByText('The send result could not be confirmed.', { exact: false }).waitFor();
     assert.equal(requests.length, 1);
@@ -167,10 +174,19 @@ try {
     await page.getByRole('button', { name: 'Close confirmation', exact: true }).click();
     await page.setViewportSize({ width: 1440, height: 900 });
     await sendOrder();
-    await page.getByText('Fixture norm is zero.', { exact: false }).first().waitFor();
+    /* One line, and the reasons in a dialog (owner request 4-Oct-2026). */
+    await page.getByText('1 of 1 piece cannot be sent.', { exact: true }).waitFor();
     assert.equal(previews.length, 2);
     assert.equal(await page.getByRole('button', { name: /Create & Send 1 Order/ }).isDisabled(), true);
-    report.checks.push('a blocked capacity preview keeps Create & Send disabled');
+    assert.equal(await page.getByText('Fixture piece is no longer eligible.', { exact: true }).count(), 0, 'the reason waits in the dialog');
+    await page.getByRole('button', { name: 'See why', exact: true }).click();
+    const issues = page.getByRole('alertdialog');
+    await issues.getByText('Fixture piece is no longer eligible.', { exact: true }).waitFor();
+    await issues.getByText('Fixture Ring (PRODUCT-QA) · Internal tag QA-TAG · Invoice QA-INVOICE', { exact: true }).waitFor();
+    await issues.locator('.ax-modal-foot').getByRole('button', { name: 'Close', exact: true }).click();
+    await issues.waitFor({ state: 'detached' });
+    await page.locator(openDrawer).waitFor();
+    report.checks.push('a piece the send would refuse keeps Create & Send disabled; its reason opens in a dialog');
 
     /* Owner decision U075: if the pre-check cannot run, Send stays allowed with a
        warning (the send itself re-checks every piece and is all-or-nothing).
@@ -181,7 +197,7 @@ try {
         previewMode = mode;
         const before = previews.length;
         await sendOrder();
-        await page.getByText('Capacity could not be checked', { exact: true }).waitFor();
+        await page.getByText(/You can still send/).waitFor();
         assert.equal(previews.length, before + 1, `the ${mode} review runs one capacity preview`);
     };
     await reviewAgain('unavailable');
@@ -192,8 +208,8 @@ try {
         await reviewAgain(mode);
         await page.getByText(/The capacity check returned no piece decisions\. You can still send/).waitFor();
         assert.equal(await page.getByRole('button', { name: /Create & Send 1 Order/ }).isDisabled(), false, `a ${mode} preview never blocks the send`);
-        assert.equal(await page.getByText(/within their norm allowance/).count(), 0,
-            `a ${mode} preview never claims the pieces passed`);
+        assert.equal(await page.getByText(/norm limit does not apply/).count(), 0,
+            `a ${mode} preview never claims the pieces were checked`);
     }
     report.checks.push('a capacity preview with an empty items array, and one with no items key, both keep Create & Send enabled with a warning');
     assert.equal(requests.length, 2, 'the warning variants never send');

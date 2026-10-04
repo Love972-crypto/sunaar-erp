@@ -78,7 +78,7 @@
    ─────────────────────────────────────────────────────────────────────── */
 import { pool } from '../config/db.js';
 import { capacityFailure, NON_COMMITTING_ORDER_STATUSES } from './orderCapacity.rules.js';
-import { attributionJoinSql, legacyLineDisposedSql, warehouseBranchSql } from './orderCapacity.service.js';
+import { attributionJoinSql, legacyLineDisposedSql, replacementOrderSql, warehouseBranchSql } from './orderCapacity.service.js';
 import { ORDER_AGEING_SLA_DAYS, ORDER_APPROVER_ROLES, ORDER_SHOWROOM_ROLES } from './vendorOrder.rules.js';
 import { RECEIPT_REASON_LABELS } from './stockReceipt.service.js';
 import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
@@ -447,6 +447,7 @@ const TYPE_SQL = Object.freeze({
           ${attributionJoinSql('o')}
          WHERE o.status <> ALL(${sqlTextList(NON_COMMITTING_ORDER_STATUSES)})
            AND NOT ${warehouseBranchSql('COALESCE(o.branch_id, attr.branch_id)')}
+           AND NOT ${replacementOrderSql('o')}
          GROUP BY o.id, attr.branch_id
         HAVING COUNT(l.id) FILTER (WHERE l.uncommitted AND NOT l.disposed) > 0`,
     /* Same drift predicate as orderCapacity.service.js scopeObligationFailuresTx,

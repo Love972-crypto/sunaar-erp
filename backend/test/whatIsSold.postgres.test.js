@@ -12,8 +12,8 @@ import {
 import { requireDisposableUrl } from './helpers/disposableDatabase.js';
 
 /* Loopback only, sunaar_what_is_sold_test_* only, and still empty when the
- * suite starts. The refused-send check records its capacity rejection through
- * the application pool, so DB_* must name the same disposable database. */
+ * suite starts. A refused send records its capacity rejection through the
+ * application pool, so DB_* must name the same disposable database. */
 const disposable = await requireDisposableUrl(
     'WHAT_IS_SOLD_TEST_URL',
     /^sunaar_what_is_sold_test_[a-z0-9_]+$/,
@@ -375,7 +375,7 @@ test('PostgreSQL eligibility CTE handles returns, resales, duplicates, and inclu
  * dropped afterwards and the database must be empty again. */
 const OWNED_SCHEMAS = ['core', 'sales', 'vendors', 'inventory', 'audit'];
 
-test('PostgreSQL capacity preview names an unmapped piece, sums one scope across vendors and persists nothing; a refused send is audited', {
+test('PostgreSQL send preview reports norm figures as information and persists nothing; the send is not limited by the norm', {
     skip: disposable.skip,
     timeout: 90_000,
 }, async () => {
@@ -501,20 +501,24 @@ test('PostgreSQL capacity preview names an unmapped piece, sums one scope across
         const sequencesBefore = await sequences();
         const preview = await previewWhatIsSoldCapacity({ items: pieces.map(item) }, actor, onFixture);
         const byTag = new Map(preview.items.map((entry) => [entry.tagId, entry]));
-        assert.equal(preview.ready, false);
-        assert.deepEqual(preview.summary, { pieces: 4, ready: 0, blocked: 4 });
+        /* Owner decision 4-Oct-2026 (OWNER_DECISIONS batch 25): the norm never blocks a
+           What Is Sold piece. Its figures, and why they are missing, are information. */
+        assert.equal(preview.ready, true, JSON.stringify(preview.items));
+        assert.equal(preview.normLimit, false);
+        assert.deepEqual(preview.summary, { pieces: 4, ready: 4, blocked: 0 });
 
         const unmapped = byTag.get('W06-TAG-B2');
         assert.deepEqual(
-            [unmapped.saleDate, unmapped.branchCode, unmapped.invoiceNo, unmapped.code],
-            [yesterday, 'W06', 'INV-W06-TAG-B2', 'PRODUCT_MAPPING_MISSING'],
-            'the unmapped piece is named with its sale, showroom, invoice and exact code',
+            [unmapped.saleDate, unmapped.branchCode, unmapped.invoiceNo, unmapped.code, unmapped.normCode],
+            [yesterday, 'W06', 'INV-W06-TAG-B2', null, 'PRODUCT_MAPPING_MISSING'],
+            'the unmapped piece is named, has no norm figures, and is still sent',
         );
         assert.deepEqual([unmapped.norm, unmapped.stock, unmapped.commitments, unmapped.requested, unmapped.allowance],
             [null, null, null, null, null]);
         for (const tag of ['W06-TAG-A1', 'W06-TAG-A2', 'W06-TAG-B1']) {
             const entry = byTag.get(tag);
-            assert.equal(entry.code, 'NORM_CAP_EXCEEDED', JSON.stringify(entry));
+            assert.equal(entry.code, null, JSON.stringify(entry));
+            assert.equal(entry.normCode, 'NORM_CAP_EXCEEDED', JSON.stringify(entry));
             assert.deepEqual([entry.norm, entry.stock, entry.commitments, entry.requested, entry.allowance], [10, 7, 1, 3, 2],
                 `${tag}: requested sums the scope's pieces across vendor groups A and B`);
         }
@@ -533,34 +537,28 @@ test('PostgreSQL capacity preview names an unmapped piece, sums one scope across
         await db.query('UPDATE inventory.stock_norm_values SET norm_pcs = 10 WHERE slab_id = 12 AND branch_id = 1');
         assert.deepEqual(await persisted(), before);
 
-        /* The real send: vendor A's order commits inside the batch, then vendor
-         * B's unmapped piece refuses it. Everything rolls back; the refusal names
-         * the piece and is written to the capacity audit without an order id. */
-        let refusal;
-        await assert.rejects(
-            () => sendWhatIsSoldToVendors({
-                items: pieces.map(item),
-                vendorInstructions: 'W4-06 fixture send',
-                requestKey: 'w4-06-fixture-send-1',
-            }, actor, onFixture),
-            (error) => { refusal = error; return true; },
-        );
-        assert.equal(refusal.status, 409, refusal.stack);
-        assert.equal(refusal.code, 'PRODUCT_MAPPING_MISSING');
-        assert.deepEqual(refusal.details.items, [{
-            saleDate: yesterday, branchCode: 'W06', invoiceNo: 'INV-W06-TAG-B2', tagId: 'W06-TAG-B2',
-            code: 'PRODUCT_MAPPING_MISSING', message: refusal.message,
-        }]);
+        /* The real send goes through although vendor A's pieces are over the norm and
+         * B2 has no norm mapping: one order per vendor, no commitment and no norm
+         * mapping written, and each order's uncapped decision audited. */
+        const sent = await sendWhatIsSoldToVendors({
+            items: pieces.map(item),
+            vendorInstructions: 'W4-06 fixture send',
+            requestKey: 'w4-06-fixture-send-1',
+        }, actor, onFixture);
+        assert.equal(sent.orders.length, 2);
         const afterSend = await persisted();
-        assert.deepEqual({ ...afterSend, audit_events: before.audit_events }, before, 'no order, line, commitment, request or action survived');
-        assert.equal(afterSend.audit_events, before.audit_events + 1);
-        const audit = await db.query(`SELECT event_type, actor_type, actor_id, order_id, reason, after_state
-            FROM audit.stock_order_events ORDER BY id DESC LIMIT 1`);
-        assert.equal(audit.rows[0].event_type, 'order_capacity_rejected');
-        assert.equal(audit.rows[0].order_id, null);
-        assert.equal(audit.rows[0].reason, 'PRODUCT_MAPPING_MISSING');
-        assert.deepEqual([audit.rows[0].actor_type, audit.rows[0].actor_id], ['admin', 1]);
-        assert.deepEqual(audit.rows[0].after_state.items.map((entry) => entry.tagId), ['W06-TAG-B2']);
+        assert.deepEqual(
+            [afterSend.orders, afterSend.order_items, afterSend.commitments, afterSend.outstanding_pcs, afterSend.mappings],
+            [before.orders + 2, before.order_items + 4, before.commitments, before.outstanding_pcs, before.mappings],
+            'two orders with four lines; no commitment and no norm mapping',
+        );
+        const audit = await db.query(`SELECT event_type, actor_type, actor_id, order_id, after_state
+            FROM audit.stock_order_events WHERE event_type LIKE 'order_capacity_%' ORDER BY id`);
+        assert.deepEqual(audit.rows.map((row) => [row.event_type, row.actor_type, row.actor_id, row.after_state]), [
+            ['order_capacity_committed', 'admin', 1, { replacement: true, uncapped: true, branch_id: 1 }],
+            ['order_capacity_committed', 'admin', 1, { replacement: true, uncapped: true, branch_id: 1 }],
+        ]);
+        assert.deepEqual(audit.rows.map((row) => Number(row.order_id)).sort(), sent.orders.map((order) => Number(order.id)).sort());
     } finally {
         if (created) {
             await db.query(`DROP SCHEMA IF EXISTS ${OWNED_SCHEMAS.join(', ')} CASCADE`);

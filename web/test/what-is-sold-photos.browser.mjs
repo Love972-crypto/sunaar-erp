@@ -51,8 +51,8 @@ const photoReply = () => ({
 
 const browser = await chromium.launch({ headless: true, channel: 'chrome' });
 let currentPage;
-const contextFor = async (user) => {
-    const context = await browser.newContext();
+const contextFor = async (user, options = {}) => {
+    const context = await browser.newContext(options);
     await context.addInitScript((u) => {
         localStorage.setItem('sunaar.token', 'isolated-what-is-sold-photos-fixture');
         localStorage.setItem('sunaar.user', JSON.stringify(u));
@@ -138,9 +138,12 @@ try {
     ])));
     assert.equal(facts['VENDOR TAG ID'], 'NOSE PIN AMIT', JSON.stringify(facts));
     assert.equal(facts['INTERNAL TAG'], '123135');
-    assert.equal(facts['PORTAL RECIPIENT'], 'AMIT DIAMONDS · Account #72 · matched by name');
+    /* No account number on screen (owner request 4-Oct-2026). */
+    assert.equal(facts['PORTAL RECIPIENT'], 'AMIT DIAMONDS · matched by name');
     const order = await card.locator('.ax-list-facts > div .ax-list-fact-k').allTextContents();
     assert.equal(order.indexOf('VENDOR TAG ID') + 1, order.indexOf('INTERNAL TAG'), 'Vendor Tag ID sits beside the internal tag');
+    /* Diamond is ordered by carat, so its carat leads its weights (owner, 4-Oct-2026). */
+    assert.ok(order.indexOf('DIAMOND (CT)') >= 0 && order.indexOf('DIAMOND (CT)') < order.indexOf('NET WT (G)'), JSON.stringify(order));
     report.checks.push('vendor tag id and the matched-by-name recipient');
     assert.equal(await card.getByRole('button', { name: 'Change vendor', exact: true }).count(), 1, 'a ready piece can change its vendor');
     assert.equal(await card.getByRole('button', { name: 'Send order', exact: true }).count(), 1);
@@ -197,7 +200,66 @@ try {
     await section.scrollIntoViewIfNeeded();
     await shot(page, 'after-wis-photos-390.png');
     report.checks.push('phone 390 without sideways scroll');
+
     await context.close();
+
+    /* The tick sits in the middle of its box (owner, 4-Oct-2026: "check box center me nahi aata", on every page).
+       Its own context draws 6 device pixels per CSS pixel for the evidence image. */
+    const zoomed = await contextFor(admin, { deviceScaleFactor: 6 });
+    await zoomed.page.setViewportSize({ width: 1440, height: 900 });
+    await zoomed.page.goto(`${base}/sales/what-is-sold`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+    const zoomedCard = zoomed.page.locator('.ax-list-card').filter({ has: zoomed.page.locator('button.ax-list-head') }).first();
+    await zoomedCard.locator('button.ax-list-head').click();
+    const select = zoomedCard.locator('label.ax-check').filter({ has: zoomed.page.getByText('Select', { exact: true }) }).first();
+    await select.evaluate((label) => label.scrollIntoView({ block: 'center' }));
+    await select.click();
+    const checkBox = select.locator('.ax-check-box');
+    const geometry = await checkBox.evaluate((box) => {
+        const mark = box.querySelector('.ax-check-mark');
+        const outer = box.getBoundingClientRect();
+        const inner = mark.getBoundingClientRect();
+        const border = parseFloat(getComputedStyle(box).borderTopWidth);
+        return {
+            display: getComputedStyle(mark).display, glyph: getComputedStyle(mark).fontSize, tick: getComputedStyle(mark, '::after').content,
+            border, inset: [inner.left - outer.left, inner.top - outer.top, outer.right - inner.right, outer.bottom - inner.bottom],
+        };
+    });
+    assert.equal(geometry.display, 'block', JSON.stringify(geometry));
+    assert.equal(geometry.glyph, '0px', 'the off-centre glyph is not drawn');
+    assert.notEqual(geometry.tick, 'none', 'the tick is drawn');
+    for (const side of geometry.inset) assert.ok(Math.abs(side - geometry.border) < 0.6, `the tick area fills the box evenly: ${JSON.stringify(geometry)}`);
+    const clip = await checkBox.boundingBox();
+    await zoomed.page.screenshot({ path: path.join(path.dirname(output), 'checkbox-tick-1440.png'), clip: { x: clip.x - 6, y: clip.y - 6, width: clip.width + 60, height: clip.height + 12 } });
+    /* Where the tick is really drawn: its white pixels, read back from a screenshot of the box
+       (inner 70%, clear of the border and the rounded corners), are centred in the box. */
+    const boxShot = await zoomed.page.screenshot({ clip });
+    const drawn = await zoomed.page.evaluate(async (base64) => {
+        const image = new Image();
+        image.src = `data:image/png;base64,${base64}`;
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = image.width;
+        canvas.height = image.height;
+        const context = canvas.getContext('2d');
+        context.drawImage(image, 0, 0);
+        const { data } = context.getImageData(0, 0, image.width, image.height);
+        const inset = Math.round(image.width * 0.15);
+        let minX = Infinity, minY = Infinity, maxX = -1, maxY = -1;
+        for (let y = inset; y < image.height - inset; y += 1) {
+            for (let x = inset; x < image.width - inset; x += 1) {
+                const at = (y * image.width + x) * 4;
+                if (data[at] > 200 && data[at + 1] > 200 && data[at + 2] > 200) {
+                    minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+                }
+            }
+        }
+        return { size: [image.width, image.height], found: maxX >= 0, x: (minX + maxX) / 2 / image.width, y: (minY + maxY) / 2 / image.height };
+    }, boxShot.toString('base64'));
+    report.checkboxTick = drawn;
+    assert.ok(drawn.found, 'the tick is drawn in white inside the box');
+    assert.ok(Math.abs(drawn.x - 0.5) < 0.08 && Math.abs(drawn.y - 0.5) < 0.08, `the tick is centred in its box: ${JSON.stringify(drawn)}`);
+    report.checks.push('the checkbox tick is drawn in the middle of its box');
+    await zoomed.context.close();
 
     /* ═══ The vendor's order ═══ */
     const vendor = await contextFor(vendorUser);

@@ -288,6 +288,9 @@ test('list query resolves explicit vendor mapping, live portal status, and open 
     assert.doesNotMatch(query.text, /Confirm and save the suggested portal vendor mapping before sending/);
     assert.match(query.text, /THEN 'exact_name'/);
     assert.match(query.text, /WHEN vm\.id IS NULL AND exact_account\.active_match_count = 1\s+THEN exact_account\.active_vendor_id/);
+    /* Owner request 4-Oct-2026: case, spaces and punctuation do not count in the name match, and an empty name never matches. */
+    assert.match(query.text, /SELECT REGEXP_REPLACE\(UPPER\(COALESCE\(va\.vendor_name, ''\)\), '\[\^A-Z0-9\]\+', '', 'g'\) AS vendor_key/);
+    assert.match(query.text, /exact_account ON exact_account\.vendor_key = REGEXP_REPLACE\(UPPER\(COALESCE\(w\.vendor_name, ''\)\), '\[\^A-Z0-9\]\+', '', 'g'\)\s+AND exact_account\.vendor_key <> ''/);
     assert.match(query.text, /WHEN p\.source_mapping_id IS NULL AND p\.exact_active_match_count <> 1 THEN 'VENDOR_NOT_MAPPED'/);
     assert.match(query.text, /COALESCE\(portal_order\.vendor_instructions, w\.vendor_instructions_snapshot, portal_order\.manager_remarks\)/);
     assert.match(query.text, /queue_status IN \('ready', 'blocked'\)/);
@@ -821,16 +824,27 @@ const capacityReads = ({ mappedCodes, norm = 10, stock = 7, incoming = 1, namedN
     };
 };
 
-test('a send refused for an unmapped piece names that sold piece and records a capacity rejection', async () => {
+/* Owner decision 4-Oct-2026 (OWNER_DECISIONS batch 25): a What Is Sold order is
+   not limited by the norm. A piece whose design has no norm mapping is sent,
+   and the send reads no norm, scope, mapping or commitment. */
+test('a send goes through for a piece with no norm mapping: a What Is Sold order is not limited by the norm', async () => {
     const rows = [resolvedRow('TAG1'), resolvedRow('TAG2')];
     const reads = capacityReads({ mappedCodes: [{ vendorId: 7, code: 'VC-TAG1' }] });
     const insertedLines = [];
+    const normReads = [];
+    const events = [];
     const harness = createSendHarness({ rows });
     const client = await harness.dependencies.connect();
     client.query = async (sql, params = []) => {
         const text = String(sql);
         harness.commands.push(text.trim().split(/\s+/).slice(0, 2).join(' ').toUpperCase());
         if (/^(BEGIN|COMMIT|ROLLBACK|LOCK TABLE)\b/.test(text.trim())) return emptyResult;
+        if (/^INSERT INTO audit\.stock_order_events/.test(text.trim())) {
+            events.push({ event: params[0], after: JSON.parse(params[7]) });
+            return emptyResult;
+        }
+        if (/inventory\.(order_capacity_scopes|order_commitments|vendor_product_norm_mappings|stock_norm_)/.test(text)
+            && !/SELECT oi\.\*,c\.id AS commitment_id/.test(text)) normReads.push(text.trim().slice(0, 90));
         const capacity = reads(text, params);
         if (capacity) return capacity;
         if (/pg_advisory_xact_lock/.test(text)) return { rows: [{}], rowCount: 1 };
@@ -853,34 +867,25 @@ test('a send refused for an unmapped piece names that sold piece and records a c
         if (/SELECT oi\.\*,c\.id AS commitment_id/.test(text)) {
             return { rows: insertedLines.map((line) => ({ ...line, commitment_id: null })), rowCount: insertedLines.length };
         }
+        if (/^INSERT INTO vendors\.order_status_history/.test(text.trim())) return emptyResult;
         throw new Error(`Unexpected SQL: ${text}`);
     };
     harness.dependencies.createOrder = createAndSendReplacementOrderTx;
 
-    let refusal;
-    await assert.rejects(
-        () => sendWhatIsSoldToVendors({
-            items: [sendItem('TAG1'), sendItem('TAG2')],
-            vendorInstructions: 'Make the same designs',
-        }, capacityActor, harness.dependencies),
-        (err) => { refusal = err; return true; },
-    );
-    assert.equal(refusal.status, 409);
-    assert.equal(refusal.code, 'PRODUCT_MAPPING_MISSING');
-    assert.equal(refusal.details.source_line_key, buildReplacementLine(rows[1]).sourceLineKey,
-        'the capacity service names the private source line, not a rolled-back line id');
-    assert.deepEqual(refusal.details.items, [{
-        saleDate: '2026-07-19', branchCode: 'BR1', invoiceNo: 'INV-TAG2', tagId: 'TAG2',
-        code: 'PRODUCT_MAPPING_MISSING', message: refusal.message,
-    }]);
-    assert.equal(harness.calls.rejections.length, 1, 'the refused send is written to the capacity audit');
-    assert.equal(harness.calls.rejections[0].actor, capacityActor);
-    assert.equal(harness.calls.rejections[0].orderId, null, 'every order of the batch was rolled back');
-    assert.equal(harness.calls.rejections[0].error, refusal);
-    assert.ok(harness.commands.includes('ROLLBACK'));
-    assert.equal(harness.commands.includes('COMMIT'), false);
-    assert.equal(harness.commands.indexOf('ROLLBACK') >= 0 && harness.calls.insert, 0, 'nothing was marked ordered');
-    assert.equal(harness.calls.notify, 0);
+    const result = await sendWhatIsSoldToVendors({
+        items: [sendItem('TAG1'), sendItem('TAG2')],
+        vendorInstructions: 'Make the same designs',
+    }, capacityActor, harness.dependencies);
+    assert.equal(result.orders.length, 1);
+    assert.deepEqual(insertedLines.map((line) => line.source_line_key),
+        [buildReplacementLine(rows[0]).sourceLineKey, buildReplacementLine(rows[1]).sourceLineKey]);
+    assert.deepEqual(normReads, [], 'the send reads no norm, scope, mapping or commitment');
+    assert.deepEqual(events, [{ event: 'order_capacity_committed', after: { replacement: true, uncapped: true, branch_id: 1 } }],
+        'the uncapped decision is audited; no commitment is written');
+    assert.equal(harness.calls.rejections.length, 0);
+    assert.ok(harness.commands.includes('COMMIT'));
+    assert.equal(harness.calls.insert, 1, 'the pieces were marked ordered');
+    assert.equal(harness.calls.notify, 1);
 });
 
 test('a scope-level send refusal names every piece of the scope; an order-level refusal names the whole order', () => {
@@ -942,7 +947,7 @@ const previewRun = async ({ rows, items, reads }) => {
     return { result, statements, released };
 };
 
-test('capacity preview names an unmapped piece, sums one scope across vendor groups and only reads inside a rolled-back snapshot', async () => {
+test('capacity preview reports norm figures as information, sums one scope across vendor groups and only reads inside a rolled-back snapshot', async () => {
     const blockedRow = { ...resolvedRow('TAG5', { ready: false }), block_reason_code: 'MISSING_VENDOR_PRODUCT_CODE', block_reason: 'Vendor Product Code is missing.' };
     const rows = [
         resolvedRow('TAG1', { vendorId: 7 }), resolvedRow('TAG2', { vendorId: 7 }),
@@ -959,31 +964,38 @@ test('capacity preview names an unmapped piece, sums one scope across vendor gro
     // Norm 10, stock 7, one incoming: allowance 2. Each vendor group fits alone; the batch needs 3.
     const { result, statements, released } = await previewRun({ rows, items, reads: capacityReads({ mappedCodes }) });
     const byTag = new Map(result.items.map((item) => [item.tagId, item]));
+    /* Owner decision 4-Oct-2026: the norm never blocks a What Is Sold piece. Only TAG5's
+       queue block (no Vendor Product Code) does. */
     assert.equal(result.ready, false);
-    assert.deepEqual(result.summary, { pieces: 5, ready: 0, blocked: 5 });
+    assert.equal(result.normLimit, false);
+    assert.deepEqual(result.summary, { pieces: 5, ready: 4, blocked: 1 });
 
     const unmapped = byTag.get('TAG4');
     assert.deepEqual(
         { saleDate: unmapped.saleDate, branchCode: unmapped.branchCode, invoiceNo: unmapped.invoiceNo, tagId: unmapped.tagId },
         { saleDate: '2026-07-19', branchCode: 'BR1', invoiceNo: 'INV-TAG4', tagId: 'TAG4' },
     );
-    assert.equal(unmapped.code, 'PRODUCT_MAPPING_MISSING');
-    assert.equal(unmapped.ready, false);
-    assert.match(unmapped.message, /reviewed norm-product mapping/);
+    assert.equal(unmapped.code, null);
+    assert.equal(unmapped.ready, true, 'a piece with no norm mapping is still sent');
+    assert.equal(unmapped.normCode, 'PRODUCT_MAPPING_MISSING');
+    assert.match(unmapped.normMessage, /reviewed norm-product mapping/);
     for (const key of ['norm', 'stock', 'commitments', 'requested', 'allowance']) {
         assert.equal(unmapped[key], null, `an unmapped piece has no ${key}; it is never shown as zero`);
     }
 
     for (const tag of ['TAG1', 'TAG2', 'TAG3']) {
         const item = byTag.get(tag);
-        assert.equal(item.code, 'NORM_CAP_EXCEEDED', tag);
+        assert.equal(item.ready, true, tag);
+        assert.equal(item.code, null, tag);
+        assert.equal(item.normCode, 'NORM_CAP_EXCEEDED', `${tag}: over the norm is information, never a block`);
         assert.equal(item.requested, 3, `${tag}: requested is the same-scope sum across both vendor groups`);
         assert.deepEqual([item.norm, item.stock, item.commitments, item.allowance, item.scopeId], [10, 7, 1, 2, 10]);
     }
+    assert.equal(byTag.get('TAG5').ready, false);
     assert.equal(byTag.get('TAG5').code, 'MISSING_VENDOR_PRODUCT_CODE');
     assert.equal(byTag.get('TAG5').message, 'Vendor Product Code is missing.');
-    assert.deepEqual(result.scopes.map(({ scopeId, requested, allowance, code }) => ({ scopeId, requested, allowance, code })),
-        [{ scopeId: 10, requested: 3, allowance: 2, code: 'NORM_CAP_EXCEEDED' }]);
+    assert.deepEqual(result.scopes.map(({ scopeId, requested, allowance, normCode }) => ({ scopeId, requested, allowance, normCode })),
+        [{ scopeId: 10, requested: 3, allowance: 2, normCode: 'NORM_CAP_EXCEEDED' }]);
 
     /* Not READ ONLY: the preview may map a design code by name (owner
        decision 4-Oct-2026). TAG4's name has no norm product here, so nothing
@@ -1007,6 +1019,7 @@ test('capacity preview names an unmapped piece, sums one scope across vendor gro
     assert.deepEqual(roomy.result.summary, { pieces: 3, ready: 3, blocked: 0 });
     for (const item of roomy.result.items) {
         assert.equal(item.code, null);
+        assert.equal(item.normCode, null);
         assert.equal(item.requested, 3);
         assert.equal(item.allowance, 12);
     }
@@ -1132,6 +1145,25 @@ test('replacement capacity preview checks each group once, without the gate, and
     );
 });
 
+/* The norm never blocks a What Is Sold piece (owner decision 4-Oct-2026), but the
+   send still refuses a showroom that is not trading or not in the roster: the
+   preview must say so, or Send would be offered for a send that fails. */
+test('a showroom refusal still blocks a replacement line in the preview; a norm refusal never does', async () => {
+    const client = { query: async () => { throw new Error('the fake capacity check performs no other read'); } };
+    const line = (key) => ({ sourceLineKey: key, vendorProductCode: `VC-${key}`, productName: 'BANGLE', category: 'pjws', grossWeight: 12, netWeight: 10, diamondCarat: null, quantity: 1 });
+    for (const code of ['BRANCH_NOT_TRADING', 'BRANCH_UNMAPPED']) {
+        const preview = await previewReplacementOrderCapacityTx(client, { groups: [{ vendorId: 7, branchId: 1, lines: [line('A')] }], actor: capacityActor },
+            { enforce: async () => { throw capacityFailure(code, 'The showroom cannot order.', { branch_id: 1 }); } });
+        assert.equal(preview.ready, false, code);
+        assert.deepEqual([preview.lines[0].ready, preview.lines[0].code, preview.lines[0].message, preview.lines[0].normCode],
+            [false, code, 'The showroom cannot order.', null], code);
+    }
+    const over = await previewReplacementOrderCapacityTx(client, { groups: [{ vendorId: 7, branchId: 1, lines: [line('A')] }], actor: capacityActor },
+        { enforce: async () => { throw capacityFailure('NORM_ZERO', 'The norm is zero.', { scope_id: 10, norm: 0, stock: 3, commitments: 0, allowance: 0 }); } });
+    assert.equal(over.ready, true);
+    assert.deepEqual([over.lines[0].ready, over.lines[0].code, over.lines[0].normCode, over.lines[0].norm, over.lines[0].stock], [true, null, 'NORM_ZERO', 0, 3]);
+});
+
 test('replacement capacity preview maps a multi-scope group from one check, and falls back per piece only for a capacity refusal', async () => {
     const client = { query: async () => { throw new Error('the fake capacity check performs no other read'); } };
     const line = (key, quantity = 1) => ({ sourceLineKey: key, vendorProductCode: `VC-${key}`, productName: 'BANGLE', category: 'pjws', grossWeight: 12, netWeight: 10, diamondCarat: null, quantity });
@@ -1169,10 +1201,14 @@ test('replacement capacity preview maps a multi-scope group from one check, and 
     } });
     assert.deepEqual(perPiece, [['A', 'B', 'C'], ['A'], ['B'], ['C']]);
     const refusedByKey = new Map(refused.lines.map((entry) => [entry.sourceLineKey, entry]));
-    assert.equal(refusedByKey.get('B').code, 'CAPACITY_SCOPE_NOT_REVIEWED');
-    assert.equal(refusedByKey.get('A').ready, true, 'A keeps its own decision');
-    assert.equal(refusedByKey.get('C').ready, true, 'C keeps its own decision');
-    assert.equal(refused.ready, false);
+    /* Owner decision 4-Oct-2026: a capacity refusal is information, never a block. */
+    assert.equal(refusedByKey.get('B').normCode, 'CAPACITY_SCOPE_NOT_REVIEWED');
+    assert.equal(refusedByKey.get('B').code, null);
+    assert.equal(refusedByKey.get('B').ready, true);
+    assert.equal(refusedByKey.get('A').normCode, null, 'A keeps its own figures');
+    assert.equal(refusedByKey.get('C').normCode, null, 'C keeps its own figures');
+    assert.equal(refused.ready, true);
+    assert.equal(refused.normLimit, false);
 
     /* Anything that is not a capacity decision is never swallowed by the fallback. */
     await assert.rejects(

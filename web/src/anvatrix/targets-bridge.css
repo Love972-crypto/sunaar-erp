@@ -1998,33 +1998,111 @@
     gap: var(--space-2);
 }
 
+/* Send drawer line (owner request 4-Oct-2026): what is ordered on the left,
+   the piece's norm figures on the right, for information only. */
 .wis-order-line {
     display: grid;
-    grid-template-columns: minmax(var(--space-0), 1fr) auto;
+    grid-template-columns: minmax(var(--space-0), 1fr) minmax(var(--space-0), 1fr);
     gap: var(--space-3);
     padding-block: var(--space-2);
     border-top: var(--app-border-width) solid var(--border);
 }
 
-.wis-order-line > div:first-child {
+.wis-order-line__item,
+.wis-order-line__norm {
     display: grid;
+    align-content: start;
     gap: var(--space-1);
     min-width: 0;
 }
 
-.wis-order-line > div:first-child strong {
+.wis-order-line__item > strong {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
+.wis-order-line__norm {
+    padding-inline-start: var(--space-3);
+    border-inline-start: var(--app-border-width) solid var(--border);
+}
+
+.wis-order-line__norm-head {
+    color: var(--ink-muted);
+    font-size: var(--fs-label);
+    font-weight: var(--fw-label);
+    letter-spacing: var(--ls-label);
+}
+
+.wis-order-line__norm small {
+    color: var(--ink-muted);
+    font-size: var(--fs-caption);
+}
+
+.wis-order-line__norm .wis-order-line__over {
+    color: var(--warning);
+    font-weight: var(--fw-label);
+}
+
+/* minmax(0, ...): in the 30rem desktop drawer a "no data" figure wraps
+   inside its half of the line instead of spilling past it. */
 .wis-order-line__specs {
     display: grid;
-    grid-template-columns: repeat(2, auto);
+    grid-template-columns: repeat(2, minmax(var(--space-0), max-content));
+    justify-content: start;
     gap: var(--space-1) var(--space-3);
     color: var(--ink-muted);
     font-size: var(--fs-caption);
-    text-align: right;
+    text-align: left;
+}
+
+/* One line before Send instead of a banner per showroom; problems open in a dialog. */
+.wis-send-check {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    margin: var(--space-0);
+    color: var(--ink-muted);
+    font-size: var(--fs-caption);
+}
+
+.wis-send-check--error {
+    padding: var(--space-2) var(--card-pad-sm);
+    border: var(--app-border-width) solid var(--danger);
+    border-radius: var(--r-card);
+    background: var(--danger-soft);
+    color: var(--danger);
+    font-weight: var(--fw-label);
+}
+
+/* Up to a page of pieces: the list scrolls, so the dialog's title and
+   buttons stay on screen. */
+.wis-issue-list {
+    display: grid;
+    gap: var(--space-3);
+    max-height: min(55dvh, 24rem);
+    margin: var(--space-0);
+    padding: var(--space-0);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    list-style: none;
+}
+
+.wis-issue-list li {
+    display: grid;
+    gap: var(--space-1);
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.wis-issue-list span {
+    color: var(--ink-muted);
+    font-size: var(--fs-caption);
+}
+
+.wis-order-line__specs > span {
+    min-width: var(--space-0);
 }
 
 .wis-order-line__specs strong {
@@ -2278,9 +2356,20 @@
         grid-template-columns: minmax(var(--space-0), 1fr);
     }
 
+    .wis-order-line__norm {
+        padding-inline-start: var(--space-0);
+        padding-block-start: var(--space-2);
+        border-inline-start: none;
+        border-block-start: var(--app-border-width) dashed var(--border);
+    }
+
     .wis-order-line__specs {
         grid-template-columns: repeat(2, minmax(var(--space-0), 1fr));
         text-align: left;
+    }
+
+    .wis-send-check {
+        flex-wrap: wrap;
     }
 
     .wis-confirmed-order {

@@ -297,8 +297,9 @@ test('readiness SQL: the legacy_unreconciled_orders count carries the warehouse 
     assert.ok(legacyCount.includes('WHERE COALESCE(o.branch_id,attr.branch_id)=b.id'), 'an attributed order still counts for its showroom');
     assert.ok(legacyCount.includes("disposed.event_type='legacy_order_line_disposed'"), 'a disposed line is still never counted');
     assert.equal(occurrences(legacyCount, ORDER_WAREHOUSE_EXCLUSION.replace(/^AND /, '')), 1, 'the warehouse exclusion sits on the legacy count');
-    assert.match(legacyCount, /AND NOT EXISTS \(SELECT 1 FROM core\.branches wb WHERE wb\.id = COALESCE\(o\.branch_id,attr\.branch_id\) AND wb\.sells = FALSE\)\)\s*$/,
-        'it is the last predicate of that count');
+    /* Owner decision 4-Oct-2026: a What Is Sold replacement order is left out the same way, right after it. */
+    assert.match(legacyCount, /AND NOT EXISTS \(SELECT 1 FROM core\.branches wb WHERE wb\.id = COALESCE\(o\.branch_id,attr\.branch_id\) AND wb\.sells = FALSE\) AND NOT o\.order_type IS NOT DISTINCT FROM 'replacement'\)\s*$/,
+        'the warehouse and replacement exclusions are the last predicates of that count');
     assert.equal(occurrences(counted.sql, 'core.branches wb'), 1, 'no other readiness count is filtered by the flag');
     assert.equal(db.calls[0].sql, READ_ONLY_BEGIN);
     assert.deepEqual(lockingOrWriting(db.calls), []);
@@ -344,6 +345,10 @@ test('legacy queue SQL: totals and rows exclude warehouse orders through NOT EXI
             const where = sql.indexOf('WHERE o.status<>ALL($1::text[])'), exclusion = sql.indexOf(ORDER_WAREHOUSE_EXCLUSION), groupBy = sql.indexOf('GROUP BY o.id');
             assert.ok(where > 0 && where < exclusion && exclusion < groupBy, `${label}: the exclusion filters orders before grouping`);
             assert.doesNotMatch(sql, /NOT IN \(SELECT[^)]*sells/, 'a NOT IN would also drop NULL-branch orders');
+            /* Owner decision 4-Oct-2026: a What Is Sold replacement order holds no commitment by design, so it is never listed either. */
+            const replacement = sql.indexOf("AND NOT o.order_type IS NOT DISTINCT FROM 'replacement'");
+            assert.equal(occurrences(sql, "AND NOT o.order_type IS NOT DISTINCT FROM 'replacement'"), 1, `${label}: the replacement exclusion appears once`);
+            assert.ok(where < replacement && replacement < groupBy, `${label}: the replacement exclusion filters orders before grouping`);
             assert.deepEqual(params[1], branchId ?? null);
         }
         assert.deepEqual(queue.data.map((row) => [row.order_id, row.code, row.needs_attribution, row.reviewable]), [[502, 'LEGACY_ORDER_BRANCH_UNATTRIBUTED', true, true]], label);

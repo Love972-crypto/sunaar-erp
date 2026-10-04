@@ -215,3 +215,87 @@ cd ~ && /usr/pgsql-17/bin/pg_restore -l erp-backup-2026-10-04b.dump > /dev/null 
 |---|---|---|---|
 | Laptop: commit aur push | | abhi baaki | |
 | 0–9 | | abhi baaki | |
+
+---
+
+# Teesra publish, 04-Oct-2026 (raat): What Is Sold par norm ki rok hatana
+
+Is publish mein: What Is Sold se order par norm ki koi rok nahi; send screen par peeli warnings nahi, sirf ek line; har piece mein left mein kya order ho raha hai aur right mein norm ki jaankari; Diamond mein pehle Carat, PJWS mein pehle Net weight; vendor ke naam mein chhote/bade akshar, space aur point ka farak nahi; "Account #" kahin nahi; har page par checkbox ka tick dabbe ke beech mein.
+
+**Is kaam mein database ka koi badlav nahi hai** (koi nayi migration nahi, ginti 44 hi rahegi). Phir bhi backup aur migration ke step rakhe hain: agar doosra publish (photo wali table) server par abhi tak nahi chala, to wo isi mein chal jayega. Jo migration pehle lag chuki hai, wo dobara chalane se kuch nahi badalti. Koi naya package nahi, isliye `npm ci` nahi chalana.
+
+## Laptop par
+```
+git add -A
+```
+```
+git commit -m "What Is Sold: no norm limit on its orders, vendor name match ignores case and punctuation, two-column send lines, no account numbers, centred checkbox tick" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+```
+git push origin HEAD:main HEAD:backup/2026-09-21-erp-rebuild
+```
+Theek hai agar push ke aakhir mein `-> main` likha aaye aur koi `rejected` na ho.
+
+## Server par (Hostinger → VPS → Browser terminal)
+
+**Step 0 (sirf dekhna):**
+```
+cd /opt/sunaar-erp && git log --oneline -1 && git status --short | head -20 && pm2 list && ls -lh ~/erp-backup-*.dump; df -h ~ | tail -1
+```
+Theek hai agar `git status` khaali ho, `sunaar-erp-api` online ho, aur Avail 5G se zyada ho.
+
+**Step 2 (backup):**
+```
+cd /opt/sunaar-erp/backend && g(){ grep -E "^$1=" .env | tail -1 | cut -d= -f2- | tr -d '\r' | sed -e 's/^["'"'"']//' -e 's/["'"'"']$//'; } && PGSSLMODE="$( [ "$(g DB_SSL)" = "true" ] && echo require || echo prefer )" PGPASSWORD="$(g DB_PASSWORD)" /usr/pgsql-17/bin/pg_dump -h "$(g DB_HOST)" -p "$(g DB_PORT)" -U "$(g DB_USER)" -d "$(g DB_NAME)" -Fc -f ~/erp-backup-2026-10-04c.dump && ls -lh ~/erp-backup-2026-10-04c.dump
+```
+Theek hai agar aakhir mein file ka size dikhe (lagbhag 3.1G) aur koi error na ho.
+
+**Step 3 (code lana):**
+```
+cd /opt/sunaar-erp && git rev-parse --short HEAD > ~/erp-prev-commit.txt && git pull --ff-only && git log --oneline -1
+```
+Theek hai agar aakhri line mein "What Is Sold: no norm limit on its orders..." aaye.
+
+**Step 4 (migration ki ginti):**
+```
+cd /opt/sunaar-erp && grep -oE "'[^']+\.sql'" backend/db/migrate.js | wc -l
+```
+`44` aana chahiye. Kuch aur aaye to ruk jao.
+
+**Step 5 (migration):**
+```
+cd /opt/sunaar-erp/backend && npm run migrate
+```
+Theek hai agar koi laal `ERROR` na ho.
+
+**Step 6 (build):**
+```
+cd /opt/sunaar-erp/web && npx vite build --outDir dist-new --emptyOutDir && ls dist-new/index.html
+```
+
+**Step 7 (restart, 5–10 second):**
+```
+cd /opt/sunaar-erp/web && EXTRA=$(comm -23 <(ls dist | sort) <(ls dist-new | sort)) && echo "Sirf purane dist me: ${EXTRA:-kuch nahi}" && [ -z "$EXTRA" ] && rm -rf dist-old && mv dist dist-old && mv dist-new dist && cd .. && pm2 restart sunaar-erp-api --update-env && sleep 8 && pm2 list && pm2 logs sunaar-erp-api --lines 40 --nostream
+```
+
+**Step 8 (app check):**
+- What Is Sold mein wo pieces chuno jo pehle "Blocked" aate the (jaise EARRING HOOP ER3497C aur NOSE PIN NP1038), phir "Send order".
+- Drawer mein peeli warnings na hon. Upar sirf ek line: "The norm limit does not apply to What Is Sold orders...".
+- Har piece mein left side par naam, code, Qty, aur Diamond piece mein sabse pehle "Diamond ... ct" ho. Right side par "NORM" ke neeche Norm, Stock, Incoming, Allowance hon, ya ek line ki wo kyun nahi hain.
+- "Create & Send" button chalu ho, norm bhara ho tab bhi.
+- Vendor group ke upar sirf vendor ka naam ho, "Account #" nahi. "Change vendor" ki list mein bhi sirf naam hon.
+- Kisi bhi page par checkbox tick karo: tick dabbe ke beech mein ho.
+- Ek order bhej ke dekho: vendor login mein wo order dikhe.
+
+**Step 9 (purane backup hatana, Step 8 theek hone ke baad):**
+```
+cd ~ && /usr/pgsql-17/bin/pg_restore -l erp-backup-2026-10-04c.dump > /dev/null && echo "Naya backup theek hai" && for f in erp-backup-*.dump; do [ "$f" = erp-backup-2026-10-04c.dump ] || rm -v "$f"; done; ls -lh erp-backup-*.dump; df -h ~ | tail -1
+```
+`rm` har purani file par poochhega, `y` dabana. Theek hai agar pehle `Naya backup theek hai` aaye aur aakhir mein sirf `erp-backup-2026-10-04c.dump` bache. `Naya backup theek hai` na aaye to kuch delete nahi hota: ruk jao aur screenshot bhejo.
+
+## Record: teesra publish
+
+| Step | Kab | Kya hua | Kisne kiya |
+|---|---|---|---|
+| Laptop: commit aur push | | abhi baaki | |
+| 0–9 | | abhi baaki | |

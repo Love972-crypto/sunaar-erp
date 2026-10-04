@@ -254,6 +254,33 @@ test('warehouse (sells = FALSE): uncapped at the gate, audited, and never writes
     assert.equal(draft.calls.some(({sql})=>sql.includes('INSERT INTO')),false,'a draft check writes nothing');
 });
 
+/* Owner decision 4-Oct-2026 (OWNER_DECISIONS batch 25): a What Is Sold replacement order is not
+   limited by the norm. Like a warehouse it skips mapping, scope, stock and the cap, writes no
+   commitment and audits the decision. Only the preview's staged dry run still reads the norm
+   figures, which What Is Sold shows as information. */
+test('a What Is Sold replacement order is uncapped at the gate, audited and never committed; a staged dry run still reads the norm',async()=>{
+    const replacement=setup({quantity:1000,order:{order_type:'replacement'},mappings:[]});
+    assert.deepEqual(await enforceOrderCapacityTx(replacement.client,{order:replacement.order,actor,commit:true}),[]);
+    assert.equal(replacement.calls.some(({sql})=>/INSERT INTO inventory\.order_commitments|vendor_product_norm_mappings|order_capacity_scopes|stock_snapshots/.test(sql)),false,
+        'no norm mapping, scope, stock or commitment is read or written for a replacement order');
+    const event=replacement.calls.find(({sql,params})=>sql.includes('INSERT INTO audit.stock_order_events')&&params[0]==='order_capacity_committed');
+    assert.deepEqual(JSON.parse(event.params[7]),{replacement:true,uncapped:true,branch_id:4},'the uncapped decision is audited as a replacement');
+    assert.ok(replacement.calls.some(({sql})=>sql.includes('pg_advisory_xact_lock')),'the capacity gate is still taken');
+
+    const over=setup({quantity:1000,order:{order_type:'replacement'}});
+    assert.deepEqual(await enforceOrderCapacityTx(over.client,{order:over.order,actor}),[],'1000 pcs over a norm of 10 is not refused');
+    const normal=setup({quantity:1000});
+    await assert.rejects(enforceOrderCapacityTx(normal.client,{order:normal.order,actor}),error=>error.code==='NORM_CAP_EXCEEDED','any other order stays capped');
+
+    const preview=setup({order:{order_type:'replacement'}});
+    const staged=[{id:null,order_id:-1,product_id:null,quantity:1000,snapshot_net_weight:5,snapshot_master_category:'gold-plain',snapshot_vendor_tag_id:'VT-3',source_line_key:'WIS:1'}];
+    await assert.rejects(enforceOrderCapacityTx(preview.client,{order:preview.order,actor,lock:false,newSubmission:true,lines:staged}),
+        error=>['NORM_CAP_EXCEEDED','PRODUCT_MAPPING_MISSING'].includes(error.code),'the preview still reads the norm, for information');
+
+    const empty=setup({order:{order_type:'replacement'},lines:[]});
+    await assert.rejects(enforceOrderCapacityTx(empty.client,{order:empty.order,actor,commit:true}),error=>error.code==='ORDER_EMPTY','an empty replacement order still refuses');
+});
+
 test('warehouse (sells = FALSE): permission, the active roster, trading and an empty order still refuse',async()=>{
     const outsider={account_type:'employee',sub:9,role:'branch_manager',branch_ids:[5]};
     const foreign=setup({branch:{sells:false}});
@@ -312,8 +339,11 @@ test('category mismatch and missing carat never fall back to net grams',async()=
 });
 
 test('failure details identify the piece: product, vendor product code and source line key', async () => {
-    const replacement = setup({ order: { order_type: 'replacement' }, mappings: [], lines: [{ id: 31, product_id: null, quantity: 1, snapshot_net_weight: 5, snapshot_master_category: 'pjws', snapshot_vendor_tag_id: 'VPC-991', source_line_key: '2026-09-01|N18|INV-7|TAG-9' }] });
-    await assert.rejects(enforceOrderCapacityTx(replacement.client, { order: replacement.order, actor }), (error) => {
+    /* A replacement line is checked only in the What Is Sold preview's staged dry run
+       (a stored replacement order is uncapped, owner decision 4-Oct-2026). */
+    const replacementLine = { id: 31, product_id: null, quantity: 1, snapshot_net_weight: 5, snapshot_master_category: 'pjws', snapshot_vendor_tag_id: 'VPC-991', source_line_key: '2026-09-01|N18|INV-7|TAG-9' };
+    const replacement = setup({ order: { order_type: 'replacement' }, mappings: [], lines: [replacementLine] });
+    await assert.rejects(enforceOrderCapacityTx(replacement.client, { order: replacement.order, actor, lock: false, newSubmission: true, lines: [replacementLine] }), (error) => {
         assert.equal(error.code, 'PRODUCT_MAPPING_MISSING');
         assert.deepEqual(error.details, { line_id: 31, product_id: null, vendor_product_code: 'VPC-991', source_line_key: '2026-09-01|N18|INV-7|TAG-9' });
         return true;

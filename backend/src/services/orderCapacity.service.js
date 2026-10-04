@@ -161,6 +161,12 @@ export const legacyLineDisposedSql = (orderId, lineId) => `EXISTS (SELECT 1 FROM
  * pass the showroom it counts for, e.g. COALESCE(o.branch_id,attr.branch_id). */
 export const warehouseBranchSql = (branchExpr) => `EXISTS (SELECT 1 FROM core.branches wb WHERE wb.id = ${branchExpr} AND wb.sells = FALSE)`;
 
+/* A What Is Sold replacement order (vendors.orders.order_type 'replacement') is not
+   limited by the norm and holds no commitment (owner decision 4-Oct-2026,
+   OWNER_DECISIONS batch 25), so its lines are never unreconciled legacy lines.
+   IS NOT DISTINCT FROM keeps an order without a type in every legacy query. */
+export const replacementOrderSql = (alias) => `${alias}.order_type IS NOT DISTINCT FROM 'replacement'`;
+
 /** SQL scalar: the showroom an order counts for, without a join: its own
  * branch, else the one a reviewer attributed (the value attributionJoinSql
  * exposes as attr.branch_id). `order` is the vendors.orders alias. */
@@ -344,13 +350,14 @@ const scopeMatchesSlab = (scope, slab, basis) => scope.state === 'active'
    showroom. A line without a recognisable category stays in: it may belong to
    any scope. An order of a warehouse (core.branches.sells = FALSE, owner rule
    1-Oct-2026) never holds an obligation: its lines get no commitment by design,
-   so it is left out (warehouseBranchSql). */
+   so it is left out (warehouseBranchSql), and so is a What Is Sold replacement
+   order (replacementOrderSql, owner decision 4-Oct-2026). */
 const LEGACY_LINE_SOURCE = `FROM vendors.orders o JOIN vendors.order_items oi ON oi.order_id=o.id
             LEFT JOIN inventory.order_commitments c ON c.order_line_id=oi.id
             ${attributionJoinSql('o')}
             WHERE (COALESCE(o.branch_id,attr.branch_id)=ANY($1::int[]) OR COALESCE(o.branch_id,attr.branch_id) IS NULL) AND o.id<>$2
               AND o.status<>ALL($3::text[]) AND c.id IS NULL AND NOT ${legacyLineDisposedSql('o.id', 'oi.id')}
-              AND NOT ${warehouseBranchSql('COALESCE(o.branch_id,attr.branch_id)')}
+              AND NOT ${warehouseBranchSql('COALESCE(o.branch_id,attr.branch_id)')} AND NOT ${replacementOrderSql('o')}
               AND (${categorySql('oi.snapshot_master_category')} IS NULL OR ${categorySql('oi.snapshot_master_category')}=ANY($4::text[]))`;
 
 /** Obligations that make a requested scope's incoming quantity unknown.
@@ -523,6 +530,15 @@ export const enforceOrderCapacityTx = async (client, { order, actor, commit = fa
         if (branch.sells === false) {
             if (commit) await writeStockOrderEventTx(client, { event: 'order_capacity_committed', actor, orderId: order.id,
                 after: { warehouse: true, uncapped: true, branch_id: Number(branch.id) } });
+            return [];
+        }
+        /* A What Is Sold replacement order is not limited by the norm and holds no
+           commitment (owner decision 4-Oct-2026, OWNER_DECISIONS batch 25). Only a
+           staged dry run, the What Is Sold preview, still reads the norm figures,
+           which that screen shows as information and never as a block. */
+        if (order.order_type === 'replacement' && !stagedLines) {
+            if (commit) await writeStockOrderEventTx(client, { event: 'order_capacity_committed', actor, orderId: order.id,
+                after: { replacement: true, uncapped: true, branch_id: Number(branch.id) } });
             return [];
         }
         // A reviewer-disposed legacy line is outside capacity or already represented in stock (OQ-07).
@@ -1280,6 +1296,11 @@ export const LEGACY_CLOSED_BRANCH_CODE = 'LEGACY_BRANCH_CLOSED_HISTORY_ONLY';
    attribution only. */
 export const LEGACY_WAREHOUSE_ORDER_CODE = 'LEGACY_WAREHOUSE_ORDER_UNCAPPED';
 
+/* Owner decision 4-Oct-2026 (OWNER_DECISIONS batch 25): a What Is Sold
+   replacement order is not limited by the norm and holds no obligation, so a
+   legacy review of one is refused with this code. No legacy reader lists it. */
+export const LEGACY_REPLACEMENT_ORDER_CODE = 'LEGACY_REPLACEMENT_ORDER_UNCAPPED';
+
 /** The showroom a legacy review works against: the order's own, or the one
  *  being attributed, from the active roster (branchForOrderTx) as before.
  *  Only when an attribution names a showroom the active roster does not hold
@@ -1334,7 +1355,9 @@ export const closedShowroomLegacyPlan = (plan) => plan.map((line) => {
  * own or already-attributed order is refused LEGACY_WAREHOUSE_ORDER_UNCAPPED
  * (409); an order recorded without a showroom may be attributed to it, which
  * previews { warehouse: true, uncapped: true, lines: [] } and applies the
- * attribution only (no commitment row, no disposition). */
+ * attribution only (no commitment row, no disposition). A What Is Sold
+ * replacement order (owner decision 4-Oct-2026) is refused
+ * LEGACY_REPLACEMENT_ORDER_UNCAPPED (409) before anything is read or written. */
 export const reviewLegacyOrderCommitments = async (orderId, input = {}, actor) => {
     assertReviewer(actor);
     const orderKey = numericId(orderId, 'Order ID');
@@ -1347,6 +1370,10 @@ export const reviewLegacyOrderCommitments = async (orderId, input = {}, actor) =
         if (!orderResult.rowCount) throw capacityFailure('ORDER_NOT_FOUND','Order not found.',{},404);
         const order = orderResult.rows[0];
         if (TERMINAL.includes(order.status)) throw capacityFailure('ORDER_NOT_COMMITTED','Only an existing incoming or commercially completed order needs legacy reconciliation.');
+        if (order.order_type === 'replacement') {
+            throw capacityFailure(LEGACY_REPLACEMENT_ORDER_CODE, 'This is a What Is Sold order, which is not limited by the norm, so it has nothing to reconcile.',
+                { order_id: Number(order.id), replacement: true, uncapped: true });
+        }
         const target = await legacyReviewBranchTx(client, order, request.attributedBranchId);
         // U200 (b): an attribution may name a since-closed showroom, for history only.
         const branch = await legacyReviewBranchRowTx(client, order, target.branchId, actor);
@@ -1553,11 +1580,12 @@ export const reviewVendorNormMapping = async (input, actor) => {
    24-Sep bulk review of catalogue products: the active PCS norm product whose
    name is the piece's product name, in the piece's category (the lowest id if
    two share both). A code that already has a mapping row, active or retired,
-   is left as it is; a name that matches no norm product stays unmapped, and
-   the send is refused with PRODUCT_MAPPING_MISSING as before. The mapping is
-   recorded as reviewed by the person sending, with AUTO_MAPPING_REASON. A
-   preview runs this inside its own transaction and rolls it back with
-   everything else; only a send keeps it. */
+   is left as it is; a name that matches no norm product stays unmapped. The
+   mapping is recorded as reviewed by the person sending, with
+   AUTO_MAPPING_REASON. Since batch 25 (same day) a What Is Sold order is not
+   limited by the norm, so only the What Is Sold preview runs this, to show a
+   piece's norm figures; it rolls the mapping back with everything else, and
+   a send writes no mapping. */
 export const AUTO_MAPPING_REASON = 'Auto review: the sold design name matches the norm product (What Is Sold).';
 
 /** groups: [{ vendorId, lines: [{ vendorProductCode, productName, category }] }]
@@ -2062,7 +2090,7 @@ const readinessSnapshot = (actor, { now, reviewer }) => {
                 ${attributionJoinSql('o')}
               WHERE COALESCE(o.branch_id,attr.branch_id)=b.id AND o.status<>ALL($3::text[]) AND c.id IS NULL
                 AND NOT ${legacyLineDisposedSql('o.id', 'oi.id')}
-                AND NOT ${warehouseBranchSql('COALESCE(o.branch_id,attr.branch_id)')}) AS legacy_unreconciled_orders,
+                AND NOT ${warehouseBranchSql('COALESCE(o.branch_id,attr.branch_id)')} AND NOT ${replacementOrderSql('o')}) AS legacy_unreconciled_orders,
             (SELECT COALESCE(SUM(c.committed_pcs-c.cancelled_pcs-c.reflected_pcs),0)::int FROM inventory.order_commitments c
                 JOIN inventory.order_capacity_scopes s ON s.id=c.scope_id WHERE s.branch_id=b.id) AS outstanding_commitment_pcs
             FROM unnest($1::int[]) AS b(id)`, [ids, now, TERMINAL]) : { rows: [] };
@@ -2328,7 +2356,7 @@ const LEGACY_REVIEW_SOURCE = `WITH legacy AS (
         ${attributionJoinSql('o')}
         WHERE o.status<>ALL($1::text[])
           AND ($2::int IS NULL OR COALESCE(o.branch_id,attr.branch_id)=$2::int OR COALESCE(o.branch_id,attr.branch_id) IS NULL)
-          AND NOT ${warehouseBranchSql('COALESCE(o.branch_id,attr.branch_id)')}
+          AND NOT ${warehouseBranchSql('COALESCE(o.branch_id,attr.branch_id)')} AND NOT ${replacementOrderSql('o')}
         GROUP BY o.id HAVING COUNT(l.id) FILTER (WHERE l.uncommitted AND NOT l.disposed)>0
             OR (o.status='completed' AND COUNT(l.id) FILTER (WHERE l.baseline_less_pcs>0)>0)
     )`;

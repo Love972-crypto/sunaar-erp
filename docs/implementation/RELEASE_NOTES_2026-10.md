@@ -67,3 +67,15 @@ Sources: `web/src/pages/crm/SchemeCalling.jsx` and `web/src/pages/crm/schemeCall
 - **Photos:** open a piece and choose "Add photos" to add up to 5. The vendor sees them on the order (and the first one in the order PDF). A photo can be removed; the screen asks first.
 
 Sources: `web/src/pages/sales/WhatIsSold.jsx` and `components/WhatIsSoldPhotos.jsx`, `backend/src/services/whatIsSold.service.js`, `orderCapacity.service.js`, `whatIsSoldPhotos.service.js`, `vendorOrder.service.js`. Owner decisions: `OWNER_DECISIONS_2026-09-14.md`, batch 24.
+
+## What Is Sold: no norm limit, cleaner send screen (owner request, 4-Oct-2026 evening)
+
+- **The norm no longer stops a What Is Sold order.** Pieces over the norm, or with no norm set up, are sent. Their norm figures (Norm, Stock, Incoming, Allowance) are shown beside each piece for information only.
+- **Send screen:** the yellow notices per showroom are gone. One line says the norm limit does not apply. If a piece cannot be sent, one red line appears, and "See why" opens the reasons in a window.
+- **Each piece:** left side, what is ordered; right side, its norm figures. A diamond piece shows its carat first, a PJWS piece its net weight first, on the send screen and in the piece details.
+- **Vendor name:** capital or small letters, extra spaces and dots no longer stop the vendor being found: "Vipin Pvt jewellrs" finds "VIPIN PVT JEWELLRS", and "S.K. Jewellers" finds "SK JEWELLERS". A different spelling is still not matched.
+- **No account numbers** ("Account #72") on What Is Sold, including the Change vendor list.
+- **Checkboxes:** the tick sits in the middle of the box on every page.
+- To know: these orders are not counted as "Incoming" on the norm screens or in the "Open pieces by vendor and age" card, and receiving them by stock receipt is not available yet (as for warehouse orders).
+
+Sources: `web/src/pages/sales/WhatIsSold.jsx`, `web/src/anvatrix/layer.css`, `backend/src/services/orderCapacity.service.js`, `vendorOrder.service.js`, `whatIsSold.service.js`. Owner decisions: `OWNER_DECISIONS_2026-09-14.md`, batch 25.

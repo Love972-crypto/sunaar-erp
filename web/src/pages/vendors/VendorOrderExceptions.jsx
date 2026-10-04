@@ -506,8 +506,9 @@ const OpenPiecesByVendorAge = ({ query: ageingQ, filters, enabled }) => {
                     Stronger shading means more pieces. Age is counted in days since the order was sent to the vendor
                     {data?.as_of ? `, as of ${istDateTime(data.as_of)}` : ''}; pieces with no sent date, including orders
                     still awaiting approval, are under No date recorded.
-                    Committed order lines only: a line without a commitment has no known open pieces and is listed under
-                    Old orders to review.
+                    Committed order lines only. A line without a commitment has no known open pieces: an old one is listed
+                    under Old orders to review, and a What Is Sold or warehouse order, which holds none by design, is not
+                    counted here (its order still shows in the stages and the overdue lists).
                 </p>
             </div>
         </Section>);

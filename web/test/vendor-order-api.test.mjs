@@ -41,9 +41,13 @@ test('the readiness notice and its helpers live in CapacityReadinessNotice.jsx',
     /* `from\s*'`: the rebuilt drawer wraps the import so `from` ends a line
        (formatting only; the module and its path are unchanged). */
     const fromModule = /from\s*'(\.\/|\.\.\/vendor\/|\.\.\/\.\.\/components\/vendor\/)CapacityReadinessNotice\.jsx'/;
-    for (const [label, source] of [['NormOrderDrawer', drawerSource], ['VendorCartDrawer', cartSource], ['WhatIsSold', wisSource]]) {
+    for (const [label, source] of [['NormOrderDrawer', drawerSource], ['VendorCartDrawer', cartSource]]) {
         assert.match(source, fromModule, `${label} imports the readiness module`);
     }
+    /* Owner decision 4-Oct-2026 (OWNER_DECISIONS batch 25): a What Is Sold order is not
+       limited by the norm, so What Is Sold no longer shows the ordering-readiness notice. */
+    assert.doesNotMatch(wisSource, fromModule, 'What Is Sold has no readiness gate');
+    assert.doesNotMatch(wisSource, /orderingReadiness\(\)/);
     assert.doesNotMatch(wisSource, /from '\.\.\/\.\.\/components\/stock\/NormOrderDrawer\.jsx'/, 'What Is Sold no longer imports the drawer');
     /* PREMISE CHANGE, stated openly (24-Sep-2026): the Cursor rebuild deleted
        components/stock/NormOrderDrawer.css (its rules now live in
