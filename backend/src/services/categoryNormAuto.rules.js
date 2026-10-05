@@ -11,7 +11,9 @@
  * - The same pass reports counted / total slabs (categoryProductAutoNormSlabs)
  *   so a partial norm can be disclosed, never passed off as complete.
  *
- * MFG-mode keeps the stricter "every parent slab" SQL; see categoryNormRead.
+ * MFG mode uses the same usableSlab predicate in categoryNormRead.service.js
+ * (since 5-Oct-2026, OWNER_DECISIONS batch 26), summed over every slab of the
+ * category's active products, and reports counted / total the same way.
  */
 const usableAvg = (avg) => {
     if (avg == null || avg === '') return false;

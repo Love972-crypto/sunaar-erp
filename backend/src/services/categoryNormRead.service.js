@@ -3,7 +3,11 @@ import { stockNumericSql, stockSumSql } from './stockReporting.rules.js';
 
 const MAIN = new Set(['gold-plain', 'diamond-jewellery', 'pjws', 'others']);
 const quote = value => `"${String(value).replace(/"/g, '""')}"`;
-const nameKey = value => String(value ?? '').trim().toUpperCase() || '(BLANK)';
+/* The JS twin of keySql below: BTRIM strips spaces only, so this does too. A
+   JS trim() also strips a tab or a no-break space, so a POS name such as
+   "RING<tab>" was keyed apart in SQL but as RING here: its own stock was lost
+   and RING's counted twice (audit of 5-Oct-2026). */
+const nameKey = value => String(value ?? '').replace(/^ +| +$/g, '').toUpperCase() || '(BLANK)';
 const keySql = expression => `UPPER(COALESCE(NULLIF(BTRIM(${expression}::text),''),'(BLANK)'))`;
 const signedNumeric = expression => `(CASE WHEN BTRIM(${expression}::text) ~ '^-?[0-9]+([.][0-9]+)?$' THEN BTRIM(${expression}::text)::numeric ELSE NULL END)`;
 const put = (map, product, branch, value) => { (map[product] ??= {})[branch] = value; };
@@ -97,11 +101,15 @@ export const readCategoryNormGrid = stockReport(async ({ main_category: main, no
     if (has('inventory.stock_norm_slabs', ['id', 'product_id', 'avg_weight'])
         && has(normTable, ['slab_id', 'branch_id', 'norm_pcs', ...(type === 'mfg_type' ? ['mfg_type_id'] : [])])) {
         const parentIds = allProducts.filter(product => product.norm_type === 'product' && product.is_active === true && product.parent_product_id == null).map(product => product.id);
-        /* Product AUTO NORM = Σ(norm_pcs × avg_weight) over complete pairs only.
+        /* AUTO NORM = Σ(norm_pcs × avg_weight) over complete pairs only.
            Mirrors categoryProductAutoNorm / product-editor NORM WEIGHT: skip a
            slab that lacks pcs or usable avg; do not wipe siblings. Null only
            when zero complete pairs exist (SUM FILTER yields NULL). No invented
-           grams. MFG keeps the stricter every-slab rule below.
+           grams. Since 5-Oct-2026 an MFG type follows the same rule over every
+           slab of the category's active products: its old every-slab rule left
+           the MFG Type Norms tab "Not available" unless that type had a target
+           on every slab of every product, so its totals were empty (owner
+           request, OWNER_DECISIONS batch 26).
 
            Disclosure (24-Sep-2026): a norm made of 3 of 5 slabs understates what
            the showroom needs, so the same row also reports how many slabs were
@@ -119,18 +127,17 @@ export const readCategoryNormGrid = stockReport(async ({ main_category: main, no
                 FROM inventory.stock_norm_slabs s CROSS JOIN UNNEST($2::integer[]) b(branch_id)
                 LEFT JOIN inventory.stock_norm_values v ON v.slab_id=s.id AND v.branch_id=b.branch_id
                 WHERE s.product_id=ANY($1::integer[]) GROUP BY s.product_id,b.branch_id`
-            : `SELECT m.mfg_type_id AS product_id,b.branch_id, CASE WHEN COUNT(v.norm_pcs)<>COUNT(*) OR COUNT(s.avg_weight)<>COUNT(*)
-                OR BOOL_OR(v.norm_pcs<0 OR s.avg_weight<0 OR s.avg_weight::text IN ('NaN','Infinity','-Infinity'))
-                THEN NULL ELSE SUM(v.norm_pcs::numeric*s.avg_weight)::text END AS auto_norm
+            : `SELECT m.mfg_type_id AS product_id,b.branch_id,
+                SUM(v.norm_pcs::numeric*s.avg_weight) FILTER (WHERE ${usableSlab})::text AS auto_norm,
+                COUNT(*) FILTER (WHERE ${usableSlab})::integer AS norm_slabs_counted,
+                COUNT(*)::integer AS norm_slabs_total
                 FROM inventory.stock_norm_slabs s CROSS JOIN UNNEST($2::integer[]) b(branch_id) CROSS JOIN UNNEST($1::integer[]) m(mfg_type_id)
                 LEFT JOIN inventory.stock_norm_mfg_values v ON v.slab_id=s.id AND v.branch_id=b.branch_id AND v.mfg_type_id=m.mfg_type_id
                 WHERE s.product_id=ANY($3::integer[]) GROUP BY m.mfg_type_id,b.branch_id`;
         const values = (await db.query(query, type === 'product' ? [configuredIds, ids] : [configuredIds, ids, parentIds])).rows;
         for (const row of values) {
             put(autoNorms, row.product_id, row.branch_id, row.auto_norm);
-            /* MFG rows carry no counts: that rule is all-or-nothing, so a
-               non-null MFG norm is always complete. */
-            if (type === 'product') put(autoNormSlabs, row.product_id, row.branch_id, { counted: row.norm_slabs_counted, total: row.norm_slabs_total });
+            put(autoNormSlabs, row.product_id, row.branch_id, { counted: row.norm_slabs_counted, total: row.norm_slabs_total });
         }
     } else warnings.push('Auto norms need stored slab averages and piece targets. Missing configuration remains not set.');
 
@@ -162,9 +169,9 @@ export const readCategoryNormGrid = stockReport(async ({ main_category: main, no
                 carat: (nameCounts.get(nameKey(product.name)) || 0) > 1 ? null : row.carat, completeness: 'unverified' });
         }
     } else warnings.push('The previous financial year sales source or its required fields are unavailable.');
-    /* autoNormSlabs[p][b]: { counted, total } slabs behind a product-mode auto
-       norm, or null (no slabs, unconfigured, or MFG mode). counted < total means
-       the auto norm is partial; counted 0 always pairs with a null auto norm. */
+    /* autoNormSlabs[p][b]: { counted, total } slabs behind an auto norm (product
+       or MFG type), or null (no slabs, unconfigured). counted < total means the
+       auto norm is partial; counted 0 always pairs with a null auto norm. */
     return { products, branches, norms, actuals, actualStates, autoNorms, autoNormSlabs, sales,
         // Category weight/carat targets are for monitoring; ordering limits use Product PCS norms.
         meta: { main_category: main, norm_type: type, unit, productColumn, weightColumn, snapshotDate: date, capacityRelevant: false,

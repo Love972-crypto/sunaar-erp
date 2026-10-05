@@ -11,6 +11,12 @@ test('canonical drill tuple preserves zero slab bounds and ignores irrelevant pr
     assert.deepEqual(drillFilters({ slabMin: 0, slabMax: '5.5', branchId: 2, product: ' RING ', ignored: 'secret' }),
         { product: 'RING', branchId: '2', slabMin: '0', slabMax: '5.5' });
 });
+/* 5-Oct-2026: a POS name ending in a tab or a no-break space is its own Category Norms row,
+   so its drill keeps that character, as the SQL TRIM it is matched with does. */
+test('a product or MFG name loses its edge spaces only; other filters still trim', () => {
+    assert.deepEqual(drillFilters({ product: ' RING\t', mfgType: 'CAST\u00a0 ', branchCode: ' PRA\t' }),
+        { product: 'RING\t', mfgType: 'CAST\u00a0', branchCode: 'PRA' });
+});
 test('same tag in two branches and distinct actual IDs do not collapse', () => {
     assert.notEqual(drillRowId(row(1)), drillRowId(row(2)));
     assert.notEqual(drillRowId(row(1)), drillRowId(row(1, 3)));

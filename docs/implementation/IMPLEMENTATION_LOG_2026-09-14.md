@@ -4101,3 +4101,35 @@ Files: `backend/src/services/orderCapacity.service.js`, `orderExceptions.service
 
 - Phase 2 of the uncapped orders (warehouse and now What Is Sold): stock receipts and post-confirm line cancel of lines without a commitment.
 - A What Is Sold piece is not Incoming for the norm drawer; if double orders appear, Incoming could count open replacement lines by design code.
+
+## 5 October 2026 - Category Norms totals: DIFFERENCE = ACTUAL − AUTO NORM
+
+**Status:** implemented and tested locally. **Verified:** no. Nothing was checked on real data, and nothing was deployed by the AI. The owner's words and decisions D1 to D5 are in `OWNER_DECISIONS_2026-09-14.md`, batch 26.
+
+### Implemented
+
+1. `categoryNormTotals` (`web/src/pages/stock/categoryNormModel.js`): each total sums AUTO NORM and ACTUAL over the cells that show a difference (`cellDifference`, unchanged) and sets DIFFERENCE to ACTUAL − AUTO NORM (`normDifference`, exact decimals). A total with no such cell sums every shown norm and actual and has no difference. `compared`, `cells`, `partialNorms`, `complete` and the sales sums are unchanged. The page reads every total through the same accessor as before (`totalDifference`, `categoryNormCoverage.js`), so the desktop matrix, the TOTAL column and row, the grand total and the phone view all follow the rule.
+2. The tooltips of the three kinds of total (`StockCategoryNorms.jsx`) say what they count. No text was added to the page itself (owner rule of 24-Sep, "faltu text nahi chahiye").
+3. **Full figures (F1).** `normValueLabel` prints every figure below 100 crore in full with Indian grouping; the lakh shorthand at 1,00,000 is gone.
+4. **Row TURN totals (F2).** `rowTurnTotals(grid, product, weightField)` adds the TURN SALES (each cell rounded up, signs kept) and the TURN WEIGHT/CARAT exactly as each cell prints it (3 decimals, half-expand); the TOTAL column passes it to the cell renderer as `turnTotal`.
+5. **MFG Type Norms (F3).** `categoryNormRead.service.js`: the MFG auto norm uses the product-mode predicate (`usableSlab`) and reports `{ counted, total }` like a product, instead of being null unless the type had a target on every slab of every active product. The web decoder now refuses a norm without its counts in both modes.
+6. **POS names (F4).** `nameKey` strips spaces only, the twin of SQL `BTRIM`, so a name ending in a tab or no-break space keeps its own row. Its drill-down keeps that character too: `drillFilters` (web) and the stock drill's product and MFG filters (`stockNameText`, `stock.controller.js`) strip spaces only.
+7. **After the review.** A total with nothing to compare never adds the warehouse or a not-trading showroom when it has a selling, trading cell: only the warehouse column and a not-trading column sum their own figures, and when nothing on the page compares, the grand total is the plain sums of the selling, trading showrooms. The tooltips say so. `categoryNormAuto.rules.js` comment and the test headers were brought up to date.
+
+Files: `web/src/pages/stock/categoryNormModel.js`, `categoryNormCoverage.js` (comment), `StockCategoryNorms.jsx` (tooltips), `backend/src/services/categoryNormRead.service.js`, `categoryNormAuto.rules.js` (comment), `stockReporting.rules.js` (`stockNameText`), `backend/src/controllers/stock.controller.js` (drill name filters), `web/src/components/stock/stockDrilldownModel.js` (`drillFilters`); tests `web/test/category-norm.test.mjs`, `category-norm-coverage.test.mjs`, `web/test/category-norm.browser.mjs`, `web/test/stock-drill.test.mjs`, `backend/test/categoryNormRead.postgres.test.js`, `backend/test/stockReportingRules.test.js`. Documents: OWNER_DECISIONS batch 26, RELEASE_NOTES_2026-10, `docs/deploy/PUBLISH_STEPS_2026-10-05.md`.
+
+### Tested
+
+| Check | Result |
+|---|---|
+| Whole backend runner, safe loopback environment, after the review fixes | Exit 0. **179 files, 1,859 tests, 1,574 pass, 0 fail, 285 skip** (PostgreSQL suites, no test database) |
+| Web unit tests, `npm test` | **883 pass, 0 fail** (new: full figures, row TURN totals with the printed rounding, the nothing-compares grand total, the drill name filter) |
+| `npx vite build` into a scratch folder | Exit 0, 407 modules |
+| `categoryNormRead.postgres.test.js` replayed on PGlite (a scratch copy; app pool and fixture client on one PGlite session) | **13 of 14 subtests pass, 1 skipped** (the concurrent-snapshot one needs two sessions). Includes the new MFG expectations (2 × 1.123456789012345678, counted 1 of 4) and the new POS-name subtest, which fails with the old `trim()` key and passes with the fix |
+| Browser fixtures | `category-norm` **pass** at 8 widths; it now reads the grand total on screen: AUTO NORM 100.000 g, ACTUAL WEIGHT 70.123 g, DIFFERENCE -29.877 g (was 340 g of norm under the 24-Sep rule), and the missing-source showroom's total: 80.000 g, Not available, Not available. `norm-orders` **pass**. `stock-reporting` **fails** at its Stock Dashboard date step: it clicks day 12 expecting September 2026 and, with today in October, picks 12-Oct; that page was not changed (date-dependent fixture, left for its owner) |
+| Audit of every Category Norms total (5 auditors, each finding checked by a skeptic) | 22 findings confirmed: the owner's "Diff ≠ Actual − Norm" (fixed by D1 to D3), F1 to F4 (fixed), and the items listed in batch 26 as found and left for the owner |
+| Independent review of the change (3 reviewers, each finding checked by a skeptic) | 9 findings confirmed, 0 refuted, all fixed: TURN WEIGHT rounding, the grand total when nothing compares, the drill of a name with a tab, the MFG decoder contract, two missing test pins, two stale comments, the stale test headers |
+
+### Not run
+
+- Anything on real data: the owner's current figures were not read (production is never queried by the AI).

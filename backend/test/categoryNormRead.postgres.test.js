@@ -86,6 +86,23 @@ test('owned PostgreSQL category norms: readonly configuration, source proof, uni
             assert.equal(diamond.actuals[4][4], '0.333333333333333333'); assert.ok(!diamond.products.some(product => product.name === 'RING'));
             const unclassified = other.products.find(product => product.name === 'UNKNOWN'); assert.equal(other.actuals[unclassified.id][4], '2.5');
         });
+        /* Audit of 5-Oct-2026: the JS name key used trim(), which also strips a tab or a
+           no-break space, while SQL BTRIM strips spaces only. A POS name "RING<tab>" was
+           then shown as a second RING row repeating RING's stock, and its own stock was lost. */
+        await t.test('a POS name with a trailing tab or no-break space keeps its own row and never repeats a clean product', async () => {
+            await client.query(`INSERT INTO inventory.stock_snapshots(snapshot_date,_tag_id,_branch_id,_category,_main_category,"Product","MFG_Type","NW","Carat") VALUES
+                ($1,'W1',4,'GOLD','gold-plain',$2,'CAST','3','0'),($1,'W2',4,'GOLD','gold-plain',$3,'CAST','0.75','0')`, [date, 'RING\t', 'NOSE PIN\u00a0']);
+            try {
+                const result = await read();
+                assert.equal(result.actuals[1][4], '1.234567890123456789', 'RING keeps its own stock only');
+                const tabbed = result.products.find(product => product.name === 'RING\t');
+                const spaced = result.products.find(product => product.name === 'NOSE PIN\u00a0');
+                assert.equal(tabbed?.configured, false); assert.equal(result.actuals[tabbed.id][4], '3', 'its own 3 g, not RING\'s');
+                assert.equal(spaced?.configured, false); assert.equal(result.actuals[spaced.id][4], '0.75', 'its own stock, never a false 0');
+            } finally {
+                await client.query("DELETE FROM inventory.stock_snapshots WHERE _tag_id IN ('W1','W2')");
+            }
+        });
         await t.test('carats never fall back to grams and malformed known-group measurements remain unknown', async () => {
             await client.query('ALTER TABLE inventory.stock_snapshots RENAME COLUMN "Carat" TO "AbsentCarat"');
             const result = await read('diamond-jewellery'); assert.equal(result.actuals[4][4], null); assert.equal(result.meta.weightColumn, null); assert.equal(result.meta.unit, 'ct');
@@ -97,7 +114,15 @@ test('owned PostgreSQL category norms: readonly configuration, source proof, uni
         await t.test('stored norm/average precision and explicit zero survive; missing norm/average stays not set', async () => {
             const result = await read(); assert.equal(result.norms[1][4], '4.123456789012345678'); assert.equal(result.autoNorms[1][4], '3.370370367037037034');
             assert.equal(result.autoNorms[5][4], null); assert.equal(result.autoNorms[1][5], null); assert.equal(result.autoNorms[6][4], '0'); assert.equal(result.norms[6][4], '0');
-            const mfg = await read('gold-plain', { norm_type: 'mfg_type' }); assert.equal(mfg.autoNorms[20][4], null, 'Sparse MFG cells do not silently imply zero on other configured slabs.');
+            /* PREMISE CHANGED OPENLY (5-Oct-2026, OWNER_DECISIONS batch 26): an MFG type now sums the
+               slabs that have its target, as a product does. CAST has 2 pcs on slab 11 (1.123456789012345678)
+               at showroom 4 and no target on the other three slabs: 2 × 1.123456789012345678, counted 1 of 4.
+               A slab without a target is still never read as zero; it is left out and disclosed in the count. */
+            const mfg = await read('gold-plain', { norm_type: 'mfg_type' });
+            assert.equal(mfg.autoNorms[20][4], '2.246913578024691356');
+            assert.deepEqual(mfg.autoNormSlabs[20][4], { counted: 1, total: 4 });
+            assert.equal(mfg.autoNorms[20][5], null, 'no target at all: null, never 0');
+            assert.deepEqual(mfg.autoNormSlabs[20][5], { counted: 0, total: 4 });
         });
         /* Partial-norm disclosure (24-Sep-2026): product-mode auto norms skip
            incomplete slabs, so each cell also reports counted / total slabs from
@@ -130,9 +155,10 @@ test('owned PostgreSQL category norms: readonly configuration, source proof, uni
                     if (slabs) assert.equal(slabs.counted === 0, value === null, `${product.name}@${branch.id}`);
                     else assert.equal(value, null, `${product.name}@${branch.id}`);
                 }
-                // MFG mode keeps its all-or-nothing rule and reports no counts.
+                // MFG mode (since 5-Oct-2026, batch 26) follows the same rule and reports its counts: PARTIAL's
+                // five slabs carry no CAST target, so they add to the total only.
                 const mfg = await read('gold-plain', { norm_type: 'mfg_type' });
-                assert.equal(mfg.autoNorms[20][4], null); assert.equal(mfg.autoNormSlabs[20][4], null);
+                assert.equal(mfg.autoNorms[20][4], '2.246913578024691356'); assert.deepEqual(mfg.autoNormSlabs[20][4], { counted: 1, total: 9 });
             } finally {
                 await client.query('DELETE FROM inventory.stock_norm_values WHERE slab_id BETWEEN 41 AND 45; DELETE FROM inventory.stock_norm_slabs WHERE product_id=40; DELETE FROM inventory.stock_norm_products WHERE id=40');
             }

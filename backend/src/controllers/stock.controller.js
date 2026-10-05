@@ -9,7 +9,7 @@
 
 import * as XLSX from 'xlsx';
 import { stockReadDb as pool, stockContext, stockReport, stockTradingSql } from '../services/stockReadContext.service.js';
-import { stockDate, stockText, stockNumericSql, stockSumSql, stockDecimal, stockNumber } from '../services/stockReporting.rules.js';
+import { stockDate, stockText, stockNameText, stockNumericSql, stockSumSql, stockDecimal, stockNumber } from '../services/stockReporting.rules.js';
 import { appendReportInfoSheet, exportId, exportText } from '../utils/exportMeta.js';
 import { reportingSelection } from '../services/reportingScope.service.js';
 import { dateOnly } from '../utils/dateOnly.js';
@@ -142,8 +142,9 @@ const stockColumnMap = (columns, cat) => {
 
 const numericExprFor = column => stockNumericSql(column);
 
-const addExactTextFilter = (state, column, value, blankLabels = []) => {
-    const clean = stockText(value,'Filter');
+const addExactTextFilter = (state, column, value, blankLabels = [], { name = false } = {}) => {
+    /* A product or MFG name strips spaces only, like the TRIM it is compared with. */
+    const clean = name ? stockNameText(value,'Filter') : stockText(value,'Filter');
     if (!clean) return state;
     if (!column) throw Object.assign(new Error('The selected filter is not available in this snapshot.'),{status:400});
     const q = quoteIdent(column);
@@ -285,10 +286,10 @@ const byCategorySelection = async (req) => {
         }
 
         const filterState = { whereSql, params, nextIdx };
-        addExactTextFilter(filterState, cols.product, req.query.product);
+        addExactTextFilter(filterState, cols.product, req.query.product, [], { name: true });
         addCoalescedTextFilter(filterState, [cols.vendor, cols.vendorFallback], req.query.vendor);
         addExactTextFilter(filterState, cols.karat, req.query.karat);
-        addExactTextFilter(filterState, cols.mfgType, req.query.mfgType);
+        addExactTextFilter(filterState, cols.mfgType, req.query.mfgType, [], { name: true });
 
         const branchId = req.query.branchId == null ? null : Number(stockText(req.query.branchId,'Showroom'));
         if (branchId !== null && (!Number.isSafeInteger(branchId) || branchId <= 0)) throw Object.assign(new Error('Choose a valid showroom.'),{status:400});

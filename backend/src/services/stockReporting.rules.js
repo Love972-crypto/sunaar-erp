@@ -14,6 +14,14 @@ export const stockText = (value, label = 'Search', max = 120) => {
     if (typeof value !== 'string' || value.length > max) throw Object.assign(new Error(`${label} is invalid.`), { status: 400 });
     return value.trim();
 };
+/* A stock product or MFG name to compare with SQL TRIM/BTRIM, which strips spaces
+   only. A JS trim() would also strip a tab or a no-break space and match another
+   POS name (the Category Norms drill, 5-Oct-2026). */
+export const stockNameText = (value, label = 'Search', max = 120) => {
+    if (value == null) return '';
+    if (typeof value !== 'string' || value.length > max) throw Object.assign(new Error(`${label} is invalid.`), { status: 400 });
+    return value.replace(/^ +| +$/g, '');
+};
 export const stockCalendarDay = dateOnly;
 export const stockNumber = value => !['number','string'].includes(typeof value) || (typeof value==='string' && !value.trim()) || !Number.isFinite(Number(value)) ? null : Number(value);
 export const stockDecimal = value => stockNumber(value) == null ? null : String(value);

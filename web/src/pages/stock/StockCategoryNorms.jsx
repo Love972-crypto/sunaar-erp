@@ -23,7 +23,7 @@ import { canEditNormStructure, canExportStock, filterAllowedBranches } from '../
 import { IconEye, IconEyeOff } from '../../components/ui/Icons.jsx';
 import { stockToday, stockCoverageText } from '../../utils/stockReporting.js';
 import { normMfgActorKey as normActorKey } from './normMfgEditorModel.js';
-import { normDecimal, normValueTitle, normValueLabel, normSourceLabel, normTurnValue, categoryNormTotals, decodeCategoryNormGrid, confirmNormVisibility, cellDifference } from './categoryNormModel.js';
+import { normDecimal, normValueTitle, normValueLabel, normSourceLabel, normTurnValue, categoryNormTotals, decodeCategoryNormGrid, confirmNormVisibility, cellDifference, rowTurnTotals } from './categoryNormModel.js';
 import { totalDifference } from './categoryNormCoverage.js';
 import { prettyDate } from '../../utils/numberFormat.js';
 
@@ -159,6 +159,9 @@ export const StockCategoryNorms = () => {
         drillTitle,
         autoNormTitle,
         sourceState,
+        /* A row TOTAL passes the sum of its cells' turn figures (rowTurnTotals);
+           a cell works its own out from its sales. */
+        turnTotal = null,
     }) => {
         const unit       = meta.unit;
         const isDiamondCt = isDiamond;
@@ -166,7 +169,8 @@ export const StockCategoryNorms = () => {
         const saleQty = salesMetric?.qty ?? null;
         const saleWt = (isDiamondCt ? salesMetric?.carat : salesMetric?.netWeight) ?? null;
         const d = Number(divisor) > 0 ? Number(divisor) : null;
-        const turnQty = normTurnValue(saleQty, d, true), turnWt = normTurnValue(saleWt, d);
+        const turnQty = turnTotal ? turnTotal.qty : normTurnValue(saleQty, d, true);
+        const turnWt = turnTotal ? turnTotal.weight : normTurnValue(saleWt, d);
         const salesZero = normDecimal(saleQty) !== null && normDecimal(saleWt) !== null && Number(saleQty) === 0 && Number(saleWt) === 0;
         return (
             <div className="ng-stack ng-stack-2col is-viewing">
@@ -224,7 +228,7 @@ export const StockCategoryNorms = () => {
                                 <span className="ng-row-label">TURN SALES ≈ (÷ {d})</span>
                                 <span className="ng-row-value ng-turn-pcs"
                                       data-unknown={normDecimal(turnQty) === null || undefined}
-                                      title={`Approximate: signed sale pieces ÷ ${d}, rounded up. Source: ${normValueTitle(saleQty, 'pcs')}`}>
+                                      title={turnTotal ? `Sum of the TURN SALES of this row, each showroom rounded up. Sale pieces: ${normValueTitle(saleQty, 'pcs')}` : `Approximate: signed sale pieces ÷ ${d}, rounded up. Source: ${normValueTitle(saleQty, 'pcs')}`}>
                                     {withUnit(fmt(turnQty, 0), turnQty, 'pcs')}
                                 </span>
                             </div>
@@ -232,7 +236,7 @@ export const StockCategoryNorms = () => {
                                 <span className="ng-row-label">TURN {wtLabel.toUpperCase()} ≈ (÷ {d})</span>
                                 <span className="ng-row-value ng-turn-wt"
                                       data-unknown={normDecimal(turnWt) === null || undefined}
-                                      title={`Approximate: signed sale ${wtLabel.toLowerCase()} ÷ ${d}. Source: ${normValueTitle(saleWt, unit)}`}>
+                                      title={turnTotal ? `Sum of the TURN ${wtLabel.toUpperCase()} of this row. Sale ${wtLabel.toLowerCase()}: ${normValueTitle(saleWt, unit)}` : `Approximate: signed sale ${wtLabel.toLowerCase()} ÷ ${d}. Source: ${normValueTitle(saleWt, unit)}`}>
                                     {withUnit(fmt(turnWt, 3), turnWt, unit)}
                                 </span>
                             </div>
@@ -594,8 +598,9 @@ export const StockCategoryNorms = () => {
                                                     diffV: rD,
                                                     salesMetric: totals.byProduct[p.id]?.sales,
                                                     divisor: productDivisor(p.id),
+                                                    turnTotal: rowTurnTotals(grid, p, isDiamond ? 'carat' : 'netWeight'),
                                                     onDrill: null,
-                                                    autoNormTitle: `Per-product total across visible branches.`,
+                                                    autoNormTitle: `Total of the showrooms where this ${normType === 'mfg_type' ? 'MFG type' : 'product'} shows a difference; difference = actual − norm. With none, the sums of its selling, trading showrooms (never the warehouse) and no difference.`,
                                                 })}
                                             </td>
                                         </tr>
@@ -619,7 +624,7 @@ export const StockCategoryNorms = () => {
                                                            divisor applies. Skip the TURN rows for clarity. */
                                                         divisor: 0,
                                                         onDrill: null,
-                                                        autoNormTitle: `${b.code} ${b.name} — column total across visible products.`,
+                                                        autoNormTitle: `${b.code} ${b.name}: total of the rows that show a difference; difference = actual − norm. With none (a warehouse, a showroom not trading or not complete), the sums of the column and no difference.`,
                                                     })}
                                                 </td>
                                             );
@@ -632,7 +637,7 @@ export const StockCategoryNorms = () => {
                                                 salesMetric: totals.grand.sales,
                                                 divisor: 0,
                                                 onDrill: null,
-                                                autoNormTitle: `Grand total across all visible products and branches.`,
+                                                autoNormTitle: `Grand total of every cell that shows a difference; difference = actual − norm. With none (no showroom complete yet), the sums of the selling, trading showrooms and no difference.`,
                                             })}
                                         </td>
                                     </tr>

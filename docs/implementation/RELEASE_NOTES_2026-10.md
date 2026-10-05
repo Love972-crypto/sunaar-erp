@@ -79,3 +79,14 @@ Sources: `web/src/pages/sales/WhatIsSold.jsx` and `components/WhatIsSoldPhotos.j
 - To know: these orders are not counted as "Incoming" on the norm screens or in the "Open pieces by vendor and age" card, and receiving them by stock receipt is not available yet (as for warehouse orders).
 
 Sources: `web/src/pages/sales/WhatIsSold.jsx`, `web/src/anvatrix/layer.css`, `backend/src/services/orderCapacity.service.js`, `vendorOrder.service.js`, `whatIsSold.service.js`. Owner decisions: `OWNER_DECISIONS_2026-09-14.md`, batch 25.
+
+## Category Norms: totals add up (owner request, 5-Oct-2026)
+
+- **In every TOTAL, DIFFERENCE = ACTUAL − AUTO NORM.** A total now counts only the products and showrooms that show a difference (both a norm and an actual, a selling showroom that is trading, a complete stock source).
+- Products with no norm, the warehouse (KHO) and showrooms not yet trading no longer add to the totals. Their own column or row still shows its plain sums, with no difference.
+- All four pages (Gold Plain, Diamond, PJWS, Others), both tabs, and the phone view.
+- Totals print in full ("1,40,996.500 g"), never "1.41L g".
+- A row's TOTAL TURN SALES and TURN WEIGHT are the sum of what its showrooms show.
+- The MFG Type Norms tab now shows AUTO NORM wherever an MFG target is set (it was "Not available" almost everywhere).
+
+Sources: `web/src/pages/stock/categoryNormModel.js`, `StockCategoryNorms.jsx`. Owner decisions: `OWNER_DECISIONS_2026-09-14.md`, batch 26.

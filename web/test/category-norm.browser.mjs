@@ -112,6 +112,13 @@ try {
             assert.match(await row.innerText(), /70\.123/); assert.match(await row.innerText(), /-29\.877/);
             assert.match(await row.innerText(), /-3 pcs/); assert.match(await row.innerText(), /Not yet trading/);
             assert.equal(await scope.getByRole('button', { name: 'Hide Source Chain' }).count(), 0);
+            /* Owner decision 5-Oct-2026 (batch 26): a total counts only the cells that show a difference, so
+               DIFFERENCE = ACTUAL − AUTO NORM. Here that is Ring and Explicit Zero at QA: 100 and 70.123, not the
+               340 g of every norm shown (QB has no stock reading, QC is not trading, Source Chain has no norm). */
+            const grand = (await scope.locator('table.norms-grid:visible td.ng-grand').innerText()).replace(/\s+/g, ' ');
+            assert.match(grand, /AUTO NORM 100\.000 g ACTUAL WEIGHT 70\.123 g DIFFERENCE -29\.877 g/, grand);
+            const missingTotal = (await scope.locator('table.norms-grid:visible tr.ng-totals-row td.ng-total').nth(1).innerText()).replace(/\s+/g, ' ');
+            assert.match(missingTotal, /AUTO NORM 80\.000 g ACTUAL WEIGHT Not available DIFFERENCE Not available/, 'QB compares nothing: its own sums and no difference');
         }
         assert.ok(await scope.locator('[title*="70.1234567890123"]').count() > 0, 'exact source tooltip');
         assert.ok(await scope.locator('[title*="-6.1234567890123"]').count() > 0, 'signed exact FY source tooltip');

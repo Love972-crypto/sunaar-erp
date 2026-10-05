@@ -7,12 +7,18 @@ export const normDifference = (actual, norm) => {
 };
 export const normValueTitle = (value, unit = '') => normDecimal(value) === null ? 'Not available'
     : `${Number.isFinite(Number(value)) ? stockMoneyTitle(normDecimal(value)).replace(/^₹/, '') : normDecimal(value)}${unit ? ` ${unit}` : ''}`;
+/* Full figures with Indian grouping (1,40,996.500), so a total can be checked
+   against the cells it adds up. The lakh shorthand ("1.41L") rounded a grand
+   total to 100 g and hid its arithmetic (owner request 5-Oct-2026, batch 26);
+   only an absurd figure of 100 crore or more is still shortened. */
+const COMPACT_FROM = 1e9;
 export const normValueLabel = (value, digits = 3) => {
     const decimal = normDecimal(value);
     if (decimal === null) return 'Not available';
     if (!Number.isFinite(Number(decimal))) return 'Large value';
-    return new Intl.NumberFormat('en-IN', { notation: Math.abs(Number(decimal)) >= 100000 ? 'compact' : 'standard',
-        minimumFractionDigits: Math.abs(Number(decimal)) >= 100000 ? 0 : digits, maximumFractionDigits: digits }).format(Number(decimal));
+    const compact = Math.abs(Number(decimal)) >= COMPACT_FROM;
+    return new Intl.NumberFormat('en-IN', { notation: compact ? 'compact' : 'standard',
+        minimumFractionDigits: compact ? 0 : digits, maximumFractionDigits: digits }).format(Number(decimal));
 };
 export const normSourceLabel = state => ({ ambiguous_name: 'Name match is ambiguous', source_field_missing: 'Source field unavailable',
     measurement_unknown: 'Measurement unavailable' })[state] || stockStateLabel(state);
@@ -56,9 +62,29 @@ export const cellDifference = (grid, productId, branchId) => {
     return normDifference(grid.actuals?.[productId]?.[branchId] ?? null, grid.autoNorms?.[productId]?.[branchId] ?? null);
 };
 
-/** Slabs behind a product-mode auto norm: { counted, total }, or null (MFG
- *  mode, unconfigured, or a product with no slabs). The backend computes it in
- *  the same SQL as the value (categoryNormRead.service.js). */
+/** The TURN figures of a row's TOTAL: the sum of the TURN SALES (pieces, each
+ *  cell rounded up) and TURN WEIGHT/CARAT its cells show, never the turn of the
+ *  summed sales (owner request 5-Oct-2026, batch 26: seven cells of 3 pcs read
+ *  21, not 18). null when the row has no divisor; a field nothing in the row
+ *  shows is null, never 0. `weightField` is 'carat' for diamond, else 'netWeight'. */
+/* A cell's TURN WEIGHT/CARAT as it prints: normValueLabel's 3 decimals with the
+   same half-expand rounding, so the row TOTAL adds the very figures shown
+   (two cells of 2.501 g read 5.002, not 5.001). */
+const SHOWN_3 = new Intl.NumberFormat('en-US', { useGrouping: false, maximumFractionDigits: 3 });
+const shownTurnWeight = value => (normDecimal(value) === null || !Number.isFinite(Number(value)) ? null : SHOWN_3.format(Number(value)));
+export const rowTurnTotals = (grid, product, weightField = 'netWeight') => {
+    const divisor = Number(product?.stock_turn_divisor);
+    if (!(divisor > 0)) return null;
+    const metrics = (grid?.branches || []).map(branch => grid?.sales?.[product.id]?.[branch.id] ?? null);
+    return {
+        qty: sumKnown(metrics.map(metric => normTurnValue(metric?.qty ?? null, divisor, true))),
+        weight: sumKnown(metrics.map(metric => shownTurnWeight(normTurnValue(metric?.[weightField] ?? null, divisor)))),
+    };
+};
+
+/** Slabs behind an auto norm: { counted, total }, or null (unconfigured, or a
+ *  product with no slabs). The backend computes it in the same SQL as the value
+ *  (categoryNormRead.service.js), for products and, since 5-Oct-2026, MFG types. */
 export const normSlabs = (grid, productId, branchId) => grid?.autoNormSlabs?.[productId]?.[branchId] ?? null;
 /** A known auto norm made of only some of the product's slabs (24-Sep-2026:
  *  incomplete slabs are skipped, so the figure understates the need). */
@@ -68,28 +94,36 @@ const partialAt = (grid, p, b) => isPartialNorm(normSlabs(grid, p.id, b.id), gri
 
 /** Column / row / grand totals.
  *
- * Owner decision 24-Sep-2026: every Category Norms total is the plain sum of
- * the numbers SHOWN in its column/row, field by field; "Not available" adds
- * nothing. In the owner's words, pointing at the PRA column: "jaise PRA
- * showroom mein upar se neeche tak jo dikh raha hai, uska total aana chahiye".
+ * Owner decision 5-Oct-2026 (OWNER_DECISIONS batch 26). The owner reported
+ * "Diff ≠ Actual − Norm" in the totals and chose "sirf jahan dono hain": a
+ * TOTAL counts only the cells that SHOW a DIFFERENCE (cellDifference: a
+ * selling, trading showroom, a complete stock source, and both an AUTO NORM
+ * and an ACTUAL).
  *
- *   norm       = Σ the AUTO NORM each cell shows
- *   actual     = Σ the ACTUAL WEIGHT each cell shows
- *   difference = Σ the DIFFERENCE each cell shows (cellDifference)
+ *   norm       = Σ AUTO NORM of those cells
+ *   actual     = Σ ACTUAL of those cells
+ *   difference = actual − norm  (the same exact number as Σ of their differences)
  *
- * The three are summed INDEPENDENTLY. `difference` is NOT actual − norm: a row
- * showing stock but no norm adds to `actual` and not to `difference`. That is
- * the owner's rule, recorded so it is not "fixed" back.
+ * So a product with no norm, the warehouse (KHO), a not-yet-trading showroom
+ * and a source that is not complete add nothing to a total that compares. On
+ * the owner's 24-Sep Gold Plain figures the grand total reads AUTO NORM
+ * 140,996.500 g, ACTUAL 134,613.723 g, DIFFERENCE -6,382.777 g.
  *
- * The +8 kg / KHO defects of the same day stay fixed through the difference
- * alone: a warehouse, a not-yet-trading showroom, or a cell without both
- * figures shows no difference, so it adds nothing to any DIFFERENCE total. On
- * the owner's Gold Plain data the grand DIFFERENCE is -6,382.777 g (the seven
- * selling showrooms), not -2,500.472 g.
+ * A TOTAL with no such cell (the warehouse column, a not-trading showroom, a
+ * source not complete today, a product with no norm anywhere) shows the plain
+ * sums of what its cells show and no difference: "KHO column ka apna total
+ * alag dikhega, par Difference wahan nahi". Those sums leave out the warehouse
+ * and not-trading cells whenever the total has a selling, trading one, so only
+ * the warehouse column and a not-trading column ever sum their own figures.
+ * Such a total is not part of the grand total that compares; when nothing on
+ * the page compares (no showroom complete yet), the grand total is the plain
+ * sums of the selling, trading cells, with no difference.
+ * This replaces the 24-Sep rule (each field the plain sum of every shown
+ * number, the difference summed on its own).
  *
- * A real 0 shown adds 0; a field with nothing shown totals null, never 0.
- * Because every sum is exact and each total is a sum of the same shown cells,
- * the grand total equals the sum of the TOTAL column and of the TOTAL row.
+ * A real 0 adds 0; a total with nothing to sum is null, never 0. Every sum is
+ * exact, so the grand total equals the sum of the TOTAL row, and of the TOTAL
+ * column, over the totals that compare.
  *
  * Data only (not shown as text - owner decision 24-Sep-2026, "faltu text nahi
  * chahiye"): `compared` - cells showing a difference, of `cells`;
@@ -101,12 +135,19 @@ export function categoryNormTotals(grid, products) {
     const eligible = branches.filter(branch => branchEligible(grid, branch));
     const aggregate = cells => {
         const differences = cells.map(([p, b]) => cellDifference(grid, p.id, b.id));
+        const compared = cells.filter((_, index) => normDecimal(differences[index]) !== null);
         const tradingCells = cells.filter(([, b]) => branchEligible(grid, b));
+        /* The cells that compare; when none does, the plain sums (no difference) of the
+           selling, trading cells, or of every cell when it has none (the warehouse column,
+           a not-trading column): the warehouse never adds to another total. */
+        const basis = compared.length ? compared : tradingCells.length ? tradingCells : cells;
+        const norm = sumKnown(basis.map(([p, b]) => grid.autoNorms?.[p.id]?.[b.id] ?? null));
+        const actual = sumKnown(basis.map(([p, b]) => grid.actuals?.[p.id]?.[b.id] ?? null));
         return {
-            norm: sumKnown(cells.map(([p, b]) => grid.autoNorms?.[p.id]?.[b.id] ?? null)),
-            actual: sumKnown(cells.map(([p, b]) => grid.actuals?.[p.id]?.[b.id] ?? null)),
-            difference: sumKnown(differences),
-            compared: differences.filter(value => normDecimal(value) !== null).length,
+            norm,
+            actual,
+            difference: compared.length ? normDifference(actual, norm) : null,
+            compared: compared.length,
             cells: cells.length,
             partialNorms: cells.filter(([p, b]) => partialAt(grid, p, b)).length,
             complete: tradingCells.length > 0 && tradingCells.every(([p, b]) => stateAt(grid, p.id, b.id)?.complete === true),
@@ -143,11 +184,12 @@ export function decodeCategoryNormGrid(raw, { main, date, normType }) {
         }
         /* Slab coverage of the auto norm: null, or whole counts with
            0 <= counted <= total, total >= 1. It must agree with the value:
-           counted 0 exactly when the norm is null. A product-mode norm must
-           carry its counts, or a partial norm could pass as complete. */
+           counted 0 exactly when the norm is null. A norm must carry its
+           counts, or a partial norm could pass as complete: products always,
+           MFG types since 5-Oct-2026 (batch 26). */
         const slabs = raw.autoNormSlabs?.[p.id]?.[b.id], norm = raw.autoNorms[p.id][b.id];
         if (slabs === undefined) return fail();
-        if (slabs === null) { if (normType === 'product' && norm !== null) return fail(); continue; }
+        if (slabs === null) { if (norm !== null) return fail(); continue; }
         if (typeof slabs !== 'object' || Array.isArray(slabs) || !Number.isInteger(slabs.counted) || !Number.isInteger(slabs.total)
             || slabs.counted < 0 || slabs.total < 1 || slabs.counted > slabs.total || (slabs.counted === 0) !== (norm === null)) return fail();
     }

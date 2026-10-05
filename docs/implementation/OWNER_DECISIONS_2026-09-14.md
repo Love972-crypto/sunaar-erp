@@ -557,3 +557,28 @@ After batch 24 the owner opened the send drawer again. The owner's words, in ord
 | D9. Checkbox | The tick of the shared checkbox (`label.ax-check`, on What Is Sold, Celebrations, Categories, Stock Norms, Set Scoring, Capacity Review and Order Receipts) is drawn in the middle of its box. It was the "✓" character, which most fonts draw low and to the right. |
 
 Nothing in this batch was checked on real data, and nothing was deployed by the AI.
+
+## Twenty-sixth batch (5-Oct-2026, Category Norms totals)
+
+The owner's words: **"Category Norms WALE JITNE BHI PAGE H IN SABKE TOTAL ME GADBAD H ISKO FIX KRO ABHI"**. Asked what was wrong, the owner chose **"Diff ≠ Actual − Norm"**: in a TOTAL the DIFFERENCE did not equal ACTUAL minus AUTO NORM. Shown both ways to fix it on the owner's own Gold Plain grand total of 24-Sep (AUTO NORM 1,60,996.500 g, ACTUAL 1,38,496.028 g, DIFFERENCE -6,382.777 g), the owner chose **"Sirf jahan dono hain"**.
+
+| Topic | Decision |
+|---|---|
+| D1. What a total counts | **Only the cells that show a DIFFERENCE**: a selling, trading showroom with a complete stock source, where the product has both an AUTO NORM and an ACTUAL. A product with no norm, the warehouse (KHO), a showroom not yet trading, and a stock source that is not complete add nothing to it. |
+| D2. The three figures | AUTO NORM = the sum of those cells' norms, ACTUAL = the sum of their actuals, **DIFFERENCE = ACTUAL − AUTO NORM** (always the same number as the sum of their differences). On the 24-Sep Gold Plain figures the grand total reads 1,40,996.500 g, 1,34,613.723 g and -6,382.777 g. |
+| D3. A total with nothing to compare | The warehouse column, a showroom not yet trading or not complete, and a product with no norm anywhere show **the plain sums of their own cells and no Difference** ("KHO column ka apna total alag dikhega, par Difference wahan nahi"). They are not part of the grand total. |
+| D4. Where | Every Category Norms page (Gold Plain, Diamond, PJWS, Others), both tabs (Product Norms and MFG Type Norms), the TOTAL column, the TOTAL row, the grand total and the per-showroom total of the phone view. The cells and the sales figures of a total are unchanged. |
+| D5. What it replaces | The 24-Sep-2026 rule ("every total is the plain sum of every shown number, each field on its own"), under which a row with stock but no norm added to ACTUAL and not to DIFFERENCE. |
+
+Also fixed on the same pages, because each made a total wrong (found by an audit of the totals the same day; not separately asked):
+
+| Topic | What changed |
+|---|---|
+| F1. Full figures | A total of 1,00,000 or more printed as lakh shorthand ("1.41L g"), rounded to 100 g, so the grand total could not be checked. Totals now print in full ("1,40,996.500 g"); only a figure of 100 crore or more is shortened. |
+| F2. TURN in a row TOTAL | The TOTAL column worked TURN SALES out again from the summed sales: seven cells of 3 pcs read 18, not 21. It is now the sum of the TURN SALES and TURN WEIGHT/CARAT its cells show. |
+| F3. MFG Type Norms tab | An MFG type's AUTO NORM was "Not available" unless it had a target on every slab of every product of the category, so the tab's totals were empty. It now adds the slabs that have its target, as the Product Norms tab does. |
+| F4. Hidden characters in a POS name | A product name ending in a tab or no-break space was keyed one way in the database and another in the app: its stock was lost and the clean product's stock was counted twice. Such a name now keeps its own row. |
+
+Found and left for the owner (not changed): the Product Pcs's Norms pages count the warehouse's stock as surplus in their DIFFERENCE totals and count stock in slabs without a norm; the stock page "Above Product Norm" counts the warehouse's stock as over norm; a deactivated product's stock is not shown on Category Norms; unconfigured rows show no FY sales; one bill line naming two products blanks both products' sales; two products whose names differ only in capitals are allowed.
+
+Nothing in this batch was checked on real data, and nothing was deployed by the AI.

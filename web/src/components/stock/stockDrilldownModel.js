@@ -5,9 +5,14 @@ import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 const decimal = value => stockDecimalSum([value]);
 const id = value => ['string', 'number'].includes(typeof value) && /^[1-9][0-9]*$/.test(String(value));
 const whole = value => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+/* A product or MFG name keeps everything but its edge spaces, as the SQL BTRIM of
+   the Category Norms name key and of the drill's own filter does: a POS name
+   ending in a tab or a no-break space is a different row from the clean name,
+   and its click must open its own pieces (5-Oct-2026). */
+const NAME_FILTERS = new Set(['product', 'mfgType']);
 export const drillFilters = filters => Object.fromEntries(['product', 'branchId', 'branchCode', 'vendor', 'karat', 'mfgType', 'slabMin', 'slabMax']
     .filter(key => filters?.[key] !== undefined && filters[key] !== null && filters[key] !== '')
-    .map(key => [key, String(filters[key]).trim()]));
+    .map(key => [key, NAME_FILTERS.has(key) ? String(filters[key]).replace(/^ +| +$/g, '') : String(filters[key]).trim()]));
 export const drillRowId = row => JSON.stringify([String(row.snapshot_date).slice(0, 10), String(row._tag_id), String(row._branch_id), String(row.id)]);
 export const drillNumber = (value, digits = 2) => decimal(value) === null ? 'Not available'
     : !Number.isFinite(Number(value)) ? 'Large value'
