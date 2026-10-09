@@ -273,6 +273,29 @@ test('an Other Staff login reaches Training and the payout page, and nothing els
     }
 });
 
+/* Owner 9-Oct-2026 ("Haan, band karo"): only a Super admin or an Admin reads
+   the month's RSO incentive plan. Until then every role that could view
+   targets, an RSO login included, could read its slabs, gates and bill rule
+   from GET /incentive without the screen. Nothing else moved: an RSO or a
+   manager still reads their payout, and the staff plan and the scorecard
+   keep the readers they had (not asked). */
+test('the RSO incentive plan is read by a Super admin or an Admin only; the payout, the staff plan and the scorecard keep their readers', () => {
+    const as = (role) => ({ sub: 9, account_type: role === 'super_admin' || role === 'admin' ? 'admin' : 'employee', role, emp_code: '101', branch_ids: [7] });
+    const reads = (path, role) => gate(targetsRouter, 'get', path, as(role));
+    for (const role of ['super_admin', 'admin']) assert.equal(reads('/incentive', role).passed, true, role);
+    for (const role of ['branch_manager', 'manager', 'floor_manager', 'user', 'other_staff', 'greeter', 'inventory', 'vendor']) {
+        assert.deepEqual(reads('/incentive', role), { status: 403, passed: false }, role);
+    }
+    assert.equal(gate(targetsRouter, 'get', '/incentive', undefined).status, 401, 'and nobody who is not signed in');
+    /* Saving was admin-only already. */
+    for (const role of ['super_admin', 'admin']) assert.equal(gate(targetsRouter, 'put', '/incentive', as(role)).passed, true, role);
+    for (const role of ['branch_manager', 'manager', 'floor_manager', 'user']) assert.equal(gate(targetsRouter, 'put', '/incentive', as(role)).status, 403, role);
+    /* Not asked, not changed. */
+    for (const role of ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user']) {
+        for (const path of ['/incentive-payout', '/staff-incentive', '/scoring']) assert.equal(reads(path, role).passed, true, `${role} ${path}`);
+    }
+});
+
 test('the payout controller refuses an Other Staff login every class but its own, before any read', async () => {
     const stub = stubPool();
     try {

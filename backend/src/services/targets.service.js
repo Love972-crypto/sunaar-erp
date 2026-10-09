@@ -1184,6 +1184,10 @@ const ensureIncentive = async () => {
                 tier SMALLINT NOT NULL, threshold_pct NUMERIC(14,8) NOT NULL,
                 rate NUMERIC(18,8) NOT NULL, rate_type TEXT NOT NULL DEFAULT 'pct' CHECK (rate_type IN ('pct','flat')),
                 note TEXT, UNIQUE (scheme_id, head_slug, staff_class, tier));
+            /* What a Diamond / Antique slab threshold is measured on (owner
+               9-Oct-2026): 'own_target' (every month before Oct-2026) or
+               'showroom_share'. Same guarded add as db/targets-schema.sql. */
+            ALTER TABLE targets.incentive_slabs ADD COLUMN IF NOT EXISTS basis TEXT NOT NULL DEFAULT 'own_target';
             CREATE TABLE IF NOT EXISTS targets.incentive_tag_bonuses (
                 id SERIAL PRIMARY KEY,
                 scheme_id INTEGER NOT NULL REFERENCES targets.schemes(id) ON DELETE CASCADE,
@@ -1207,6 +1211,9 @@ const ensureIncentive = async () => {
             ALTER TABLE targets.incentive_settings ADD COLUMN IF NOT EXISTS kitty_negative_deduct_pct NUMERIC(12,8) NOT NULL DEFAULT 0;
             ALTER TABLE targets.incentive_settings ADD COLUMN IF NOT EXISTS kitty_periods_count SMALLINT NOT NULL DEFAULT 1;
             ALTER TABLE targets.incentive_settings ADD COLUMN IF NOT EXISTS kitty_negative_basis TEXT NOT NULL DEFAULT 'fixed_pct';
+            /* The month's "Kitty on bill" rule (owner 9-Oct-2026), whole, as
+               the save normalised it. NULL = never set for this month. */
+            ALTER TABLE targets.incentive_settings ADD COLUMN IF NOT EXISTS kitty_bill JSONB;
             CREATE TABLE IF NOT EXISTS targets.incentive_special_tags (
                 id SERIAL PRIMARY KEY,
                 scheme_id INTEGER NOT NULL REFERENCES targets.schemes(id) ON DELETE CASCADE,
@@ -1264,32 +1271,103 @@ const ensureIncentive = async () => {
     return _incentiveReady;
 };
 
-/** Load raw incentive rows for a scheme id. */
-const loadIncentiveFor = async (schemeId) => {
-    const [slabs, bonuses, gates, settings, special] = await Promise.all([
-        pool.query(`SELECT head_slug, tier, threshold_pct, rate, rate_type FROM targets.incentive_slabs WHERE scheme_id=$1 AND staff_class='rso' ORDER BY head_slug, tier`, [schemeId]),
-        pool.query(`SELECT head_slug, main_category, tag_threshold, bonus_pct, min_tier FROM targets.incentive_tag_bonuses WHERE scheme_id=$1 ORDER BY head_slug`, [schemeId]),
-        pool.query(`SELECT head_slug, gate_metric, gate_category, threshold_pct, slabs_down, direction FROM targets.incentive_gates WHERE scheme_id=$1 ORDER BY head_slug`, [schemeId]),
-        pool.query(`SELECT kitty_basis, kitty_from_instalment, premature_on_net, kitty_negative_deduct_pct, kitty_periods_count, kitty_negative_basis FROM targets.incentive_settings WHERE scheme_id=$1`, [schemeId]),
-        pool.query(`SELECT main_category, tag_id, rate, rate_type FROM targets.incentive_special_tags WHERE scheme_id=$1 ORDER BY main_category, tag_id`, [schemeId]),
-    ]);
+/* ─── Two per-month choices added on 9-Oct-2026 (owner-confirmed) ────────
+   Both are saved data of the month and default to what every earlier month
+   does, so a month that never chose them is worked out exactly as before.
+     · "Slab picked by" (targets.incentive_slabs.basis), Diamond and Antique
+       only: what the slab threshold is measured on.
+     · "Kitty on bill" (targets.incentive_settings.kitty_bill): a flat amount
+       per sale bill whose Kitty (SLS + Draw discount) is a set share of the
+       bill value, paid at the rate of the bill's item mix. No amount, share
+       or mix is a constant here: the admin types them and they are stored. */
+const SLAB_BASIS_HEADS = ['diamond', 'antique'];
+const SLAB_BASES = ['own_target', 'showroom_share'];
+const defaultSlabBasis = () => ({ diamond: 'own_target', antique: 'own_target' });
+/** Each head's saved basis, read from its tier-1 slab row (every row of a
+ *  head carries the same one). A head with no row of its own is own_target. */
+const slabBasisOf = (slabRows) => {
+    const basis = defaultSlabBasis(), lowestTier = {};
+    for (const row of slabRows) {
+        if (!SLAB_BASIS_HEADS.includes(row.head_slug)) continue;
+        const tier = Number(row.tier);
+        if (lowestTier[row.head_slug] !== undefined && tier >= lowestTier[row.head_slug]) continue;
+        lowestTier[row.head_slug] = tier;
+        basis[row.head_slug] = row.basis === 'showroom_share' ? 'showroom_share' : 'own_target';
+    }
+    return basis;
+};
+/* The three rates a bill can be paid at, in the order the rule lists its
+   amounts; a mix key joins the main categories on a bill in a fixed order. */
+const KITTY_BILL_CLASSES = ['gold_plain', 'antique', 'diamond'];
+const KITTY_BILL_MIX_ORDER = ['gold_plain', 'diamond', 'antique'];
+const KITTY_BILL_MIX_KEYS = ['gold_plain', 'diamond', 'antique', 'gold_plain+diamond', 'diamond+antique', 'gold_plain+antique', 'gold_plain+diamond+antique'];
+const KITTY_BILL_LABELS = { gold_plain: 'Gold Plain', antique: 'Antique', diamond: 'Diamond' };
+
+/** Has a month a plan of its own? Only when it has a list row of its own: a
+ *  slab, tag bonus, gate or special tag row (owner 9-Oct-2026, "Dono kar do").
+ *  A settings row alone is not a plan. The RSO targets Excel import writes one
+ *  to carry kitty_periods_count, and Finalize used to insert a bare one; such
+ *  a month then read as saved and ran on the template ladders with no gates,
+ *  no tag bonus and no bill rule, with nobody having chosen that. The read
+ *  (getIncentiveConfig) and a save's "what does this month have now"
+ *  (resolveIncentiveChoices) both ask this one question. */
+const planHasRows = (...lists) => lists.some((rows) => rows.length > 0);
+
+/** Load raw incentive rows for a scheme id. `db` is the pool, or the client
+ *  of a save's transaction: the pool runs the five reads side by side, a
+ *  client runs them one at a time (pg rejects overlapping queries on one
+ *  client; readScoringRows follows the same rule). */
+const loadIncentiveFor = async (schemeId, db = pool) => {
+    const reads = [
+        `SELECT head_slug, tier, threshold_pct, rate, rate_type, basis FROM targets.incentive_slabs WHERE scheme_id=$1 AND staff_class='rso' ORDER BY head_slug, tier`,
+        `SELECT head_slug, main_category, tag_threshold, bonus_pct, min_tier FROM targets.incentive_tag_bonuses WHERE scheme_id=$1 ORDER BY head_slug`,
+        `SELECT head_slug, gate_metric, gate_category, threshold_pct, slabs_down, direction FROM targets.incentive_gates WHERE scheme_id=$1 ORDER BY head_slug`,
+        `SELECT kitty_basis, kitty_from_instalment, premature_on_net, kitty_negative_deduct_pct, kitty_periods_count, kitty_negative_basis, kitty_bill FROM targets.incentive_settings WHERE scheme_id=$1`,
+        `SELECT main_category, tag_id, rate, rate_type FROM targets.incentive_special_tags WHERE scheme_id=$1 ORDER BY main_category, tag_id`,
+    ];
+    let results;
+    if (db === pool) results = await Promise.all(reads.map((sql) => db.query(sql, [schemeId])));
+    else {
+        results = [];
+        for (const sql of reads) results.push(await db.query(sql, [schemeId]));
+    }
+    const [slabs, bonuses, gates, settings, special] = results;
     const slabsByHead = {};
     for (const s of slabs.rows) {
         (slabsByHead[s.head_slug] ||= []).push({ threshold_pct: Number(s.threshold_pct), rate: Number(s.rate), rate_type: s.rate_type });
     }
+    /* The bill rule travels beside the Kitty settings, never inside them: the
+       settings object keeps the six keys every reader of it already knows. */
+    const { kitty_bill: storedBillRule, ...settingsRow } = settings.rows[0] || {};
     return {
-        hasRows: slabs.rows.length > 0 || bonuses.rows.length > 0 || gates.rows.length > 0 || special.rows.length > 0,
+        hasRows: planHasRows(slabs.rows, bonuses.rows, gates.rows, special.rows),
         slabs: slabsByHead,
+        slabBasis: slabBasisOf(slabs.rows),
         tagBonuses: bonuses.rows.map((b) => ({ head_slug: b.head_slug, main_category: b.main_category, tag_threshold: Number(b.tag_threshold), bonus_pct: Number(b.bonus_pct), min_tier: b.min_tier })),
         gates: gates.rows.map((g) => ({ head_slug: g.head_slug, gate_metric: g.gate_metric, gate_category: g.gate_category, threshold_pct: Number(g.threshold_pct), slabs_down: g.slabs_down, direction: g.direction === 'up' ? 'up' : 'down' })),
         specialTags: special.rows.map((s) => ({ main_category: s.main_category, tag_id: s.tag_id, rate: Number(s.rate), rate_type: s.rate_type })),
-        settings: settings.rows[0] || null,
+        settings: settings.rows[0] ? settingsRow : null,
+        kittyBill: isPlainObject(storedBillRule) ? storedBillRule : null,
     };
 };
 
 /** Incentive config for a month. Falls back: this month's saved → last
  *  month's (copy-forward) → DEFAULT template (owner's spec). `source` says
- *  which one. Only super_admin/admin reach this (route-guarded). */
+ *  which one. Through the API only super_admin/admin read it (the route's
+ *  allowAdmin; owner 9-Oct-2026: an RSO or manager login reads its payout,
+ *  never the month's plan); the payout engine reads it here for whoever is
+ *  looking at a payout. Saving is super_admin/admin too, and the Kitty on
+ *  bill rule is a Super admin's alone (resolveIncentiveChoices).
+ *  slabBasis and kittyBill (9-Oct-2026) travel with the lists and settings
+ *  of whichever source is used; the DEFAULT template is own_target / null.
+ *
+ *  Owner 9-Oct-2026 ("Dono kar do"): the month is SAVED only when it has a
+ *  list row of its own (planHasRows). A month with only a settings row takes
+ *  the same fallback as a month with nothing and keeps ONE value of its own,
+ *  kitty_periods_count: the only value those writers set, and the one the
+ *  Kitty sync reads for that month (kitty.service.js), so the engine and the
+ *  sync still split the month the same way. Every other setting, slabBasis
+ *  and kittyBill come from the fallback. */
 export const getIncentiveConfig = async ({ month }) => {
     await ensureIncentive();
     const scheme = await getScheme(month);
@@ -1299,30 +1377,43 @@ export const getIncentiveConfig = async ({ month }) => {
         source,
         settings: raw.settings || { ...DEFAULT_INCENTIVE.settings },
         slabs: raw.slabs && Object.keys(raw.slabs).length ? raw.slabs : { ...DEFAULT_INCENTIVE.slabs },
+        /* The basis belongs to the ladders this scheme saved. With no slab row
+           of its own the template ladders above are used, and they are the old
+           plan: measured on the RSO's own target. */
+        slabBasis: raw.slabs && Object.keys(raw.slabs).length ? raw.slabBasis : defaultSlabBasis(),
         tagBonuses: raw.tagBonuses?.length ? raw.tagBonuses : (source === 'default' ? DEFAULT_INCENTIVE.tagBonuses : raw.tagBonuses || []),
         gates: raw.gates?.length ? raw.gates : (source === 'default' ? DEFAULT_INCENTIVE.gates : raw.gates || []),
         specialTags: raw.specialTags || [],
+        kittyBill: raw.kittyBill ?? null,
     });
 
+    /* The month's own settings row when the month has no plan of its own
+       (null when it has no settings row either). */
+    let ownSettings = null;
     if (scheme) {
         const raw = await loadIncentiveFor(scheme.id);
-        if (raw.hasRows || raw.settings) return wrap(raw, 'saved');
+        if (raw.hasRows) return wrap(raw, 'saved');
+        ownSettings = raw.settings;
     }
+    const withOwnPeriods = (config) => (ownSettings === null ? config : { ...config,
+        settings: { ...config.settings, kitty_periods_count: ownSettings.kitty_periods_count ?? config.settings.kitty_periods_count } });
     const prev = await getScheme(prevMonthKey(month));
     if (prev) {
         const raw = await loadIncentiveFor(prev.id);
-        if (raw.hasRows) return wrap(raw, 'last_month');
+        if (raw.hasRows) return withOwnPeriods(wrap(raw, 'last_month'));
     }
-    return {
+    return withOwnPeriods({
         scheme: scheme || null,
         locked: scheme?.status === 'locked',
         source: 'default',
         settings: { ...DEFAULT_INCENTIVE.settings },
         slabs: JSON.parse(JSON.stringify(DEFAULT_INCENTIVE.slabs)),
+        slabBasis: defaultSlabBasis(),
         tagBonuses: JSON.parse(JSON.stringify(DEFAULT_INCENTIVE.tagBonuses)),
         gates: JSON.parse(JSON.stringify(DEFAULT_INCENTIVE.gates)),
         specialTags: [],
-    };
+        kittyBill: null,
+    });
 };
 
 const HEAD_NAMES = { sale: 'Sale', diamond: 'Diamond', antique: 'Antique', kitty: 'Kitty', collection: 'Collection' };
@@ -1365,8 +1456,86 @@ const collectSlabRows = (list, head, inserts, skipped) => {
         .forEach(([threshold, rate, rateType], index) => inserts.push([head, index + 1, threshold, rate, rateType]));
 };
 
+/** "Slab picked by" as a save sent it: undefined when the payload does not
+ *  carry it, else the basis of each head it names. A head it does not name
+ *  stays undefined too. saveIncentiveConfig decides what an absent one means
+ *  (unchanged, or 422); here only what was sent is checked. */
+const slabBasisInput = (raw) => {
+    if (raw === undefined) return undefined;
+    const details = { list: 'slabBasis' };
+    if (!isPlainObject(raw)) throw notAnEntry('Slab picked by', details);
+    const basis = {};
+    for (const [head, value] of Object.entries(raw)) {
+        if (!SLAB_BASIS_HEADS.includes(head)) {
+            throw httpError(400, 'Slab picked by: only Diamond and Antique have this choice.',
+                { code: 'INVALID_TARGET_INPUT', details: { ...details, head_slug: head, field: 'head_slug' } });
+        }
+        if (value === undefined) continue;
+        if (!SLAB_BASES.includes(value)) {
+            throw httpError(400, `${headName(head)}: slab picked by must be own_target or showroom_share.`,
+                { code: 'INVALID_TARGET_INPUT', details: { ...details, head_slug: head, field: 'basis' } });
+        }
+        basis[head] = value;
+    }
+    return basis;
+};
+
+/** The "Kitty on bill" rule as a save sent it: undefined when the payload
+ *  does not carry it, null when it clears the rule, else the complete
+ *  normalised rule, which is what is stored. It is checked the same whether
+ *  the rule is on or off, so a stored rule can always be switched on as it
+ *  stands. Blank is refused, unlike a blank slab row: there is no row to
+ *  skip, and a rule without its share or an amount cannot be applied. */
+const kittyBillInput = (raw) => {
+    if (raw === undefined || raw === null) return raw;
+    const where = { label: 'Kitty on bill', details: { list: 'kittyBill' } };
+    if (!isPlainObject(raw)) throw notAnEntry(where.label, where.details);
+    const refuse = (field, problem, extra = {}) => httpError(400, `${where.label}: ${problem}`,
+        { code: 'INVALID_TARGET_INPUT', details: { ...where.details, ...extra, field } });
+    const number = (field, fieldLabel, limit) => {
+        const n = numberInput(raw[field], { field, fieldLabel, where, limit });
+        if (n === null) throw refuse(field, `${fieldLabel} must be a number.`);
+        return n;
+    };
+    const minShare = number('min_share_pct', 'minimum Kitty share %', LIMITS.threshold);
+    if (!(minShare > 0)) throw refuse('min_share_pct', 'minimum Kitty share % must be more than 0.');
+    const amounts = {};
+    for (const cls of KITTY_BILL_CLASSES) {
+        const field = `amount_${cls}`, fieldLabel = `${KITTY_BILL_LABELS[cls]} bill amount`;
+        amounts[field] = number(field, fieldLabel, LIMITS.rate);
+        if (amounts[field] < 0) throw refuse(field, `${fieldLabel} cannot be negative.`);
+    }
+    if (!isPlainObject(raw.mix)) throw refuse('mix', 'the table of which rate a bill gets is missing.');
+    const mix = {};
+    for (const key of KITTY_BILL_MIX_KEYS) {   // exactly the seven mixes; any other key sent is dropped
+        if (!KITTY_BILL_CLASSES.includes(raw.mix[key])) {
+            throw refuse('mix', `choose the rate for a ${key.split('+').map((cls) => KITTY_BILL_LABELS[cls]).join(' + ')} bill.`, { mix: key });
+        }
+        mix[key] = raw.mix[key];
+    }
+    if (raw.others_as !== 'ignore' && raw.others_as !== 'gold_plain') throw refuse('others_as', 'Others items must be ignore or gold_plain.');
+    return { enabled: raw.enabled === true, min_share_pct: minShare, ...amounts, mix, others_as: raw.others_as };
+};
+
+/** Does the rule a save sent say what the stored rule says? `sent` is null or
+ *  a rule as kittyBillInput returned it; `stored` is null or the rule as it
+ *  was read. No rule equals only no rule. Two rules are compared field by
+ *  field the way kittyBillInput reads them: on or off, numbers as numbers (50
+ *  and '50' are one number), the seven mixes and the Others choice. A stored
+ *  value that is blank or not a number equals nothing that can be sent. */
+const sameKittyBillRule = (sent, stored) => {
+    if (sent === null || stored === null) return sent === stored;
+    const sameNumber = (field) => { const n = readConfigNumber(stored[field]); return n !== null && n === sent[field]; };
+    return sent.enabled === (stored.enabled === true) && sameNumber('min_share_pct')
+        && KITTY_BILL_CLASSES.every((cls) => sameNumber(`amount_${cls}`))
+        && isPlainObject(stored.mix) && KITTY_BILL_MIX_KEYS.every((key) => sent.mix[key] === stored.mix[key])
+        && sent.others_as === stored.others_as;
+};
+
 /** Validate an RSO incentive payload before any write. Every list the save
- *  replaces must be present — a missing list used to delete that list. */
+ *  replaces must be present — a missing list used to delete that list.
+ *  slabBasis and kittyBill (9-Oct-2026) may be absent: each comes back
+ *  undefined then, so the save can tell "not sent" from an explicit value. */
 const validateRsoIncentivePayload = (payload) => {
     if (!isPlainObject(payload) || !isPlainObject(payload.slabs) || !isPlainObject(payload.settings)
         || !['tagBonuses', 'gates', 'specialTags'].every((key) => Array.isArray(payload[key]))
@@ -1378,7 +1547,7 @@ const validateRsoIncentivePayload = (payload) => {
         const where = { label: `Tag bonus ${index + 1}`, details: { list: 'tagBonuses', row: index + 1 } };
         if (b === null || b === undefined) { skipped.push({ ...where.details, reason: 'empty_row' }); return; }
         if (!isPlainObject(b)) throw notAnEntry(where.label, where.details);
-        const threshold = numberInput(b.tag_threshold, { field: 'tag_threshold', fieldLabel: 'tag value threshold', where, limit: LIMITS.tagThreshold });
+        const threshold = numberInput(b.tag_threshold, { field: 'tag_threshold', fieldLabel: 'tag number threshold', where, limit: LIMITS.tagThreshold });
         const bonus = numberInput(b.bonus_pct, { field: 'bonus_pct', fieldLabel: 'bonus %', where, limit: LIMITS.smallPct });
         const minTier = numberInput(b.min_tier, { field: 'min_tier', fieldLabel: 'from slab', where, blank: 1, integer: true, limit: LIMITS.smallint }) || 1;
         const head = textOf(b.head_slug);
@@ -1423,18 +1592,21 @@ const validateRsoIncentivePayload = (payload) => {
         kitty_periods_count: Math.min(10, Math.max(1, Math.trunc(numberInput(s.kitty_periods_count, { field: 'kitty_periods_count', fieldLabel: 'kitty periods', where, blank: 1 }) || 1))),
         kitty_negative_basis: s.kitty_negative_basis === 'prev_period_slab' ? 'prev_period_slab' : 'fixed_pct',
     };
-    return { slabs, tagBonuses, gates, specialTags, settings, skipped };
+    return { slabs, tagBonuses, gates, specialTags, settings, skipped,
+        slabBasis: slabBasisInput(payload.slabBasis), kittyBill: kittyBillInput(payload.kittyBill) };
 };
 
 /** The RSO incentive config of a scheme as audited: every list a save
  *  replaces (tag bonuses, gates and special tags are replaced for the whole
  *  scheme, so every staff class of them is kept) and the Kitty settings.
  *  The finalize stamps and updated_by/at are left out: they are not config.
- *  Numerics stay as the database returns them. */
+ *  Numerics stay as the database returns them. Each slab row carries its
+ *  basis and the settings carry the Kitty on bill rule (9-Oct-2026): both
+ *  move pay, so a change of either alone must be on record. */
 const readRsoIncentiveState = async (client, schemeId, periodMonth, { lock = false } = {}) => {
     const locking = lockClause(lock);
     const slabs = await client.query(
-        `SELECT head_slug, tier, threshold_pct, rate, rate_type, note FROM targets.incentive_slabs
+        `SELECT head_slug, tier, threshold_pct, rate, rate_type, basis, note FROM targets.incentive_slabs
           WHERE scheme_id=$1 AND staff_class='rso' ORDER BY head_slug, tier${locking}`, [schemeId]);
     const tagBonuses = await client.query(
         `SELECT head_slug, staff_class, main_category, tag_threshold, bonus_pct, min_tier, note FROM targets.incentive_tag_bonuses
@@ -1446,7 +1618,7 @@ const readRsoIncentiveState = async (client, schemeId, periodMonth, { lock = fal
         `SELECT staff_class, main_category, tag_id, rate, rate_type, note FROM targets.incentive_special_tags
           WHERE scheme_id=$1 ORDER BY id${locking}`, [schemeId]);
     const settings = await client.query(
-        `SELECT kitty_basis, kitty_from_instalment, premature_on_net, kitty_negative_deduct_pct, kitty_periods_count, kitty_negative_basis
+        `SELECT kitty_basis, kitty_from_instalment, premature_on_net, kitty_negative_deduct_pct, kitty_periods_count, kitty_negative_basis, kitty_bill
            FROM targets.incentive_settings WHERE scheme_id=$1${locking}`, [schemeId]);
     return {
         period_month: periodMonth, staff_class: 'rso',
@@ -1455,10 +1627,63 @@ const readRsoIncentiveState = async (client, schemeId, periodMonth, { lock = fal
     };
 };
 
+/** What a save writes for "Slab picked by" and "Kitty on bill" (9-Oct-2026).
+ *  A part the payload carries is written as sent. A part it does not carry
+ *  (a tab opened before the release, an older caller) means "leave it as it
+ *  is", and a save replaces the whole config, so that is honoured only while
+ *  the month's effective value is the default: writing the default over a
+ *  showroom-share ladder or a saved bill rule would move pay with nobody
+ *  having chosen to. Then the save is refused (422) before anything is
+ *  written. Effective = the month's own stored config (the before-state this
+ *  transaction holds locked), else last month's when the month has none and
+ *  that fallback applies (exactly what GET showed), else the default. The
+ *  month has a stored config only when it has a list row of its own
+ *  (planHasRows, the one definition GET uses too): with nothing but a
+ *  settings row, as the RSO targets import leaves it, it is still on last
+ *  month's choices.
+ *
+ *  Owner 9-Oct-2026 ("25,50,100 ye amount bhi m dal pau Super admin only",
+ *  then "the whole Kitty on bill section"): only a Super admin sets,
+ *  changes, switches on or off, or clears the bill rule. For anyone else the
+ *  save keeps the month's effective rule exactly as it stands, so an admin's
+ *  first save of a month carries last month's rule into it unchanged, and a
+ *  payload whose rule says anything else is refused (403) before anything is
+ *  written. Everything else on the config stays an admin's to change. */
+const resolveIncentiveChoices = async (client, { input, before, month, user }) => {
+    const sent = input.slabBasis || {};
+    const ruleIsKept = user?.role !== 'super_admin';
+    let effective = null;
+    if (ruleIsKept || input.kittyBill === undefined || SLAB_BASIS_HEADS.some((head) => sent[head] === undefined)) {
+        const stored = planHasRows(before.slabs, before.tag_bonuses, before.gates, before.special_tags);
+        if (stored) effective = { slabBasis: slabBasisOf(before.slabs), kittyBill: before.settings?.kitty_bill ?? null };
+        else {
+            const previous = await getScheme(prevMonthKey(month), client);
+            const raw = previous ? await loadIncentiveFor(previous.id, client) : null;
+            effective = raw?.hasRows ? { slabBasis: raw.slabBasis, kittyBill: raw.kittyBill } : { slabBasis: defaultSlabBasis(), kittyBill: null };
+        }
+    }
+    const slabBasis = {};
+    for (const head of SLAB_BASIS_HEADS) {
+        if (sent[head] === undefined && effective.slabBasis[head] !== 'own_target') throw configNotLoaded();
+        slabBasis[head] = sent[head] ?? 'own_target';
+    }
+    if (input.kittyBill === undefined && effective.kittyBill !== null) throw configNotLoaded();
+    if (!ruleIsKept) return { slabBasis, kittyBill: input.kittyBill ?? null };
+    /* The rule GET showed this caller: an object, or none. */
+    const kept = isPlainObject(effective.kittyBill) ? effective.kittyBill : null;
+    if (input.kittyBill !== undefined && !sameKittyBillRule(input.kittyBill, kept)) {
+        throw httpError(403, 'Only a Super admin can change the Kitty on bill rule.', { code: 'KITTY_BILL_SUPER_ADMIN_ONLY' });
+    }
+    return { slabBasis, kittyBill: kept };
+};
+
 /** Replace the whole incentive config for a month (admin). Creates the
  *  scheme if absent; admins may amend a locked scheme (assertEditable).
  *  The payload is validated in full before the first DELETE. The replaced
- *  config (locked FOR UPDATE) and the saved one are audited together. */
+ *  config (locked FOR UPDATE) and the saved one are audited together.
+ *  slabBasis and kittyBill are optional in the payload; see
+ *  resolveIncentiveChoices for what a save without them does, and for who
+ *  may change the bill rule. */
 export const saveIncentiveConfig = async ({ month, payload, user, reason = null, sourceRef = null }) => {
     const periodMonth = normMonth(month).slice(0, 7);
     const input = validateRsoIncentivePayload(payload);
@@ -1472,16 +1697,22 @@ export const saveIncentiveConfig = async ({ month, payload, user, reason = null,
         await client.query('BEGIN');
         await lockConfig(client, 'targets.incentive:rso', scheme.id);
         const before = await readRsoIncentiveState(client, scheme.id, periodMonth, { lock: true });
+        /* May refuse (422, or 403 for a bill rule only a Super admin may
+           change): it runs before the first DELETE, and the catch below rolls
+           the transaction back. */
+        const choices = await resolveIncentiveChoices(client, { input, before, month, user });
         await client.query(`DELETE FROM targets.incentive_slabs        WHERE scheme_id=$1 AND staff_class='rso'`, [scheme.id]);
         await client.query(`DELETE FROM targets.incentive_tag_bonuses  WHERE scheme_id=$1`, [scheme.id]);
         await client.query(`DELETE FROM targets.incentive_gates        WHERE scheme_id=$1`, [scheme.id]);
         await client.query(`DELETE FROM targets.incentive_special_tags WHERE scheme_id=$1`, [scheme.id]);
 
         for (const [head, tier, threshold, rate, rateType] of input.slabs) {
+            /* The basis is the head's, so every row of the head carries it;
+               Kitty and Collection have no such choice and stay own_target. */
             await client.query(
-                `INSERT INTO targets.incentive_slabs (scheme_id, head_slug, staff_class, tier, threshold_pct, rate, rate_type)
-                 VALUES ($1,$2,'rso',$3,$4,$5,$6)`,
-                [scheme.id, head, tier, threshold, rate, rateType]);
+                `INSERT INTO targets.incentive_slabs (scheme_id, head_slug, staff_class, tier, threshold_pct, rate, rate_type, basis)
+                 VALUES ($1,$2,'rso',$3,$4,$5,$6,$7)`,
+                [scheme.id, head, tier, threshold, rate, rateType, SLAB_BASIS_HEADS.includes(head) ? choices.slabBasis[head] : 'own_target']);
         }
         for (const bonus of input.tagBonuses) {
             await client.query(
@@ -1503,14 +1734,16 @@ export const saveIncentiveConfig = async ({ month, payload, user, reason = null,
         }
         const s = input.settings;
         await client.query(
-            `INSERT INTO targets.incentive_settings (scheme_id, kitty_basis, kitty_from_instalment, premature_on_net, kitty_negative_deduct_pct, kitty_periods_count, kitty_negative_basis, updated_by)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+            `INSERT INTO targets.incentive_settings (scheme_id, kitty_basis, kitty_from_instalment, premature_on_net, kitty_negative_deduct_pct, kitty_periods_count, kitty_negative_basis, kitty_bill, updated_by)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9)
              ON CONFLICT (scheme_id) DO UPDATE
                 SET kitty_basis=EXCLUDED.kitty_basis, kitty_from_instalment=EXCLUDED.kitty_from_instalment,
                     premature_on_net=EXCLUDED.premature_on_net, kitty_negative_deduct_pct=EXCLUDED.kitty_negative_deduct_pct,
                     kitty_periods_count=EXCLUDED.kitty_periods_count, kitty_negative_basis=EXCLUDED.kitty_negative_basis,
+                    kitty_bill=EXCLUDED.kitty_bill,
                     updated_by=EXCLUDED.updated_by, updated_at=NOW()`,
-            [scheme.id, s.kitty_basis, s.kitty_from_instalment, s.premature_on_net, s.kitty_negative_deduct_pct, s.kitty_periods_count, s.kitty_negative_basis, user?.email || user?.id || null]);
+            [scheme.id, s.kitty_basis, s.kitty_from_instalment, s.premature_on_net, s.kitty_negative_deduct_pct, s.kitty_periods_count, s.kitty_negative_basis,
+                choices.kittyBill === null ? null : JSON.stringify(choices.kittyBill), user?.email || user?.id || null]);
 
         await writeTargetsChange(client, {
             entityType: 'incentive_config', schemeId: scheme.id, user, before,
@@ -2600,6 +2833,7 @@ const SCORING_SOURCE_LABELS = Object.freeze({
     google_review: 'Google reviews',
     celebration: 'Celebrations',
     rso_count: 'Showroom RSO count',
+    kitty_bills: 'Kitty on bill (sale lines)',
 });
 const sourceReader = (tag) => {
     const failed = [];
@@ -3729,8 +3963,14 @@ const sheetRowOf = (record, index) => (Number.isInteger(record?.__rowNum__) ? re
 /* ═══════════════════════════════════════════════════════════════════════
    INCENTIVE PAYOUT — compute each RSO's ₹ incentive from config + actuals.
    Per RSO per head: achievement → slab; store gates drop slabs; special tags
-   REPLACE the slab on their value; tag<threshold bonus adds %; kitty negative
+   REPLACE the slab on their value; tag number ≤ threshold bonus adds %; kitty negative
    net is deducted. See /docs/target-vs-achievement.md §5.
+   Per month, as saved (owner 9-Oct-2026): a Diamond / Antique slab may be
+   picked by the showroom's share of its total sale instead of the RSO's own
+   achievement (showroomShare), and a "Kitty on bill" head may pay a flat
+   amount per qualifying sale bill, shared equally between the RSOs who sold
+   on it (kittyBills, kittyBillShares, kittyBillHead). A month that saved
+   neither is computed exactly as before.
    ═══════════════════════════════════════════════════════════════════════ */
 const HEAD_CAT = { diamond: 'diamond-jewellery', antique: 'pjws', 'gold-plain': 'gold-plain', others: 'others' };
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -3863,6 +4103,85 @@ const categorySplit = async ({ month, schemeId, tagThresholds }) => {
     return map;
 };
 
+/** "Kitty on bill" (owner 9-Oct-2026): the month's sale bills that earn the
+ *  flat per-bill amount → [bill], each bill once, with the emp codes who sold
+ *  on it. A bill is every line of one invno in one showroom (_branch_id, or
+ *  the code where a line has none) in the month. Its value is Σ
+ *  finalsalepricewithtax and its Kitty is Σ (SLS discount + Draw discount); a
+ *  return line (qty < 0) counts negative on both, whichever sign the source
+ *  gave it, so a piece returned in the month takes its value and its Kitty
+ *  back out. The bill qualifies when both are above 0 and Kitty × 100 ≥ value
+ *  × the month's minimum share, compared in SQL on NUMERIC so a bill at
+ *  exactly the share is never lost to a float.
+ *  `sellers` are the emp codes (as rso_key, lowest first) whose line values
+ *  on the bill add up to more than 0, a return counting negative as it does
+ *  for the bill: lines without an emp code take no part, and an emp code that
+ *  is on the bill only for a return, or whose pieces on it all came back, is
+ *  not a seller. Who among them is paid, and how much, the caller works out
+ *  against the month's RSO roster (kittyBillShares); a bill with no seller
+ *  can pay nobody and is left out here. Lines with a blank bill number are
+ *  left out: they are not one bill, and pooled they would read as one. Split
+ *  bills are not detected (owner: ignore). One pass over the month's lines,
+ *  grouped by bill and seller, then by bill: no view and no per-bill subquery.
+ *  The saved rule is first checked the way a save checks it, so a rule a save
+ *  would refuse stops the payout (409 through incentiveSources) and is never
+ *  paid on a guess. */
+const kittyBills = async ({ month, rule }) => {
+    const pm = normMonth(month);
+    const { min_share_pct: minSharePct } = kittyBillInput(rule);
+    const { rows } = await pool.query(
+        `WITH line AS (
+            SELECT _branch_id AS branch_id,
+                   CASE WHEN _branch_id IS NULL THEN UPPER(TRIM(code)) END AS code_key,
+                   UPPER(TRIM(code)) AS code, invno, sale_date,
+                   NULLIF(COALESCE((regexp_match(rsoname,'(\\d+)\\s*$'))[1],(regexp_match(rsoname,'^\\s*(\\d+)'))[1]),'')::int AS emp,
+                   CASE WHEN qty < 0 THEN -ABS(COALESCE(finalsalepricewithtax, 0)) ELSE COALESCE(finalsalepricewithtax, 0) END AS amt,
+                   (ABS(COALESCE(slsdisc, 0)) + ABS(COALESCE(drawdisc, 0))) * (CASE WHEN qty < 0 THEN -1 ELSE 1 END) AS kitty,
+                   CASE WHEN _main_category = $2 THEN 'gold_plain' WHEN _main_category = $3 THEN 'diamond'
+                        WHEN _main_category = $4 THEN 'antique' ELSE 'others' END AS cls
+              FROM sales.transactions
+             WHERE sale_date >= $1 AND sale_date < ($1::date + INTERVAL '1 month')
+               AND invno IS NOT NULL AND TRIM(invno) <> ''
+         ), seller AS (
+            SELECT branch_id, code_key, invno, emp, MAX(code) AS code, MIN(sale_date) AS first_day,
+                   SUM(amt) AS amt, SUM(kitty) AS kitty,
+                   COALESCE(SUM(amt) FILTER (WHERE cls = 'gold_plain'), 0) AS gold_plain,
+                   COALESCE(SUM(amt) FILTER (WHERE cls = 'diamond'), 0) AS diamond,
+                   COALESCE(SUM(amt) FILTER (WHERE cls = 'antique'), 0) AS antique,
+                   COALESCE(SUM(amt) FILTER (WHERE cls = 'others'), 0) AS others
+              FROM line
+             GROUP BY branch_id, code_key, invno, emp
+         ), bill AS (
+            SELECT branch_id, invno, MAX(code) AS code, MIN(first_day) AS first_day,
+                   SUM(amt) AS bill_value, SUM(kitty) AS kitty_amount,
+                   (SUM(gold_plain) > 0) AS has_gold_plain, (SUM(diamond) > 0) AS has_diamond,
+                   (SUM(antique) > 0) AS has_antique, (SUM(others) > 0) AS has_others,
+                   ARRAY_AGG('E:'||emp ORDER BY emp) FILTER (WHERE emp IS NOT NULL AND amt > 0) AS sellers
+              FROM seller
+             GROUP BY branch_id, code_key, invno
+         )
+         SELECT branch_id, code, invno, to_char(first_day, 'YYYY-MM-DD') AS bill_date,
+                bill_value::float AS bill_value, kitty_amount::float AS kitty_amount,
+                TRUNC(kitty_amount * 100 / bill_value, 2)::float AS share_pct,
+                has_gold_plain, has_diamond, has_antique, has_others, sellers
+           FROM bill
+          WHERE sellers IS NOT NULL AND kitty_amount > 0 AND bill_value > 0
+            AND kitty_amount * 100 >= bill_value * $5::numeric`,
+        [pm, HEAD_CAT['gold-plain'], HEAD_CAT.diamond, HEAD_CAT.antique, minSharePct]);
+    return rows.map((r) => {
+        /* Every row has its sellers (the WHERE above). One without them is a
+           read gone wrong, and a failed read stops the payout: it must never
+           become a bill that pays nobody. */
+        if (!Array.isArray(r.sellers)) throw new Error('Kitty on bill: a bill was read without its sellers.');
+        return {
+            invno: r.invno, branch_id: r.branch_id, code: r.code, date: r.bill_date,
+            bill_value: Number(r.bill_value) || 0, kitty_amount: Number(r.kitty_amount) || 0, share_pct: Number(r.share_pct) || 0,
+            present: { gold_plain: r.has_gold_plain === true, diamond: r.has_diamond === true, antique: r.has_antique === true, others: r.has_others === true },
+            sellers: r.sellers.map(String),
+        };
+    });
+};
+
 /** Each RSO's PRIMARY showroom this month = the branch where they sold the most
  *  (derived from sales, not a manual assignment), so store gates use the store
  *  they actually worked in. rso_key → { branch_id, code }. */
@@ -3939,6 +4258,93 @@ const pooledShowrooms = (branchIds, actualOf, targetOf) => {
     return target > 0 ? { actual, target } : { actual: untargeted, target: 0 };
 };
 
+/** The showroom share that picks a Diamond / Antique slab in a month whose
+ *  ladder is read on "showroom share" (owner 9-Oct-2026): the showroom's
+ *  category sale ÷ its TOTAL sale, both actuals. Two or more showrooms (an
+ *  RSO who moved) are pooled by pooledShowrooms with the total sale in the
+ *  target's place, so a showroom that sold nothing (total ≤ 0) is left out of
+ *  both sides. `share` is null when no showroom sold anything (the caller
+ *  picks the slab with 0) and is never negative. It is worked out on whole
+ *  paise, so a share that is exactly a threshold (28.5%) is not lost to a
+ *  binary fraction. share_pct, for the screen, is cut to 2 decimals and never
+ *  rounded: a share just under a threshold must not read as having reached it. */
+const showroomShare = (branchIds, categorySaleOf, totalSaleOf) => {
+    const { actual, target: total } = pooledShowrooms(branchIds, categorySaleOf, totalSaleOf);
+    const paise = (rupees) => Math.round(rupees * 100);
+    if (!(paise(total) > 0)) return { share: null, share_pct: null, actual, total };
+    const part = Math.max(0, paise(actual));
+    return { share: (part * 100) / paise(total), share_pct: Math.floor((part * 10000) / paise(total)) / 100, actual, total };
+};
+
+/** The rate one qualifying bill is paid at (owner 9-Oct-2026). `present` says
+ *  which main categories have a net value above 0 on the bill. Others items
+ *  count as Gold Plain only when the month's rule says so; otherwise they are
+ *  not counted. The present ones, in a fixed order, make the mix key that the
+ *  month's table maps to a rate. A bill of Others items alone has no key and
+ *  is paid the Gold Plain (general) rate. `rule` is a rule kittyBillInput
+ *  accepts, which is the only kind kittyBills lets through. */
+const kittyBillClass = (present, rule) => {
+    const has = { ...present, gold_plain: present.gold_plain === true || (rule.others_as === 'gold_plain' && present.others === true) };
+    const mix = KITTY_BILL_MIX_ORDER.filter((cls) => has[cls] === true).join('+');
+    return { mix, paid_as: mix === '' ? 'gold_plain' : rule.mix[mix] };
+};
+
+/** Who each qualifying bill pays (owner 9-Oct-2026, second round: "jitne RSO
+ *  unme aadha aadha bat jaye ... 25/5 krke sab ko mil jaye", and of a bill a
+ *  Floor Manager sold on too: "Sirf RSO me"). The bill's ONE amount is shared
+ *  equally between the RSOs who sold on it. An RSO is a seller who is on the
+ *  month's RSO payout roster; any other seller (a Floor Manager, an emp code
+ *  with no payout row) is not counted, so a bill with no RSO on it pays
+ *  nobody. → Map(rso_key → [bill, with `rsos`: how many RSOs share it]).
+ *  `roster` must be the month's WHOLE roster, never one viewer's showroom:
+ *  what an RSO is paid cannot depend on who is looking at the page. */
+const kittyBillShares = (bills, roster) => {
+    const byRso = new Map();
+    for (const bill of bills) {
+        const rsos = [...new Set(bill.sellers)].filter((key) => roster.has(key));
+        for (const key of rsos) {
+            if (!byRso.has(key)) byRso.set(key, []);
+            byRso.get(key).push({ ...bill, rsos: rsos.length });
+        }
+    }
+    return byRso;
+};
+
+/* How many of an RSO's bills a payout row lists. The head still counts and
+   pays every one of them; list_more says how many are not listed. */
+const KITTY_BILL_LIST_MAX = 100;
+
+/** One RSO's "Kitty on bill" head from the bills they have a part in
+ *  (kittyBillShares). Each bill has ONE flat amount, the rate of its mix
+ *  (`rate`), and this RSO's part of it is rate ÷ the RSOs who share the bill
+ *  (`amount`; `rsos` is on the row only when there is more than one). `pay`
+ *  is the RSO's rupees by rate class and `total` all of them: the parts are
+ *  added unrounded and rounded once, so three RSOs on a ₹25 bill get ₹8.33
+ *  each (that bill pays ₹24.99 in all: builder decision B8 of batch 27, not yet asked of the owner).
+ *  Bills are listed by date, then bill number. showroomOf gives the showroom code shown for a bill. */
+const kittyBillHead = (bills, rule, showroomOf = (bill) => bill.code) => {
+    const amounts = Object.fromEntries(KITTY_BILL_CLASSES.map((cls) => [cls, Number(rule[`amount_${cls}`]) || 0]));
+    const counts = Object.fromEntries(KITTY_BILL_CLASSES.map((cls) => [cls, 0]));
+    const parts = Object.fromEntries(KITTY_BILL_CLASSES.map((cls) => [cls, 0]));   // unrounded
+    const list = [...bills]
+        .sort((a, b) => String(a.date).localeCompare(String(b.date))
+            || String(a.invno).localeCompare(String(b.invno), 'en', { numeric: true })
+            || String(a.code).localeCompare(String(b.code)))
+        .map((bill) => {
+            const { mix, paid_as: paidAs } = kittyBillClass(bill.present, rule);
+            const rsos = Math.max(1, Math.trunc(Number(bill.rsos)) || 1);
+            const part = amounts[paidAs] / rsos;
+            counts[paidAs] += 1;
+            parts[paidAs] += part;
+            return { invno: bill.invno, showroom: showroomOf(bill), date: bill.date, bill_value: r2(bill.bill_value), kitty_amount: r2(bill.kitty_amount),
+                share_pct: bill.share_pct, mix, paid_as: paidAs, rate: amounts[paidAs], ...(rsos > 1 ? { rsos } : {}), amount: r2(part) };
+        });
+    const pay = Object.fromEntries(KITTY_BILL_CLASSES.map((cls) => [cls, r2(parts[cls])]));
+    const total = KITTY_BILL_CLASSES.reduce((sum, cls) => sum + parts[cls], 0);
+    return { bills: list.length, min_share_pct: Number(rule.min_share_pct), counts, amounts, pay, total: r2(total),
+        list: list.slice(0, KITTY_BILL_LIST_MAX), ...(list.length > KITTY_BILL_LIST_MAX ? { list_more: list.length - KITTY_BILL_LIST_MAX } : {}) };
+};
+
 /** A per-showroom value an admin typed (a manual scoring parameter such as
  *  Mystery Audit), averaged over the showrooms an RSO worked in. A showroom
  *  with nothing entered is skipped; with none entered it reads 0, as a single
@@ -3963,6 +4369,11 @@ export const computeIncentive = async ({ month, user }) => {
     const tagThresholds = {};
     for (const b of (cfg.tagBonuses || [])) { const c = HEAD_CAT[b.head_slug]; if (c) tagThresholds[c] = Number(b.tag_threshold) || 0; }
     const tagThreshold = Number(cfg.tagBonuses?.[0]?.tag_threshold) || 40000;   // representative value (return payload only)
+    /* "Kitty on bill" (owner 9-Oct-2026) exists only in a month whose rule
+       is switched on: its own saved rule, or last month's while its own plan
+       is not saved yet (getIncentiveConfig). Every other month reads exactly
+       what it read before and gets no kitty_bill head. */
+    const billRule = cfg.kittyBill?.enabled === true ? cfg.kittyBill : null;
 
     /* A plain 'user' sees only their OWN row regardless of branch — so compute
        unscoped, then filter to their emp code at the end (their salary row may
@@ -3981,7 +4392,7 @@ export const computeIncentive = async ({ month, user }) => {
        measured on both showrooms, and a manager who sees only one of them must
        still see the figure the admin sees and Finalize saves. */
     const allShowrooms = { role: 'super_admin' };
-    const [saved, rsoAct, collAct, kittyNet, storeActMap, storeTargets, kittyGross, split, primary, spread, maps] = await Promise.all([
+    const [saved, rsoAct, collAct, kittyNet, storeActMap, storeTargets, kittyGross, split, primary, spread, maps, bills, wholeRoster] = await Promise.all([
         getRsoSaved({ month, user: su }),
         src.read('rso_sales', () => rsoAchievement({ month }), { empty: new Map() }),
         src.read('collection', () => collectionAchievement({ month }), { optional: true, empty: new Map() }),
@@ -3993,9 +4404,22 @@ export const computeIncentive = async ({ month, user }) => {
         src.read('primary_branch', () => rsoPrimaryBranch({ month }), { empty: new Map() }),
         src.read('rso_showrooms', () => rsoShowroomSpread({ month }), { empty: new Map() }),
         liveBranchMaps(),
+        /* Sale lines are a synced source and never optional: a failed read
+           refuses the payout like the others above. With them goes the
+           month's WHOLE RSO roster, which decides who shares a bill
+           (kittyBillShares). `saved` above is that roster already, unless
+           the viewer is a showroom manager: theirs holds their own showroom
+           only, and a bill sold with an RSO of another showroom would read
+           as theirs alone. Neither is read (both stay undefined) when the
+           month has no rule switched on. */
+        ...(billRule ? [
+            src.read('kitty_bills', () => kittyBills({ month, rule: billRule }), { empty: [] }),
+            seesAllBranches(su) ? null : getRsoSaved({ month, user: allShowrooms }),
+        ] : []),
     ]);
     src.assertAllRead();
     const { salaries, targets } = saved;
+    const billsByRso = billRule ? kittyBillShares(bills, new Set((wholeRoster ?? saved).salaries.map((s) => s.rso_key))) : null;
     /* Kitty has TWO numbers: GROSS new value (= the achievement % shown on the
        dashboard, owner rule 2026-06-09) drives the SLAB; NET value (new −
        pre-matured) is the payout base. Slab on gross, pay on net — spec §5
@@ -4097,6 +4521,48 @@ export const computeIncentive = async ({ month, user }) => {
         for (const head of ['diamond', 'antique']) {
             const slabs = slabsSorted[head]; if (!slabs?.length) continue;
             const cat = HEAD_CAT[head];
+            if (cfg.slabBasis?.[head] === 'showroom_share') {
+                /* Owner 9-Oct-2026: in a month whose ladder is saved on
+                   "showroom share" the slab is picked by the showroom's
+                   category sale ÷ its total sale, over the same showroom(s)
+                   the store gates use, read from the store actuals already
+                   loaded. The RSO's own target plays no part. Everything
+                   after the pick is the own-target path below, step for
+                   step: gates only when a slab was reached, strongest rule
+                   per side, clamped to the ladder; the slab % on the RSO's
+                   own category sale less special tags; tag bonus from its
+                   slab up. That path is left exactly as it was, so a month
+                   on the old basis pays what it always paid. */
+                const cs = sp[cat] || { total: 0, special: 0, specialPct: 0, specialFlat: 0, subTag: 0 };
+                /* A showroom is a branch on record. An RSO with none (the
+                   showroom their sales point to has no branch, and none is
+                   saved for them) has no showroom sale, so the share is
+                   unknown (owner 9-Oct-2026). A missing id must not be read
+                   as 0 here: the store actuals keep every sale line that
+                   carries no branch under 0, and that pool of unregistered
+                   codes is nobody's showroom. The gates below read
+                   gateBranches as they always did. */
+                const pooled = showroomShare(gateBranches.filter((id) => id != null).map(Number),
+                    (id) => storeActMap.get(id)?.[head], (id) => storeActMap.get(id)?.sale);
+                const idx = pickIdx(slabs, pooled.share ?? 0);
+                const { down, up, gateNotes } = idx >= 0
+                    ? gateShift(head, (g) => storeMetric(gateBranches, g.gate_metric, head))
+                    : { down: 0, up: 0, gateNotes: [] };
+                const effIdx = idx < 0 ? -1 : Math.min(slabs.length - 1, Math.max(0, idx - down + up));
+                const slab = effIdx >= 0 ? slabs[effIdx] : null;
+                const rate = Number(slab?.rate || 0);
+                const base = Math.max(0, cs.total - cs.special);
+                const slabPay = !slab ? 0 : (slab.rate_type === 'flat' ? rate : base * rate / 100);
+                const bonus = (cfg.tagBonuses || []).find((b) => b.head_slug === head && (!b.main_category || b.main_category === cat));
+                const bonusPay = (slab && bonus && (effIdx + 1) >= Number(bonus.min_tier || 1)) ? Math.max(0, cs.subTag) * Number(bonus.bonus_pct || 0) / 100 : 0;
+                const specialPay = cs.specialPct + cs.specialFlat;
+                const headTotal = slabPay + bonusPay + specialPay;
+                total += headTotal;
+                heads[head] = { basis: 'showroom_share', share_pct: pooled.share_pct, share_actual: r2(pooled.actual), share_total: r2(pooled.total),
+                    actual: cs.total, slab_no: slab ? effIdx + 1 : null, slab_rate: rate, slab_down: down, ...(up ? { slab_up: up } : {}), gates: gateNotes,
+                    slab_pay: r2(slabPay), tag_bonus_pay: r2(bonusPay), special_sale: r2(cs.special), special_pay: r2(specialPay), total: r2(headTotal) };
+                continue;
+            }
             const target = Number(tgt[head] || 0);
             const cs = sp[cat] || { total: 0, special: 0, specialPct: 0, specialFlat: 0, subTag: 0 };
             const ach = pctOf(cs.total, target);
@@ -4218,6 +4684,21 @@ export const computeIncentive = async ({ month, user }) => {
             heads.collection = { target, actual, achievement_pct: round1(ach), pay: r2(pay), total: r2(pay) };
         }
 
+        if (billRule) {
+            /* Owner 9-Oct-2026: a head like any other, so it joins the base
+               incentive here and is scaled by the scorecard payout % below.
+               Every RSO of the month carries it, a ₹0 one included: "no
+               qualifying bill" is then a statement, not a missing line. The
+               bills are the ones this RSO has a part in, each shared equally
+               between the RSOs who sold on it (kittyBillShares). The
+               showroom shown is the branch's own code where the sale lines
+               resolved to a branch, else the code the lines carry. */
+            const head = kittyBillHead(billsByRso.get(rk) || [], billRule,
+                (bill) => maps.branchById.get(Number(bill.branch_id))?.code ?? bill.code);
+            total += head.total;
+            heads.kitty_bill = head;
+        }
+
         return { rso_key: rk, emp_code: s.emp_code, name: s.rso_name, branch_code: branchCode, branch_id: branchId, total: r2(total), heads,
             ...(worked ? { showrooms: worked.map(({ code, from, to }) => ({ code, from, to })) } : {}) };
     });
@@ -4271,6 +4752,11 @@ export const computeIncentive = async ({ month, user }) => {
     }
     scoped.sort((a, b) => (b.total ?? 0) - (a.total ?? 0));
     return { month: normMonth(month).slice(0, 7), scheme: cfg.scheme || null, locked: cfg.locked, tagThreshold, not_rso: notRso,
+        /* Owner 9-Oct-2026 ("Dono kar do"): a month whose own plan is not
+           saved is worked out on last month's plan (or the template) and
+           says which, for the page's note; finalizeIncentive refuses it. A
+           saved month carries no such key: its result is what it always was. */
+        ...(cfg.source !== 'saved' ? { plan_source: cfg.source } : {}),
         grandTotal: scoringUnavailable ? null : r2(scoped.reduce((a, r) => a + r.total, 0)),
         ...(scoringUnavailable
             ? { scoring_unavailable: true, ...(scoringFailedSources ? { scoring_failed_sources: scoringFailedSources } : {}),
@@ -4296,15 +4782,32 @@ const readRsoPayoutState = async (client, schemeId, periodMonth, { lock = false 
     };
 };
 
+/* Owner 9-Oct-2026 ("Dono kar do"): Finalize needs the month's OWN saved
+   plan. Until it is saved the month is worked out on last month's plan (or
+   the template): right for a live estimate, wrong to freeze as the month-end
+   payout with nothing on screen to say whose plan it was. */
+const planNotSaved = (source) => httpError(409,
+    `Save this month's plan on Set RSO Incentive before finalizing. It is still worked out on ${source === 'last_month' ? 'last month\'s plan' : 'the built-in template'}.`,
+    { code: 'INCENTIVE_PLAN_NOT_SAVED' });
+
 /** Finalize the month's incentive: compute (all RSOs) + snapshot to
  *  targets.incentive_payouts + stamp finalized_at. Admin-only (route-guarded).
- *  Works even when locked — finalizing a closed month is the whole point. */
+ *  Works even when locked — finalizing a closed month is the whole point.
+ *  Refused (409 INCENTIVE_PLAN_NOT_SAVED) while the month's own plan is not
+ *  saved, a first Finalize and a Re-finalize alike. */
 export const finalizeIncentive = async ({ month, user, reason = null, sourceRef = null }) => {
     const periodMonth = normMonth(month).slice(0, 7);
     const why = optionalChangeReason(reason);
     await ensureIncentive();
+    /* Refused first: before the month's scheme row is ensured, before anything
+       is computed, and so before the bare settings row below can be written. */
+    const plan = await getIncentiveConfig({ month });
+    if (plan.source !== 'saved') throw planNotSaved(plan.source);
     const scheme = await ensureScheme(month, user);
     const computed = await computeIncentive({ month, user: { role: 'super_admin' } });   // all RSOs, unscoped
+    /* computeIncentive reads the plan again. Should a save have emptied it in
+       between, what was computed is not the month's own plan either. */
+    if (computed.plan_source) throw planNotSaved(computed.plan_source);
     refuseIfScoringUnavailable(computed);
     const cols = 8;
     const ph = [], vals = [];

@@ -214,15 +214,23 @@ CREATE TABLE IF NOT EXISTS targets.incentive_slabs (
     head_slug     TEXT     NOT NULL,                      -- kitty | diamond | antique | collection
     staff_class   TEXT     NOT NULL DEFAULT 'rso',
     tier          SMALLINT NOT NULL,                      -- order 1..n (ascending threshold)
-    threshold_pct NUMERIC(14,8) NOT NULL,                 -- achievement % at/above which this slab applies (0 = below-target floor)
+    threshold_pct NUMERIC(14,8) NOT NULL,                 -- % at/above which this slab applies (0 = floor): achievement, or showroom share (see basis)
     rate          NUMERIC(18,8) NOT NULL,                 -- the % (5 = 5%) OR flat ₹ amount
     rate_type     TEXT     NOT NULL DEFAULT 'pct' CHECK (rate_type IN ('pct','flat')),
+    -- What threshold_pct is measured on, for the RSO Diamond / Antique ladders (owner 9-Oct-2026).
+    -- Every row of a head carries the same value; it is read from the head's tier-1 row.
+    --   'own_target'     = RSO's own category sale ÷ RSO's own head target        (the default, and every month before Oct-2026)
+    --   'showroom_share' = showroom's category sale ÷ showroom's TOTAL sale (actual, not target)
+    -- Read for staff_class 'rso' only: a staff row always stores the default and it means nothing there.
+    basis         TEXT     NOT NULL DEFAULT 'own_target',
     note          TEXT,
     UNIQUE (scheme_id, head_slug, staff_class, tier)
 );
+ALTER TABLE targets.incentive_slabs ADD COLUMN IF NOT EXISTS basis TEXT NOT NULL DEFAULT 'own_target';
 CREATE INDEX IF NOT EXISTS idx_inc_slabs_scheme ON targets.incentive_slabs (scheme_id);
 
--- Tag-value bonus: extra rate when a line item's tag value < threshold
+-- Tag-number bonus: extra rate on line items whose numeric TAG ID is at or below the threshold
+-- (owner 28-Jun-2026; it is the tag number, never a rupee value)
 CREATE TABLE IF NOT EXISTS targets.incentive_tag_bonuses (
     id            SERIAL PRIMARY KEY,
     scheme_id     INTEGER NOT NULL REFERENCES targets.schemes(id) ON DELETE CASCADE,
@@ -265,11 +273,17 @@ CREATE TABLE IF NOT EXISTS targets.incentive_settings (
     --   'prev_period_slab' = the rate of the nearest EARLIER window that actually paid (gate-shifted rate);
     --                        none found → kitty_negative_deduct_pct is the fallback
     kitty_negative_basis  TEXT NOT NULL DEFAULT 'fixed_pct' CHECK (kitty_negative_basis IN ('fixed_pct','prev_period_slab')),
+    -- "Kitty on bill" rule of the month (owner 9-Oct-2026), stored whole as the save normalised it:
+    --   { enabled, min_share_pct, amount_gold_plain, amount_antique, amount_diamond, mix: { <items on the bill>: <rate> ×7 }, others_as }
+    -- A sale bill whose Kitty (SLS discount + Draw discount) is at least min_share_pct % of the bill value
+    -- earns ONE flat amount, at the rate its item mix maps to. NULL = never set for this month (no such head).
+    kitty_bill            JSONB,
     updated_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_by            TEXT
 );
 ALTER TABLE targets.incentive_settings ADD COLUMN IF NOT EXISTS kitty_periods_count SMALLINT NOT NULL DEFAULT 1;
 ALTER TABLE targets.incentive_settings ADD COLUMN IF NOT EXISTS kitty_negative_basis TEXT NOT NULL DEFAULT 'fixed_pct';
+ALTER TABLE targets.incentive_settings ADD COLUMN IF NOT EXISTS kitty_bill JSONB;
 
 -- Special-tag incentives: specific (main_category, tag_id) line items that
 -- earn their OWN rate INSTEAD of the head slab (CSV-uploaded; change monthly).

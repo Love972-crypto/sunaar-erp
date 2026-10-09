@@ -17,17 +17,21 @@
 
    The PostgreSQL half runs only against a newly created empty loopback
    database named by RSO_INCENTIVE_MATH_TEST_URL (DB_* must point at the same
-   database). The splitter half needs no database and always runs. */
+   database). The splitter half needs no database and always runs; so do the
+   pure helpers of 1c and the scripted-pool engine tests of 2a (owner
+   9-Oct-2026: slab by showroom share, Kitty on bill and its equal split
+   between the RSOs of a bill, a month whose own plan is not saved). */
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
+import * as XLSX from 'xlsx';
 import { pool } from '../src/config/db.js';
-import { getScoring, saveStore, saveRso, saveIncentive, saveScoring, saveStaffIncentive } from '../src/controllers/targets.controller.js';
+import { getIncentive, getScoring, saveStore, saveRso, saveIncentive, saveScoring, saveStaffIncentive } from '../src/controllers/targets.controller.js';
 import {
     clearScoreOverride, computeIncentive, computeStaffPayout, copyScheme, finalizeIncentive, getRsoGrid, getScoreOverrides, getScoringConfig,
-    loadIncentivePayout, saveScoreOverride,
+    importRsoTemplate, loadIncentivePayout, saveScoreOverride,
 } from '../src/services/targets.service.js';
 import { computePeriodWindows } from '../src/services/kitty.service.js';
 import { requireDisposableUrl } from './helpers/disposableDatabase.js';
@@ -37,8 +41,8 @@ const serviceUrl = new URL('../src/services/targets.service.js', import.meta.url
 const require = createRequire(serviceUrl);
 const source = (await fs.readFile(serviceUrl, 'utf8')).replace(/^(import[^\n]+from )'([^']+)'/gm,
     (_, prefix, specifier) => `${prefix}'${specifier.startsWith('.') ? new URL(specifier, serviceUrl).href : pathToFileURL(require.resolve(specifier)).href}'`);
-const service = await import(`data:text/javascript;base64,${Buffer.from(`${source}\nexport { kittyPeriodWindows, pooledShowrooms, showroomMean, scoredTotal };`).toString('base64')}`);
-const { kittyPeriodWindows, pooledShowrooms, showroomMean, scoredTotal } = service;
+const service = await import(`data:text/javascript;base64,${Buffer.from(`${source}\nexport { kittyPeriodWindows, pooledShowrooms, showroomMean, scoredTotal, showroomShare, kittyBillClass, kittyBillShares, kittyBillHead, slabBasisOf, validateRsoIncentivePayload };`).toString('base64')}`);
+const { kittyPeriodWindows, pooledShowrooms, showroomMean, scoredTotal, showroomShare, kittyBillClass, kittyBillShares, kittyBillHead, slabBasisOf, validateRsoIncentivePayload } = service;
 
 /* ═════════════════ 1. The Kitty period splitter, both copies ═════════════════
    targets.service.js and kitty.service.js each hold one, and their own comments
@@ -125,12 +129,183 @@ test('the payout % scales a positive incentive only: a negative one is recovered
     assert.equal(scoredTotal(-1915.523, 90), -1915.52);
 });
 
+/* ═════ 1c. Owner 9-Oct-2026: slab by showroom share, and Kitty on bill ═════
+   Two per-month choices, both saved data. "Slab picked by: showroom share"
+   picks a Diamond / Antique slab by the showroom's category sale ÷ its total
+   sale; the slab % is still paid on the RSO's own category sale. "Kitty on
+   bill" pays ONE flat amount per sale bill whose Kitty (SLS + Draw discount)
+   is a set share of the bill value, at the rate of the bill's item mix. That
+   amount is shared equally between the RSOs who sold on the bill (the
+   owner's second answer that day: "jitne RSO unme aadha aadha bat jaye");
+   a seller who is not an RSO of the month, a Floor Manager for one, is not
+   counted ("Sirf RSO me"). A month that chose neither is worked out exactly
+   as before. The figures below are the owner's October values and worked
+   examples. */
+const OCT_DIAMOND_LADDER = [[0, 0.25], [9, 0.40], [10, 0.80], [11, 1.00], [12, 1.25]];
+const OCT_BILL_RULE = Object.freeze({
+    enabled: true, min_share_pct: 50, amount_gold_plain: 25, amount_antique: 50, amount_diamond: 100,
+    mix: Object.freeze({
+        gold_plain: 'gold_plain', diamond: 'diamond', antique: 'antique',
+        'gold_plain+diamond': 'gold_plain', 'diamond+antique': 'diamond', 'gold_plain+antique': 'antique', 'gold_plain+diamond+antique': 'antique',
+    }),
+    others_as: 'ignore',
+});
+const itemsOf = (list) => ({ gold_plain: list.includes('gold_plain'), diamond: list.includes('diamond'), antique: list.includes('antique'), others: list.includes('others') });
+
+test('the showroom share is category sale ÷ total sale: exact at a threshold, cut (never rounded) for the screen, pooled for an RSO who moved, unknown with no sale, never negative', () => {
+    const of = (category, total) => showroomShare([1], () => category, () => total);
+    /* The worked examples: 10,40,000 of 1,00,00,000 is 10.40; 8,99,000 is 8.99
+       and not 9; 9,00,000 is exactly 9. */
+    assert.deepEqual(of(1040000, 10000000), { share: 10.4, share_pct: 10.4, actual: 1040000, total: 10000000 });
+    assert.deepEqual(of(899000, 10000000), { share: 8.99, share_pct: 8.99, actual: 899000, total: 10000000 });
+    assert.deepEqual(of(900000, 10000000), { share: 9, share_pct: 9, actual: 900000, total: 10000000 });
+    /* A share that is exactly a threshold must reach it. As plain floating
+       point, (28,50,000 ÷ 1,00,00,000) × 100 is 28.499999999999996, which
+       would pay the Antique slab below 28.5. */
+    assert.ok((2850000 / 10000000) * 100 < 28.5, 'the plain float formula falls short of the threshold');
+    assert.equal(of(2850000, 10000000).share, 28.5);
+    assert.equal(of(570000.57, 2000002).share, 28.5, 'with paise amounts too');
+    /* A paisa under a threshold is never shown as having reached it. */
+    assert.equal(of(899999.99, 10000000).share_pct, 8.99);
+    assert.ok(of(899999.99, 10000000).share < 9);
+
+    /* An RSO who sold in two showrooms: 19,00,000 of 1,50,00,000 = 12.66. A
+       showroom that sold nothing (or less than nothing) is left out of both
+       sides. */
+    const total = { 1: 10000000, 2: 5000000, 3: 0, 4: -100 }, diamond = { 1: 1000000, 2: 900000, 3: 5000, 4: -100 };
+    const pooled = (ids) => showroomShare(ids, (id) => diamond[id], (id) => total[id]);
+    assert.deepEqual([pooled([1, 2]).share_pct, pooled([1, 2]).actual, pooled([1, 2]).total], [12.66, 1900000, 15000000]);
+    assert.ok(pooled([1, 2]).share > 12.66 && pooled([1, 2]).share < 12.67, 'the slab is picked on the uncut share');
+    assert.equal(pooled([1, 2, 3, 4]).share, pooled([1, 2]).share);
+    /* No showroom sale at all: the share is unknown, not 0%. */
+    assert.deepEqual(pooled([3]), { share: null, share_pct: null, actual: 5000, total: 0 });
+    assert.deepEqual(pooled([4]), { share: null, share_pct: null, actual: -100, total: 0 });
+    assert.deepEqual(pooled([]), { share: null, share_pct: null, actual: 0, total: 0 });
+    assert.deepEqual(showroomShare([1], () => undefined, () => undefined), { share: null, share_pct: null, actual: 0, total: 0 });
+    /* More returned than sold in the category: the share is 0, the figure is kept. */
+    assert.deepEqual(of(-5000, 100000), { share: 0, share_pct: 0, actual: -5000, total: 100000 });
+});
+
+test('a bill is paid at the rate its item mix maps to; Others items count only when the rule says so, and a bill of Others alone gets the Gold Plain rate', () => {
+    const paid = (list, rule = OCT_BILL_RULE) => kittyBillClass(itemsOf(list), rule);
+    assert.deepEqual(paid(['gold_plain', 'diamond', 'antique']), { mix: 'gold_plain+diamond+antique', paid_as: 'antique' });   // bill 1016
+    assert.deepEqual(paid(['diamond']), { mix: 'diamond', paid_as: 'diamond' });                                               // 1017
+    assert.deepEqual(paid(['gold_plain', 'diamond']), { mix: 'gold_plain+diamond', paid_as: 'gold_plain' });                   // 1018, 1024
+    assert.deepEqual(paid(['antique', 'diamond']), { mix: 'diamond+antique', paid_as: 'diamond' });                            // 1019
+    assert.deepEqual(paid(['gold_plain', 'antique']), { mix: 'gold_plain+antique', paid_as: 'antique' });                      // 1020
+    assert.deepEqual(paid(['gold_plain']), { mix: 'gold_plain', paid_as: 'gold_plain' });
+    assert.deepEqual(paid(['antique']), { mix: 'antique', paid_as: 'antique' });
+    assert.deepEqual(paid(['others']), { mix: '', paid_as: 'gold_plain' });                                                    // 1021
+    assert.deepEqual(paid(['diamond', 'others']), { mix: 'diamond', paid_as: 'diamond' });                                     // 1022: Others not counted
+    const othersCounted = { ...OCT_BILL_RULE, others_as: 'gold_plain' };
+    assert.deepEqual(paid(['diamond', 'others'], othersCounted), { mix: 'gold_plain+diamond', paid_as: 'gold_plain' });        // 1022 with the other setting
+    assert.deepEqual(paid(['others'], othersCounted), { mix: 'gold_plain', paid_as: 'gold_plain' });
+    /* The table is the month's own data: another month may map a mix elsewhere. */
+    assert.equal(paid(['gold_plain', 'diamond'], { ...OCT_BILL_RULE, mix: { ...OCT_BILL_RULE.mix, 'gold_plain+diamond': 'diamond' } }).paid_as, 'diamond');
+});
+
+test('a bill\'s one amount is shared between the RSOs who sold on it and nobody else: a seller who is not on the month\'s RSO roster is not counted, and a bill with no RSO on it pays nobody', () => {
+    const roster = new Set(['E:301', 'E:302', 'E:303', 'E:304', 'E:305']);
+    const bill = (invno, sellers) => ({ invno, sellers });
+    const shares = kittyBillShares([
+        bill('A', ['E:301', 'E:302']),                                 // two RSOs: half each
+        bill('B', ['E:301', 'E:302', 'E:303', 'E:304', 'E:305']),      // five RSOs: a fifth each
+        bill('C', ['E:301', 'E:302', 'E:900']),                        // a Floor Manager and two RSOs: half each, the Floor Manager not counted
+        bill('D', ['E:303', 'E:900']),                                 // a Floor Manager and one RSO: all of it to the RSO
+        bill('E', ['E:900', 'E:901']),                                 // nobody who is an RSO of the month: nobody is paid
+        bill('F', []),
+    ], roster);
+    const of = (key) => (shares.get(key) || []).map((part) => [part.invno, part.rsos]);
+    assert.deepEqual(of('E:301'), [['A', 2], ['B', 5], ['C', 2]]);
+    assert.deepEqual(of('E:302'), [['A', 2], ['B', 5], ['C', 2]]);
+    assert.deepEqual(of('E:303'), [['B', 5], ['D', 1]]);
+    assert.deepEqual(of('E:304'), [['B', 5]]);
+    assert.deepEqual([...shares.keys()].sort(), ['E:301', 'E:302', 'E:303', 'E:304', 'E:305'], 'a seller who is not on the roster has no part in any bill');
+    /* The parts of a bill carry the bill itself, so the head can list it. */
+    assert.deepEqual(shares.get('E:303')[1], { invno: 'D', sellers: ['E:303', 'E:900'], rsos: 1 });
+    /* Why the roster must be the month's whole roster: on one showroom's
+       slice of it (301 without 302), bill A would read as 301's alone. */
+    assert.deepEqual(kittyBillShares([bill('A', ['E:301', 'E:302'])], new Set(['E:301'])).get('E:301').map((part) => part.rsos), [1]);
+    assert.equal(kittyBillShares([bill('A', ['E:301', 'E:302'])], new Set()).size, 0);
+});
+
+test('the Kitty on bill head gives an RSO their part of each bill - the bill\'s one amount ÷ the RSOs who share it - counts the bills by rate, adds the parts unrounded and rounds once, lists the bills by date then bill number, and caps the list at 100 without capping the pay', () => {
+    const bill = (invno, date, list, extra = {}) => ({ invno, branch_id: 1, code: 'CHK', date, bill_value: 100000, kitty_amount: 61000, share_pct: 61,
+        present: itemsOf(list), sellers: ['E:301'], rsos: 1, ...extra });
+    /* The payout contract's own example: three bills, one of them sold with another RSO. */
+    const head = kittyBillHead([
+        bill('1017', '2026-10-03', ['diamond'], { bill_value: 80000, kitty_amount: 40000, share_pct: 50 }),
+        bill('1016', '2026-10-03', ['gold_plain', 'diamond', 'antique']),
+        bill('1024', '2026-10-02', ['gold_plain', 'diamond'], { kitty_amount: 50000, share_pct: 50, sellers: ['E:301', 'E:302'], rsos: 2 }),
+    ], OCT_BILL_RULE);
+    assert.deepEqual(head, {
+        bills: 3, min_share_pct: 50,
+        counts: { gold_plain: 1, antique: 1, diamond: 1 }, amounts: { gold_plain: 25, antique: 50, diamond: 100 },
+        pay: { gold_plain: 12.5, antique: 50, diamond: 100 }, total: 162.5,
+        list: [
+            { invno: '1024', showroom: 'CHK', date: '2026-10-02', bill_value: 100000, kitty_amount: 50000, share_pct: 50, mix: 'gold_plain+diamond', paid_as: 'gold_plain', rate: 25, rsos: 2, amount: 12.5 },
+            { invno: '1016', showroom: 'CHK', date: '2026-10-03', bill_value: 100000, kitty_amount: 61000, share_pct: 61, mix: 'gold_plain+diamond+antique', paid_as: 'antique', rate: 50, amount: 50 },
+            { invno: '1017', showroom: 'CHK', date: '2026-10-03', bill_value: 80000, kitty_amount: 40000, share_pct: 50, mix: 'diamond', paid_as: 'diamond', rate: 100, amount: 100 },
+        ],
+    });
+    assert.equal(head.list.some((row) => 'shared' in row), false, 'the key "shared" is gone: rsos says between how many');
+    /* No qualifying bill is a head that says so, carrying the month's rates. */
+    assert.deepEqual(kittyBillHead([], OCT_BILL_RULE), { bills: 0, min_share_pct: 50, counts: { gold_plain: 0, antique: 0, diamond: 0 },
+        amounts: { gold_plain: 25, antique: 50, diamond: 100 }, pay: { gold_plain: 0, antique: 0, diamond: 0 }, total: 0, list: [] });
+    /* Five RSOs on a Gold Plain bill: 25 ÷ 5 = 5 each. Two on a Diamond bill: 50 each. */
+    const split = kittyBillHead([bill('40', '2026-10-04', ['gold_plain'], { rsos: 5 }), bill('41', '2026-10-04', ['diamond'], { rsos: 2 })], OCT_BILL_RULE);
+    assert.deepEqual(split.list.map((row) => [row.rate, row.rsos, row.amount]), [[25, 5, 5], [100, 2, 50]]);
+    assert.deepEqual([split.counts, split.pay, split.total], [{ gold_plain: 1, antique: 0, diamond: 1 }, { gold_plain: 5, antique: 0, diamond: 50 }, 55]);
+    /* Three RSOs on a 25 bill: 8.33 each, so that bill pays 24.99 in all
+       (builder decision B8 of batch 27). The parts are added unrounded and rounded once: one
+       RSO with three such bills gets 25.00, not 24.99. */
+    const third = (invno) => bill(invno, '2026-10-04', ['gold_plain'], { rsos: 3 });
+    const one = kittyBillHead([third('31')], OCT_BILL_RULE);
+    assert.deepEqual([one.list[0].rate, one.list[0].rsos, one.list[0].amount, one.pay, one.total], [25, 3, 8.33, { gold_plain: 8.33, antique: 0, diamond: 0 }, 8.33]);
+    const three = kittyBillHead([third('31'), third('32'), third('33')], OCT_BILL_RULE);
+    assert.deepEqual([three.list.map((row) => row.amount), three.counts.gold_plain, three.pay.gold_plain, three.total], [[8.33, 8.33, 8.33], 3, 25, 25]);
+    /* 103 bills: all 103 are counted and paid, 100 are listed. */
+    const many = kittyBillHead(Array.from({ length: 103 }, (_, index) => bill(String(2000 + index), '2026-10-05', ['diamond'])), OCT_BILL_RULE);
+    assert.deepEqual([many.bills, many.counts.diamond, many.pay.diamond, many.total, many.list.length, many.list_more], [103, 103, 10300, 10300, 100, 3]);
+    assert.equal(many.list.at(-1).invno, '2099');
+    /* Bill 99 comes before bill 100 on the same day. The caller says which showroom code is shown. */
+    const ordered = kittyBillHead([bill('100', '2026-10-05', ['diamond']), bill('99', '2026-10-05', ['diamond'])], OCT_BILL_RULE, () => 'N18');
+    assert.deepEqual(ordered.list.map((row) => [row.invno, row.showroom]), [['99', 'N18'], ['100', 'N18']]);
+    assert.equal('list_more' in ordered, false);
+});
+
+test('the two new parts of a save are optional: not sent comes back undefined, null clears the bill rule, and what is stored is the complete normalised rule', () => {
+    const base = { settings: {}, slabs: {}, tagBonuses: [], gates: [], specialTags: [] };
+    const absent = validateRsoIncentivePayload(base);
+    assert.equal(absent.slabBasis, undefined, 'not sent is not the same as own_target');
+    assert.equal(absent.kittyBill, undefined, 'not sent is not the same as cleared');
+    assert.equal(validateRsoIncentivePayload({ ...base, kittyBill: null }).kittyBill, null);
+    /* As a page sends it: numbers as typed text, plus keys the server does not know. */
+    const sent = validateRsoIncentivePayload({ ...base, slabBasis: { diamond: 'showroom_share' },
+        kittyBill: { ...OCT_BILL_RULE, enabled: 'true', min_share_pct: ' 50 ', amount_diamond: '100', mix: { ...OCT_BILL_RULE.mix, 'diamond+others': 'diamond' }, note: 'x' } });
+    assert.deepEqual(sent.slabBasis, { diamond: 'showroom_share' }, 'a head that was not named stays undefined, for the save to decide');
+    assert.deepEqual(sent.kittyBill, { ...OCT_BILL_RULE, mix: { ...OCT_BILL_RULE.mix }, enabled: false }, 'on only when literally true; unknown keys are dropped');
+    assert.deepEqual(Object.keys(sent.kittyBill), ['enabled', 'min_share_pct', 'amount_gold_plain', 'amount_antique', 'amount_diamond', 'mix', 'others_as']);
+    assert.deepEqual(validateRsoIncentivePayload({ ...base, kittyBill: sent.kittyBill }).kittyBill, sent.kittyBill, 'a stored rule passes the same check unchanged');
+
+    /* A head's basis is read from its tier-1 row; Kitty and Collection have none. */
+    assert.deepEqual(slabBasisOf([]), { diamond: 'own_target', antique: 'own_target' });
+    assert.deepEqual(slabBasisOf([
+        { head_slug: 'diamond', tier: 2, basis: 'own_target' }, { head_slug: 'diamond', tier: 1, basis: 'showroom_share' },
+        { head_slug: 'antique', tier: 1 }, { head_slug: 'kitty', tier: 1, basis: 'showroom_share' },
+    ]), { diamond: 'showroom_share', antique: 'own_target' });
+});
+
 /* ═══════════════════ 2. The payout maths, on real rows ═══════════════════ */
 
 const disposable = await requireDisposableUrl('RSO_INCENTIVE_MATH_TEST_URL',
     /^sunaar_rso_incentive_math_test_[a-z0-9_]+$/, { appPool: pool });
 const skip = disposable.skip;
 const admin = { role: 'admin', id: 1, sub: 1, account_type: 'admin', full_name: 'Synthetic admin', email: 'admin@example.invalid' };
+/* Owner 9-Oct-2026: only a Super admin may set or change the "Kitty on bill"
+   rule, so the saves that do are made as this one. Everything else stays on
+   the admin above. */
+const superAdmin = { role: 'super_admin', id: 2, sub: 2, account_type: 'admin', full_name: 'Synthetic super admin', email: 'owner@example.invalid' };
 
 const response = () => {
     const state = { status: 200, body: null };
@@ -239,6 +414,473 @@ after(async () => {
     if (!disposable.enabled) return;
     await pool.end();
     await disposable.close();
+});
+
+/* ═════ 2a. The rules of 1c through computeIncentive, on a scripted pool ═════
+   No database, so these always run: every statement the engine sends is
+   answered from a fixture, and the slab pick, the gates, the tag bonus and
+   the head shapes are executed on a machine without PostgreSQL too. The
+   engine used is the copy loaded at the top of this file, its own module
+   instance, so nothing it memoises reaches the PostgreSQL tests below; those
+   prove the SQL. The scorecard read is made to fail: every head and the
+   pre-scoring base_incentive are then as computed, and there is no scored
+   total to assert on. Every fixture shares one branch list, because the
+   engine keeps its branch map for a minute.
+   The fixture's month is scheme 1 and always has a settings row (`settings`
+   overrides its columns). `previous`, when a fixture has one, is last
+   month's plan (scheme 2): a month with no list row of its own is worked out
+   on it. `roles` are the roles on record by emp code (none: everybody with a
+   saved salary row is an RSO).
+   They are declared here, after the await above, on purpose: a test declared
+   before it starts while the database is still being checked, and these swap
+   pool.query for a moment, which would answer that check from a fixture. */
+const SCRIPTED_BRANCHES = [1, 2, 3, 4, 5, 6, 7, 8].map((id) => ({ id, code: `S${id}`, name: `Showroom ${id}` }));
+const monthBefore = (month) => { const [y, m] = month.split('-').map(Number); return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`; };
+const scriptedEngine = async (fixture, fn = () => service.computeIncentive({ month: fixture.month, user: { role: 'admin' } })) => {
+    const query = pool.query, warn = console.warn;
+    const statements = [];
+    const answer = (list = []) => {
+        if (list instanceof Error) throw list;
+        return { rows: list.map((row) => ({ ...row })), rowCount: list.length };
+    };
+    const planOf = (schemeId) => (schemeId === 2 ? fixture.previous : fixture);
+    pool.query = async (sql, params = []) => {
+        const text = String(sql?.text ?? sql);
+        statements.push(text);
+        if (/FROM targets\.schemes WHERE period_month/.test(text)) {
+            if (String(params[0]).startsWith(fixture.month)) return answer([{ id: 1, status: 'draft' }]);
+            return answer(fixture.previous && String(params[0]).startsWith(monthBefore(fixture.month)) ? [{ id: 2, status: 'draft' }] : []);
+        }
+        if (/SELECT[\s\S]*FROM\s+targets\.score_cards/.test(text)) throw Object.assign(new Error('the scorecard is not part of this fixture'), { code: '57P01' });
+        if (/FROM targets\.incentive_slabs WHERE scheme_id=\$1 AND staff_class='rso'/.test(text)) return answer(planOf(params[0]).slabs);
+        if (/FROM targets\.incentive_tag_bonuses/.test(text)) return answer(planOf(params[0]).tagBonuses);
+        if (/FROM targets\.incentive_gates/.test(text)) return answer(planOf(params[0]).gates);
+        if (/FROM targets\.incentive_settings WHERE scheme_id/.test(text)) return answer([{ ...SETTINGS, ...planOf(params[0]).settings, kitty_bill: planOf(params[0]).kittyBill ?? null }]);
+        if (/FROM targets\.rso_salary/.test(text)) return answer(fixture.salaries);
+        if (/FROM targets\.rso_targets/.test(text)) return answer(fixture.rsoTargets);
+        if (/SELECT emp_code, role, is_active/.test(text)) return answer(fixture.roles);
+        if (/SELECT id, code, name FROM core\.branches/.test(text)) return answer(SCRIPTED_BRANCHES);
+        if (/FROM targets\.store_targets st/.test(text)) return answer(fixture.storeTargets);
+        if (/FROM sales\.transactions st/.test(text)) return answer(fixture.storeSale);
+        if (/WITH base AS/.test(text)) return answer(fixture.split);
+        if (/DISTINCT ON \(q\.emp\)/.test(text)) return answer(fixture.primary);
+        if (/OVER \(PARTITION BY q\.emp\)/.test(text)) return answer(fixture.spread);
+        if (/slsdisc/.test(text)) return answer(fixture.bills);
+        return answer();
+    };
+    console.warn = () => {};
+    try {
+        const payout = await fn();
+        return { payout, statements, by: new Map(payout.rows.map((row) => [row.rso_key, row])) };
+    } finally { pool.query = query; console.warn = warn; }
+};
+const salaryRow = (code, branch) => ({ rso_key: `E:${code}`, rso_name: `Synthetic RSO ${code}`, emp_code: String(code), salary: '100000.00', branch_id: branch });
+
+/* Spec 3.1. Seven RSOs, each with an own Diamond sale of 4,00,000 of which
+   1,00,000 is on tags up to 70000. 201-205 sell in showrooms 1-5 (the five
+   rows of the table), 206 sold in showrooms 6 and 7, and showroom 8 (207) has
+   no sale on record at all. */
+const SHARE_SHOWROOM = { 201: 1, 202: 2, 203: 3, 204: 4, 205: 5, 206: 6, 207: 8 };   // 206's first showroom; they also sold in 7
+const shareFixture = (basis, rsoTargets = []) => ({
+    month: '2026-10',
+    slabs: OCT_DIAMOND_LADDER.map(([threshold, rate], index) => ({ head_slug: 'diamond', tier: index + 1,
+        threshold_pct: threshold.toFixed(8), rate: rate.toFixed(8), rate_type: 'pct', basis })),
+    tagBonuses: [{ head_slug: 'diamond', main_category: null, tag_threshold: '70000.00', bonus_pct: '0.50000000', min_tier: 1 }],
+    gates: [{ head_slug: 'diamond', gate_metric: 'store_total_sale', gate_category: null, threshold_pct: '80.00000000', slabs_down: 1, direction: 'down' }],
+    salaries: Object.entries(SHARE_SHOWROOM).map(([code, branch]) => salaryRow(code, branch)),
+    rsoTargets,
+    storeSale: [
+        { branch_id: 1, sale: 10000000, diamond: 1040000, antique: 0 }, { branch_id: 2, sale: 10000000, diamond: 1040000, antique: 0 },
+        { branch_id: 3, sale: 10000000, diamond: 899000, antique: 0 }, { branch_id: 4, sale: 10000000, diamond: 900000, antique: 0 },
+        { branch_id: 5, sale: 10000000, diamond: 899000, antique: 0 }, { branch_id: 6, sale: 10000000, diamond: 1000000, antique: 0 },
+        { branch_id: 7, sale: 5000000, diamond: 900000, antique: 0 },
+    ],
+    /* Sale targets: 1,20,00,000 (83.3%, no gate) or 1,30,00,000 (76.9%, one slab down). */
+    storeTargets: [[1, 12000000], [2, 13000000], [3, 12000000], [4, 12000000], [5, 13000000], [6, 10000000], [7, 5000000]]
+        .map(([branch, target]) => ({ branch_id: branch, head_slug: 'sale', resolved_value: target.toFixed(2) })),
+    split: Object.keys(SHARE_SHOWROOM).map((code) => ({ rso_key: `E:${code}`, main_category: 'diamond-jewellery',
+        total_sale: 400000, special_sale: 0, special_pct_pay: 0, special_flat_pay: 0, sub_tag: 100000 })),
+    primary: Object.entries(SHARE_SHOWROOM).map(([code, branch]) => ({ rso_key: `E:${code}`, branch_id: branch, code: `S${branch}` })),
+    spread: [{ rso_key: 'E:206', branch_id: 6, code: 'S6', first_day: '2026-10-02', last_day: '2026-10-10' },
+        { rso_key: 'E:206', branch_id: 7, code: 'S7', first_day: '2026-10-12', last_day: '2026-10-28' }],
+});
+const GATED = { slab_down: 1, gates: ['store_total_sale < 80%'] };
+
+test('ENGINE: on "showroom share" a Diamond slab is picked by the showroom\'s share and paid on the RSO\'s own sale - every row of the worked example, an RSO who moved, and a showroom with no sale', async () => {
+    const { payout, by, statements } = await scriptedEngine(shareFixture('showroom_share'));
+    /* Row 1 of the table, key for key what the payout contract promises. */
+    const head = (over = {}) => ({ basis: 'showroom_share', share_pct: 10.4, share_actual: 1040000, share_total: 10000000, actual: 400000,
+        slab_no: 3, slab_rate: 0.8, slab_down: 0, gates: [], slab_pay: 3200, tag_bonus_pay: 500, special_sale: 0, special_pay: 0, total: 3700, ...over });
+    /* 10.40% is the 0.80% slab: 4,00,000 x 0.80% = 3,200, plus 0.50% of 1,00,000 = 500. */
+    assert.deepEqual(by.get('E:201').heads.diamond, head());
+    /* The same showroom figures against a 1,30,00,000 target (76.9%): one slab down, 0.40% = 1,600. */
+    assert.deepEqual(by.get('E:202').heads.diamond, head({ ...GATED, slab_no: 2, slab_rate: 0.4, slab_pay: 1600, total: 2100 }));
+    /* 8.99% is still the first slab, 0.25% = 1,000; 9.00% is the second, 0.40% = 1,600. */
+    assert.deepEqual(by.get('E:203').heads.diamond, head({ share_pct: 8.99, share_actual: 899000, slab_no: 1, slab_rate: 0.25, slab_pay: 1000, total: 1500 }));
+    assert.deepEqual(by.get('E:204').heads.diamond, head({ share_pct: 9, share_actual: 900000, slab_no: 2, slab_rate: 0.4, slab_pay: 1600, total: 2100 }));
+    /* Already on the lowest slab: the gate is recorded and the slab stays the lowest. */
+    assert.deepEqual(by.get('E:205').heads.diamond, head({ ...GATED, share_pct: 8.99, share_actual: 899000, slab_no: 1, slab_rate: 0.25, slab_pay: 1000, total: 1500 }));
+    /* Sold in two showrooms: 19,00,000 of 1,50,00,000 = 12.66%, the 1.25% slab = 5,000. */
+    assert.deepEqual(by.get('E:206').heads.diamond, head({ share_pct: 12.66, share_actual: 1900000, share_total: 15000000, slab_no: 5, slab_rate: 1.25, slab_pay: 5000, total: 5500 }));
+    assert.deepEqual(by.get('E:206').showrooms.map((row) => row.code), ['S6', 'S7']);
+    /* No showroom sale on record: the share is unknown and the slab is picked with 0. */
+    assert.deepEqual(by.get('E:207').heads.diamond, head({ share_pct: null, share_actual: 0, share_total: 0, slab_no: 1, slab_rate: 0.25, slab_pay: 1000, total: 1500 }));
+
+    assert.deepEqual([...by.values()].map((row) => row.base_incentive).sort((a, b) => a - b), [1500, 1500, 1500, 2100, 2100, 3700, 5500]);
+    assert.equal(payout.base_grand_total, 17900);
+    assert.deepEqual(Object.keys(by.get('E:201').heads), ['diamond'], 'no other head appears');
+    assert.equal(statements.some((sql) => /slsdisc/.test(sql)), false, 'the share needs no query of its own');
+});
+
+test('ENGINE: the same month and ladder on the old basis is read on the RSO\'s own target, with exactly the old head and no query or head added', async () => {
+    const ownTargets = [201, 202].map((code) => ({ rso_key: `E:${code}`, head_slug: 'diamond', method: 'absolute', multiple: null, param: '400000.0000', resolved_value: '400000.00' }));
+    await scriptedEngine(shareFixture('own_target', ownTargets));   // the first run in a process also creates tables and fills the engine's caches
+    const share = await scriptedEngine(shareFixture('showroom_share', ownTargets));
+    const own = await scriptedEngine(shareFixture('own_target', ownTargets));
+    /* Own sale 4,00,000 of an own target of 4,00,000 = 100%: the top slab,
+       1.25% = 5,000 (one slab down, 1.00% = 4,000, where the showroom missed
+       80%). The head is the one every earlier month has: no basis, no share. */
+    const head = (over = {}) => ({ target: 400000, actual: 400000, achievement_pct: 100, slab_rate: 1.25, slab_down: 0, gates: [],
+        slab_pay: 5000, tag_bonus_pay: 500, special_sale: 0, special_pay: 0, total: 5500, ...over });
+    assert.deepEqual(own.by.get('E:201').heads.diamond, head());
+    assert.deepEqual(own.by.get('E:202').heads.diamond, head({ ...GATED, slab_rate: 1, slab_pay: 4000, total: 4500 }));
+    /* No own target saved: counted as 0, as before, so the first slab. */
+    assert.deepEqual(own.by.get('E:203').heads.diamond, head({ target: 0, target_blank: true, achievement_pct: 0, slab_rate: 0.25, slab_pay: 1000, total: 1500 }));
+    assert.deepEqual(Object.keys(own.by.get('E:201').heads), ['diamond']);
+    /* On showroom share the own target plays no part: 201 is paid as in the test above. */
+    assert.equal(share.by.get('E:201').heads.diamond.total, 3700);
+    assert.equal('target' in share.by.get('E:201').heads.diamond, false);
+    /* Both bases send the same statements, and none reads the bill discounts.
+       (Reads the engine caches for a while are left out: whether one of them
+       is sent depends on the clock, not on the basis.) */
+    const sent = (run) => run.statements.filter((sql) => !/FROM hr\.employees|FROM core\.branches|FROM targets\.heads|to_regclass/.test(sql)).sort();
+    assert.deepEqual(sent(own), sent(share));
+    assert.ok(sent(own).length >= 15, 'the engine really ran its reads');
+    assert.equal(own.statements.some((sql) => /slsdisc/.test(sql)), false);
+});
+
+test('ENGINE: each head has its own basis - Antique exactly on the 28.5% threshold reaches that slab while Diamond stays on the RSO\'s own target', async () => {
+    const OCT_ANTIQUE_LADDER = [[0, 0.10], [27, 0.20], [28.5, 0.35], [30, 0.50], [33, 0.60]];
+    const ladder = (head, rows, basis) => rows.map(([threshold, rate], index) => ({ head_slug: head, tier: index + 1,
+        threshold_pct: threshold.toFixed(8), rate: rate.toFixed(8), rate_type: 'pct', basis }));
+    const { by } = await scriptedEngine({
+        month: '2026-10',
+        slabs: [...ladder('antique', OCT_ANTIQUE_LADDER, 'showroom_share'), ...ladder('diamond', OCT_DIAMOND_LADDER, 'own_target')],
+        salaries: [salaryRow(211, 1)],
+        rsoTargets: [{ rso_key: 'E:211', head_slug: 'diamond', method: 'absolute', multiple: null, param: '400000.0000', resolved_value: '400000.00' }],
+        /* 28,50,000 of 1,00,00,000 is exactly 28.5% Antique; as a plain float it is 28.499999999999996. */
+        storeSale: [{ branch_id: 1, sale: 10000000, diamond: 1040000, antique: 2850000 }],
+        split: [{ rso_key: 'E:211', main_category: 'pjws', total_sale: 200000, special_sale: 0, special_pct_pay: 0, special_flat_pay: 0, sub_tag: 0 },
+            { rso_key: 'E:211', main_category: 'diamond-jewellery', total_sale: 400000, special_sale: 0, special_pct_pay: 0, special_flat_pay: 0, sub_tag: 0 }],
+        primary: [{ rso_key: 'E:211', branch_id: 1, code: 'S1' }],
+    });
+    /* The 28.5 slab, 0.35% of the RSO's own Antique sale of 2,00,000 = 700. */
+    assert.deepEqual(by.get('E:211').heads.antique, { basis: 'showroom_share', share_pct: 28.5, share_actual: 2850000, share_total: 10000000, actual: 200000,
+        slab_no: 3, slab_rate: 0.35, slab_down: 0, gates: [], slab_pay: 700, tag_bonus_pay: 0, special_sale: 0, special_pay: 0, total: 700 });
+    /* Diamond is on the old basis: 100% of its own target, the top slab, and the old head. */
+    assert.deepEqual(by.get('E:211').heads.diamond, { target: 400000, actual: 400000, achievement_pct: 100, slab_rate: 1.25, slab_down: 0, gates: [],
+        slab_pay: 5000, tag_bonus_pay: 0, special_sale: 0, special_pay: 0, total: 5000 });
+    assert.equal(by.get('E:211').base_incentive, 5700);
+});
+
+test('ENGINE: on "showroom share" an RSO with no showroom on record has no share - sale lines that carry no branch are nobody\'s showroom', async () => {
+    /* 221 was imported by emp code with no showroom and sold nothing in a
+       registered one; 222 sold only under a code that is not a registered
+       showroom. The month also has 50,00,000 of sale lines with no branch, of
+       which 7,00,000 Diamond: 14%, the top slab if that pool were read as
+       their showroom. It is not a showroom, so the share is unknown and the
+       slab is picked with 0: 0.25% of the own 4,00,000 = 1,000, plus the tag
+       bonus of 500. */
+    const base = shareFixture('showroom_share');
+    const own = (code) => ({ rso_key: `E:${code}`, main_category: 'diamond-jewellery', total_sale: 400000, special_sale: 0, special_pct_pay: 0, special_flat_pay: 0, sub_tag: 100000 });
+    const { by } = await scriptedEngine({ ...base,
+        salaries: [...base.salaries, salaryRow(221, null), salaryRow(222, null)],
+        storeSale: [...base.storeSale, { branch_id: null, sale: 5000000, diamond: 700000, antique: 0 }],
+        split: [...base.split, own(221), own(222)],
+        primary: [...base.primary, { rso_key: 'E:222', branch_id: null, code: 'UNREG' }],
+    });
+    const unknown = { basis: 'showroom_share', share_pct: null, share_actual: 0, share_total: 0, actual: 400000,
+        slab_no: 1, slab_rate: 0.25, slab_down: 0, gates: [], slab_pay: 1000, tag_bonus_pay: 500, special_sale: 0, special_pay: 0, total: 1500 };
+    assert.deepEqual(by.get('E:221').heads.diamond, unknown);
+    assert.deepEqual(by.get('E:222').heads.diamond, unknown);
+    /* An RSO of a registered showroom is read exactly as before. */
+    assert.deepEqual([by.get('E:201').heads.diamond.share_pct, by.get('E:201').heads.diamond.total], [10.4, 3700]);
+    assert.deepEqual([by.get('E:206').heads.diamond.share_pct, by.get('E:206').heads.diamond.total], [12.66, 5500]);
+});
+
+/* Spec 3.2 and 7, as the bill query answers it: each bill that qualified,
+   once, with the items on it and the emp codes who sold on it. 1015, 1023 and
+   1025 did not qualify and are not rows. 1024 was sold by two RSOs of the
+   month, and 9001 by an emp code that is not an RSO of the month. */
+const billRow = (invno, value, kitty, items, extra = {}) => ({ branch_id: 1, code: 'POS-1', invno, bill_date: '2026-10-03',
+    bill_value: value, kitty_amount: kitty, share_pct: Math.floor((Math.round(kitty * 100) * 10000) / Math.round(value * 100)) / 100,   // the query cuts it on NUMERIC
+    has_gold_plain: items.includes('gold_plain'), has_diamond: items.includes('diamond'), has_antique: items.includes('antique'), has_others: items.includes('others'),
+    sellers: ['E:301'], ...extra });
+const billFixture = (kittyBill, bills = [
+    billRow('1016', 100000, 61000, ['gold_plain', 'diamond', 'antique'], { bill_date: '2026-10-05' }),
+    billRow('1017', 80000, 40000, ['diamond']),
+    billRow('1018', 100000, 50000, ['gold_plain', 'diamond']),
+    billRow('1019', 100000, 55000, ['diamond', 'antique']),
+    billRow('1020', 60000, 30000, ['gold_plain', 'antique']),
+    billRow('1021', 10000, 6000, ['others']),
+    billRow('1022', 55000, 30000, ['diamond', 'others']),
+    billRow('1024', 100000, 50000, ['gold_plain', 'diamond'], { sellers: ['E:301', 'E:302'] }),
+    billRow('1026', 24691.34, 12345.67, ['gold_plain'], { branch_id: null, code: 'N18' }),
+    billRow('9001', 50000, 40000, ['diamond'], { sellers: ['E:999'] }),
+]) => ({
+    month: '2026-10', kittyBill, bills,
+    /* A ladder of its own: the month's plan is saved, so it is not worked out on last month's or on the template. */
+    slabs: [{ head_slug: 'collection', tier: 1, threshold_pct: '90.00000000', rate: '1000.00000000', rate_type: 'flat', basis: 'own_target' }],
+    salaries: [salaryRow(301, 1), salaryRow(302, 1), salaryRow(303, 1)],
+});
+const BILL_AMOUNTS = { gold_plain: 25, antique: 50, diamond: 100 };
+/* The head of an RSO with no part in any bill, under the October rule. */
+const NO_BILL = { bills: 0, min_share_pct: 50, counts: { gold_plain: 0, antique: 0, diamond: 0 }, amounts: BILL_AMOUNTS,
+    pay: { gold_plain: 0, antique: 0, diamond: 0 }, total: 0, list: [] };
+const salaryReads = (run) => run.statements.filter((sql) => /FROM targets\.rso_salary/.test(sql)).length;
+
+test('ENGINE: with the month\'s rule on, every RSO carries a Kitty on bill head: one amount per bill at the rate of its mix, shared equally between the RSOs who sold on it, added to the base incentive', async () => {
+    const run = await scriptedEngine(billFixture(OCT_BILL_RULE));
+    const { payout, by, statements } = run;
+    const x = by.get('E:301').heads.kitty_bill;
+    /* Gold Plain 3 x 25 and half of bill 1024's 25 = 87.50; Antique 2 x 50; Diamond 3 x 100: 487.50. */
+    assert.deepEqual({ ...x, list: null }, { bills: 9, min_share_pct: 50, counts: { gold_plain: 4, antique: 2, diamond: 3 },
+        amounts: BILL_AMOUNTS, pay: { gold_plain: 87.5, antique: 100, diamond: 300 }, total: 487.5, list: null });
+    assert.deepEqual(x.list.map((row) => [row.invno, row.mix, row.paid_as, row.rate, row.amount]), [
+        ['1017', 'diamond', 'diamond', 100, 100],
+        ['1018', 'gold_plain+diamond', 'gold_plain', 25, 25],
+        ['1019', 'diamond+antique', 'diamond', 100, 100],
+        ['1020', 'gold_plain+antique', 'antique', 50, 50],
+        ['1021', '', 'gold_plain', 25, 25],
+        ['1022', 'diamond', 'diamond', 100, 100],
+        ['1024', 'gold_plain+diamond', 'gold_plain', 25, 12.5],
+        ['1026', 'gold_plain', 'gold_plain', 25, 25],
+        ['1016', 'gold_plain+diamond+antique', 'antique', 50, 50],      // 5-Oct: listed by date, then bill number
+    ]);
+    /* The contract's own example row. */
+    assert.deepEqual(x.list.at(-1), { invno: '1016', showroom: 'S1', date: '2026-10-05', bill_value: 100000, kitty_amount: 61000,
+        share_pct: 61, mix: 'gold_plain+diamond+antique', paid_as: 'antique', rate: 50, amount: 50 });
+    /* 1024 was sold by 301 and 302: its 25 is shared, 12.50 each, and the row says between how many. */
+    const shared = { invno: '1024', showroom: 'S1', date: '2026-10-03', bill_value: 100000, kitty_amount: 50000,
+        share_pct: 50, mix: 'gold_plain+diamond', paid_as: 'gold_plain', rate: 25, rsos: 2, amount: 12.5 };
+    assert.deepEqual(x.list.find((row) => row.invno === '1024'), shared);
+    assert.equal(x.list.filter((row) => 'rsos' in row).length, 1, 'only a bill that is shared says between how many');
+    assert.equal(x.list.some((row) => 'shared' in row), false, 'the key "shared" no longer exists');
+    /* The showroom is the branch's own code; a line with no branch shows the code it carries. */
+    assert.deepEqual(x.list.find((row) => row.invno === '1026'), { invno: '1026', showroom: 'N18', date: '2026-10-03', bill_value: 24691.34, kitty_amount: 12345.67,
+        share_pct: 50, mix: 'gold_plain', paid_as: 'gold_plain', rate: 25, amount: 25 });
+    /* 302 has the other half of 1024, and nothing else. */
+    assert.deepEqual(by.get('E:302').heads.kitty_bill, { ...NO_BILL, bills: 1, counts: { gold_plain: 1, antique: 0, diamond: 0 },
+        pay: { gold_plain: 12.5, antique: 0, diamond: 0 }, total: 12.5, list: [shared] });
+    /* An RSO with no part in any bill still carries the head, at 0. */
+    assert.deepEqual(by.get('E:303').heads.kitty_bill, NO_BILL);
+    /* Bill 9001 was sold by an emp code that is not an RSO of the month: nobody is paid for it. */
+    assert.equal([...by.values()].some((row) => row.heads.kitty_bill.list.some((bill) => bill.invno === '9001')), false);
+    assert.deepEqual([by.get('E:301').base_incentive, by.get('E:302').base_incentive, by.get('E:303').base_incentive, payout.base_grand_total], [487.5, 12.5, 0, 500],
+        'a head like any other: it is in the base incentive that the scorecard then scales');
+    assert.deepEqual(Object.keys(by.get('E:301').heads), ['kitty_bill']);
+    assert.equal('plan_source' in payout, false, 'the month has a plan of its own');
+    assert.equal(statements.filter((sql) => /slsdisc/.test(sql)).length, 1, 'one pass over the sale lines');
+    assert.equal(salaryReads(run), 1, 'an admin\'s own list of RSOs is the whole roster: it is not read a second time');
+
+    /* Others items counted as Gold Plain: bill 1022 becomes Gold Plain + Diamond, 25 instead of 100. */
+    const counted = (await scriptedEngine(billFixture({ ...OCT_BILL_RULE, others_as: 'gold_plain' }))).by.get('E:301').heads.kitty_bill;
+    assert.deepEqual([counted.counts, counted.pay, counted.total], [{ gold_plain: 5, antique: 2, diamond: 2 }, { gold_plain: 112.5, antique: 100, diamond: 200 }, 412.5]);
+    assert.deepEqual(counted.list.filter((row) => ['1021', '1022'].includes(row.invno)).map((row) => [row.mix, row.paid_as]),
+        [['gold_plain', 'gold_plain'], ['gold_plain+diamond', 'gold_plain']]);
+});
+
+/* Spec 7, the owner's own examples. 301 to 305 are RSOs of the month. 900 is
+   a Floor Manager who still has a saved RSO salary row for it (paid by role:
+   the payout names them under not_rso), and 901 sold with no payout row at
+   all. Neither is an RSO of the month, so neither is counted in a split. */
+test('ENGINE: a bill\'s amount is split between the RSOs on it - two get half each, five a fifth each, three 8.33 each; a Floor Manager on the bill is not counted, one RSO beside a Floor Manager gets it all, and a bill with no RSO pays nobody', async () => {
+    const { payout, by } = await scriptedEngine({
+        ...billFixture(OCT_BILL_RULE, [
+            billRow('2001', 50000, 30000, ['gold_plain'], { sellers: ['E:301', 'E:302'] }),                              // 25 between two RSOs
+            billRow('2002', 50000, 30000, ['gold_plain'], { sellers: ['E:301', 'E:302', 'E:303', 'E:304', 'E:305'] }),    // 25 between five
+            billRow('2003', 90000, 60000, ['diamond'], { sellers: ['E:301', 'E:302', 'E:900'] }),                         // 100: a Floor Manager and two RSOs
+            billRow('2004', 90000, 60000, ['diamond'], { sellers: ['E:303', 'E:900'] }),                                  // 100: a Floor Manager and one RSO
+            billRow('2005', 90000, 60000, ['diamond'], { sellers: ['E:900', 'E:901'] }),                                  // 100: nobody who is an RSO of the month
+            billRow('2006', 50000, 30000, ['gold_plain'], { sellers: ['E:303', 'E:304', 'E:305'] }),                      // 25 between three
+        ]),
+        salaries: [301, 302, 303, 304, 305, 900].map((code) => salaryRow(code, 1)),
+        roles: [{ emp_code: '900', role: 'floor_manager', is_active: true, staff_record: false }],
+    });
+    assert.deepEqual([...by.keys()].sort(), ['E:301', 'E:302', 'E:303', 'E:304', 'E:305']);
+    assert.deepEqual(payout.not_rso.map((row) => [row.rso_key, row.role]), [['E:900', 'floor_manager']], 'the Floor Manager is paid by their role, not here');
+    const part = (key) => by.get(key).heads.kitty_bill;
+    const parts = (key) => part(key).list.map((row) => [row.invno, row.rate, row.rsos, row.amount]);
+    /* 301 and 302: half of 25, a fifth of 25, and half of the Diamond 100 (the Floor Manager is not counted) = 67.50 each. */
+    for (const key of ['E:301', 'E:302']) {
+        assert.deepEqual(parts(key), [['2001', 25, 2, 12.5], ['2002', 25, 5, 5], ['2003', 100, 2, 50]], key);
+        assert.deepEqual({ ...part(key), list: null }, { ...NO_BILL, bills: 3, counts: { gold_plain: 2, antique: 0, diamond: 1 },
+            pay: { gold_plain: 17.5, antique: 0, diamond: 50 }, total: 67.5, list: null }, key);
+    }
+    /* 303: a fifth of 25, the whole Diamond 100 (the only RSO on that bill, so the row carries no rsos), a third of 25 = 113.33. */
+    assert.deepEqual(parts('E:303'), [['2002', 25, 5, 5], ['2004', 100, undefined, 100], ['2006', 25, 3, 8.33]]);
+    assert.equal('rsos' in part('E:303').list[1], false);
+    assert.deepEqual([part('E:303').counts, part('E:303').pay, part('E:303').total], [{ gold_plain: 2, antique: 0, diamond: 1 }, { gold_plain: 13.33, antique: 0, diamond: 100 }, 113.33]);
+    /* 304 and 305: a fifth of 25 and a third of 25 = 13.33 each. */
+    for (const key of ['E:304', 'E:305']) {
+        assert.deepEqual(parts(key), [['2002', 25, 5, 5], ['2006', 25, 3, 8.33]], key);
+        assert.deepEqual([part(key).pay, part(key).total], [{ gold_plain: 13.33, antique: 0, diamond: 0 }, 13.33], key);
+    }
+    /* What each bill paid in all: its whole amount, 24.99 of the 25 split three ways (builder decision B8 of batch 27), and nothing for the bill with no RSO. */
+    const paid = {};
+    for (const row of by.values()) for (const bill of row.heads.kitty_bill.list) paid[bill.invno] = Math.round(((paid[bill.invno] || 0) + bill.amount) * 100) / 100;
+    assert.deepEqual(paid, { 2001: 25, 2002: 25, 2003: 100, 2004: 100, 2006: 24.99 });
+    assert.equal(payout.base_grand_total, 274.99);
+});
+
+test('ENGINE: what an RSO is paid for a shared bill does not depend on who is looking - a showroom manager and the RSO see the split the admin sees, worked out on the month\'s whole roster; without a rule not one statement more is read', async () => {
+    /* 301 is an RSO of showroom 1 and 302 of showroom 2. They sold bill 2101 together; 302 also sold 2102 alone. */
+    const fixture = (rule) => ({
+        ...billFixture(rule, [billRow('2101', 50000, 30000, ['gold_plain'], { sellers: ['E:301', 'E:302'] }),
+            billRow('2102', 90000, 60000, ['diamond'], { sellers: ['E:302'], branch_id: 2, code: 'POS-2' })]),
+        salaries: [salaryRow(301, 1), salaryRow(302, 2)],
+    });
+    const as = (user, rule = OCT_BILL_RULE) => scriptedEngine(fixture(rule), () => service.computeIncentive({ month: '2026-10', user }));
+    const figures = (run, key) => [run.by.get(key).heads, run.by.get(key).base_incentive];
+    const admin = await as({ role: 'admin' });
+    const half = { invno: '2101', showroom: 'S1', date: '2026-10-03', bill_value: 50000, kitty_amount: 30000, share_pct: 60, mix: 'gold_plain', paid_as: 'gold_plain', rate: 25, rsos: 2, amount: 12.5 };
+    assert.deepEqual(figures(admin, 'E:301'), [{ kitty_bill: { ...NO_BILL, bills: 1, counts: { gold_plain: 1, antique: 0, diamond: 0 },
+        pay: { gold_plain: 12.5, antique: 0, diamond: 0 }, total: 12.5, list: [half] } }, 12.5]);
+    assert.deepEqual([admin.by.get('E:302').heads.kitty_bill.pay, admin.by.get('E:302').base_incentive], [{ gold_plain: 12.5, antique: 0, diamond: 100 }, 112.5]);
+
+    /* The manager of showroom 1 sees 301 only, and for 301 exactly what the admin sees: 12.50 of a 25 shared between 2.
+       On the manager's own list of RSOs, which holds showroom 1 alone, the bill would read as 301's alone and show 25. */
+    const manager = await as({ role: 'branch_manager', branch_ids: [1] });
+    assert.deepEqual([...manager.by.keys()], ['E:301']);
+    assert.deepEqual(figures(manager, 'E:301'), figures(admin, 'E:301'));
+    assert.equal(manager.payout.base_grand_total, 12.5);
+    const other = await as({ role: 'manager', branch_ids: [2] });
+    assert.deepEqual([...other.by.keys()], ['E:302']);
+    assert.deepEqual(figures(other, 'E:302'), figures(admin, 'E:302'));
+    /* An RSO's own login: their own row, the same figures. */
+    const rso = await as({ role: 'user', emp_code: '301', branch_ids: [1] });
+    assert.deepEqual([...rso.by.keys()], ['E:301']);
+    assert.deepEqual(figures(rso, 'E:301'), figures(admin, 'E:301'));
+
+    /* The whole roster is read a second time only for a viewer whose own list is one showroom's, and only when the rule is on. */
+    assert.deepEqual([salaryReads(admin), salaryReads(manager), salaryReads(other), salaryReads(rso)], [1, 2, 2, 1]);
+    const off = await as({ role: 'branch_manager', branch_ids: [1] }, null);
+    assert.equal(salaryReads(off), 1, 'no rule: nothing more is read');
+    assert.deepEqual(Object.keys(off.by.get('E:301').heads), []);
+});
+
+test('ENGINE: a month with no rule, or with its rule switched off, reads no sale lines and has no Kitty on bill head; a read that fails, or a saved rule a save would refuse, stops the payout', async () => {
+    for (const [label, rule] of [['never set', null], ['saved but off', { ...OCT_BILL_RULE, enabled: false }]]) {
+        const run = await scriptedEngine(billFixture(rule));
+        const { by, statements } = run;
+        assert.deepEqual(Object.keys(by.get('E:301').heads), [], `${label}: no head`);
+        assert.equal(by.get('E:301').base_incentive, 0, `${label}: nothing paid`);
+        assert.equal(statements.some((sql) => /slsdisc/.test(sql)), false, `${label}: no query`);
+        assert.equal(salaryReads(run), 1, `${label}: the roster is read once, as before`);
+    }
+    /* OWNER_DECISIONS batch 19: a failed read is never a ₹0. */
+    const refused = (error) => {
+        assert.equal(error.status, 409);
+        assert.equal(error.code, 'INCENTIVE_UNAVAILABLE');
+        assert.deepEqual(error.details.failed_sources.map((source) => [source.source, source.label]), [['kitty_bills', 'Kitty on bill (sale lines)']]);
+        assert.match(error.message, /Could not read: Kitty on bill \(sale lines\)\./);
+        return true;
+    };
+    await assert.rejects(scriptedEngine(billFixture(OCT_BILL_RULE, Object.assign(new Error('Connection terminated unexpectedly'), { code: '57P01' }))), refused);
+    await assert.rejects(scriptedEngine(billFixture(OCT_BILL_RULE, Object.assign(new Error('relation "sales.transactions" does not exist'), { code: '42P01' }))), refused,
+        'sale lines are not an optional source');
+    /* A stored rule that could not have come through a save is not paid on a guess. */
+    await assert.rejects(scriptedEngine(billFixture({ ...OCT_BILL_RULE, min_share_pct: 0 })), refused);
+    /* A bill read without the list of who sold on it is a read gone wrong, never a bill that pays nobody. */
+    await assert.rejects(scriptedEngine(billFixture(OCT_BILL_RULE, [billRow('1017', 80000, 40000, ['diamond'], { sellers: null })])), refused);
+});
+
+/* Owner 9-Oct-2026 ("Dono kar do"): a month's plan is SAVED only when it has a
+   list row of its own. With nothing but the settings row the RSO targets Excel
+   import writes (it carries the Kitty periods count), the month used to read
+   as saved and ran on the template ladders with no gates, no tag bonus and no
+   bill rule. Now it is worked out on last month's plan until its own is
+   saved, and the result says which plan it is on. */
+test('ENGINE: a month whose own plan was never saved - only the settings row the RSO targets import writes - is worked out on last month\'s plan, keeps its own Kitty periods count and says so; a saved month says nothing and never looks at last month', async () => {
+    const ladder = (head, rows, basis) => rows.map(([threshold, rate], index) => ({ head_slug: head, tier: index + 1,
+        threshold_pct: threshold.toFixed(8), rate: rate.toFixed(8), rate_type: 'pct', basis }));
+    /* September's saved plan: the October Diamond ladder on showroom share with its tag bonus and gate, a Kitty ladder, the bill rule on, Kitty by the month. */
+    const september = {
+        slabs: [...ladder('diamond', OCT_DIAMOND_LADDER, 'showroom_share'), ...ladder('kitty', [[0, 3], [100, 5]], 'own_target')],
+        tagBonuses: [{ head_slug: 'diamond', main_category: null, tag_threshold: '70000.00', bonus_pct: '0.50000000', min_tier: 1 }],
+        gates: [{ head_slug: 'diamond', gate_metric: 'store_total_sale', gate_category: null, threshold_pct: '80.00000000', slabs_down: 1, direction: 'down' }],
+        settings: { kitty_periods_count: 1 },
+        kittyBill: OCT_BILL_RULE,
+    };
+    /* October: RSO 201 of showroom 1, whose Diamond share is 10.40% and which met 83.3% of its sale target. Own Diamond
+       sale 4,00,000, of which 1,00,000 on tags up to 70000, and one qualifying Diamond bill. `own` is what October itself has stored. */
+    const october = (own) => ({
+        month: '2026-10', ...own,
+        salaries: [salaryRow(201, 1)],
+        storeSale: [{ branch_id: 1, sale: 10000000, diamond: 1040000, antique: 0 }],
+        storeTargets: [{ branch_id: 1, head_slug: 'sale', resolved_value: '12000000.00' }],
+        split: [{ rso_key: 'E:201', main_category: 'diamond-jewellery', total_sale: 400000, special_sale: 0, special_pct_pay: 0, special_flat_pay: 0, sub_tag: 100000 }],
+        primary: [{ rso_key: 'E:201', branch_id: 1, code: 'S1' }],
+        bills: [billRow('3101', 80000, 40000, ['diamond'], { sellers: ['E:201'] })],
+    });
+    const periodReads = (run) => run.statements.filter((sql) => /kitty\.period_performance/.test(sql)).length;
+    const planReads = (run) => run.statements.filter((sql) => /FROM targets\.incentive_slabs WHERE scheme_id=\$1 AND staff_class='rso'/.test(sql)).length;
+    /* What the Incentive page is sent for October by who opens it (loadIncentivePayout is what its request runs): the
+       manager of the RSO's showroom, and the RSO's own login. The page puts its "plan is not saved yet" note above the
+       list for them too, so the key must not depend on who is looking. */
+    const pageFor = (fixture, user) => scriptedEngine(fixture, () => service.loadIncentivePayout({ month: '2026-10', user }));
+    const VIEWERS = [{ role: 'branch_manager', branch_ids: [1] }, { role: 'user', emp_code: '201' }];
+
+    /* Only the settings row, as the import leaves it: Kitty in 3 periods was typed in the Excel. */
+    const unsaved = await scriptedEngine({ ...october({ settings: { kitty_periods_count: 3 } }), previous: september });
+    assert.equal(unsaved.payout.plan_source, 'last_month');
+    const row = unsaved.by.get('E:201');
+    /* September's ladder and its basis: 10.40% is the 0.80% slab, 3,200, plus September's tag bonus, 500.
+       (On the template it would be read on the RSO's own target: 0.25% and no bonus, 1,000.) */
+    assert.deepEqual([row.heads.diamond.basis, row.heads.diamond.slab_rate, row.heads.diamond.tag_bonus_pay, row.heads.diamond.total], ['showroom_share', 0.8, 500, 3700]);
+    /* September's bill rule: one Diamond bill, 100. */
+    assert.deepEqual([row.heads.kitty_bill.bills, row.heads.kitty_bill.total], [1, 100]);
+    /* October's OWN periods count, 3, not September's 1: the period windows are read, which the
+       Kitty sync fills on that same count. None is stored in this fixture, and the head says so. */
+    assert.equal(periodReads(unsaved), 2);
+    assert.equal(row.heads.kitty.periods_stale, true);
+    assert.equal(row.base_incentive, 3800);
+    assert.equal(planReads(unsaved), 2, 'October\'s lists, then September\'s');
+    /* The showroom's manager and the RSO are told the same, and see the RSO's figures exactly as the admin does. */
+    for (const user of VIEWERS) {
+        const seen = await pageFor({ ...october({ settings: { kitty_periods_count: 3 } }), previous: september }, user);
+        assert.deepEqual([seen.payout.plan_source, [...seen.by.keys()]], ['last_month', ['E:201']], user.role);
+        assert.deepEqual([seen.by.get('E:201').heads, seen.by.get('E:201').base_incentive], [row.heads, 3800], user.role);
+    }
+    /* The other way round: Kitty by the month in October's row, 3 periods in September's plan. October's count wins again. */
+    const monthly = await scriptedEngine({ ...october({ settings: { kitty_periods_count: 1 } }), previous: { ...september, settings: { kitty_periods_count: 3 } } });
+    assert.deepEqual([monthly.payout.plan_source, periodReads(monthly), 'periods_stale' in monthly.by.get('E:201').heads.kitty], ['last_month', 0, false]);
+    assert.equal(monthly.by.get('E:201').base_incentive, 3800);
+
+    /* Once October's own plan is saved the result carries no such key, and September is not read at all. */
+    const saved = await scriptedEngine({ ...october({ slabs: ladder('diamond', OCT_DIAMOND_LADDER, 'own_target') }), previous: september });
+    assert.equal('plan_source' in saved.payout, false);
+    assert.deepEqual(Object.keys(saved.by.get('E:201').heads), ['diamond'], 'its own plan: no Kitty ladder and no bill rule');
+    assert.equal('basis' in saved.by.get('E:201').heads.diamond, false);
+    assert.equal(planReads(saved), 1);
+
+    /* No plan last month either (none at all, or only a settings row there too): the built-in template, and the result says that. */
+    for (const previous of [undefined, { settings: { kitty_periods_count: 4 }, kittyBill: OCT_BILL_RULE }]) {
+        const template = await scriptedEngine({ ...october({ settings: { kitty_periods_count: 2 } }), previous });
+        assert.equal(template.payout.plan_source, 'default');
+        const heads = template.by.get('E:201').heads;
+        /* The template's Diamond ladder is read on the RSO's own target. None is saved, so 0% and its first slab:
+           0.25% of 4,00,000 = 1,000. Its tag bonus starts from slab 2, so none here. */
+        assert.deepEqual([heads.diamond.target, heads.diamond.slab_rate, heads.diamond.slab_pay, heads.diamond.tag_bonus_pay, 'basis' in heads.diamond], [0, 0.25, 1000, 0, false]);
+        assert.equal('kitty_bill' in heads, false, 'the template has no bill rule');
+        assert.equal(periodReads(template), 2, 'October\'s own count, 2');
+        assert.equal(template.by.get('E:201').base_incentive, 1000);
+        /* On the template too, the manager and the RSO are told which plan it is, on the same figures. */
+        for (const user of VIEWERS) {
+            const seen = await pageFor({ ...october({ settings: { kitty_periods_count: 2 } }), previous }, user);
+            assert.deepEqual([seen.payout.plan_source, seen.by.get('E:201').heads, seen.by.get('E:201').base_incentive], ['default', heads, 1000], user.role);
+        }
+    }
 });
 
 test('PG: the highest slab met is paid, below the lowest threshold pays nothing, a down-gate drops exactly one slab and a gate whose metric has no target does not apply', { skip }, async () => {
@@ -825,4 +1467,391 @@ test('PG: a role change moves the incentive by itself until the month is finaliz
     assert.equal(saved.grandTotal, 500);
     const relive = await withEngines(() => computeIncentive({ month, user: admin }));
     assert.deepEqual(relive.rows.map((r) => r.rso_key).sort(), ['E:141', 'E:142']);
+});
+
+/* ═════ 6. Owner 9-Oct-2026 (see 1c, 1d): the same rules on real rows ═════ */
+
+/** Run fn and return what it resolved to with every statement the pool was sent. */
+const recording = async (fn) => {
+    const query = pool.query;
+    const statements = [];
+    pool.query = function recorded(sql, ...rest) { statements.push(String(sql?.text ?? sql)); return query.call(pool, sql, ...rest); };
+    try { return { result: await fn(), statements }; } finally { pool.query = query; }
+};
+const slabColumns = async (month) => (await pool.query(
+    `SELECT s.head_slug, s.tier, s.basis FROM targets.incentive_slabs s JOIN targets.schemes m ON m.id = s.scheme_id
+      WHERE m.period_month = $1::date AND s.staff_class = 'rso' ORDER BY s.head_slug, s.tier`, [`${month}-01`])).rows.map((r) => [r.head_slug, r.tier, r.basis]);
+const storedBillRule = async (month) => (await pool.query(
+    `SELECT t.kitty_bill FROM targets.incentive_settings t JOIN targets.schemes m ON m.id = t.scheme_id WHERE m.period_month = $1::date`, [`${month}-01`])).rows[0]?.kitty_bill;
+
+test('PG: on "showroom share" the Diamond slab is picked by the showroom\'s diamond share of its total sale and paid on the RSO\'s own sale; the finalized snapshot keeps the head; back on the old basis the same month pays on the own target', { skip }, async () => {
+    const month = '2004-01';
+    /* Showrooms 11-15 are the five rows of the worked example; an RSO moved from 16 to 17. */
+    await pool.query(`INSERT INTO core.branches(id,code,name,is_active,active_since) VALUES
+        (11,'S11','Share one',TRUE,'2000-01-01'),(12,'S12','Share two',TRUE,'2000-01-01'),(13,'S13','Share three',TRUE,'2000-01-01'),
+        (14,'S14','Share four',TRUE,'2000-01-01'),(15,'S15','Share five',TRUE,'2000-01-01'),(16,'S16','Share six',TRUE,'2000-01-01'),
+        (17,'S17','Share seven',TRUE,'2000-01-01')`);
+    /* Sale targets: 1,20,00,000 (the showroom reaches 83.3%) or 1,30,00,000 (76.9%, under the 80% gate). */
+    await ok(saveStore, { body: { month, rows: [[11, 12000000], [12, 13000000], [13, 12000000], [14, 12000000], [15, 13000000], [16, 10000000], [17, 5000000]]
+        .map(([branch_id, param]) => ({ branch_id, head_slug: 'sale', method: 'absolute', param })) } });
+    /* Only 201 has an own Diamond target. On showroom share it must play no part. */
+    await ok(saveRso, { body: { month, rows: [201, 202, 203, 204, 205, 206].map((code) => ({ emp_code: String(code), rso_name: `Synthetic RSO ${code}`,
+        branch_id: code - 190, salary: 100000, heads: code === 201 ? [{ head_slug: 'diamond', method: 'absolute', param: 400000 }] : [] })) } });
+    const config = (slabBasis) => ({
+        settings: SETTINGS, specialTags: [], kittyBill: null, slabBasis,
+        slabs: { diamond: OCT_DIAMOND_LADDER.map(([threshold_pct, rate]) => ({ threshold_pct, rate, rate_type: 'pct' })) },
+        tagBonuses: [{ head_slug: 'diamond', main_category: null, tag_threshold: 70000, bonus_pct: 0.5, min_tier: 1 }],
+        gates: [{ head_slug: 'diamond', gate_metric: 'store_total_sale', threshold_pct: 80, slabs_down: 1, direction: 'down' }],
+    });
+    const saved = await ok(saveIncentive, { body: { month, config: config({ diamond: 'showroom_share', antique: 'own_target' }) } });
+    assert.deepEqual(saved.slabBasis, { diamond: 'showroom_share', antique: 'own_target' });
+    assert.deepEqual(await slabColumns(month), [1, 2, 3, 4, 5].map((tier) => ['diamond', tier, 'showroom_share']), 'every row of the head carries the basis');
+    await neutralScoring(month);
+
+    /* Each RSO's own Diamond sale is 4,00,000, of which 1,00,000 on a tag up
+       to 70000. The rest of each showroom is sold by somebody not on the payout. */
+    const showroom = async (branch, rso, total, diamond, own = [[100000, '65000'], [300000, '80000']], day = '05') => {
+        for (const [amount, tag] of own) await sale(branch, `${month}-${day}`, `SYNTH-${rso}`, 'diamond-jewellery', amount, tag);
+        const ownSale = own.reduce((sum, [amount]) => sum + amount, 0);
+        await sale(branch, `${month}-${day}`, 'SYNTH-900', 'diamond-jewellery', diamond - ownSale, 'F-1');
+        await sale(branch, `${month}-${day}`, 'SYNTH-900', 'gold-plain', total - diamond, 'F-2');
+    };
+    await showroom(11, 201, 10000000, 1040000);
+    await showroom(12, 202, 10000000, 1040000);
+    await showroom(13, 203, 10000000, 899000);
+    await showroom(14, 204, 10000000, 900000);
+    await showroom(15, 205, 10000000, 899000);
+    await showroom(16, 206, 10000000, 1000000, [[100000, '65000'], [100000, '80000']]);
+    await showroom(17, 206, 5000000, 900000, [[200000, '90001']], '20');
+
+    const live = await withEngines(() => computeIncentive({ month, user: admin }));
+    const by = new Map(live.rows.map((r) => [r.rso_key, r]));
+    const head = (over = {}) => ({ basis: 'showroom_share', share_pct: 10.4, share_actual: 1040000, share_total: 10000000, actual: 400000,
+        slab_no: 3, slab_rate: 0.8, slab_down: 0, gates: [], slab_pay: 3200, tag_bonus_pay: 500, special_sale: 0, special_pay: 0, total: 3700, ...over });
+    /* 10.40% of the showroom's sale is Diamond: the 0.80% slab on the RSO's own 4,00,000 = 3,200, plus 0.50% of 1,00,000 = 500. */
+    assert.deepEqual(by.get('E:201').heads.diamond, head(), 'the own Diamond target of 4,00,000 (100%) plays no part');
+    assert.deepEqual(by.get('E:202').heads.diamond, head({ ...GATED, slab_no: 2, slab_rate: 0.4, slab_pay: 1600, total: 2100 }));
+    assert.deepEqual(by.get('E:203').heads.diamond, head({ share_pct: 8.99, share_actual: 899000, slab_no: 1, slab_rate: 0.25, slab_pay: 1000, total: 1500 }));
+    assert.deepEqual(by.get('E:204').heads.diamond, head({ share_pct: 9, share_actual: 900000, slab_no: 2, slab_rate: 0.4, slab_pay: 1600, total: 2100 }));
+    assert.deepEqual(by.get('E:205').heads.diamond, head({ ...GATED, share_pct: 8.99, share_actual: 899000, slab_no: 1, slab_rate: 0.25, slab_pay: 1000, total: 1500 }));
+    /* Sold in showrooms 16 and 17: 19,00,000 of 1,50,00,000 = 12.66%, the 1.25% slab. */
+    assert.deepEqual(by.get('E:206').showrooms.map((s) => s.code), ['S16', 'S17']);
+    assert.deepEqual(by.get('E:206').heads.diamond, head({ share_pct: 12.66, share_actual: 1900000, share_total: 15000000, slab_no: 5, slab_rate: 1.25, slab_pay: 5000, total: 5500 }));
+    assert.equal(live.grandTotal, 3700 + 2100 + 1500 + 2100 + 1500 + 5500);
+    for (const row of live.rows) headsReconcile(row, row.rso_key);
+
+    /* The month-end snapshot stores the head whole, so the saved payout shows the same share. */
+    await withEngines(() => finalizeIncentive({ month, user: admin, reason: 'Synthetic finalize', sourceRef: 'test' }));
+    const snapshot = await loadIncentivePayout({ month, user: admin });
+    assert.equal(snapshot.finalized, true);
+    for (const row of snapshot.rows) assert.deepEqual(row.heads, by.get(row.rso_key).heads, `${row.rso_key}: the snapshot keeps the head`);
+
+    /* The same month and ladder back on the old basis: own sale ÷ own target,
+       and exactly the head every earlier month has. 201 is at 100% of its
+       target, the top slab; 202 has no target saved (counted as 0, as before). */
+    await ok(saveIncentive, { body: { month, config: config({ diamond: 'own_target', antique: 'own_target' }) } });
+    assert.deepEqual(await slabColumns(month), [1, 2, 3, 4, 5].map((tier) => ['diamond', tier, 'own_target']));
+    const old = new Map((await withEngines(() => computeIncentive({ month, user: admin }))).rows.map((r) => [r.rso_key, r]));
+    assert.deepEqual(old.get('E:201').heads.diamond, { target: 400000, actual: 400000, achievement_pct: 100, slab_rate: 1.25, slab_down: 0, gates: [],
+        slab_pay: 5000, tag_bonus_pay: 500, special_sale: 0, special_pay: 0, total: 5500 });
+    assert.deepEqual(old.get('E:202').heads.diamond, { target: 0, target_blank: true, actual: 400000, achievement_pct: 0, slab_rate: 0.25, ...GATED,
+        slab_pay: 1000, tag_bonus_pay: 500, special_sale: 0, special_pay: 0, total: 1500 });
+});
+
+/** One sale line of a bill: its Kitty discounts, its seller and the return flag. */
+const billLine = (month, { invno, category, amount, day = '03', branch = 1, code = 'A', rso = 'SYNTH-301', sls = null, draw = null, qty = 1, tag = `${invno}-${category}` }) => pool.query(
+    `INSERT INTO sales.transactions (sale_date, code, invno, tagid, qty, finalsalepricewithtax, slsdisc, drawdisc, _branch_id, rsoname, _main_category, cat, nw, dmdwt, totaldiscount, taxamount)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'Fixture',0,0,0,0)`,
+    [`${month}-${day}`, code, invno, tag, qty, amount, sls, draw, branch, rso, category]);
+
+test('PG: Kitty on bill pays one flat amount per sale bill whose SLS + Draw discount is the month\'s share of the bill value or more - every bill of the worked example, exact at the boundary, returns netted, shared equally between the RSOs who sold on the bill and nobody else, scaled by the scorecard', { skip }, async () => {
+    const month = '2004-03';
+    /* 301 and 302 are RSOs. 303 has a saved RSO salary row too, and is a Floor Manager today: paid by role, not an RSO of the month. */
+    await pool.query(`INSERT INTO hr.employees (emp_code, full_name, email, password_hash, role, branch_id) VALUES
+        ('303','Synthetic FM R','fm303@example.invalid','x','floor_manager',1)`);
+    await ok(saveRso, { body: { month, rows: [301, 302, 303].map((code) => ({ emp_code: String(code), rso_name: `Synthetic RSO ${code}`, branch_id: 1, salary: 10000, heads: [] })) } });
+    const config = (kittyBill) => ({
+        settings: SETTINGS, tagBonuses: [], gates: [], specialTags: [], kittyBill,
+        slabBasis: { diamond: 'own_target', antique: 'own_target' },
+        /* A ladder of its own, so the month does not fall back to the template ladders. */
+        slabs: { collection: [{ threshold_pct: 90, rate: 1000, rate_type: 'flat' }] },
+    });
+    const saved = await ok(saveIncentive, { user: superAdmin, body: { month, config: config(OCT_BILL_RULE) } });
+    assert.deepEqual(saved.kittyBill, { ...OCT_BILL_RULE, mix: { ...OCT_BILL_RULE.mix } }, 'GET returns the rule as stored');
+    assert.deepEqual(await storedBillRule(month), { ...OCT_BILL_RULE, mix: { ...OCT_BILL_RULE.mix } });
+    assert.deepEqual(Object.keys(saved.settings).sort(), Object.keys(SETTINGS).sort(), 'the rule is not inside the Kitty settings');
+    /* The scorecard reads fine, scores nothing and pays 90% to everyone. */
+    await neutralScoring(month);
+    await pool.query(`INSERT INTO targets.score_payout_slabs (scheme_id, staff_class, tier, up_to_pct, payout_pct)
+        SELECT id, 'rso', 1, NULL, 90 FROM targets.schemes WHERE period_month = $1::date`, [`${month}-01`]);
+
+    const line = (invno, category, amount, extra = {}) => billLine(month, { invno, category, amount, ...extra });
+    /* 1015: 1,00,000 with 6,000 of Kitty (6%): no. */
+    await line('1015', 'gold-plain', 20000); await line('1015', 'diamond-jewellery', 40000, { sls: 1000, draw: 5000 }); await line('1015', 'pjws', 40000);
+    /* 1016: 1,00,000 with 61,000: yes; all three categories are paid as Antique. */
+    await line('1016', 'gold-plain', 20000, { day: '05' }); await line('1016', 'diamond-jewellery', 40000, { day: '05', sls: 1000 }); await line('1016', 'pjws', 40000, { day: '05', draw: 60000 });
+    /* 1017: 80,000 with 40,000, exactly 50%: Diamond. */
+    await line('1017', 'diamond-jewellery', 80000, { sls: 40000 });
+    /* 1018: Gold Plain + Diamond is paid as Gold Plain. 1019: Diamond + Antique as Diamond. 1020: Gold Plain + Antique as Antique. */
+    await line('1018', 'gold-plain', 50000, { sls: 20000 }); await line('1018', 'diamond-jewellery', 50000, { sls: 30000 });
+    await line('1019', 'diamond-jewellery', 60000, { draw: 55000 }); await line('1019', 'pjws', 40000);
+    await line('1020', 'gold-plain', 30000, { sls: 30000 }); await line('1020', 'pjws', 30000);
+    /* 1021: Others items only, the Gold Plain rate. 1022: Diamond with an item that has no main category at all. */
+    await line('1021', 'others', 10000, { draw: 6000 });
+    await line('1022', 'diamond-jewellery', 50000, { sls: 30000 }); await line('1022', null, 5000);
+    /* 1023: the piece is returned in the month, so the bill nets to 0. A
+       return line counts negative whichever sign the source gave its value or
+       its discount: both spellings must net out. */
+    await line('1023', 'diamond-jewellery', 100000, { sls: 60000, tag: 'R-1' });
+    await line('1023', 'diamond-jewellery', -100000, { sls: 60000, tag: 'R-1', qty: -1, day: '10' });
+    await line('1023B', 'diamond-jewellery', 100000, { sls: 60000, tag: 'R-2' });
+    await line('1023B', 'diamond-jewellery', 100000, { sls: -60000, tag: 'R-2', qty: -1, day: '10' });
+    /* 1024: two RSOs on one bill. Its one amount, 25, is shared: 12.50 each, however much each of them sold. */
+    await line('1024', 'diamond-jewellery', 60000, { sls: 50000 }); await line('1024', 'gold-plain', 40000, { rso: 'SYNTH-302' });
+    /* 1025: 49,990 of 1,00,000 is 49.99%: no. A line of the same bill number
+       dated in February would lift it to exactly 50% if the month did not bound the bill. */
+    await line('1025', 'gold-plain', 100000, { sls: 49990 });
+    await billLine('2004-02', { invno: '1025', category: 'gold-plain', amount: 0, sls: 10, day: '28' });
+    /* 1026: 12,345.67 of 24,691.34 is exactly 50%. */
+    await line('1026', 'gold-plain', 24691.34, { draw: 12345.67 });
+    /* The same bill number in another showroom is another bill (merged, 1017 would fall to 45.5%). */
+    await line('1017', 'gold-plain', 10000, { branch: 2, code: 'B', rso: 'SYNTH-302', sls: 1000 });
+    /* Lines that resolved to no branch are one bill per showroom code, trimmed and upper-cased. */
+    await line('3001', 'pjws', 20000, { branch: null, code: ' chk ', rso: 'SYNTH-302', draw: 15000 });
+    await line('3001', 'gold-plain', 5000, { branch: null, code: 'CHK', rso: 'SYNTH-302' });
+    /* 4001: two RSOs again, half each. No emp code on a bill: nobody is paid. */
+    await line('4001', 'gold-plain', 30000, { sls: 40000, tag: 'T-A' }); await line('4001', 'gold-plain', 30000, { rso: 'SYNTH-302', tag: 'T-B' });
+    await line('5001', 'diamond-jewellery', 50000, { sls: 40000, rso: 'WALK IN' }); await line('5002', 'diamond-jewellery', 50000, { sls: 40000, rso: null });
+    /* Lines with a blank bill number are not a bill: pooled, these two would read
+       as one bill of 20,000 with 19,800 of Kitty and pay 301 once more. */
+    await line('', 'gold-plain', 10000, { sls: 9900, tag: 'BLANK-1' }); await line('   ', 'gold-plain', 10000, { sls: 9900, tag: 'BLANK-2', day: '06' });
+    /* 6001: sold by nobody with an emp code; 302 is on it only for a return.
+       A return is not a sale, so 302 did not sell on it and the bill pays nobody. */
+    await line('6001', 'diamond-jewellery', 50000, { sls: 40000, rso: 'WALK IN', tag: 'W-1' });
+    await line('6001', 'gold-plain', -1000, { rso: 'SYNTH-302', tag: 'W-2', qty: -1, day: '08' });
+    /* 6002: 301 sold a Diamond piece on it; 302 sold a Gold Plain piece that came back in the month. A returned
+       piece takes its value back out, of the bill and of who sold it: 302's lines add up to 0, so 302 did not
+       sell on this bill. It is a Diamond bill, and its 100 is 301's alone. */
+    await line('6002', 'diamond-jewellery', 60000, { sls: 50000, tag: 'B-1' });
+    await line('6002', 'gold-plain', 40000, { rso: 'SYNTH-302', tag: 'B-2' }); await line('6002', 'gold-plain', -40000, { rso: 'SYNTH-302', tag: 'B-2', qty: -1, day: '09' });
+    /* 7001: 301 sold it with emp code 777, who has no payout row this month and so is not
+       an RSO of the month: 301 gets the whole 25. 7002: sold by 777 alone, nobody is paid. */
+    await line('7001', 'diamond-jewellery', 50000, { sls: 30000 }); await line('7001', 'gold-plain', 10000, { rso: 'SYNTH-777' });
+    await line('7002', 'diamond-jewellery', 50000, { sls: 40000, rso: 'SYNTH-777' });
+    /* 7003: a Diamond bill sold by the Floor Manager (303) and two RSOs: its 100 is shared
+       between the two RSOs only, 50 each ("Sirf RSO me"). */
+    await line('7003', 'diamond-jewellery', 40000, { sls: 60000, rso: 'SYNTH-303', tag: 'F-1' });
+    await line('7003', 'diamond-jewellery', 30000, { tag: 'F-2' }); await line('7003', 'diamond-jewellery', 30000, { rso: 'SYNTH-302', tag: 'F-3' });
+
+    const { result: payout, statements } = await recording(() => withEngines(() => computeIncentive({ month, user: admin })));
+    const by = new Map(payout.rows.map((r) => [r.rso_key, r]));
+    assert.deepEqual([...by.keys()].sort(), ['E:301', 'E:302']);
+    assert.deepEqual(payout.not_rso.map((r) => [r.rso_key, r.role]), [['E:303', 'floor_manager']]);
+    const x = by.get('E:301'), y = by.get('E:302');
+    const AMOUNTS = { gold_plain: 25, antique: 50, diamond: 100 };
+    /* 301: Gold Plain 4 x 25 and 2 x 12.50 = 125; Antique 2 x 50 = 100; Diamond 4 x 100 and 50 = 450: 675. */
+    assert.deepEqual({ ...x.heads.kitty_bill, list: null }, { bills: 13, min_share_pct: 50, counts: { gold_plain: 6, antique: 2, diamond: 5 },
+        amounts: AMOUNTS, pay: { gold_plain: 125, antique: 100, diamond: 450 }, total: 675, list: null });
+    assert.deepEqual(x.heads.kitty_bill.list, [
+        { invno: '1017', showroom: 'A', date: '2004-03-03', bill_value: 80000, kitty_amount: 40000, share_pct: 50, mix: 'diamond', paid_as: 'diamond', rate: 100, amount: 100 },
+        { invno: '1018', showroom: 'A', date: '2004-03-03', bill_value: 100000, kitty_amount: 50000, share_pct: 50, mix: 'gold_plain+diamond', paid_as: 'gold_plain', rate: 25, amount: 25 },
+        { invno: '1019', showroom: 'A', date: '2004-03-03', bill_value: 100000, kitty_amount: 55000, share_pct: 55, mix: 'diamond+antique', paid_as: 'diamond', rate: 100, amount: 100 },
+        { invno: '1020', showroom: 'A', date: '2004-03-03', bill_value: 60000, kitty_amount: 30000, share_pct: 50, mix: 'gold_plain+antique', paid_as: 'antique', rate: 50, amount: 50 },
+        { invno: '1021', showroom: 'A', date: '2004-03-03', bill_value: 10000, kitty_amount: 6000, share_pct: 60, mix: '', paid_as: 'gold_plain', rate: 25, amount: 25 },
+        { invno: '1022', showroom: 'A', date: '2004-03-03', bill_value: 55000, kitty_amount: 30000, share_pct: 54.54, mix: 'diamond', paid_as: 'diamond', rate: 100, amount: 100 },
+        { invno: '1024', showroom: 'A', date: '2004-03-03', bill_value: 100000, kitty_amount: 50000, share_pct: 50, mix: 'gold_plain+diamond', paid_as: 'gold_plain', rate: 25, rsos: 2, amount: 12.5 },
+        { invno: '1026', showroom: 'A', date: '2004-03-03', bill_value: 24691.34, kitty_amount: 12345.67, share_pct: 50, mix: 'gold_plain', paid_as: 'gold_plain', rate: 25, amount: 25 },
+        { invno: '4001', showroom: 'A', date: '2004-03-03', bill_value: 60000, kitty_amount: 40000, share_pct: 66.66, mix: 'gold_plain', paid_as: 'gold_plain', rate: 25, rsos: 2, amount: 12.5 },
+        { invno: '6002', showroom: 'A', date: '2004-03-03', bill_value: 60000, kitty_amount: 50000, share_pct: 83.33, mix: 'diamond', paid_as: 'diamond', rate: 100, amount: 100 },
+        { invno: '7001', showroom: 'A', date: '2004-03-03', bill_value: 60000, kitty_amount: 30000, share_pct: 50, mix: 'gold_plain+diamond', paid_as: 'gold_plain', rate: 25, amount: 25 },
+        { invno: '7003', showroom: 'A', date: '2004-03-03', bill_value: 100000, kitty_amount: 60000, share_pct: 60, mix: 'diamond', paid_as: 'diamond', rate: 100, rsos: 2, amount: 50 },
+        { invno: '1016', showroom: 'A', date: '2004-03-05', bill_value: 100000, kitty_amount: 61000, share_pct: 61, mix: 'gold_plain+diamond+antique', paid_as: 'antique', rate: 50, amount: 50 },
+    ]);
+    /* 302: the other half of 1024 and of 4001, the branch-less bill alone, and half of the Floor Manager's
+       Diamond bill = 125. Nothing for their own 10% bill, for the return on 6001, for the piece of theirs
+       that came back on 6002, or for 777's bill. */
+    assert.deepEqual(y.heads.kitty_bill, { bills: 4, min_share_pct: 50, counts: { gold_plain: 2, antique: 1, diamond: 1 },
+        amounts: AMOUNTS, pay: { gold_plain: 25, antique: 50, diamond: 50 }, total: 125,
+        list: [
+            { invno: '1024', showroom: 'A', date: '2004-03-03', bill_value: 100000, kitty_amount: 50000, share_pct: 50, mix: 'gold_plain+diamond', paid_as: 'gold_plain', rate: 25, rsos: 2, amount: 12.5 },
+            { invno: '3001', showroom: 'CHK', date: '2004-03-03', bill_value: 25000, kitty_amount: 15000, share_pct: 60, mix: 'gold_plain+antique', paid_as: 'antique', rate: 50, amount: 50 },
+            { invno: '4001', showroom: 'A', date: '2004-03-03', bill_value: 60000, kitty_amount: 40000, share_pct: 66.66, mix: 'gold_plain', paid_as: 'gold_plain', rate: 25, rsos: 2, amount: 12.5 },
+            { invno: '7003', showroom: 'A', date: '2004-03-03', bill_value: 100000, kitty_amount: 60000, share_pct: 60, mix: 'diamond', paid_as: 'diamond', rate: 100, rsos: 2, amount: 50 },
+        ] });
+    /* A head like any other: in the base incentive, then scaled by the scorecard's 90%. */
+    assert.deepEqual([x.base_incentive, x.payout_pct, x.total], [675, 90, 607.5]);
+    assert.deepEqual([y.base_incentive, y.payout_pct, y.total], [125, 90, 112.5]);
+    assert.equal(payout.grandTotal, 720);
+    assert.equal('plan_source' in payout, false, 'the month has its own saved plan');
+    headsReconcile(x, 'E:301'); headsReconcile(y, 'E:302');
+    assert.equal(statements.filter((sql) => /slsdisc/.test(sql)).length, 1, 'one pass over the sale lines');
+
+    const billHeadOf = async (rule) => {
+        await ok(saveIncentive, { user: superAdmin, body: { month, config: config(rule) } });
+        const run = await recording(() => withEngines(() => computeIncentive({ month, user: admin })));
+        return { head: run.result.rows.find((r) => r.rso_key === 'E:301').heads.kitty_bill, statements: run.statements };
+    };
+    /* Others items counted as Gold Plain: 1022 becomes Gold Plain + Diamond, 25 instead of 100. */
+    const counted = (await billHeadOf({ ...OCT_BILL_RULE, others_as: 'gold_plain' })).head;
+    assert.deepEqual([counted.counts, counted.total], [{ gold_plain: 7, antique: 2, diamond: 4 }, 600]);
+    assert.deepEqual(counted.list.filter((row) => ['1021', '1022'].includes(row.invno)).map((row) => [row.mix, row.paid_as, row.amount]),
+        [['gold_plain', 'gold_plain', 25], ['gold_plain+diamond', 'gold_plain', 25]]);
+    /* The share is the month's own number: at 49.99% bill 1025 is exactly on it and is paid. */
+    const lowered = (await billHeadOf({ ...OCT_BILL_RULE, min_share_pct: 49.99 })).head;
+    assert.deepEqual([lowered.bills, lowered.min_share_pct, lowered.total, lowered.list.some((row) => row.invno === '1025')], [14, 49.99, 700, true]);
+    /* So are the amounts, and a shared bill splits the month's amount: Gold Plain 4 x 30 and 2 x 15, Antique 0, Diamond 4 x 100 and 50. */
+    const raised = (await billHeadOf({ ...OCT_BILL_RULE, amount_gold_plain: 30, amount_antique: 0 })).head;
+    assert.deepEqual([raised.amounts, raised.pay, raised.total], [{ gold_plain: 30, antique: 0, diamond: 100 }, { gold_plain: 150, antique: 0, diamond: 450 }, 600]);
+    assert.deepEqual(raised.list.find((row) => row.invno === '1024'), { invno: '1024', showroom: 'A', date: '2004-03-03', bill_value: 100000, kitty_amount: 50000,
+        share_pct: 50, mix: 'gold_plain+diamond', paid_as: 'gold_plain', rate: 30, rsos: 2, amount: 15 });
+    /* Switched off, the rule stays stored and nothing is read or paid. */
+    const off = await billHeadOf({ ...OCT_BILL_RULE, enabled: false });
+    assert.equal(off.head, undefined);
+    assert.equal(off.statements.some((sql) => /slsdisc/.test(sql)), false);
+    assert.equal((await storedBillRule(month)).enabled, false);
+});
+
+test('PG: a month saved the old way (no "Slab picked by", no bill rule) is stored on own_target with no rule, pays exactly the old head and reads no bill lines', { skip }, async () => {
+    const month = '2004-05';
+    await ok(saveStore, { body: { month, rows: [{ branch_id: 1, head_slug: 'sale', method: 'absolute', param: 1000000 }] } });
+    await ok(saveRso, { body: { month, rows: [{ emp_code: '401', rso_name: 'Synthetic RSO O', branch_id: 1, salary: 10000, heads: [
+        { head_slug: 'diamond', method: 'salary_multiple', multiple: 10 },
+    ] }] } });
+    /* The payload every caller sent before 9-Oct-2026. */
+    const saved = await incentive(month, {
+        slabs: { diamond: [{ threshold_pct: 0, rate: 1, rate_type: 'pct' }, { threshold_pct: 50, rate: 2, rate_type: 'pct' }, { threshold_pct: 100, rate: 3, rate_type: 'pct' }] },
+        gates: [{ head_slug: 'diamond', gate_metric: 'store_total_sale', threshold_pct: 80, slabs_down: 1, direction: 'down' }],
+    });
+    assert.deepEqual([saved.slabBasis, saved.kittyBill], [{ diamond: 'own_target', antique: 'own_target' }, null]);
+    assert.deepEqual(await slabColumns(month), [['diamond', 1, 'own_target'], ['diamond', 2, 'own_target'], ['diamond', 3, 'own_target']]);
+    assert.equal(await storedBillRule(month), null);
+    await neutralScoring(month);
+    /* A bill that would qualify under any rule: it must not matter here. */
+    await billLine(month, { invno: '7001', category: 'diamond-jewellery', amount: 100000, sls: 90000, rso: 'SYNTH-401', day: '05' });
+
+    const { result: payout, statements } = await recording(() => withEngines(() => computeIncentive({ month, user: admin })));
+    const row = payout.rows.find((r) => r.rso_key === 'E:401');
+    /* 1,00,000 of a 1,00,000 target = 100%, the 3% slab; the showroom sold
+       1,00,000 of 10,00,000 (10%), so one slab down: 1,00,000 x 2% = 2,000. */
+    assert.deepEqual(row.heads, { diamond: { target: 100000, actual: 100000, achievement_pct: 100, slab_rate: 2, slab_down: 1, gates: ['store_total_sale < 80%'],
+        slab_pay: 2000, tag_bonus_pay: 0, special_sale: 0, special_pay: 0, total: 2000 } }, 'the head of every earlier month, and no other head');
+    assert.equal(row.total, 2000);
+    assert.equal(statements.some((sql) => /slsdisc/.test(sql)), false, 'no bill lines are read without a rule');
+    assert.equal('plan_source' in payout, false, 'a saved month\'s result carries no new key');
+});
+
+/* ═════ 7. Owner 9-Oct-2026, second round: the split on real rows, and a month whose own plan is not saved ═════ */
+
+test('PG: a shared bill pays each RSO the same whoever is looking - a showroom manager sees the half the admin sees for an RSO who sold with an RSO of another showroom, and Finalize saves those halves', { skip }, async () => {
+    const month = '2005-02';
+    /* 311 is an RSO of showroom A (1) and 312 of showroom B (2). */
+    await ok(saveRso, { body: { month, rows: [[311, 1], [312, 2]].map(([code, branch_id]) => ({ emp_code: String(code), rso_name: `Synthetic RSO ${code}`, branch_id, salary: 10000, heads: [] })) } });
+    await ok(saveIncentive, { user: superAdmin, body: { month, config: {
+        settings: SETTINGS, tagBonuses: [], gates: [], specialTags: [], kittyBill: OCT_BILL_RULE, slabBasis: { diamond: 'own_target', antique: 'own_target' },
+        slabs: { collection: [{ threshold_pct: 90, rate: 1000, rate_type: 'flat' }] },
+    } } });
+    await neutralScoring(month);
+    /* One Gold Plain bill in showroom A, 50,000 with 25,000 of Kitty, sold by both of them. */
+    await billLine(month, { invno: '8001', category: 'gold-plain', amount: 30000, sls: 25000, rso: 'SYNTH-311', tag: 'M-1' });
+    await billLine(month, { invno: '8001', category: 'gold-plain', amount: 20000, rso: 'SYNTH-312', tag: 'M-2' });
+    const head = { bills: 1, min_share_pct: 50, counts: { gold_plain: 1, antique: 0, diamond: 0 }, amounts: { gold_plain: 25, antique: 50, diamond: 100 },
+        pay: { gold_plain: 12.5, antique: 0, diamond: 0 }, total: 12.5,
+        list: [{ invno: '8001', showroom: 'A', date: `${month}-03`, bill_value: 50000, kitty_amount: 25000, share_pct: 50, mix: 'gold_plain', paid_as: 'gold_plain', rate: 25, rsos: 2, amount: 12.5 }] };
+    const figures = (payout) => payout.rows.map((r) => [r.rso_key, r.heads.kitty_bill, r.total]).sort((a, b) => a[0].localeCompare(b[0]));
+    const seenBy = async (user) => { const payout = await withEngines(() => computeIncentive({ month, user })); return [figures(payout), payout.grandTotal]; };
+    assert.deepEqual(await seenBy(admin), [[['E:311', head, 12.5], ['E:312', head, 12.5]], 25]);
+    /* Each showroom's manager sees their own RSO, with the half the admin sees. The manager's own list of RSOs
+       does not hold the other seller, and on it the bill would have read as their RSO's alone: 25. */
+    assert.deepEqual(await seenBy({ role: 'branch_manager', branch_ids: [1] }), [[['E:311', head, 12.5]], 12.5]);
+    assert.deepEqual(await seenBy({ role: 'manager', branch_ids: [2] }), [[['E:312', head, 12.5]], 12.5]);
+    assert.deepEqual(await seenBy({ role: 'user', emp_code: '312', branch_ids: [2] }), [[['E:312', head, 12.5]], 12.5]);
+
+    /* Finalize saves what the admin saw, and the saved month shows every viewer the same halves. */
+    const run = await withEngines(() => finalizeIncentive({ month, user: admin, reason: 'Synthetic finalize', sourceRef: 'test' }));
+    assert.deepEqual([run.finalized, run.count, run.grandTotal], [true, 2, 25]);
+    const savedFor = async (user) => { const payout = await loadIncentivePayout({ month, user }); return [payout.finalized, figures(payout)]; };
+    assert.deepEqual(await savedFor(admin), [true, [['E:311', head, 12.5], ['E:312', head, 12.5]]]);
+    assert.deepEqual(await savedFor({ role: 'manager', branch_ids: [2] }), [true, [['E:312', head, 12.5]]]);
+});
+
+test('PG: a month with only the settings row the RSO targets import writes is worked out on last month\'s plan with its own Kitty periods count, and says so; Finalize is refused, writing nothing, until the month\'s own plan is saved', { skip }, async () => {
+    const june = '2005-06', july = '2005-07';
+    const NOT_SAVED = 'Save this month\'s plan on Set RSO Incentive before finalizing. It is still worked out on';
+    const refusedOn = (plan) => (error) => {
+        assert.deepEqual([error.status, error.code, error.message], [409, 'INCENTIVE_PLAN_NOT_SAVED', `${NOT_SAVED} ${plan}.`]);
+        return true;
+    };
+    /* What a month holds of its plan and of its finalized payout; null when the month has no row at all. */
+    const state = async (month) => (await pool.query(
+        `SELECT (SELECT COUNT(*)::int FROM targets.incentive_slabs s WHERE s.scheme_id = m.id) AS slabs,
+                (SELECT COUNT(*)::int FROM targets.incentive_settings t WHERE t.scheme_id = m.id) AS settings,
+                (SELECT t.kitty_periods_count FROM targets.incentive_settings t WHERE t.scheme_id = m.id) AS periods,
+                (SELECT t.finalized_at IS NOT NULL FROM targets.incentive_settings t WHERE t.scheme_id = m.id) AS finalized,
+                (SELECT COUNT(*)::int FROM targets.incentive_payouts p WHERE p.scheme_id = m.id) AS payouts,
+                (SELECT COUNT(*)::int FROM audit.entity_change_events e
+                  WHERE e.entity_type = 'incentive_config' AND e.entity_id = m.id AND e.action = 'finalize') AS finalizes
+           FROM targets.schemes m WHERE m.period_month = $1::date`, [`${month}-01`])).rows[0] ?? null;
+
+    /* June's saved plan: a Diamond ladder, a 12% negative Kitty cut, the bill rule on, Kitty by the month. */
+    const rule = { ...OCT_BILL_RULE, mix: { ...OCT_BILL_RULE.mix } };
+    const junePlan = { settings: { ...SETTINGS, kitty_negative_deduct_pct: 12 }, tagBonuses: [], gates: [], specialTags: [], kittyBill: rule,
+        slabBasis: { diamond: 'own_target', antique: 'own_target' }, slabs: { diamond: [{ threshold_pct: 0, rate: 2, rate_type: 'pct' }] } };
+    assert.equal((await ok(saveIncentive, { user: superAdmin, body: { month: june, config: junePlan } })).source, 'saved');
+
+    /* July: the RSO targets Excel is imported with "Kitty Periods" 2 typed in it. The import saves the targets and
+       that one setting, so July now has a settings row and no plan of its own. */
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet([
+        { 'Emp Code': '501', 'RSO Name': 'Synthetic RSO T', 'Branch Code': 'A', Salary: 10000, 'Diamond x': 10, 'Kitty Periods (1=month)': 2 },
+    ]), 'RSO Targets');
+    const imported = await importRsoTemplate({ month: july, buffer: XLSX.write(book, { type: 'buffer', bookType: 'xlsx' }), user: admin, sourceRef: 'test' });
+    assert.deepEqual([imported.imported, imported.kitty_periods], [1, 2]);
+    assert.deepEqual(await state(july), { slabs: 0, settings: 1, periods: 2, finalized: false, payouts: 0, finalizes: 0 });
+
+    /* The plan shown for July is June's, whole, with July's own periods count. (It used to read as saved, on the template ladders.) */
+    const shown = await ok(getIncentive, { query: { month: july } });
+    assert.deepEqual([shown.source, shown.slabs, shown.kittyBill, shown.settings.kitty_periods_count, Number(shown.settings.kitty_negative_deduct_pct)],
+        ['last_month', { diamond: [{ threshold_pct: 0, rate: 2, rate_type: 'pct' }] }, rule, 2, 12]);
+    /* The Kitty sync reads July's count with a statement of its own (kitty.service.js, kittyPeriodsCountFor): the same number. */
+    const { rows: [sync] } = await pool.query(`SELECT s.kitty_periods_count AS k FROM targets.incentive_settings s
+        JOIN targets.schemes sc ON sc.id = s.scheme_id WHERE sc.period_month = $1::date`, [`${july}-01`]);
+    assert.equal(sync.k, shown.settings.kitty_periods_count);
+
+    await neutralScoring(july);
+    await sale(1, `${july}-05`, 'SYNTH-501', 'diamond-jewellery', 100000);
+    await billLine(july, { invno: '9101', category: 'diamond-jewellery', amount: 50000, sls: 30000, rso: 'SYNTH-501', day: '06' });
+    const { result: live, statements } = await recording(() => withEngines(() => loadIncentivePayout({ month: july, user: admin, live: true })));
+    assert.equal(live.plan_source, 'last_month');
+    const row = live.rows.find((r) => r.rso_key === 'E:501');
+    /* June's ladder: 2% of the own Diamond sale of 1,50,000 = 3,000 (the template pays 1% at 150% of the target: 1,500),
+       and June's bill rule: one Diamond bill, 100. */
+    assert.deepEqual([row.heads.diamond.slab_rate, row.heads.diamond.total, row.heads.kitty_bill.total, row.total], [2, 3000, 100, 3100]);
+    assert.equal(statements.filter((sql) => /kitty\.period_performance/.test(sql)).length, 2, 'July\'s own periods count, 2: its period windows are read');
+
+    /* Finalize is refused while July's own plan is not saved, and writes nothing: no snapshot row, no stamp, no history entry. */
+    await assert.rejects(withEngines(() => finalizeIncentive({ month: july, user: admin, reason: 'Synthetic finalize', sourceRef: 'test' })), refusedOn('last month\'s plan'));
+    assert.deepEqual(await state(july), { slabs: 0, settings: 1, periods: 2, finalized: false, payouts: 0, finalizes: 0 });
+    /* A month with nothing at all, and nothing the month before, is on the built-in template: refused before
+       anything is read for the payout, and not even its month row is created. */
+    await assert.rejects(finalizeIncentive({ month: '2005-10', user: admin }), refusedOn('the built-in template'));
+    assert.equal(await state('2005-10'), null);
+    /* A month finalized earlier on the bare settings row the old Finalize inserted: a Re-finalize is refused too, and the old snapshot stays as it is. */
+    await ok(saveRso, { body: { month: '2005-12', rows: [{ emp_code: '601', rso_name: 'Synthetic RSO U', branch_id: 1, salary: 10000, heads: [] }] } });
+    await pool.query(`INSERT INTO targets.incentive_settings (scheme_id, finalized_at, finalized_by, grand_total)
+        SELECT id, NOW(), 'old finalize', 500 FROM targets.schemes WHERE period_month = '2005-12-01'::date`);
+    await pool.query(`INSERT INTO targets.incentive_payouts (scheme_id, rso_key, emp_code, rso_name, total)
+        SELECT id, 'E:601', '601', 'Synthetic RSO U', 500 FROM targets.schemes WHERE period_month = '2005-12-01'::date`);
+    await assert.rejects(finalizeIncentive({ month: '2005-12', user: admin }), refusedOn('the built-in template'));
+    assert.deepEqual(await state('2005-12'), { slabs: 0, settings: 1, periods: 1, finalized: true, payouts: 1, finalizes: 0 });
+    assert.deepEqual((await loadIncentivePayout({ month: '2005-12', user: admin })).rows.map((r) => [r.rso_key, r.total]), [['E:601', 500]]);
+
+    /* The admin saves July's plan as it was shown: June's rule is carried into July, and July keeps its own periods count. */
+    const saved = await ok(saveIncentive, { body: { month: july, config: shown } });
+    assert.deepEqual([saved.source, saved.kittyBill, saved.settings.kitty_periods_count], ['saved', rule, 2]);
+    const own = await withEngines(() => loadIncentivePayout({ month: july, user: admin, live: true }));
+    assert.equal('plan_source' in own, false);
+    assert.deepEqual(own.rows.map((r) => [r.rso_key, r.total]), [['E:501', 3100]], 'the same plan, now July\'s own: not a rupee moves');
+    const run = await withEngines(() => finalizeIncentive({ month: july, user: admin, reason: 'Synthetic finalize', sourceRef: 'test' }));
+    assert.deepEqual([run.finalized, run.count, run.grandTotal], [true, 1, 3100]);
+    assert.deepEqual(await state(july), { slabs: 1, settings: 1, periods: 2, finalized: true, payouts: 1, finalizes: 1 });
 });

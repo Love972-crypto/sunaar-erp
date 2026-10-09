@@ -476,6 +476,65 @@ test('a save by a session without an account id or type is refused (401) and rol
     } finally { db.restore(); }
 });
 
+/* Owner 9-Oct-2026: "Slab picked by" (a column on each slab row) and the
+   "Kitty on bill" rule (a column beside the Kitty settings) both move pay. A
+   save that changes nothing else must still be an edit on the month's
+   history, so both columns have to be part of the audited state. */
+test('a save that changes only "Slab picked by" and the Kitty on bill rule is recorded: the audited state carries basis on each slab row and kitty_bill in the settings', async () => {
+    const rule = {
+        enabled: true, min_share_pct: 50, amount_gold_plain: 25, amount_antique: 50, amount_diamond: 100,
+        mix: { gold_plain: 'gold_plain', diamond: 'diamond', antique: 'antique', 'gold_plain+diamond': 'gold_plain', 'diamond+antique': 'diamond',
+            'gold_plain+antique': 'antique', 'gold_plain+diamond+antique': 'antique' },
+        others_as: 'ignore',
+    };
+    const slab = (basis) => ({ head_slug: 'diamond', tier: 1, threshold_pct: '0.00000000', rate: '0.25000000', rate_type: 'pct', basis, note: null });
+    const prior = { slabs: [slab('own_target')], settings: { ...PRIOR_INCENTIVE.settings, kitty_bill: null } };
+    const saved = { slabs: [slab('showroom_share')], settings: { ...PRIOR_INCENTIVE.settings, kitty_bill: rule } };
+    const db = stubDb((sql) => {
+        if (/CREATE TABLE|ALTER TABLE|DO \$/.test(sql)) return { rows: [] };
+        if (/FROM targets\.schemes WHERE period_month/.test(sql)) return { rows: [{ id: 42, status: 'draft', period_month: '2001-03-01' }] };
+        if (/INSERT INTO audit\.entity_change_events/.test(sql)) return { rows: [{ id: '1' }] };
+        const state = /FOR UPDATE/.test(sql) ? prior : saved;
+        if (/FROM targets\.incentive_slabs/.test(sql)) return { rows: state.slabs };
+        if (/FROM targets\.incentive_settings/.test(sql)) return { rows: [state.settings] };
+        return undefined;
+    });
+    try {
+        const reply = await call(saveIncentive, { body: { month: '2001-03', reason: 'October plan', config: {
+            settings: PRIOR_INCENTIVE.settings, slabs: { diamond: [{ threshold_pct: 0, rate: 0.25, rate_type: 'pct' }] }, tagBonuses: [], gates: [], specialTags: [],
+            slabBasis: { diamond: 'showroom_share', antique: 'own_target' }, kittyBill: rule,
+        } } });
+        assert.equal(reply.status, 200, JSON.stringify(reply.body));
+
+        /* Both states are read with the two columns named, locked first. */
+        const stateReads = db.calls.filter((c) => c.via === 'client' && /^\s*SELECT/.test(c.sql));
+        const slabReads = stateReads.filter((c) => /FROM targets\.incentive_slabs/.test(c.sql));
+        const settingsReads = stateReads.filter((c) => /FROM targets\.incentive_settings/.test(c.sql));
+        assert.deepEqual([slabReads.length, settingsReads.length], [2, 2], 'the before-state and the after-state');
+        for (const read of slabReads) assert.match(read.sql, /SELECT head_slug, tier, threshold_pct, rate, rate_type, basis, note FROM targets\.incentive_slabs/);
+        for (const read of settingsReads) assert.match(read.sql, /kitty_periods_count, kitty_negative_basis, kitty_bill\s+FROM targets\.incentive_settings/);
+        assert.match(slabReads[0].sql, /FOR UPDATE$/);
+
+        const inserts = auditInserts(db.calls);
+        assert.equal(inserts.length, 1, 'nothing else changed, and it is still an edit');
+        const event = auditRow(inserts[0]);
+        assert.deepEqual([event.before.slabs[0].basis, event.after.slabs[0].basis], ['own_target', 'showroom_share']);
+        assert.deepEqual([event.before.settings.kitty_bill, event.after.settings.kitty_bill], [null, rule]);
+        assert.deepEqual({ ...event.after, slabs: prior.slabs, settings: prior.settings }, event.before, 'these two are the whole difference');
+        assert.deepEqual([event.action, event.reason, event.source_ref], ['update', 'October plan', 'PUT /api/targets/incentive']);
+
+        /* What the save answers with (GET's shape): the two parts beside the lists, the settings and slab rows as they always were. */
+        assert.deepEqual([reply.body.slabBasis, reply.body.kittyBill], [{ diamond: 'showroom_share', antique: 'own_target' }, rule]);
+        assert.deepEqual(Object.keys(reply.body.settings), Object.keys(PRIOR_INCENTIVE.settings), 'kitty_bill never appears inside settings');
+        assert.deepEqual(reply.body.slabs, { diamond: [{ threshold_pct: 0, rate: 0.25, rate_type: 'pct' }] });
+        /* The basis and the rule are written, not only read. */
+        const slabInsert = db.calls.find((c) => /INSERT INTO targets\.incentive_slabs/.test(c.sql));
+        assert.deepEqual(slabInsert.params, [42, 'diamond', 1, 0, 0.25, 'pct', 'showroom_share']);
+        const settingsInsert = db.calls.find((c) => /INSERT INTO targets\.incentive_settings/.test(c.sql));
+        assert.deepEqual(JSON.parse(settingsInsert.params[7]), rule);
+    } finally { db.restore(); }
+});
+
 test('clearRso with a reason deletes inside one transaction and keeps the deleted rows as the before-state', async () => {
     const deletedSalary = [{ rso_key: 'E:102', branch_id: 7, rso_name: 'B', emp_code: '102', salary: '18000.00' },
         { rso_key: 'E:101', branch_id: 7, rso_name: 'A', emp_code: '101', salary: '20000.00' }];
@@ -564,11 +623,16 @@ test('showroom, RSO, staff incentive and scoring saves each write one event from
     } finally { db.restore(); }
 });
 
+/* A month's saved plan, as far as Finalize asks: one list row of its own (owner 9-Oct-2026, see the refusals below). */
+const SAVED_PLAN_SLAB = Object.freeze({ head_slug: 'kitty', tier: 1, threshold_pct: '0.00000000', rate: '3.00000000', rate_type: 'pct', basis: 'own_target' });
+const RSO_SLAB_READ = /FROM targets\.incentive_slabs WHERE scheme_id=\$1 AND staff_class='rso'/;
+
 test('finalizing the RSO payout keeps the replaced snapshot (run stamp and rows) as the before-state', async () => {
     const priorRun = { finalized_at: '2001-08-31T12:00:00.000Z', finalized_by: 'owner@example.invalid', grand_total: '1500.00' };
     const priorPayouts = [{ rso_key: 'E:101', emp_code: '101', rso_name: 'A', branch_id: 7, branch_code: 'TST', total: '1500.00', breakdown: { v: 2, heads: {} } }];
     const db = stubDb((sql) => {
         if (/FROM targets\.schemes WHERE period_month/.test(sql)) return { rows: [{ id: 77, status: 'locked' }] };
+        if (RSO_SLAB_READ.test(sql)) return { rows: [SAVED_PLAN_SLAB] };   // the month's own plan is saved, so it may be finalized
         const locked = /FOR UPDATE/.test(sql);
         if (/SELECT finalized_at, finalized_by, grand_total FROM targets\.incentive_settings/.test(sql)) {
             return { rows: [locked ? priorRun : { finalized_at: '2001-09-01T09:00:00.000Z', finalized_by: 'owner@example.invalid', grand_total: '0.00' }] };
@@ -590,6 +654,76 @@ test('finalizing the RSO payout keeps the replaced snapshot (run stamp and rows)
         assert.ok(tx.findIndex((sql) => /FOR UPDATE/.test(sql)) < tx.findIndex((sql) => /DELETE FROM targets\.incentive_payouts/.test(sql)),
             'the replaced snapshot is read, locked, before it is deleted');
         assert.equal(tx.at(-1), 'COMMIT');
+    } finally { db.restore(); }
+});
+
+/* Owner 9-Oct-2026 ("Dono kar do"): until a month's own plan is saved on Set
+   RSO Incentive it is worked out on last month's plan (or the template), and
+   that must never be frozen as the month-end payout. A month's plan is its
+   list rows: a settings row alone (the RSO targets import writes one, and the
+   old Finalize inserted a bare one) is not a plan. The refusal comes first:
+   nothing is computed, no month row is created and nothing is written. */
+test('finalizing the RSO payout is refused (409) while the month\'s own plan is not saved - a first Finalize and a Re-finalize - before anything is computed or written; a staff class of that month still finalizes', async () => {
+    const SETTINGS_ROW = { kitty_basis: 'net_after_refund', kitty_from_instalment: 6, premature_on_net: true, kitty_negative_deduct_pct: '0.00000000', kitty_periods_count: 1, kitty_negative_basis: 'fixed_pct', kitty_bill: null };
+    const NOT_SAVED = 'Save this month\'s plan on Set RSO Incentive before finalizing. It is still worked out on';
+    /* August 2001 is scheme 77 and July scheme 76; each is null (no month row), or what it has stored. */
+    const planDb = ({ august, july }) => stubDb((sql, params) => {
+        if (/FROM targets\.schemes WHERE period_month/.test(sql)) {
+            if (params[0] === '2001-08-01') return { rows: august ? [{ id: 77, status: 'locked' }] : [] };
+            return { rows: july && params[0] === '2001-07-01' ? [{ id: 76, status: 'locked' }] : [] };
+        }
+        const stored = (params[0] === 77 ? august : params[0] === 76 ? july : null) || {};
+        if (RSO_SLAB_READ.test(sql)) return { rows: stored.slabs || [] };
+        if (/SELECT kitty_basis[\s\S]*FROM targets\.incentive_settings/.test(sql)) return { rows: stored.settings ? [SETTINGS_ROW] : [] };
+        return undefined;
+    });
+    for (const [label, state, plan] of [
+        ['only the settings row the RSO targets import writes; July\'s plan is saved', { august: { settings: true }, july: { slabs: [SAVED_PLAN_SLAB], settings: true } }, 'last month\'s plan'],
+        ['nothing stored for August; July\'s plan is saved', { august: {}, july: { slabs: [SAVED_PLAN_SLAB], settings: true } }, 'last month\'s plan'],
+        ['finalized before on a bare settings row, a Re-finalize; no plan in July either', { august: { settings: true }, july: { settings: true } }, 'the built-in template'],
+        ['no month row at all', { august: null, july: null }, 'the built-in template'],
+    ]) {
+        const db = planDb(state);
+        try {
+            const { finalizeIncentive } = await import('../src/controllers/targets.controller.js');
+            const reply = await quietly(() => call(finalizeIncentive, { body: { month: '2001-08', reason: 'Month end' } }));
+            assert.deepEqual([reply.status, reply.body], [409, { message: `${NOT_SAVED} ${plan}.`, code: 'INCENTIVE_PLAN_NOT_SAVED' }], label);
+            /* The memoised table DDL may run here first; it is not part of a Finalize. */
+            const sent = db.calls.filter((c) => !/CREATE TABLE IF NOT EXISTS/.test(c.sql));
+            assert.deepEqual(sent.filter((c) => c.via !== 'pool'), [], `${label}: no transaction is opened`);
+            assert.deepEqual(sent.filter((c) => /^\s*(INSERT|UPDATE|DELETE)\b/i.test(c.sql)), [], `${label}: nothing is written, not the month row and not a settings row`);
+            assert.ok(sent.every((c) => /FROM targets\.(schemes WHERE period_month|incentive_(slabs|tag_bonuses|gates|settings|special_tags) WHERE scheme_id)/.test(c.sql)),
+                `${label}: only the plan is read, nothing is computed`);
+            assert.equal(auditInserts(db.calls).length, 0, label);
+        } finally { db.restore(); }
+    }
+    /* The rule is the RSO payout's alone: a staff class of the same month, with no RSO plan saved, still finalizes. */
+    const db = planDb({ august: { settings: true }, july: null });
+    try {
+        const { finalizeIncentive } = await import('../src/controllers/targets.controller.js');
+        const reply = await quietly(() => call(finalizeIncentive, { body: { month: '2001-08', staff_class: 'store_manager', reason: 'Month end' } }));
+        assert.equal(reply.status, 200, JSON.stringify(reply.body));
+        assert.equal(auditInserts(db.calls).length, 1);
+    } finally { db.restore(); }
+});
+
+test('finalizing the RSO payout never saves a payout worked out on a plan that is not the month\'s own: a plan emptied between the check and the computation is refused too, with nothing written', async () => {
+    /* The plan is there when Finalize checks it, and gone (a save with every list
+       emptied) by the time the payout reads it: that payout is worked out on the template. */
+    let planReads = 0;
+    const db = stubDb((sql) => {
+        if (/FROM targets\.schemes WHERE period_month/.test(sql)) return { rows: [{ id: 77, status: 'locked' }] };
+        if (RSO_SLAB_READ.test(sql)) return { rows: (planReads += 1) === 1 ? [SAVED_PLAN_SLAB] : [] };
+        return undefined;
+    });
+    try {
+        const { finalizeIncentive } = await import('../src/controllers/targets.controller.js');
+        const reply = await quietly(() => call(finalizeIncentive, { body: { month: '2001-08', reason: 'Month end' } }));
+        assert.deepEqual([reply.status, reply.body], [409, { code: 'INCENTIVE_PLAN_NOT_SAVED',
+            message: 'Save this month\'s plan on Set RSO Incentive before finalizing. It is still worked out on the built-in template.' }]);
+        assert.ok(planReads > 1, 'the payout was worked out, on the plan as it then stood');
+        assert.deepEqual(db.calls.filter((c) => c.via !== 'pool'), [], 'no transaction is opened');
+        assert.deepEqual(db.calls.filter((c) => /^\s*(INSERT|UPDATE|DELETE)\b/i.test(c.sql)), [], 'nothing is written');
     } finally { db.restore(); }
 });
 

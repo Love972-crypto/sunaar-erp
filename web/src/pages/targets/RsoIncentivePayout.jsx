@@ -3,7 +3,7 @@ import { Pager, RecordList, Stat } from "../../anvatrix/Data.jsx";
 import { SearchField } from "../../anvatrix/Fields.jsx";
 import { useMedia } from '../../anvatrix/theme.js';
 import { phoneLabel } from '../../components/shared/PhoneLabel.jsx';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Button } from '../../anvatrix/Button.jsx';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
@@ -23,7 +23,8 @@ import { compactRs, fullN, fullRs, prettyMonth } from '../../utils/numberFormat.
 import { downloadCsv } from '../../utils/csv.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import {
-  TargetLoadFailure, TargetLoadingState, istDateTime, istTime, notRsoRoleLabel, payoutBreakdownGap, payoutReportCsv, payoutShowroomRows, payoutTargetText } from
+  TargetLoadFailure, TargetLoadingState, istDateTime, istTime, notRsoRoleLabel, payoutBillList, payoutBillRule, payoutBillSummary, payoutBreakdownGap,
+  payoutHeadNotes, payoutPartRs, payoutPlanNote, payoutReportCsv, payoutShareHeads, payoutShareText, payoutShowroomRows, payoutTargetText } from
 './targetEditorModel.js';
 import { TargetMonthFilter } from './TargetMonthFilter.jsx';
 import { payoutRowFace } from './payoutRowFace.js';
@@ -47,20 +48,30 @@ const TABS = [
 { v: 'other_staff', label: 'Other Staff', unit: 'staff' }];
 
 
-/* Incentive-head tones — semantic runtime tokens, never literal colours, and
-   every bar is paired with its head's text label. */
+/* Incentive-head tones — theme tokens, never literal colours, and every bar
+   is paired with its head's text label. Owner 9-Oct-2026: the names used
+   until now (--color-info and five more) are defined nowhere, so every bar
+   was drawn with no fill. Each token below is set in every theme block of
+   anvatrix/design/tokens.css (the :root fallback, light, dark and ai). Every
+   head has a tone of its own, and a head on both lists keeps it; Sale takes
+   --ink because the six other tones are all in use on the RSO list.
+   "Kitty on bill" (owner 9-Oct-2026) is on a row only in a month whose rule
+   is switched on, so an older month shows no bar, split line or head card
+   for it; its CSV column reads 0 there, like any head a person has no line
+   for. */
 const HEAD_DEFS_RSO = [
-{ key: 'diamond', label: 'Diamond', tone: 'var(--color-info)' },
-{ key: 'antique', label: 'Antique / PJWS', tone: 'var(--color-accent)' },
-{ key: 'kitty', label: 'Kitty', tone: 'var(--color-warning)' },
-{ key: 'collection', label: 'Collection', tone: 'var(--color-success)' },
-{ key: 'special_other', label: 'Special (other)', tone: 'var(--color-danger)' }];
+{ key: 'diamond', label: 'Diamond', tone: 'var(--brand)' },
+{ key: 'antique', label: 'Antique / PJWS', tone: 'var(--accent)' },
+{ key: 'kitty', label: 'Kitty', tone: 'var(--warning)' },
+{ key: 'kitty_bill', label: 'Kitty on bill', tone: 'var(--ink-muted)' },
+{ key: 'collection', label: 'Collection', tone: 'var(--success)' },
+{ key: 'special_other', label: 'Special (other)', tone: 'var(--danger)' }];
 
 const HEAD_DEFS_STAFF = [
-{ key: 'sale', label: 'Sale', tone: 'var(--color-text-muted)' },
-{ key: 'diamond', label: 'Diamond', tone: 'var(--color-info)' },
-{ key: 'antique', label: 'Antique / PJWS', tone: 'var(--color-accent)' },
-{ key: 'kitty', label: 'Kitty', tone: 'var(--color-warning)' }];
+{ key: 'sale', label: 'Sale', tone: 'var(--ink)' },
+{ key: 'diamond', label: 'Diamond', tone: 'var(--brand)' },
+{ key: 'antique', label: 'Antique / PJWS', tone: 'var(--accent)' },
+{ key: 'kitty', label: 'Kitty', tone: 'var(--warning)' }];
 
 
 /* "2026-07-01".."2026-07-10" → "1–10 Jul" (period window label). */
@@ -98,6 +109,9 @@ const gateInfo = (s, showrooms) => {
    figures are added up on the emp code. */
 const ShowroomsWorked = ({ row }) => {
   if (!(row.showrooms?.length > 1)) return null;
+  /* A slab picked by showroom share (owner 9-Oct-2026) is one more showroom
+     check, pooled over the same showrooms; named only when this row has one. */
+  const shareBasis = Object.values(row.heads || {}).some((head) => head?.basis === 'showroom_share');
   return (
     <div className="tva-mini" role="note">
             <div className="tva-mini__top">
@@ -107,17 +121,79 @@ const ShowroomsWorked = ({ row }) => {
             </div>
             <div className="tva-mini__sub">
                 {row.showrooms.map((s) => `${s.code} ${fmtWin(s.from, s.to)}`).join(' · ')}. Sales, Kitty, collection and scoring
-                are added up on emp code {row.emp_code}, and the showroom checks (store sale, showroom Kitty, manual scores) use
+                are added up on emp code {row.emp_code}, and the showroom checks (store sale, {shareBasis ? 'showroom share, ' : ''}showroom Kitty, manual scores) use
                 these showrooms together.
             </div>
         </div>);
 };
 
+/* "Kitty on bill" (owner 9-Oct-2026): a flat amount for each sale bill whose
+   Kitty (SLS + Draw discount) is the month's set share of the bill value or
+   more, shared equally between the RSOs who sold on the bill. An RSO's part
+   can carry paise (₹25 between two is ₹12.50 each), so this card prints what
+   the RSO earned to the paisa (payoutPartRs); in the whole rupees every
+   other head is shown in, each half of that bill would read ₹13. The bills
+   are listed on demand, in the periods block's own rows, and the rows are
+   built only while the list is open: one RSO can carry 100 bills and every
+   payout row on the page stays mounted. */
+const KittyBillLine = ({ label, h, rowOpen }) => {
+  const [open, setOpen] = useState(false);
+  const listId = useId();
+  const listed = Array.isArray(h.list) && h.list.length > 0;
+  const bills = open && listed ? payoutBillList(h, rs) : null;
+  return (
+    <div className="tva-mini">
+            <div className="tva-mini__top">
+                <span className="tva-mini__label">
+                    <span className="tva-mini__head-name">{label}</span>
+                </span>
+                <span className="tva-mini__amount ax-list-meta">{payoutPartRs(h.total)}</span>
+            </div>
+            <div className="tva-mini__sub">{payoutBillSummary(h)}</div>
+            {listed &&
+      <DisclosureButton className="tva-mini__prow" expanded={open} controls={open ? listId : undefined}
+      /* Out of the Tab order while its payout row is closed: the row's
+         region stays in the document, only clipped from view. */
+      tabIndex={rowOpen === false ? -1 : undefined} onClick={() => setOpen((value) => !value)}>
+                    <span className="tva-mini__pmid">Bill-wise list</span>
+                    <span className="tva-rso-chev">{open ? <IconChevD size={15} /> : <IconChevR size={15} />}</span>
+                </DisclosureButton>
+      }
+            {bills &&
+      <div id={listId} className="tva-mini__periods">
+                    {bills.rows.map((bill) =>
+        <div className="tva-mini__prow" key={bill.key}>
+                            {/* The bill's name sits on its own line above its detail, not
+                                beside it as a period label does: it is about twice as wide,
+                                and side by side on a 360–390px phone the wrapping row would
+                                leave the detail a narrow column or the amount a line to itself.
+                                Stacked, the amount stays at the right at every width. */}
+                            <span className="tva-mini__pmid">
+                                <span className="tva-mini__pwin" style={{ display: 'block' }}>{bill.id}</span>
+                                {' '}{bill.detail}
+                            </span>
+                            <span className="ax-list-meta">{bill.amount}</span>
+                        </div>
+        )}
+                    {bills.more > 0 && <div className="tva-mini__note">{`+ ${bills.more} more bill${bills.more === 1 ? '' : 's'}`}</div>}
+                </div>
+      }
+        </div>);
+
+};
+
 /* One head's payout line inside the expanded panel. Kitty in period mode
    (kitty_periods_count ≥ 2) additionally lists each window's own line.
-   Reading rule shown to users: ach% GROSS (actual) par, paisa NET par. */
-const HeadLine = ({ label, h, showrooms }) => {
+   Reading rule shown to users: ach% GROSS (actual) par, paisa NET par.
+   Owner 9-Oct-2026: a month can pick the Diamond / Antique slab by the
+   showroom's share of its total sale. Such a head (basis 'showroom_share')
+   has no target or achievement % of its own, so its line reads from the
+   share; a head without that key, which is every other head and every
+   snapshot finalized earlier, takes the lines below exactly as before. */
+const HeadLine = ({ label, h, showrooms, headKey, rowOpen }) => {
   if (!h) return null;
+  if (headKey === 'kitty_bill') return <KittyBillLine label={label} h={h} rowOpen={rowOpen} />;
+  const share = h.basis === 'showroom_share';
   const bits = [];
   if (h.slab_pay) bits.push(`slab ${rs(h.slab_pay)}${h.slab_rate != null ? ` @${h.slab_rate}%` : ''}`);
   if (h.tag_bonus_pay) bits.push(`tag bonus +${rs(h.tag_bonus_pay)}`);
@@ -135,14 +211,17 @@ const HeadLine = ({ label, h, showrooms }) => {
                 <span className="tva-mini__amount ax-list-meta">{rs(h.total)}</span>
             </div>
             <div className="tva-mini__sub">
-                {h.target != null &&
+                {/* Full rupees, not the compact ₹ L / ₹ Cr of the lines below: the share
+                    decides the slab, so the two figures behind it must divide to it. */}
+                {share && payoutShareText(h, label, rs, showrooms?.length > 1 ? showroomCodes(showrooms) : '')}
+                {!share && h.target != null &&
         <>
                         target {payoutTargetText(h, compactRs)} · achieved {known(h.actual) ? compactRs(h.actual) : 'not reported'}
                         {h.achievement_pct != null && <> ({h.achievement_pct}%)</>}
                         {netDiffers && <> · net {compactRs(h.net_value)} ← paid on this</>}
                     </>
         }
-                {h.target == null && h.actual != null && <>value {known(h.actual) ? compactRs(h.actual) : 'not reported'}</>}
+                {!share && h.target == null && h.actual != null && <>value {known(h.actual) ? compactRs(h.actual) : 'not reported'}</>}
                 {bits.length > 0 && <> · {bits.join(' · ')}</>}
             </div>
             {h.gates?.length > 0 &&
@@ -471,7 +550,7 @@ const PayRow = ({ row, open, onToggle, headDefs }) => {
                         <div className="ax-expand-clip">
 <ShowroomsWorked row={row} />
 <div className="tva-perf-grid">
-                            {headDefs.map((hd) => <HeadLine key={hd.key} label={hd.label} h={row.heads?.[hd.key]} showrooms={row.showrooms} />)}
+                            {headDefs.map((hd) => <HeadLine key={hd.key} headKey={hd.key} label={hd.label} h={row.heads?.[hd.key]} showrooms={row.showrooms} rowOpen={open} />)}
                         </div>
                         {row.scoring?.params?.length > 0 ?
           <ScoringBreakdown row={row} /> :
@@ -487,8 +566,18 @@ const PayRow = ({ row, open, onToggle, headDefs }) => {
 const shareOf = (value, total) => total > 0 && Number.isFinite(Number(value)) ? Math.round(Number(value) / total * 1000) / 10 : 0;
 const barWidth = (pct) => `${Math.min(100, Math.max(0, pct))}%`;
 
-/* One breakdown line — label · share-bar · ₹ · % of total · optional meta. */
-const BreakdownBar = ({ label, value, total, tone, meta }) => {
+/* The rupee format of one head's bar. Owner 9-Oct-2026: a "Kitty on bill"
+   amount is shared equally between the RSOs who sold on the bill, so that
+   head's figure can carry paise, and its card prints them (KittyBillLine).
+   In whole rupees the bars showed the same figure as ₹13 beside the card's
+   ₹12.50: one amount, two ways, on one page. So this head keeps its paise in
+   "Incentive by head" and in a showroom's split too. Every other head stays
+   in whole rupees, as do a person's, a showroom's and the grand total. */
+const headRs = (key) => key === 'kitty_bill' ? payoutPartRs : rs;
+
+/* One breakdown line — label · share-bar · ₹ · % of total · optional meta.
+   `format` prints the ₹ (headRs); the page's whole rupees when none is given. */
+const BreakdownBar = ({ label, value, total, tone, meta, format = rs }) => {
   const pct = shareOf(value, total);
   return (
     <div className="tgx-bd-row">
@@ -496,7 +585,7 @@ const BreakdownBar = ({ label, value, total, tone, meta }) => {
             <span className="tgx-bd-track" aria-hidden>
                 <span className="tgx-bd-fill" style={{ width: barWidth(pct), background: tone }} />
             </span>
-            <span className="tgx-bd-val tgx-ach">{rs(value)}</span>
+            <span className="tgx-bd-val tgx-ach">{format(value)}</span>
             <span className="tgx-bd-pct">{pct}%</span>
             {meta != null && <span className="tgx-bd-meta">{meta}</span>}
         </div>);
@@ -549,12 +638,28 @@ const ShowroomBar = ({ s, grand, open, onToggle, headDefs, unit, allShowrooms })
 <div className="tgx-shroom__heads">
                             {heads.length ?
             heads.map((h) =>
-            <BreakdownBar key={h.key} label={h.label} value={h.value} total={s.total} tone={h.tone} />
+            <BreakdownBar key={h.key} label={h.label} value={h.value} total={s.total} tone={h.tone} format={headRs(h.key)} />
             ) :
             <div className="tva-empty">{s.rsos === 0 ? `No ${unit}s on this payout for this showroom.` : 'No incentive earned under any head here.'}</div>}
                         </div>
                     </div>
             </div>
+        </div>);
+
+};
+
+/* Owner 9-Oct-2026: a month whose plan was never saved on Set RSO Incentive
+   is still worked out, on last month's plan or on the built-in template, and
+   until now it looked like any other month. The engine names that basis
+   (plan_source) on a live payout, and Finalize is refused until the plan is
+   saved; this is the standing notice above the list. A saved month, and a
+   finalized snapshot, carry no plan_source and show nothing. */
+const PlanNotSavedNote = ({ planSource }) => {
+  const note = payoutPlanNote(planSource);
+  if (!note) return null;
+  return (
+    <div className="tgx-feedback tgx-feedback--warning" role="status">
+            <p>{note}</p>
         </div>);
 
 };
@@ -707,6 +812,13 @@ export default function RsoIncentivePayout() {
     sort((a, b) => b.value - a.value);
   }, [data, headDefs]);
 
+  /* The October-2026 options this payout uses (owner 9-Oct-2026): a slab
+     picked by showroom share, and the "Kitty on bill" rule. Both are named in
+     the hint under the list and in the CSV report block. A month that uses
+     neither, which is every month before October 2026, gains no word. */
+  const shareHeads = useMemo(() => payoutShareHeads(allRows, headDefs), [data, headDefs]);
+  const billRule = useMemo(() => payoutBillRule(allRows), [data]);
+
   /* Owner decision OQ-16: the breakdown lists EVERY showroom in the viewer's
      roster, even at ₹0, plus one "Unassigned" row for payout rows that carry
      no showroom (an RSO saved by emp code with no user record), so it adds up
@@ -756,9 +868,14 @@ export default function RsoIncentivePayout() {
     const keptNegative = rowsAll.filter((r) => r.scoring?.payout_rate_applied === false).length;
     const manualNumbers = rowsAll.reduce((n, r) => n + (r.scoring?.params || []).filter((p) => p.manual_score).length, 0);
     const movers = rowsAll.filter((r) => r.showrooms?.length > 1);
+    const planNote = isRso ? payoutPlanNote(data?.plan_source) : null;
     const { csv, hasScoring } = payoutReportCsv({
       rows: rowsAll,
-      headDefs,
+      /* A month without the "Kitty on bill" rule keeps the columns its file
+         always had: an extra column of 0 would read as "earned nothing" where
+         there was no such rule, and would shift Collection for anyone who
+         reads the file by position. */
+      headDefs: billRule ? headDefs : headDefs.filter((head) => head.key !== 'kitty_bill'),
       meta: {
         report: `${tabDef.label} incentive payout`,
         scope,
@@ -778,9 +895,16 @@ export default function RsoIncentivePayout() {
         'The Incentive Total column is deliberately blank and the head columns are pre-scoring amounts. ' +
         'Do not pay from this file.']] :
         []),
+        /* The page's notice, in the file as well (owner 9-Oct-2026): a live
+           estimate of a month whose plan is not saved must not read like
+           any other month's. */
+        ...(planNote ? [['Incentive plan', planNote]] : []),
         ...(unassigned ? [['Unassigned', `${unassigned.rsos} ${tabDef.unit}${unassigned.rsos === 1 ? '' : 's'} with no showroom on record carr${unassigned.rsos === 1 ? 'ies' : 'y'} ${rs(unassigned.total)}`]] : []),
         ...(keptNegative ? [['Negative incentive', `${keptNegative} ${tabDef.unit}${keptNegative === 1 ? '' : 's'}: the payout % is not applied to a negative incentive, so Incentive Total equals Base Incentive.`]] : []),
         ...(manualNumbers ? [['Manual numbers', `${manualNumbers} parameter score${manualNumbers === 1 ? ' was' : 's were'} typed by an admin (Set Scoring) instead of calculated.`]] : []),
+        /* What the figure in a showroom-share head's column, and in the
+           Kitty on bill column, is (owner 9-Oct-2026). */
+        ...payoutHeadNotes(rowsAll, headDefs),
         ...(movers.length ? [['Worked in two or more showrooms', movers.map((r) => `${r.name || r.emp_code} (${r.emp_code}): ${showroomCodes(r.showrooms)}`).join('; ') +
         ' - figures added up on the emp code; showroom checks use these showrooms together.']] : []),
         ...(isRso && data?.not_rso?.length ? [['Not counted (not an RSO)', data.not_rso.map((p) => `${p.rso_name || p.emp_code} (${p.emp_code}): ${notRsoRoleLabel(p.role)}`).join('; ') +
@@ -856,6 +980,11 @@ export default function RsoIncentivePayout() {
                     </p>
                 </div>
       }
+            {/* The month's plan is not saved yet (owner 9-Oct-2026). Only the RSO
+        payout has such a plan, so the staff tabs never show this. No figure
+        on the page changes; a Finalize the server refuses for this reason
+        puts the server's own words in the alert above. */}
+            {isRso && !loading && !error && <PlanNotSavedNote planSource={data?.plan_source} />}
             {/* Paid by role (owner 1-Oct-2026): a saved RSO target of someone who
         was not an RSO when the month ended is not counted here; the payout of
         the role they held pays them. Named, so nobody leaves this list
@@ -973,7 +1102,7 @@ export default function RsoIncentivePayout() {
                             <div className="tgx-bd-list">
                                 {headTotals.length ?
               headTotals.map((h) =>
-              <BreakdownBar key={h.key} label={h.label} value={h.value} total={grand} tone={h.tone} />
+              <BreakdownBar key={h.key} label={h.label} value={h.value} total={grand} tone={h.tone} format={headRs(h.key)} />
               ) :
               <div className="tva-empty">No head breakdown.</div>}
                             </div>
@@ -1098,7 +1227,7 @@ export default function RsoIncentivePayout() {
                             {isRso ?
               data?.finalized && !live ?
               <>Saved snapshot — finalized payout for {prettyMonth(month)} (frozen). {isAdmin && '“Re-finalize” recomputes and saves again; “View live” shows current numbers.'}</> :
-              <>Live — RSO incentive config (slabs + gates + tag bonus + special tags + kitty negative cut) × actual sales/kitty/collection. {isAdmin && '“Finalize & Save” freezes the month’s payout.'}</> :
+              <>Live — RSO incentive config (slabs + gates + tag bonus + special tags + kitty negative cut{billRule ? ' + Kitty on bill' : ''}) × actual sales/kitty/collection.{shareHeads.length > 0 ? ` ${shareHeads.join(' and ')} slab${shareHeads.length === 1 ? ' is' : 's are'} picked by showroom share.` : ''} {isAdmin && '“Finalize & Save” freezes the month’s payout.'}</> :
               data?.finalized && !live ?
               <>Saved snapshot — finalized {tabDef.label} payout for {prettyMonth(month)} (frozen). {isAdmin && '“Re-finalize” recomputes and saves again; “View live” shows current numbers.'}</> :
               <>Live — each {tabDef.unit} earns on their showroom’s performance: Sale ach%, Diamond/Antique (% of total sale), Kitty ach% × Staff incentive config slabs. Gate: store sale &lt; 80% → Diamond &amp; Antique drop one slab. {isAdmin && '“Finalize & Save” freezes the month; edit slabs via “Staff config”.'}</>}

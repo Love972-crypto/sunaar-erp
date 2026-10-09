@@ -1,11 +1,11 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { orgApi } from '../../api/org.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import {
-    NOT_AVAILABLE, historyActorAccount, historyActorName, historyActorRole, historyChangedFields,
-    historyEntityId, historyReason, historyScopeText, historySource, historySummary, historyValueText,
+    NOT_AVAILABLE, historyActorAccount, historyActorName, historyActorRole, historyChanges,
+    historyEntityId, historyReason, historyScopeText, historySource, historySummary,
     historyWhen, maySeeEntityHistory,
 } from './entityHistoryModel.js';
 import { Banner, EmptyState, Pager, RecordList, SkeletonRows } from '../../anvatrix/Data.jsx';
@@ -30,6 +30,27 @@ const scopedSummary = (row) => {
     );
 };
 
+/* What changed inside the lists of one event (owner 9-Oct-2026), row by row,
+   under the facts and at the card's full width. A fact is one narrow cell of
+   a grid: there a row's before and after wrap into a ribbon, so the list's
+   fact keeps its one line (the two row counts) and its rows are read here. */
+const listChanges = (lists) => (
+    <div className="ax-stack ax-list-fact-v" style={{ gap: 'var(--space-4)' }}>
+        {lists.map(({ field, list }) => (
+            <div key={field} className="ax-stack" style={{ gap: 'var(--space-3)' }} data-history-list={field}>
+                <strong>What changed in {field}</strong>
+                {list.rows.map((entry, index) => (
+                    <div key={index} className="ax-stack">
+                        <span className="ax-muted">{entry.label}</span>
+                        {entry.lines.map((line, at) => <span key={at}>{line}</span>)}
+                    </div>
+                ))}
+                {list.more ? <span className="ax-muted">{list.more}</span> : null}
+            </div>
+        ))}
+    </div>
+);
+
 function EntityHistory({
     entityType,
     entityId,
@@ -50,8 +71,11 @@ function EntityHistory({
     const pagination = historyQ.data?.pagination;
     const sectionId = domId || `org-history-${entityType}-${entityId}`;
 
-    const items = rows.map((row) => {
-        const changes = historyChangedFields(row);
+    /* Kept between renders: reading a page of events row by row is the one
+       piece of work here that grows with the size of a month's lists. */
+    const items = useMemo(() => rows.map((row) => {
+        const changes = historyChanges(row);
+        const lists = changes.filter((change) => change.list?.rows.length);
         const scope = historyScopeText(row);
         return {
             id: String(row.id),
@@ -67,13 +91,11 @@ function EntityHistory({
                 { k: 'Source', v: historySource(row) },
                 ...(!changes.length
                     ? [{ k: 'Changed fields', v: NOT_AVAILABLE }]
-                    : changes.map((change) => ({
-                        k: change.field,
-                        v: `${historyValueText(change.before)} → ${historyValueText(change.after)}`,
-                    }))),
+                    : changes.map((change) => ({ k: change.field, v: change.text }))),
             ],
+            detail: lists.length ? listChanges(lists) : null,
         };
-    });
+    }), [historyQ.data]);
 
     return (
         <div id={sectionId} className="ax-section">

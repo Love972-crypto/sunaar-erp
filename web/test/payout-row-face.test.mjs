@@ -5,6 +5,10 @@
  *   node --test web/test/payout-row-face.test.mjs */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createRequire } from 'node:module';
 import { payoutRowFace, payoutRs, PAYOUT_ON_HOLD_NOTE, scorecardUnreadable } from '../src/pages/targets/payoutRowFace.js';
 
 test('an unreadable scorecard: every amount column is "—", never the pre-scoring ₹, and the row says the payout is on hold', () => {
@@ -36,4 +40,496 @@ test('scoring switched off for the showroom, or a figure the engine did not send
     assert.deepEqual(payoutRowFace({}), { actual: 'No data', final: 'No data', incentive: '—', note: null });
     assert.equal(payoutRs(''), '—');
     assert.equal(payoutRs(1234.56), '₹1,235');
+});
+
+test('owner 9-Oct-2026: Kitty on bill and a showroom-share slab are ordinary heads, so the row face is unchanged', () => {
+    /* Kitty on bill is inside base_incentive before the scorecard scales it
+       (₹3,700 Diamond + ₹175 on bills = ₹3,875 × 90%), so the face needs no
+       new column or note; the opened row explains both heads. */
+    const plain = { total: 3487.5, base_incentive: 3875, payout_pct: 90, scoring: { payout_pct: 90, params: [] } };
+    const withHeads = { ...plain, heads: {
+        diamond: { basis: 'showroom_share', share_pct: 10.4, share_actual: 1040000, share_total: 10000000, actual: 400000, total: 3700 },
+        kitty_bill: { bills: 3, min_share_pct: 50, total: 175, list: [] },
+    } };
+    assert.deepEqual(payoutRowFace(withHeads), payoutRowFace(plain));
+    assert.deepEqual(payoutRowFace(withHeads), { actual: '₹3,875', final: '₹3,488', incentive: '₹3,488', note: null });
+    /* An unreadable scorecard still holds the whole row, the new heads included. */
+    assert.deepEqual(payoutRowFace({ ...withHeads, total: null, scoring_unavailable: true }),
+        { actual: '—', final: '—', incentive: '—', note: PAYOUT_ON_HOLD_NOTE });
+});
+
+/* ── The opened row: one line per head (owner 9-Oct-2026) ──────────────────
+ * A month can now pick the Diamond / Antique slab by showroom share and pay a
+ * flat "Kitty on bill" amount for each qualifying bill. Every other head -
+ * own target, gates, Kitty windows, collection, the staff tabs, every snapshot
+ * finalized earlier - must read exactly as it did; those lines are pinned here
+ * as the page drew them before the change.
+ *
+ * The page is bundled in memory with the repo's esbuild (CSS as empty, React
+ * bundled in) and its head lines are rendered on the server, like
+ * shared-checkbox-disclosure.test.mjs: nothing is written to disk and no
+ * browser or Vite server starts. HeadLine, PayRow, KittyBillLine and
+ * PlanNotSavedNote are private to the page, so the probe is appended to the
+ * page source in memory. */
+const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const pageDir = path.join(webRoot, 'src/pages/targets');
+const { buildSync } = createRequire(import.meta.url)('esbuild');
+const probe = `
+import { createElement as probeElement } from 'react';
+import { renderToStaticMarkup as probeMarkup } from 'react-dom/server';
+export const renderHead = (props) => probeMarkup(probeElement(HeadLine, props));
+export const renderRow = ({ staff = false, ...props }) => probeMarkup(probeElement(PayRow, { onToggle() {}, ...props, headDefs: staff ? HEAD_DEFS_STAFF : HEAD_DEFS_RSO }));
+export const renderPlanNote = (planSource) => probeMarkup(probeElement(PlanNotSavedNote, { planSource }));
+/* The bill list opens from a click, which a server render cannot make. The
+   probe calls the head's own render (so its hooks run) and presses the
+   disclosure once; the state change made during render is applied by the
+   server's re-render. */
+export const renderBillsOpened = (props) => {
+    let pressed = false;
+    const Probe = () => {
+        const tree = KittyBillLine(props);
+        if (!pressed) { pressed = true; tree.props.children.find((child) => child && child.type === DisclosureButton).props.onClick(); }
+        return tree;
+    };
+    return probeMarkup(probeElement(Probe));
+};
+`;
+const bundle = buildSync({
+    stdin: { contents: `${fs.readFileSync(path.join(pageDir, 'RsoIncentivePayout.jsx'), 'utf8')}\n${probe}`, resolveDir: pageDir, loader: 'jsx' },
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    write: false,
+    jsx: 'automatic',
+    loader: { '.css': 'empty', '.jsx': 'jsx', '.svg': 'empty', '.png': 'empty', '.webp': 'empty' },
+    define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{}' },
+    /* react-dom/server's CommonJS build requires Node built-ins at run time. */
+    banner: { js: `import { createRequire } from 'node:module'; const require = createRequire(${JSON.stringify(pathToFileURL(path.resolve(webRoot, 'package.json')).href)});` },
+    logLevel: 'silent',
+});
+const { renderHead, renderRow, renderBillsOpened, renderPlanNote } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
+
+/* What a reader sees: the text of the markup, one space where a tag was. */
+const textOf = (html) => html.replace(/<svg[\s\S]*?<\/svg>/g, '').replace(/<[^>]+>/g, ' ')
+    .replace(/&amp;/g, '&').replace(/&#x27;/g, "'").replace(/&gt;/g, '>').replace(/&lt;/g, '<').replace(/\s+/g, ' ').trim();
+const headNames = (html) => [...html.matchAll(/class="tva-mini__head-name">([^<]+)</g)].map((match) => match[1]);
+/* The text of an opened bill list: the region its "Bill-wise list" button names. */
+const billListText = (html) => {
+    const region = /aria-expanded="true" aria-controls="([^"]+)"/.exec(html)?.[1];
+    assert.ok(region && html.includes(`<div id="${region}" class="tva-mini__periods">`), html);
+    return textOf(html.slice(html.indexOf(`<div id="${region}"`)));
+};
+
+/* An RSO who sold in two showrooms: the engine sends row.showrooms only then. */
+const MOVER = [{ code: 'QA1', from: '2026-09-01', to: '2026-09-14' }, { code: 'QA2', from: '2026-09-15', to: '2026-09-30' }];
+const OWN_TARGET = { target: 500000, actual: 400000, achievement_pct: 80, slab_rate: 0.5, slab_down: 0, gates: [], slab_pay: 2000, tag_bonus_pay: 0, special_sale: 0, special_pay: 0, total: 2000 };
+const KITTY = { target: 300000, actual: 280000, net_value: 250000, achievement_pct: 93.3, slab_down: 1, gates: ['kitty_vs_store_kitty < 80%'], pay: 2500, negative_cut: 0, total: 2500 };
+const COLLECTION = { target: 200000, actual: 190000, achievement_pct: 95, pay: 950, total: 950 };
+/* The owner's worked example: showroom diamond ₹10,40,000 of ₹1,00,00,000 is 10.40%, slab 3 (0.80%) on the RSO's own ₹4,00,000. */
+const SHARE = { basis: 'showroom_share', share_pct: 10.4, share_actual: 1040000, share_total: 10000000, actual: 400000,
+    slab_no: 3, slab_rate: 0.8, slab_down: 0, gates: [], slab_pay: 3200, tag_bonus_pay: 500, special_sale: 0, special_pay: 0, total: 3700 };
+/* Owner 9-Oct-2026: a bill's amount is shared equally between the RSOs who sold on it. Bill 1024 (Gold Plain, ₹25) was
+   sold by two RSOs, so this RSO's part is ₹12.50 and the head comes to ₹162.50. `pay` is the RSO's rupees by rate class,
+   `rate` the bill's full amount, `rsos` how many RSOs share it (sent only for two or more), `amount` the RSO's own part. */
+const BILLS = {
+    bills: 3, min_share_pct: 50, counts: { gold_plain: 1, antique: 1, diamond: 1 }, amounts: { gold_plain: 25, antique: 50, diamond: 100 },
+    pay: { gold_plain: 12.5, antique: 50, diamond: 100 }, total: 162.5,
+    list: [
+        { invno: '1016', showroom: 'QA1', date: '2026-10-03', bill_value: 100000, kitty_amount: 61000, share_pct: 61, mix: 'gold_plain+diamond+antique', paid_as: 'antique', rate: 50, amount: 50 },
+        { invno: '1017', showroom: 'QA1', date: '2026-10-04', bill_value: 80000, kitty_amount: 40000, share_pct: 50, mix: 'diamond', paid_as: 'diamond', rate: 100, amount: 100 },
+        { invno: '1024', showroom: 'QA2', date: '2026-10-11', bill_value: 100000, kitty_amount: 50000, share_pct: 50, mix: 'gold_plain+diamond', paid_as: 'gold_plain', rate: 25, rsos: 2, amount: 12.5 },
+    ],
+};
+const NO_BILLS = { bills: 0, min_share_pct: 50, counts: { gold_plain: 0, antique: 0, diamond: 0 }, amounts: { gold_plain: 25, antique: 50, diamond: 100 },
+    pay: { gold_plain: 0, antique: 0, diamond: 0 }, total: 0, list: [] };
+/* The head as it was built before the split (never released): the whole amount went to one RSO, so there was no `pay`,
+   `rate` or `rsos`, and a bill sold by two people only said `shared`. */
+const UNSPLIT_BILLS = {
+    bills: 3, min_share_pct: 50, counts: { gold_plain: 1, antique: 1, diamond: 1 }, amounts: { gold_plain: 25, antique: 50, diamond: 100 }, total: 175,
+    list: [
+        { invno: '1016', showroom: 'QA1', date: '2026-10-03', bill_value: 100000, kitty_amount: 61000, share_pct: 61, mix: 'gold_plain+diamond+antique', paid_as: 'antique', amount: 50 },
+        { invno: '1017', showroom: 'QA1', date: '2026-10-04', bill_value: 80000, kitty_amount: 40000, share_pct: 50, mix: 'diamond', paid_as: 'diamond', amount: 100 },
+        { invno: '1024', showroom: 'QA2', date: '2026-10-11', bill_value: 100000, kitty_amount: 50000, share_pct: 50, mix: 'gold_plain+diamond', paid_as: 'gold_plain', amount: 25, shared: true },
+    ],
+};
+
+test('heads the engine sent before October 2026 read exactly as they did: own target, gates, Kitty, collection, staff', () => {
+    const lines = [
+        ['diamond', 'Diamond', OWN_TARGET, undefined,
+            'Diamond ₹2,000 target ₹5 L · achieved ₹4 L (80%) · slab ₹2,000 @0.5%'],
+        ['diamond', 'Diamond', { ...OWN_TARGET, slab_down: 1, gates: ['store_total_sale < 80%'], tag_bonus_pay: 500, special_sale: 20000, special_pay: 300, total: 2800 }, MOVER,
+            'Diamond −1 slab ₹2,800 target ₹5 L · achieved ₹4 L (80%) · slab ₹2,000 @0.5% · tag bonus +₹500 · special ₹300 ▼ Store sale (QA1 + QA2) was below 80% → slab down'],
+        ['antique', 'Antique / PJWS', { ...OWN_TARGET, slab_up: 1, gates: ['store_category_sale ≥ 100% ↑1'], slab_rate: 0.625, slab_pay: 2500, total: 2500 }, undefined,
+            'Antique / PJWS +1 slab ₹2,500 target ₹5 L · achieved ₹4 L (80%) · slab ₹2,500 @0.625% ▲ Store category sale crossed 100% → slab up'],
+        ['diamond', 'Diamond', { ...OWN_TARGET, target: 0, target_blank: true, actual: 250000, achievement_pct: 0, slab_rate: 0, slab_pay: 0, total: 0 }, undefined,
+            'Diamond ₹0 target ₹0 · counted as 0 (blank) · achieved ₹2.5 L (0%)'],
+        ['diamond', 'Diamond', { target: 100000, actual: null, achievement_pct: null, total: 0 }, undefined,
+            'Diamond ₹0 target ₹1 L · achieved not reported'],
+        ['kitty', 'Kitty', KITTY, undefined,
+            'Kitty −1 slab ₹2,500 target ₹3 L · achieved ₹2.8 L (93.3%) · net ₹2.5 L ← paid on this ▼ Showroom kitty was below 80% → slab down'],
+        ['kitty', 'Kitty', { target: 300000, actual: 20000, net_value: -40000, achievement_pct: 6.7, slab_down: 0, gates: [], pay: 0, negative_cut: 4000, total: -4000 }, undefined,
+            'Kitty ₹-4,000 target ₹3 L · achieved ₹20k (6.7%) · net ₹-40k ← paid on this · pay ₹0 − cut ₹4,000'],
+        ['collection', 'Collection', COLLECTION, undefined,
+            'Collection ₹950 target ₹2 L · achieved ₹1.9 L (95%)'],
+        ['special_other', 'Special (other)', { special_pay: 300, total: 300 }, undefined,
+            'Special (other) ₹300 · special ₹300'],
+        /* The staff tabs: no target or actual on the head, and the gate note is the engine's own words. */
+        ['diamond', 'Diamond', { achievement_pct: 9.6, slab_rate: 0.1, slab_pay: 1000, slab_down: 1, gates: ['store sale < 80%'], total: 1000 }, undefined,
+            'Diamond −1 slab ₹1,000 · slab ₹1,000 @0.1% ▼ store sale < 80%'],
+        ['sale', 'Sale', { achievement_pct: 61.5, slab_pay: 0, slab_down: 0, total: 0 }, undefined,
+            'Sale ₹0'],
+    ];
+    for (const [headKey, label, h, showrooms, expected] of lines) {
+        for (const rowOpen of [true, false]) assert.equal(textOf(renderHead({ headKey, label, h, showrooms, rowOpen })), expected);
+    }
+    /* Kitty in windows: each window keeps its own line (the month name is the browser's, "Sep" or "Sept"). */
+    const windows = textOf(renderHead({ headKey: 'kitty', label: 'Kitty', rowOpen: true, h: {
+        target: 300000, actual: 280000, net_value: 240000, achievement_pct: 93.3, slab_down: 0, gates: [], pay: 2600, negative_cut: 400, total: 2200, periods_count: 2,
+        periods: [
+            { no: 1, from: '2026-09-01', to: '2026-09-15', days: 15, target: 150000, actual: 320000, net_value: 280000, achievement_pct: 213.3, slab_rate: 1.5, pay: 2600, negative_cut: 0, total: 2600 },
+            { no: 2, from: '2026-09-16', to: '2026-09-30', days: 15, target: 150000, actual: 0, net_value: -40000, achievement_pct: 0, slab_rate: null, pay: 0, negative_cut: 400, cut_rate: 1, cut_from_period: 1, total: -400 },
+        ],
+    } }));
+    assert.match(windows, /^Kitty ₹2,200 target ₹3 L · achieved ₹2\.8 L \(93\.3%\) · net ₹2\.4 L ← paid on this · pay ₹2,600 − cut ₹400 P1 · 1–15 Sept? target ₹1\.5 L · achieved ₹3\.2 L \(213\.3%\) · net ₹2\.8 L → slab 1\.5% ₹2,600 P2 · 16–30 Sept? target ₹1\.5 L · achieved ₹0 \(0%\) · net ₹-40k · cut −₹400 @1% \(P1 slab\) ₹-400$/);
+    /* The markup itself, not only its words. */
+    assert.equal(renderHead({ headKey: 'diamond', label: 'Diamond', h: OWN_TARGET, rowOpen: true }),
+        '<div class="tva-mini"><div class="tva-mini__top"><span class="tva-mini__label"><span class="tva-mini__head-name">Diamond</span></span>'
+        + '<span class="tva-mini__amount ax-list-meta">₹2,000</span></div><div class="tva-mini__sub">target ₹5 L · achieved ₹4 L (80%) · slab ₹2,000 @0.5%</div></div>');
+    /* A head a row does not carry draws nothing: an older snapshot has no Kitty on bill. */
+    assert.equal(renderHead({ headKey: 'kitty_bill', label: 'Kitty on bill', h: undefined, rowOpen: true }), '');
+    assert.equal(renderHead({ headKey: 'diamond', label: 'Diamond', h: null, rowOpen: true }), '');
+});
+
+test('owner 9-Oct-2026: a head on showroom share reads from the share; its slab shift and gate note stay', () => {
+    const plain = textOf(renderHead({ headKey: 'diamond', label: 'Diamond', h: SHARE, rowOpen: true }));
+    assert.equal(plain, 'Diamond ₹3,700 showroom share 10.4% (Diamond ₹10,40,000 of total sale ₹1,00,00,000) · own sale ₹4,00,000 · slab ₹3,200 @0.8% · tag bonus +₹500');
+    /* The RSO's own target plays no part, so none is shown, and the bare "value" line of a target-less head is not used either. */
+    assert.doesNotMatch(plain, /target|achieved|value/);
+    /* Store sale under 80%: one slab down, said the same way as on every other head; the pooled showrooms are named on both lines. */
+    assert.equal(textOf(renderHead({ headKey: 'diamond', label: 'Diamond', showrooms: MOVER, rowOpen: true,
+        h: { ...SHARE, slab_no: 2, slab_rate: 0.4, slab_down: 1, gates: ['store_total_sale < 80%'], slab_pay: 1600, total: 2100 } })),
+    'Diamond −1 slab ₹2,100 showroom share (QA1 + QA2) 10.4% (Diamond ₹10,40,000 of total sale ₹1,00,00,000) · own sale ₹4,00,000 · slab ₹1,600 @0.4% · tag bonus +₹500 ▼ Store sale (QA1 + QA2) was below 80% → slab down');
+    /* No showroom sale: the share has its own wording, never 0%. The slab was picked with 0, so the first slab still pays. */
+    const unknown = textOf(renderHead({ headKey: 'antique', label: 'Antique / PJWS', rowOpen: true,
+        h: { ...SHARE, share_pct: null, share_actual: 0, share_total: 0, slab_no: 1, slab_rate: 0.1, slab_pay: 400, tag_bonus_pay: 0, total: 400 } }));
+    assert.equal(unknown, 'Antique / PJWS ₹400 showroom share not available (no showroom sale) · own sale ₹4,00,000 · slab ₹400 @0.1%');
+    assert.doesNotMatch(unknown, /0%|₹0(?![\d,.])/);
+});
+
+test('owner 9-Oct-2026: Kitty on bill says what earned, and lists the bills only when asked', () => {
+    const closed = renderHead({ headKey: 'kitty_bill', label: 'Kitty on bill', h: BILLS, rowOpen: true });
+    /* What the RSO earned in each rate class, never count × rate, and to the paisa: the head's amount is the sum of the parts. */
+    assert.equal(textOf(closed), 'Kitty on bill ₹162.50 3 bills with Kitty at 50% or more of the bill · Diamond 1 bill ₹100 · Antique 1 bill ₹50 · Gold Plain 1 bill ₹12.50 Bill-wise list');
+    assert.ok(closed.includes('<span class="tva-mini__amount ax-list-meta">₹162.50</span>'), closed);
+    assert.doesNotMatch(closed, /×/);
+    /* A class, its bills and its amount stay on one line (no-break spaces); the line breaks only at a " · ". */
+    const held = (text) => text.replaceAll(' ', String.fromCharCode(160));
+    assert.ok(closed.includes(`<div class="tva-mini__sub">3 bills with Kitty at 50% or more of the bill · ${held('Diamond 1 bill ₹100')} · ${held('Antique 1 bill ₹50')} · ${held('Gold Plain 1 bill ₹12.50')}</div>`), closed);
+    /* A real button that says it is closed, and names no region while there is none. */
+    assert.match(closed, /<button type="button" class="app-disclosure tva-mini__prow" aria-expanded="false"><span class="tva-mini__pmid">Bill-wise list<\/span>/);
+    assert.doesNotMatch(closed, /aria-controls|tva-mini__periods|Bill 1016/);
+    /* While its payout row is closed the row's region is only clipped, so the button leaves the Tab order. */
+    assert.match(renderHead({ headKey: 'kitty_bill', label: 'Kitty on bill', h: BILLS, rowOpen: false }), /<button tabindex="-1" type="button" class="app-disclosure tva-mini__prow" aria-expanded="false">/);
+    /* The rule is on and nothing qualified: a real ₹0, said in words, with nothing to open. */
+    const none = renderHead({ headKey: 'kitty_bill', label: 'Kitty on bill', h: NO_BILLS, rowOpen: true });
+    assert.equal(textOf(none), 'Kitty on bill ₹0 no qualifying bill');
+    assert.doesNotMatch(none, /<button/);
+
+    /* Opened: the region the button names is the list, in the periods block's rows. */
+    const opened = renderBillsOpened({ label: 'Kitty on bill', rowOpen: true, h: { ...BILLS, bills: 112, list_more: 109 } });
+    const region = /<button type="button" class="app-disclosure tva-mini__prow" aria-expanded="true" aria-controls="([^"]+)">/.exec(opened)?.[1];
+    assert.ok(region, opened);
+    assert.ok(opened.includes(`<div id="${region}" class="tva-mini__periods">`), 'aria-controls resolves to the list');
+    assert.equal(opened.match(/<div class="tva-mini__prow">/g).length, 3, 'one row per listed bill');
+    assert.equal(textOf(opened.slice(opened.indexOf(`<div id="${region}"`))),
+        'Bill 1016 · QA1 · 3 Oct bill ₹1,00,000 · Kitty ₹61,000 (61%) · Gold Plain + Diamond + Antique → Antique ₹50 '
+        + 'Bill 1017 · QA1 · 4 Oct bill ₹80,000 · Kitty ₹40,000 (50%) · Diamond → Diamond ₹100 '
+        + 'Bill 1024 · QA2 · 11 Oct bill ₹1,00,000 · Kitty ₹50,000 (50%) · Gold Plain + Diamond → Gold Plain · ₹25 split between 2 RSOs ₹12.50 '
+        + '+ 109 more bills');
+    assert.match(opened, /<div class="tva-mini__note">\+ 109 more bills<\/div>/);
+    /* Each bill is its name over its detail, with the amount beside them. */
+    assert.ok(opened.includes('<div class="tva-mini__prow"><span class="tva-mini__pmid"><span class="tva-mini__pwin" style="display:block">Bill 1016 · QA1 · 3 Oct</span> '
+        + 'bill ₹1,00,000 · Kitty ₹61,000 (61%) · Gold Plain + Diamond + Antique → Antique</span><span class="ax-list-meta">₹50</span></div>'));
+    /* A bill sold by two RSOs says its full amount and the split in its detail; the amount beside it is this RSO's own part. */
+    assert.ok(opened.includes('<div class="tva-mini__prow"><span class="tva-mini__pmid"><span class="tva-mini__pwin" style="display:block">Bill 1024 · QA2 · 11 Oct</span> '
+        + 'bill ₹1,00,000 · Kitty ₹50,000 (50%) · Gold Plain + Diamond → Gold Plain · ₹25 split between 2 RSOs</span><span class="ax-list-meta">₹12.50</span></div>'));
+});
+
+test('owner 9-Oct-2026: a bill split between three RSOs shows 8.33, and a head from before the split shows no made-up figure', () => {
+    /* ₹25 between three RSOs: ₹8.33 each (the bill pays ₹24.99 in all). The paise are on the head, in its line and on the bill. */
+    const third = { ...NO_BILLS, bills: 1, counts: { gold_plain: 1, antique: 0, diamond: 0 }, pay: { gold_plain: 8.33, antique: 0, diamond: 0 }, total: 8.33,
+        list: [{ ...BILLS.list[2], rsos: 3, amount: 8.33 }] };
+    assert.equal(textOf(renderHead({ headKey: 'kitty_bill', label: 'Kitty on bill', h: third, rowOpen: true })),
+        'Kitty on bill ₹8.33 1 bill with Kitty at 50% or more of the bill · Gold Plain 1 bill ₹8.33 Bill-wise list');
+    const thirdOpened = renderBillsOpened({ label: 'Kitty on bill', rowOpen: true, h: third });
+    assert.equal(billListText(thirdOpened),
+        'Bill 1024 · QA2 · 11 Oct bill ₹1,00,000 · Kitty ₹50,000 (50%) · Gold Plain + Diamond → Gold Plain · ₹25 split between 3 RSOs ₹8.33');
+    assert.doesNotMatch(textOf(thirdOpened), /₹8(?!\.33)|more bill/, 'a part of ₹8.33 is never shown as ₹8');
+
+    /* Built before the split and never released: no `pay`, and `shared` where `rsos` now is. The card still draws; each
+       class says its amount was not reported, and a bill shows the amount as it was saved with no word about a split. */
+    const before = renderHead({ headKey: 'kitty_bill', label: 'Kitty on bill', h: UNSPLIT_BILLS, rowOpen: true });
+    assert.equal(textOf(before), 'Kitty on bill ₹175 3 bills with Kitty at 50% or more of the bill · Diamond 1 bill amount not reported · Antique 1 bill amount not reported '
+        + '· Gold Plain 1 bill amount not reported Bill-wise list');
+    const beforeOpened = renderBillsOpened({ label: 'Kitty on bill', rowOpen: true, h: UNSPLIT_BILLS });
+    assert.equal(billListText(beforeOpened),
+        'Bill 1016 · QA1 · 3 Oct bill ₹1,00,000 · Kitty ₹61,000 (61%) · Gold Plain + Diamond + Antique → Antique ₹50 '
+        + 'Bill 1017 · QA1 · 4 Oct bill ₹80,000 · Kitty ₹40,000 (50%) · Diamond → Diamond ₹100 '
+        + 'Bill 1024 · QA2 · 11 Oct bill ₹1,00,000 · Kitty ₹50,000 (50%) · Gold Plain + Diamond → Gold Plain ₹25');
+    assert.doesNotMatch(`${textOf(before)} ${textOf(beforeOpened)}`, /split|another RSO|×|NaN|undefined|₹0(?![\d,.])/);
+});
+
+test('owner 9-Oct-2026: a month whose plan is not saved carries one notice, worded for last month\'s plan and for the template', () => {
+    const lastMonth = renderPlanNote('last_month');
+    /* The page's own warning note (the class its other month-level notices use), announced politely. */
+    assert.match(lastMonth, /^<div class="tgx-feedback tgx-feedback--warning" role="status"><p>[^<]+<\/p><\/div>$/);
+    assert.equal(textOf(lastMonth), "This month's incentive plan is not saved yet. It is worked out on last month's plan until it is saved on Set RSO Incentive.");
+    assert.equal(textOf(renderPlanNote('default')), "This month's incentive plan is not saved yet. It is worked out on the built-in template until it is saved on Set RSO Incentive.");
+    /* A saved month, and a finalized snapshot, carry no plan_source: nothing is drawn. */
+    for (const saved of [undefined, null, '', 'saved']) assert.equal(renderPlanNote(saved), '');
+    /* The notice is words only: no rupee on the page comes from it. */
+    assert.doesNotMatch(`${textOf(lastMonth)} ${textOf(renderPlanNote('default'))}`, /₹|\d/);
+});
+
+test('owner 9-Oct-2026: an opened row lists Kitty on bill after Kitty; a row or a tab without it shows no such card', () => {
+    const face = { rso_key: 'E:QA-1', emp_code: 'QA-1', name: 'Synthetic One', branch_id: 1, branch_code: 'QA1', total: 6850, base_incentive: 6850 };
+    const october = renderRow({ open: true, row: { ...face, heads: { diamond: SHARE, kitty: KITTY, kitty_bill: BILLS, collection: COLLECTION } } });
+    assert.deepEqual(headNames(october), ['Diamond', 'Kitty', 'Kitty on bill', 'Collection']);
+    /* An older month, or a snapshot finalized earlier: the same row without the head has no card and no bill button. */
+    const older = renderRow({ open: true, row: { ...face, heads: { diamond: OWN_TARGET, kitty: KITTY, collection: COLLECTION } } });
+    assert.deepEqual(headNames(older), ['Diamond', 'Kitty', 'Collection']);
+    assert.doesNotMatch(older, /Kitty on bill|Bill-wise list|showroom share/);
+    /* The staff tabs have their own head list: a Kitty on bill head is never drawn there. */
+    const staff = renderRow({ staff: true, open: true, row: { ...face, heads: { sale: { achievement_pct: 104.2, slab_rate: null, slab_pay: 5000, slab_down: 0, gates: [], total: 5000 }, kitty_bill: BILLS } } });
+    assert.deepEqual(headNames(staff), ['Sale']);
+
+    /* An RSO who sold in two showrooms: the note names the showroom share among the pooled checks only when a head uses it. */
+    const moverNote = (heads) => textOf(renderRow({ open: true, row: { ...face, showrooms: MOVER, heads } }));
+    assert.match(moverNote({ diamond: SHARE }), /the showroom checks \(store sale, showroom share, showroom Kitty, manual scores\) use these showrooms together\./);
+    assert.match(moverNote({ diamond: OWN_TARGET }), /the showroom checks \(store sale, showroom Kitty, manual scores\) use these showrooms together\./);
+});
+
+/* ── The page drawn (owner 9-Oct-2026, round 2) ────────────────────────────
+ * Three things only the whole page decides: which tab carries the "plan is
+ * not saved" notice, where a refused Finalize is shown, and which rupee format
+ * each head bar is given. So the page is bundled a second time, the way
+ * rso-incentive-model.test.mjs bundles Set RSO Incentive: the network, the
+ * session and the month filter are stand-ins, and for the page's own module
+ * only, useState is a store that survives between renders, so pressing one of
+ * the page's own handlers (a tab, Finalize, the dialog's confirm, Download
+ * CSV) shows in the next draw. A server render opens no dialog and saves no
+ * file: the page's Button notes its props on the way to the real Button, and
+ * the confirm dialog, a download and a toast are noted instead of shown.
+ * Built on first use. */
+const PAGE_PATH = '/src/pages/targets/RsoIncentivePayout.jsx';
+/* Replaced for the page's own imports only; every other module keeps the real one. */
+const PAGE_ONLY = { '/src/anvatrix/Button.jsx': 'button-for-the-page', '/src/utils/csv.js': 'csv-for-the-page' };
+const STAND_INS = {
+    '/src/hooks/useApiQuery.js': `export const useApiQuery = (key) => ({ data: key[1] === 'branches' ? globalThis.__payoutPage.branches : globalThis.__payoutPage.payout,
+        loading: false, error: null, backgroundError: null, isFetching: false, updatedAt: null, refetch() {} });`,
+    '/src/context/AuthContext.jsx': 'export const useAuth = () => ({ user: globalThis.__payoutPage.user });',
+    '/src/pages/targets/TargetMonthFilter.jsx': 'export const TargetMonthFilter = () => null;',
+    '/src/api/targets.js': 'export const targetsApi = { finalizeIncentive: (...sent) => globalThis.__payoutPage.finalize(...sent) };',
+    '/src/components/ui/ConfirmDialog.jsx': 'export const ConfirmDialog = (props) => { globalThis.__payoutPage.dialog = props; return null; };',
+    'button-for-the-page': `
+        import { createElement } from 'react';
+        import { Button as PageButton } from './src/anvatrix/Button.jsx';
+        export const Button = (props) => { globalThis.__payoutPage.buttons.set(props.label, props); return createElement(PageButton, props); };`,
+    'csv-for-the-page': `
+        export * from './src/utils/csv.js';
+        export const downloadCsv = (name, csv) => { globalThis.__payoutPage.downloads.push({ name, csv }); };`,
+    'toast-for-the-page': 'export default { success: (text) => { globalThis.__payoutPage.toasts.push(text); } };',
+    'react-for-the-page': `
+        export * from 'react';
+        const cells = []; let at = 0;
+        export const pageHooks = { newPage() { cells.length = 0; }, beginRender() { at = 0; } };
+        export const useState = (initial) => {
+            const cell = at++;
+            if (!(cell in cells)) cells[cell] = typeof initial === 'function' ? initial() : initial;
+            return [cells[cell], (value) => { cells[cell] = typeof value === 'function' ? value(cells[cell]) : value; }];
+        };
+        export const useEffect = () => {};`,
+};
+const pageStandIns = {
+    name: 'payout-page-stand-ins',
+    setup(build) {
+        build.onResolve({ filter: /.*/ }, (args) => {
+            if (!args.importer || args.namespace === 'stand-in') return null;
+            const fromPage = args.importer.replace(/\\/g, '/').endsWith(PAGE_PATH);
+            if (args.path === 'page-hooks' || (args.path === 'react' && fromPage)) return { path: 'react-for-the-page', namespace: 'stand-in' };
+            if (args.path === 'react-hot-toast' && fromPage) return { path: 'toast-for-the-page', namespace: 'stand-in' };
+            if (!args.path.startsWith('.')) return null;
+            const file = path.resolve(args.resolveDir, args.path).replace(/\\/g, '/');
+            const own = fromPage && Object.keys(PAGE_ONLY).find((key) => file.endsWith(key));
+            const name = own ? PAGE_ONLY[own] : Object.keys(STAND_INS).find((key) => file.endsWith(key));
+            return name ? { path: name, namespace: 'stand-in' } : null;
+        });
+        build.onLoad({ filter: /.*/, namespace: 'stand-in' }, (args) => ({ contents: STAND_INS[args.path], loader: 'js', resolveDir: webRoot }));
+    },
+};
+const pageEntry = `
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router-dom';
+import RsoIncentivePayout from './src/pages/targets/RsoIncentivePayout.jsx';
+export { pageHooks } from 'page-hooks';
+export const renderPage = (month) => renderToStaticMarkup(
+    createElement(MemoryRouter, { initialEntries: ['/sales/incentive?month=' + month] }, createElement(RsoIncentivePayout)));
+`;
+let pageBundle;
+const loadPage = () => (pageBundle ||= (async () => {
+    const built = await createRequire(import.meta.url)('esbuild').build({
+        stdin: { contents: pageEntry, resolveDir: webRoot, loader: 'jsx' },
+        bundle: true,
+        format: 'esm',
+        platform: 'node',
+        write: false,
+        jsx: 'automatic',
+        loader: { '.css': 'empty', '.jsx': 'jsx', '.svg': 'empty', '.png': 'empty', '.webp': 'empty' },
+        define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{}' },
+        /* react-dom/server's CommonJS build requires Node built-ins at run time. */
+        banner: { js: `import { createRequire } from 'node:module'; const require = createRequire(${JSON.stringify(pathToFileURL(path.resolve(webRoot, 'package.json')).href)});` },
+        plugins: [pageStandIns],
+        logLevel: 'silent',
+    });
+    return import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);
+})());
+
+const PAGE_MONTH = '2026-10';
+const PAGE_BRANCHES = [{ id: 1, code: 'QA1', name: 'Synthetic One' }, { id: 2, code: 'QA2', name: 'Synthetic Two' }];
+/** The Incentive (₹) page as `role` sees `payout` (every tab is answered with
+ *  it). draw() is the page's markup as it now stands; press(label) presses one
+ *  of the page's own buttons as last drawn; state holds what the page handed
+ *  to the dialog, the Finalize call, the download and the toast. A Finalize
+ *  is answered with `refusal`. */
+const openPayoutPage = async ({ role, payout, refusal }) => {
+    const { renderPage, pageHooks } = await loadPage();
+    const state = {
+        user: { id: 990001, role }, branches: PAGE_BRANCHES, payout,
+        buttons: new Map(), dialog: null, finalizeCalls: [], downloads: [], toasts: [],
+        finalize: (...sent) => { state.finalizeCalls.push(sent); return Promise.reject(refusal); },
+    };
+    globalThis.__payoutPage = state;
+    pageHooks.newPage();
+    return {
+        state,
+        draw() { pageHooks.beginRender(); state.buttons.clear(); return renderPage(PAGE_MONTH); },
+        press(label) {
+            const button = state.buttons.get(label);
+            assert.ok(button, `the page has no "${label}" button`);
+            assert.notEqual(button.disabled, true, `"${label}" cannot be pressed`);
+            return button.onClick();
+        },
+    };
+};
+/* The bars of one block of the page ("Incentive by head", or one showroom's split), each as [head, ₹, share, tone]. */
+const barsOf = (html, id) => {
+    const start = html.indexOf(`id="${id}"`);
+    assert.ok(start > 0, `the page drew no "${id}"`);
+    const block = html.slice(start);
+    const end = block.search(/<section|<\/section>|<div class="tgx-shroom /);
+    return [...block.slice(0, end < 0 ? block.length : end).matchAll(/<div class="tgx-bd-row"><span class="tgx-bd-label">([^<]*)<\/span><span class="tgx-bd-track" aria-hidden="true"><span class="tgx-bd-fill" style="width:[^;"]*;background:([^"]*)"><\/span><\/span><span class="tgx-bd-val tgx-ach">([^<]*)<\/span><span class="tgx-bd-pct">([^<]*)<\/span>/g)]
+        .map(([, head, tone, amount, share]) => [head, amount, share, tone]);
+};
+/* The page's month-level notices that are only words (the plan notice is one), and its Finalize error. */
+const noticesOf = (html) => [...html.matchAll(/<div class="tgx-feedback tgx-feedback--warning" role="status"><p>([^<]*)<\/p><\/div>/g)].map((match) => textOf(match[1]));
+const finalizeErrorsOf = (html) => [...html.matchAll(/<p class="tgx-feedback" role="alert">([^<]*)<\/p>/g)].map((match) => textOf(match[1]));
+
+/* October as the engine sends it. QA-1 earned on three bills; one of them (1024, Gold Plain, ₹25) was sold with QA-2, so
+   each has ₹12.50 of it. QA-1's Diamond head carries paise of its own (0.8% of ₹4,00,050), as any slab pay can. */
+const DIAMOND_PAISE = { ...SHARE, actual: 400050, slab_pay: 3200.4, total: 3700.4 };
+const OTHER_HALF = { ...NO_BILLS, bills: 1, counts: { gold_plain: 1, antique: 0, diamond: 0 }, pay: { gold_plain: 12.5, antique: 0, diamond: 0 }, total: 12.5, list: [BILLS.list[2]] };
+const pageRow = (code, branchId, total, heads) => ({ rso_key: `E:${code}`, emp_code: code, name: `Synthetic ${code}`, branch_id: branchId, branch_code: `QA${branchId}`,
+    total, base_incentive: total, heads });
+const ROW_ONE = pageRow('QA-1', 1, 3862.9, { diamond: DIAMOND_PAISE, kitty_bill: BILLS });
+const ROW_TWO = pageRow('QA-2', 2, 12.5, { kitty_bill: OTHER_HALF });
+const pagePayout = (rows, extra = {}) => ({ month: PAGE_MONTH, scheme: { status: 'draft' }, locked: false, finalized: false, not_rso: [],
+    grandTotal: Math.round(rows.reduce((sum, row) => sum + row.total, 0) * 100) / 100, computed_at: '2026-10-09T04:18:00.000Z', rows, ...extra });
+
+test('owner 9-Oct-2026, the page drawn: the Kitty on bill bar keeps its paise, as its card does; every other head bar stays in whole rupees', async () => {
+    /* The reviewer's case: an RSO's own page (the server sends only their row), half of one ₹25 bill and nothing else.
+       The card said ₹12.50 while "Incentive by head" and the showroom's split said ₹13 for the same head. */
+    const own = await openPayoutPage({ role: 'user', payout: pagePayout([ROW_TWO]) });
+    const ownPage = own.draw();
+    assert.match(textOf(ownPage), /Kitty on bill ₹12\.50 1 bill with Kitty at 50% or more of the bill · Gold Plain 1 bill ₹12\.50 Bill-wise list/);
+    assert.deepEqual(barsOf(ownPage, 'tgx-by-head'), [['Kitty on bill', '₹12.50', '100%', 'var(--ink-muted)']]);
+    assert.deepEqual(barsOf(ownPage, 'tgx-shroom-QA2'), [['Kitty on bill', '₹12.50', '100%', 'var(--ink-muted)']]);
+    assert.deepEqual(barsOf(ownPage, 'tgx-shroom-QA1'), [], 'a showroom with nobody on the payout has no split');
+
+    /* An admin sees both RSOs. The two halves are the bill's ₹25 again, so the head is a whole ₹175 and reads as one;
+       inside QA1 it is QA-1's own ₹162.50. Diamond's ₹3,700.40 stays ₹3,700: only Kitty on bill is shared out in paise. */
+    const all = await openPayoutPage({ role: 'admin', payout: pagePayout([ROW_ONE, ROW_TWO]) });
+    const allPage = all.draw();
+    assert.deepEqual(barsOf(allPage, 'tgx-by-head'), [['Diamond', '₹3,700', '95.5%', 'var(--brand)'], ['Kitty on bill', '₹175', '4.5%', 'var(--ink-muted)']]);
+    assert.deepEqual(barsOf(allPage, 'tgx-shroom-QA1'), [['Diamond', '₹3,700', '95.8%', 'var(--brand)'], ['Kitty on bill', '₹162.50', '4.2%', 'var(--ink-muted)']]);
+    assert.deepEqual(barsOf(allPage, 'tgx-shroom-QA2'), [['Kitty on bill', '₹12.50', '100%', 'var(--ink-muted)']]);
+    /* The staff tabs have their own head list: no Kitty on bill bar, and their bars are in whole rupees as before. */
+    all.press('Showroom Manager');
+    assert.deepEqual(barsOf(all.draw(), 'tgx-by-head'), [['Diamond', '₹3,700', '95.5%', 'var(--brand)']]);
+});
+
+test('owner 9-Oct-2026, the page drawn: the "plan is not saved" notice is on the RSO tab only, above the list and in its file; a refused Finalize shows the server\'s words', async () => {
+    const notSaved = (basis) => `This month's incentive plan is not saved yet. It is worked out on ${basis} until it is saved on Set RSO Incentive.`;
+    const refused = 'Save this month\'s plan on Set RSO Incentive before finalizing. It is still worked out on last month\'s plan.';
+    const page = await openPayoutPage({ role: 'admin', payout: pagePayout([ROW_ONE, ROW_TWO], { plan_source: 'last_month' }),
+        refusal: { response: { status: 409, data: { message: refused, code: 'INCENTIVE_PLAN_NOT_SAVED' } } } });
+    let html = page.draw();
+    /* One notice, in the spec's words, with the month-level notices: under the toolbar, above the class tabs and the list. */
+    assert.deepEqual(noticesOf(html), [notSaved('last month\'s plan')]);
+    const noticeAt = (markup) => markup.indexOf('<div class="tgx-feedback tgx-feedback--warning" role="status">');
+    assert.ok(noticeAt(html) > html.indexOf('class="tva-toolbar"') && noticeAt(html) < html.indexOf('role="tablist"') && html.indexOf('role="tablist"') < html.indexOf('id="tgx-payout-list"'),
+        'the notice is not above the tabs and the list');
+    assert.deepEqual(finalizeErrorsOf(html), []);
+
+    /* Finalize is still offered (the server decides), asks first, and the server's refusal is shown where every Finalize
+       error is: above the notice, in the server's own sentence. Nothing is said to be finalized. */
+    page.press('Finalize & Save');
+    html = page.draw();
+    assert.equal(page.state.dialog.open, true, 'Finalize did not ask first');
+    assert.deepEqual(page.state.finalizeCalls, []);
+    await page.state.dialog.onConfirm();
+    html = page.draw();
+    assert.deepEqual(page.state.finalizeCalls, [[PAGE_MONTH, 'rso']]);
+    assert.deepEqual(finalizeErrorsOf(html), [refused]);
+    assert.ok(html.indexOf('<p class="tgx-feedback" role="alert">') < noticeAt(html), 'the refusal is not with the Finalize errors');
+    assert.equal(page.state.dialog.open, false);
+    assert.deepEqual(page.state.toasts, []);
+    assert.deepEqual(noticesOf(html), [notSaved('last month\'s plan')]);
+    assert.equal(page.state.buttons.get('Finalize & Save').disabled, false, 'Finalize can be tried again once the plan is saved');
+
+    /* The file of such a month says the same, inside its report block. */
+    page.press('Download CSV');
+    const rsoFile = page.state.downloads.at(-1);
+    assert.equal(rsoFile.name, `incentive-rso-${PAGE_MONTH}.csv`);
+    const rsoLines = rsoFile.csv.split('\n');
+    assert.ok(rsoLines.includes(`# Incentive plan,${notSaved('last month\'s plan')}`), rsoFile.csv);
+    assert.ok(rsoLines.indexOf(`# Incentive plan,${notSaved('last month\'s plan')}`) < rsoLines.indexOf('# Rows,2'));
+
+    /* The staff classes have no such plan: on their tabs the same reply draws no notice and adds no line to the file. */
+    page.press('Showroom Manager');
+    html = page.draw();
+    assert.equal(page.state.buttons.get('Showroom Manager')['aria-selected'], true);
+    assert.deepEqual(noticesOf(html), []);
+    assert.doesNotMatch(textOf(html), /plan is not saved/);
+    page.press('Download CSV');
+    const staffFile = page.state.downloads.at(-1);
+    assert.equal(staffFile.name, `incentive-store_manager-${PAGE_MONTH}.csv`);
+    assert.equal(staffFile.csv.split('\n').some((line) => line.startsWith('# Incentive plan')), false);
+    /* Back on the RSO tab it is there again. */
+    page.press('RSO');
+    assert.deepEqual(noticesOf(page.draw()), [notSaved('last month\'s plan')]);
+
+    /* A month that never had a plan is worked out on the template, and says that instead. */
+    const template = await openPayoutPage({ role: 'admin', payout: pagePayout([ROW_ONE], { plan_source: 'default' }) });
+    assert.deepEqual(noticesOf(template.draw()), [notSaved('the built-in template')]);
+    /* A saved month carries no plan_source, and neither does a finalized snapshot: nothing is drawn. */
+    const saved = await openPayoutPage({ role: 'admin', payout: pagePayout([ROW_ONE]) });
+    assert.deepEqual(noticesOf(saved.draw()), []);
+    const snapshot = await openPayoutPage({ role: 'admin', payout: pagePayout([ROW_ONE], { finalized: true, finalized_at: '2026-10-09T04:18:00.000Z' }) });
+    assert.deepEqual(noticesOf(snapshot.draw()), []);
+    /* An Other Staff login opens on its own tab, the only one it has: no notice there either. */
+    const otherStaff = await openPayoutPage({ role: 'other_staff', payout: pagePayout([ROW_TWO], { plan_source: 'last_month' }) });
+    const otherStaffPage = otherStaff.draw();
+    assert.deepEqual([...otherStaff.state.buttons.keys()].filter((label) => ['RSO', 'Showroom Manager', 'Floor Manager', 'Other Staff'].includes(label)), ['Other Staff']);
+    assert.deepEqual(noticesOf(otherStaffPage), []);
 });

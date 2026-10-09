@@ -44,6 +44,7 @@ const skip = disposable.skip;
 const admin = { role: 'admin', id: 1, sub: 1, account_type: 'admin', full_name: 'Synthetic admin', email: 'admin@example.invalid' };
 const JUNE = '2001-06';   // kitty monthly (K = 1)
 const JULY = '2001-07';   // kitty in 3 periods (K = 3)
+const AUGUST = '2001-08'; // "Kitty on bill" switched on (owner 9-Oct-2026); set up by its own test, K = 1
 
 const response = () => {
     const state = { status: 200, body: null };
@@ -95,6 +96,24 @@ DATA['2001-07'] = {
         { rso_key: 'E:102', period_no: 3, gross: 30000, net: 26000 },
     ],
 };
+/* August reads June's rows for every source above, so every head above must
+   come out as June's, plus the qualifying bills the bill query answers with,
+   each once with the emp codes who sold on it (owner 9-Oct-2026, second
+   round: a bill's amount is shared equally between its RSOs). 501 was sold by
+   101 alone; 502 by 101 and 102 together, half each; 503 by 102 with an emp
+   code that is not an RSO of the month, so all of it is 102's; none by 103. */
+const billRow = (sellers, invno, value, kitty, items, extra = {}) => ({ branch_id: 1, code: 'A', invno, bill_date: '2001-08-04',
+    bill_value: value, kitty_amount: kitty, share_pct: (kitty * 100) / value,
+    has_gold_plain: items.includes('gold_plain'), has_diamond: items.includes('diamond'), has_antique: items.includes('antique'), has_others: false,
+    sellers: sellers.map((code) => `E:${code}`), ...extra });
+DATA['2001-08'] = {
+    ...DATA['2001-06'],
+    kitty_bills: [
+        billRow([101], '501', 100000, 60000, ['diamond']),
+        billRow([101, 102], '502', 40000, 20000, ['gold_plain', 'diamond']),
+        billRow([102, 999], '503', 80000, 60000, ['gold_plain', 'antique'], { branch_id: 2, code: 'B' }),
+    ],
+};
 
 const SOURCES = {
     rso_sales: (sql) => /SELECT rsoname,/.test(sql) && /FROM sales\.transactions/.test(sql) && /GROUP BY rsoname/.test(sql),
@@ -107,6 +126,8 @@ const SOURCES = {
     kitty_net_branch: (sql) => /kitty\.monthly_performance/.test(sql) && /net_value_total/.test(sql) && /GROUP BY _branch_id/.test(sql),
     kitty_period_windows: (sql) => /kitty\.period_performance/.test(sql) && /GROUP BY period_no/.test(sql),
     kitty_periods: (sql) => /kitty\.period_performance/.test(sql) && /GROUP BY rso_key, period_no/.test(sql),
+    /* Read only in a month whose "Kitty on bill" rule is on: June and July never issue it. */
+    kitty_bills: (sql) => /FROM sales\.transactions/.test(sql) && /slsdisc/.test(sql) && /drawdisc/.test(sql),
 };
 const RSO_SOURCES = ['rso_sales', 'category_split', 'primary_branch', 'store_sale', 'collection', 'kitty', 'kitty_net', 'kitty_period_windows', 'kitty_periods'];
 const STAFF_SOURCES = ['store_sale', 'kitty', 'kitty_net_branch'];
@@ -276,6 +297,7 @@ const SOURCE_LABEL = {
     rso_sales: 'RSO sales', category_split: 'Category sales and special tags', primary_branch: 'RSO selling showroom (from sales)',
     store_sale: 'Store sale', collection: 'Collection (App payment base)', kitty: 'Kitty', kitty_net: 'Kitty net value',
     kitty_net_branch: 'Showroom kitty net value', kitty_period_windows: 'Kitty period windows', kitty_periods: 'Kitty period values',
+    kitty_bills: 'Kitty on bill (sale lines)',
 };
 const figures = (result, key) => ({ grandTotal: result.grandTotal,
     rows: result.rows.map((r) => ({ [key]: r[key], total: r.total, base_incentive: r.base_incentive, payout_pct: r.payout_pct, heads: r.heads })) });
@@ -356,6 +378,81 @@ for (const mode of ['fail', 'js']) {
 test('PG: a missing SALES table is not optional - the payout is refused and named', { skip }, async () => {
     await assert.rejects(() => run(() => computeIncentive({ month: JUNE, user: admin }), { category_split: 'absent' }), refusedNaming('category_split'));
     await assert.rejects(() => run(() => computeStaffPayout({ month: JUNE, staffClass: 'store_manager', user: admin }), { store_sale: 'absent' }), refusedNaming('store_sale'));
+});
+
+/* Owner 9-Oct-2026: "Kitty on bill". Its sale-line read (kitty_bills) is a
+   base source like the ones above, with one difference: it exists only in a
+   month whose rule is switched on. August is such a month. Every head June
+   has must come out of August unchanged, with the new head beside them. */
+test('PG: Kitty on bill - read fine, its head is added and no other head moves; a failed read, or a missing sales table, refuses the payout, names the source and blocks finalize; a month without the rule never issues the read', { skip }, async () => {
+    const month = AUGUST;
+    const rule = {
+        enabled: true, min_share_pct: 50, amount_gold_plain: 25, amount_antique: 50, amount_diamond: 100,
+        mix: { gold_plain: 'gold_plain', diamond: 'diamond', antique: 'antique', 'gold_plain+diamond': 'gold_plain', 'diamond+antique': 'diamond',
+            'gold_plain+antique': 'antique', 'gold_plain+diamond+antique': 'antique' },
+        others_as: 'ignore',
+    };
+    /* The same targets and config as June (see the before hook), with the rule on. */
+    assert.equal((await call(saveStore, { body: { month, rows: [
+        { branch_id: 1, head_slug: 'sale', method: 'absolute', param: 100000 },
+        { branch_id: 1, head_slug: 'kitty', method: 'absolute', param: 50000 },
+        { branch_id: 2, head_slug: 'sale', method: 'absolute', param: 100000 },
+        { branch_id: 2, head_slug: 'kitty', method: 'absolute', param: 40000 },
+    ] } })).status, 200);
+    const heads = (kitty) => [
+        { head_slug: 'diamond', method: 'salary_multiple', multiple: 3 },
+        { head_slug: 'antique', method: 'absolute', param: 30000 },
+        { head_slug: 'kitty', method: 'absolute', param: kitty },
+        { head_slug: 'collection', method: 'absolute', param: 100000 },
+    ];
+    assert.equal((await call(saveRso, { body: { month, rows: [
+        { emp_code: '101', rso_name: 'Synthetic RSO A', branch_id: 1, salary: 20000, heads: heads(50000) },
+        { emp_code: '102', rso_name: 'Synthetic RSO B', branch_id: 2, salary: 20000, heads: heads(60000) },
+        { emp_code: '103', rso_name: 'Synthetic RSO C', branch_id: 1, salary: 15000, heads: heads(20000) },
+    ] } })).status, 200);
+    /* Only a Super admin may set the bill rule (owner 9-Oct-2026); every other request here is the admin's. */
+    const saved = await call(saveIncentive, { user: { ...admin, role: 'super_admin' },
+        body: { month, config: { ...RSO_CONFIG(1), slabBasis: { diamond: 'own_target', antique: 'own_target' }, kittyBill: rule } } });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+
+    const payout = await run(() => computeIncentive({ month, user: admin }));
+    const june = new Map(BASE_BASELINE[JUNE].rso.rows.map((r) => [r.rso_key, r]));
+    const billHead = (over) => ({ bills: 0, min_share_pct: 50, counts: { gold_plain: 0, antique: 0, diamond: 0 }, amounts: { gold_plain: 25, antique: 50, diamond: 100 },
+        pay: { gold_plain: 0, antique: 0, diamond: 0 }, total: 0, list: [], ...over });
+    /* 502 is shared between 101 and 102: 12.50 each of its 25. 503 is 102's alone: the other seller is not an RSO of the month. */
+    const shared = { invno: '502', showroom: 'A', date: '2001-08-04', bill_value: 40000, kitty_amount: 20000, share_pct: 50, mix: 'gold_plain+diamond', paid_as: 'gold_plain', rate: 25, rsos: 2, amount: 12.5 };
+    const expected = {
+        'E:101': billHead({ bills: 2, counts: { gold_plain: 1, antique: 0, diamond: 1 }, pay: { gold_plain: 12.5, antique: 0, diamond: 100 }, total: 112.5, list: [
+            { invno: '501', showroom: 'A', date: '2001-08-04', bill_value: 100000, kitty_amount: 60000, share_pct: 60, mix: 'diamond', paid_as: 'diamond', rate: 100, amount: 100 },
+            shared,
+        ] }),
+        'E:102': billHead({ bills: 2, counts: { gold_plain: 1, antique: 1, diamond: 0 }, pay: { gold_plain: 12.5, antique: 50, diamond: 0 }, total: 62.5, list: [
+            shared,
+            { invno: '503', showroom: 'B', date: '2001-08-04', bill_value: 80000, kitty_amount: 60000, share_pct: 75, mix: 'gold_plain+antique', paid_as: 'antique', rate: 50, amount: 50 },
+        ] }),
+        'E:103': billHead({}),
+    };
+    assert.deepEqual(payout.rows.map((r) => r.rso_key).sort(), ['E:101', 'E:102', 'E:103']);
+    for (const row of payout.rows) {
+        const { kitty_bill: bill, ...others } = row.heads;
+        assert.deepEqual(others, june.get(row.rso_key).heads, `${row.rso_key}: every other head is June's, to the rupee`);
+        assert.deepEqual(bill, expected[row.rso_key], `${row.rso_key}: the Kitty on bill head`);
+        /* A head like any other: in the base incentive, which the scorecard then scales (a negative base is kept in full). */
+        const base = june.get(row.rso_key).base_incentive + bill.total;
+        assert.equal(row.base_incentive, base, `${row.rso_key}: base incentive`);
+        assert.equal(row.total, base < 0 ? base : Math.round(base * row.payout_pct) / 100, `${row.rso_key}: scored total`);
+    }
+
+    for (const mode of ['fail', 'js', 'absent']) {
+        await assert.rejects(() => run(() => computeIncentive({ month, user: admin }), { kitty_bills: mode }), refusedNaming('kitty_bills'),
+            `${mode}: a failed bill read is NOT paid as no bills`);
+        await assert.rejects(() => run(() => finalizeIncentive({ month, user: admin }), { kitty_bills: mode }), refusedNaming('kitty_bills'), `${mode}: finalize refuses`);
+        await nothingFinalized();
+    }
+
+    /* June has no rule: the read is never issued, so making it fail changes nothing there. */
+    const without = await run(() => computeIncentive({ month: JUNE, user: admin }), { kitty_bills: 'fail' });
+    assert.deepEqual(without.rows.map((r) => [r.rso_key, r.base_incentive, r.heads]), BASE_BASELINE[JUNE].rso.rows.map((r) => [r.rso_key, r.base_incentive, r.heads]));
 });
 
 test('PG: once every read succeeds, both finalizes save exactly the pre-change figures', { skip }, async () => {

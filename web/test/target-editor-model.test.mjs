@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
     activeWeightTotal, blankStoreBranch, buildKittyPayload, buildRsoPayload, buildScoringConfig, buildStaffIncentiveConfig,
     TARGET_REASON_MAX, buildStoreRows, fieldId, isMonthKey, isStaleSave, kittyFieldForServerError, kittyFingerprint, monthSpan, previousMonthKey,
     payoutBreakdownGap, payoutReportCsv, payoutShowroomRows, payoutTargetText,
+    payoutBillList, payoutBillRule, payoutBillSummary, payoutHeadNotes, payoutPartRs, payoutPlanNote, payoutShareHeads, payoutShareText,
     reasonRefusal, reviewRsoRows, reviewScoring, reviewStaffIncentive, reviewStoreTargets, rsoDraftKey, rsoFieldForServerError, rsoRowFingerprint,
     scoringFieldForServerError, scoringFingerprint, seedKittyCutoffs, seedRsoRow, seedScoring, seedStaffIncentive, seedStoreTargets,
     staffFieldForServerError, staffFingerprint, storeFieldForServerError, storeFingerprint, validateBackfillRange, validateKittyCutoffs,
@@ -11,6 +13,8 @@ import {
     storeTotals, tradingState, exactNumberText, slabsByThreshold, payoutTiersInOrder, slabLaddersForSave, payoutTiersForSave,
 } from '../src/pages/targets/targetEditorModel.js';
 import { reviewRsoIncentive, seedRsoIncentive, specialTagReportCsv, validateRsoIncentive } from '../src/pages/targets/rsoIncentiveModel.js';
+import { payoutRs } from '../src/pages/targets/payoutRowFace.js';
+import { getApiErrorMessage } from '../src/utils/errorText.js';
 
 /* Server error bodies below are copied from what the W1-08 backend sends
    (backend/test/targetConfigGuards.test.js and the validators in
@@ -540,6 +544,345 @@ test('the payout CSV opens with its report block, keeps codes as text and labels
         params: [{ param_key: 'sale_ach', label: 'Sale achievement', score: 45, ach_pct: 90 }] } }], headDefs: [], meta: { report: 'x' } });
     assert.equal(scored.hasScoring, true);
     assert.ok(scored.csv.split('\n').includes('Emp Code,Name,Showroom,Base Incentive (₹),Incentive Total (₹),Score %,Payout %,Sale achievement Score,Sale achievement Ach %'));
+});
+
+/* ─── payout: the October-2026 options (owner 9-Oct-2026) ─────────────
+   A month can pick the Diamond / Antique slab by SHOWROOM SHARE and can pay
+   a flat "Kitty on bill" amount for each qualifying sale bill. The head
+   shapes below are the engine's contract (the heads of an RSO payout row);
+   the figures are the owner's worked examples. */
+
+/* The page's own head lists, read from its source: the head bars, the
+   showroom split and the CSV columns all come from them. */
+const payoutPageSource = readFileSync(new URL('../src/pages/targets/RsoIncentivePayout.jsx', import.meta.url), 'utf8');
+const pageHeadDefs = (name) => [...new RegExp(`const ${name} = \\[([\\s\\S]*?)\\];`).exec(payoutPageSource)[1]
+    .matchAll(/\{ key: '([^']+)', label: '([^']+)', tone: '([^']+)' \}/g)].map(([, key, label, tone]) => ({ key, label, tone }));
+const RSO_HEADS = pageHeadDefs('HEAD_DEFS_RSO');
+
+const SHARE_HEAD = {
+    basis: 'showroom_share', share_pct: 10.4, share_actual: 1040000, share_total: 10000000, actual: 400000,
+    slab_no: 3, slab_rate: 0.8, slab_down: 0, gates: [], slab_pay: 3200, tag_bonus_pay: 500, special_sale: 0, special_pay: 0, total: 3700,
+};
+const OWN_TARGET_HEAD = {
+    target: 500000, actual: 400000, achievement_pct: 80, slab_rate: 0.5, slab_down: 0, gates: [],
+    slab_pay: 2000, tag_bonus_pay: 0, special_sale: 0, special_pay: 0, total: 2000,
+};
+/* Owner 9-Oct-2026: a bill's amount is shared equally between the RSOs who
+   sold on it. Bill 1024 (Gold Plain, ₹25) was sold by two RSOs, so this RSO's
+   part is ₹12.50. `pay` is the RSO's rupees by rate class, `rate` the bill's
+   full amount, `rsos` how many RSOs share it (sent only for two or more) and
+   `amount` this RSO's own part. */
+const BILL_HEAD = {
+    bills: 3, min_share_pct: 50,
+    counts: { gold_plain: 1, antique: 1, diamond: 1 },
+    amounts: { gold_plain: 25, antique: 50, diamond: 100 },
+    pay: { gold_plain: 12.5, antique: 50, diamond: 100 },
+    total: 162.5,
+    list: [
+        { invno: '1016', showroom: 'QA1', date: '2026-10-03', bill_value: 100000, kitty_amount: 61000, share_pct: 61, mix: 'gold_plain+diamond+antique', paid_as: 'antique', rate: 50, amount: 50 },
+        { invno: '1017', showroom: 'QA1', date: '2026-10-04', bill_value: 80000, kitty_amount: 40000, share_pct: 50, mix: 'diamond', paid_as: 'diamond', rate: 100, amount: 100 },
+        { invno: '1024', showroom: 'QA2', date: '2026-10-11', bill_value: 100000, kitty_amount: 50000, share_pct: 50, mix: 'gold_plain+diamond', paid_as: 'gold_plain', rate: 25, rsos: 2, amount: 12.5 },
+    ],
+};
+/* The rule is on, the RSO has no qualifying bill: the head is still sent. */
+const NO_BILL_HEAD = { bills: 0, min_share_pct: 50, counts: { gold_plain: 0, antique: 0, diamond: 0 }, amounts: { gold_plain: 25, antique: 50, diamond: 100 },
+    pay: { gold_plain: 0, antique: 0, diamond: 0 }, total: 0, list: [] };
+/* The head as it was built before the split (never released): the whole
+   amount went to one RSO, so there was no `pay`, no `rate` and no `rsos`, and
+   a bill sold by two people only said `shared`. */
+const UNSPLIT_BILL_HEAD = {
+    bills: 3, min_share_pct: 50,
+    counts: { gold_plain: 1, antique: 1, diamond: 1 },
+    amounts: { gold_plain: 25, antique: 50, diamond: 100 },
+    total: 175,
+    list: [
+        { invno: '1016', showroom: 'QA1', date: '2026-10-03', bill_value: 100000, kitty_amount: 61000, share_pct: 61, mix: 'gold_plain+diamond+antique', paid_as: 'antique', amount: 50 },
+        { invno: '1017', showroom: 'QA1', date: '2026-10-04', bill_value: 80000, kitty_amount: 40000, share_pct: 50, mix: 'diamond', paid_as: 'diamond', amount: 100 },
+        { invno: '1024', showroom: 'QA2', date: '2026-10-11', bill_value: 100000, kitty_amount: 50000, share_pct: 50, mix: 'gold_plain+diamond', paid_as: 'gold_plain', amount: 25, shared: true },
+    ],
+};
+
+test('owner 9-Oct-2026: the RSO payout lists Kitty on bill after Kitty, the staff tabs do not, and the CSV carries its column', () => {
+    assert.deepEqual(RSO_HEADS.map((head) => head.key), ['diamond', 'antique', 'kitty', 'kitty_bill', 'collection', 'special_other']);
+    assert.equal(RSO_HEADS[3].label, 'Kitty on bill');
+    assert.ok(RSO_HEADS.every((head) => /^var\(--[a-z-]+\)$/.test(head.tone)), 'a head bar is toned by a theme token, never a literal colour');
+    assert.deepEqual(pageHeadDefs('HEAD_DEFS_STAFF').map((head) => head.key), ['sale', 'diamond', 'antique', 'kitty']);
+
+    const rows = [
+        { emp_code: '0012', name: 'Synthetic A', branch_code: 'QA1', branch_id: 1, total: 3862.5, heads: { diamond: SHARE_HEAD, kitty_bill: BILL_HEAD } },
+        { emp_code: '77', name: 'Synthetic B', branch_code: 'QA1', branch_id: 1, total: 0, heads: { kitty_bill: NO_BILL_HEAD } },
+    ];
+    const meta = { report: 'RSO incentive payout', generatedAt: '2026-10-09T04:18:00.000Z', coverage: '2 RSOs' };
+    const lines = payoutReportCsv({ rows, headDefs: RSO_HEADS, meta: { ...meta, notes: payoutHeadNotes(rows, RSO_HEADS) } }).csv.split('\n');
+    const header = lines.indexOf('Emp Code,Name,Showroom,Diamond (₹),Antique / PJWS (₹),Kitty (₹),Kitty on bill (₹),Collection (₹),Special (other) (₹),Incentive Total (₹)');
+    assert.ok(header > 0 && lines[header - 1] === '', 'the head columns follow the page\'s head list, Kitty on bill right after Kitty');
+    /* The file's rupee columns are whole rupees, this head like every other:
+       ₹162.50 on bills reads 163 and the ₹3,862.50 total 3863. The paise are
+       on the page, in the head's own bill list. */
+    assert.equal(lines[header + 1], '"=""0012""",Synthetic A,QA1,3700,0,0,163,0,0,3863');
+    assert.equal(lines[header + 2], '"=""77""",Synthetic B,QA1,0,0,0,0,0,0,0', 'rule on and no qualifying bill is a real ₹0');
+
+    /* The report block says, in one sentence each, what the two new figures are. */
+    assert.deepEqual(payoutShareHeads(rows, RSO_HEADS), ['Diamond']);
+    assert.equal(payoutBillRule(rows), BILL_HEAD);
+    assert.ok(lines.includes('# Showroom share,"Diamond: the slab is picked by showroom share (the category\'s sale ÷ the total sale of the showroom the RSO sold in), and the slab % is paid on the RSO\'s own sale."'));
+    /* Owner 9-Oct-2026: the amount is shared equally between the RSOs on the bill, no longer credited to one of them. */
+    assert.ok(lines.includes('# Kitty on bill,"A flat amount for each sale bill on which Kitty (SLS + Draw discount) is 50% or more of the bill value, shared equally between the RSOs who sold on the bill."'));
+    assert.equal(lines.some((line) => /sold the most|credited to/.test(line)), false);
+    assert.ok(lines.indexOf('# Rows,2') > lines.findIndex((line) => line.startsWith('# Kitty on bill,')), 'the notes sit inside the report block, above the row count');
+    /* The page's own download hands these notes to the same report block. */
+    assert.match(payoutPageSource, /notes: \[[\s\S]*?\.\.\.payoutHeadNotes\(rowsAll, headDefs\),[\s\S]*?\]\s*\}\s*\}\);\s*downloadCsv\(/);
+
+    /* Both heads on showroom share are named together; a rule whose share was not sent is not given a number. */
+    const both = [{ heads: { diamond: SHARE_HEAD, antique: { ...SHARE_HEAD, share_pct: 28.5 }, kitty_bill: { bills: 1, total: 25 } } }];
+    assert.deepEqual(payoutShareHeads(both, RSO_HEADS), ['Diamond', 'Antique / PJWS']);
+    const bothNotes = Object.fromEntries(payoutHeadNotes(both, RSO_HEADS));
+    assert.match(bothNotes['Showroom share'], /^Diamond and Antique \/ PJWS: the slab is picked by showroom share /);
+    assert.match(bothNotes['Kitty on bill'], /is the set share or more of the bill value,/);
+
+    /* An older month uses neither option: the file gains no note, and the new
+       column is ₹0 for everyone, like any head a person has no line for. */
+    const older = [{ emp_code: '0012', name: 'Synthetic A', branch_code: 'QA1', branch_id: 1, total: 2000, heads: { diamond: OWN_TARGET_HEAD } }];
+    assert.deepEqual(payoutHeadNotes(older, RSO_HEADS), []);
+    assert.deepEqual(payoutShareHeads(older, RSO_HEADS), []);
+    assert.equal(payoutBillRule(older), null);
+    assert.deepEqual(payoutHeadNotes(null, RSO_HEADS), []);
+    const olderLines = payoutReportCsv({ rows: older, headDefs: RSO_HEADS, meta: { ...meta, notes: payoutHeadNotes(older, RSO_HEADS) } }).csv.split('\n');
+    assert.equal(olderLines.some((line) => /^# (Showroom share|Kitty on bill),/.test(line)), false);
+    assert.ok(olderLines.includes('"=""0012""",Synthetic A,QA1,2000,0,0,0,0,0,2000'));
+});
+
+test('owner 9-Oct-2026: Kitty on bill joins each showroom split and the breakdown still adds up to the grand total', () => {
+    const headKeys = RSO_HEADS.map((head) => head.key);
+    /* QA-2 is the other RSO on bill 1024 (owner 9-Oct-2026: an equal part
+       each): the two ₹12.50 parts are the bill's ₹25 again in the split of
+       the showroom both are counted at. */
+    const otherHalf = { ...NO_BILL_HEAD, bills: 1, counts: { gold_plain: 1, antique: 0, diamond: 0 }, pay: { gold_plain: 12.5, antique: 0, diamond: 0 }, total: 12.5 };
+    const rows = [
+        payoutRow('QA-1', 1, 'QA1', 3862.5, { diamond: SHARE_HEAD, kitty_bill: BILL_HEAD }),
+        payoutRow('QA-2', 1, 'QA1', 12.5, { kitty_bill: otherHalf }),
+        payoutRow('QA-3', 2, 'QA2', 0, { kitty_bill: NO_BILL_HEAD }),                                              // rule on, no qualifying bill
+        payoutRow('QA-4', null, null, 100, { kitty_bill: { ...NO_BILL_HEAD, bills: 1, total: 100 } }),             // no showroom on the record
+        payoutRow('QA-5', 9, 'OLD9', 1250, { kitty: { total: 1200 }, kitty_bill: { ...NO_BILL_HEAD, bills: 2, total: 50 } }), // off the roster
+    ];
+    const out = payoutShowroomRows(rows, { branches: ROSTER, branchMap: rosterMap, headKeys });
+
+    assert.deepEqual(out.showrooms.map((entry) => [entry.code, entry.total, entry.heads]), [
+        ['QA1', 3875, { diamond: 3700, kitty_bill: 175 }],
+        ['OLD9', 1250, { kitty: 1200, kitty_bill: 50 }],
+        ['QA2', 0, { kitty_bill: 0 }],
+        ['QA3', 0, {}],
+    ]);
+    assert.deepEqual({ total: out.unassigned.total, heads: out.unassigned.heads }, { total: 100, heads: { kitty_bill: 100 } });
+    /* Before scoring a row's total is the sum of its heads, so each split adds up to its showroom. */
+    for (const entry of [...out.showrooms, out.unassigned]) {
+        assert.equal(Object.values(entry.heads).reduce((sum, value) => sum + value, 0), entry.total, entry.code);
+    }
+    assert.equal(out.showroomTotal, 5125);
+    assert.equal(out.unassignedTotal, 100);
+    assert.equal(out.total, 5225);
+    /* The engine's grand total is the sum of the same rows. */
+    const grand = rows.reduce((sum, row) => sum + row.total, 0);
+    assert.equal(grand, 5225);
+    assert.equal(payoutBreakdownGap(grand, out), 0);
+    assert.equal(payoutBreakdownGap(grand + 175, out), 175, 'a grand total that left the new head out of the rows would be reported');
+
+    /* An older month has no such head on any row, so no showroom split gains a line. */
+    const older = rows.map(({ heads: { kitty_bill: _dropped, ...heads }, ...row }) => ({ ...row, heads }));
+    const olderOut = payoutShowroomRows(older, { branches: ROSTER, branchMap: rosterMap, headKeys });
+    assert.equal([...olderOut.showrooms, olderOut.unassigned].some((entry) => 'kitty_bill' in entry.heads), false);
+    assert.deepEqual(olderOut.showrooms[0].heads, { diamond: 3700 });
+});
+
+test('owner 9-Oct-2026: a showroom-share head reads from the share in full rupees, and a missing figure is a word', () => {
+    assert.equal(payoutShareText(SHARE_HEAD, 'Diamond', payoutRs),
+        'showroom share 10.4% (Diamond ₹10,40,000 of total sale ₹1,00,00,000) · own sale ₹4,00,000');
+    /* One step under a slab: the share is printed as the engine sent it, never rounded up to the slab. */
+    assert.equal(payoutShareText({ ...SHARE_HEAD, share_pct: 8.99, share_actual: 899000 }, 'Diamond', payoutRs),
+        'showroom share 8.99% (Diamond ₹8,99,000 of total sale ₹1,00,00,000) · own sale ₹4,00,000');
+    assert.equal(payoutShareText({ ...SHARE_HEAD, share_pct: 9, share_actual: 900000 }, 'Diamond', payoutRs),
+        'showroom share 9% (Diamond ₹9,00,000 of total sale ₹1,00,00,000) · own sale ₹4,00,000');
+    /* An RSO who sold in two showrooms: the pooled showrooms are named, the way the gate notes name them. */
+    assert.equal(payoutShareText({ ...SHARE_HEAD, share_pct: 12.66, share_actual: 1900000, share_total: 15000000 }, 'Diamond', payoutRs, 'QA1 + QA2'),
+        'showroom share (QA1 + QA2) 12.66% (Diamond ₹19,00,000 of total sale ₹1,50,00,000) · own sale ₹4,00,000');
+    /* No showroom sale: the share is unknown and has its own wording; the RSO's own sale is still shown. */
+    assert.equal(payoutShareText({ ...SHARE_HEAD, share_pct: null, share_actual: 0, share_total: 0 }, 'Antique / PJWS', payoutRs),
+        'showroom share not available (no showroom sale) · own sale ₹4,00,000');
+    assert.equal(payoutShareText({ ...SHARE_HEAD, share_pct: null }, 'Diamond', payoutRs, 'QA1 + QA2'),
+        'showroom share (QA1 + QA2) not available (no showroom sale) · own sale ₹4,00,000');
+    /* A real zero is ₹0; a figure that was not sent is never ₹0. */
+    assert.equal(payoutShareText({ basis: 'showroom_share', share_pct: 0, share_actual: 0, share_total: 500000, actual: 0 }, 'Diamond', payoutRs),
+        'showroom share 0% (Diamond ₹0 of total sale ₹5,00,000) · own sale ₹0');
+    const bare = payoutShareText({ basis: 'showroom_share', share_pct: 9 }, 'Diamond', payoutRs);
+    assert.equal(bare, 'showroom share 9% (Diamond not reported of total sale not reported) · own sale not reported');
+    assert.equal(/₹\s?0(?![\d,.])/.test(bare), false);
+    assert.equal(payoutShareText(undefined, 'Diamond', payoutRs), 'showroom share not available (no showroom sale) · own sale not reported');
+    /* Only a number is a figure: a blank string or a flag is never read as 0. */
+    assert.equal(payoutShareText({ basis: 'showroom_share', share_pct: ' ', actual: false }, 'Diamond', payoutRs),
+        'showroom share not available (no showroom sale) · own sale not reported');
+});
+
+test('owner 9-Oct-2026: Kitty on bill says what each rate class earned the RSO and lists each bill with the RSO\'s own part', () => {
+    /* A class, its bills and its amount are one group held by no-break spaces,
+       so a phone line breaks at a " · " and never between "Diamond 3 bills"
+       and "₹300". */
+    const group = (text) => text.replace(/ /g, '\u00a0');
+    /* The owner's example: "Diamond 1 bill ₹100 · Gold Plain 1 bill ₹12.50". */
+    assert.equal(payoutBillSummary(BILL_HEAD),
+        ['3 bills with Kitty at 50% or more of the bill', group('Diamond 1 bill ₹100'), group('Antique 1 bill ₹50'), group('Gold Plain 1 bill ₹12.50')].join(' · '));
+    /* The line and the list say the same rupees as the head's amount. */
+    assert.equal(Object.values(BILL_HEAD.pay).reduce((sum, pay) => sum + pay, 0), BILL_HEAD.total);
+    assert.equal(BILL_HEAD.list.reduce((sum, bill) => sum + bill.amount, 0), BILL_HEAD.total);
+    /* Only a class that earned is named; one bill is "1 bill". */
+    assert.equal(payoutBillSummary({ ...NO_BILL_HEAD, bills: 1, counts: { gold_plain: 0, antique: 0, diamond: 1 }, pay: { gold_plain: 0, antique: 0, diamond: 100 }, total: 100 }),
+        ['1 bill with Kitty at 50% or more of the bill', group('Diamond 1 bill ₹100')].join(' · '));
+    /* Three Gold Plain bills, one of them sold with another RSO (₹25 + ₹25 +
+       ₹12.50), and two Diamond bills. The figure is what the RSO earned;
+       count × rate (3 × ₹25 = ₹75) would overstate it, so it is never shown. */
+    const mixed = payoutBillSummary({ ...NO_BILL_HEAD, bills: 5, min_share_pct: 62.5, counts: { gold_plain: 3, antique: 0, diamond: 2 },
+        pay: { gold_plain: 62.5, antique: 0, diamond: 200 }, total: 262.5 });
+    assert.equal(mixed, ['5 bills with Kitty at 62.5% or more of the bill', group('Diamond 2 bills ₹200'), group('Gold Plain 3 bills ₹62.50')].join(' · '));
+    assert.doesNotMatch(mixed, /×|₹75|₹25/);
+    /* ₹25 between three RSOs is ₹8.33 each: the paise are shown, never a whole rupee. */
+    assert.equal(payoutBillSummary({ ...NO_BILL_HEAD, bills: 1, counts: { gold_plain: 1, antique: 0, diamond: 0 }, pay: { gold_plain: 8.33, antique: 0, diamond: 0 }, total: 8.33 }),
+        ['1 bill with Kitty at 50% or more of the bill', group('Gold Plain 1 bill ₹8.33')].join(' · '));
+    /* A rate the admin set to ₹0 is a real zero. */
+    assert.equal(payoutBillSummary({ ...NO_BILL_HEAD, bills: 1, counts: { gold_plain: 0, antique: 1, diamond: 0 } }),
+        ['1 bill with Kitty at 50% or more of the bill', group('Antique 1 bill ₹0')].join(' · '));
+    assert.equal(payoutBillSummary(NO_BILL_HEAD), 'no qualifying bill');
+    /* Figures the engine did not send are words, never ₹0, and are not worked
+       out here from the rate. Only the class and its bills are held together,
+       so the words can wrap on a phone. */
+    assert.equal(payoutBillSummary({ total: 0 }), 'bills not reported');
+    assert.equal(payoutBillSummary(undefined), 'bills not reported');
+    assert.equal(payoutBillSummary({ bills: 2, counts: { diamond: 2 }, amounts: { diamond: 100 } }),
+        `2 bills with Kitty at the set share or more of the bill · ${group('Diamond 2 bills')} amount not reported`);
+    assert.equal(payoutBillSummary({ ...BILL_HEAD, pay: { diamond: 100, antique: null } }),
+        ['3 bills with Kitty at 50% or more of the bill', group('Diamond 1 bill ₹100'), `${group('Antique 1 bill')} amount not reported`, `${group('Gold Plain 1 bill')} amount not reported`].join(' · '));
+
+    const { rows, more } = payoutBillList(BILL_HEAD, payoutRs);
+    assert.deepEqual(rows.map((row) => [row.id, row.detail, row.amount]), [
+        ['Bill 1016 · QA1 · 3 Oct', 'bill ₹1,00,000 · Kitty ₹61,000 (61%) · Gold Plain + Diamond + Antique → Antique', '₹50'],
+        ['Bill 1017 · QA1 · 4 Oct', 'bill ₹80,000 · Kitty ₹40,000 (50%) · Diamond → Diamond', '₹100'],
+        /* Sold by two RSOs: the bill's full amount and how it is split, and this RSO's own part as the amount. */
+        ['Bill 1024 · QA2 · 11 Oct', 'bill ₹1,00,000 · Kitty ₹50,000 (50%) · Gold Plain + Diamond → Gold Plain · ₹25 split between 2 RSOs', '₹12.50'],
+    ]);
+    assert.equal(more, 0);
+    assert.equal(new Set(rows.map((row) => row.key)).size, rows.length, 'every listed bill has its own key');
+
+    /* The owner's other examples, each as [the last thing the row says, the RSO's part]. */
+    const [, diamondBill, goldPlainBill] = BILL_HEAD.list;
+    const lastWords = (bill) => {
+        const row = payoutBillList({ bills: 1, list: [bill] }, payoutRs).rows[0];
+        return [row.detail.split(' · ').at(-1), row.amount];
+    };
+    assert.deepEqual(lastWords({ ...goldPlainBill, rsos: 3, amount: 8.33 }), ['₹25 split between 3 RSOs', '₹8.33'], 'three RSOs: ₹8.33 each, never ₹8');
+    assert.deepEqual(lastWords({ ...goldPlainBill, rsos: 5, amount: 5 }), ['₹25 split between 5 RSOs', '₹5'], 'five RSOs: ₹5 each, and a whole part stays whole');
+    assert.deepEqual(lastWords({ ...diamondBill, rsos: 2, amount: 50 }), ['₹100 split between 2 RSOs', '₹50'], 'a Floor Manager and two RSOs: only the RSOs are counted');
+    /* One RSO on the bill (a Floor Manager beside them is not counted): the full amount, and no word about a split. */
+    assert.deepEqual(lastWords(diamondBill), ['Diamond → Diamond', '₹100']);
+    assert.deepEqual(lastWords({ ...diamondBill, rsos: 1 }), ['Diamond → Diamond', '₹100']);
+    /* A split whose full amount was not sent says so, and the part is still shown; a part that was not sent is the page's dash. */
+    assert.deepEqual(lastWords({ ...goldPlainBill, rate: undefined }), ['rate not reported, split between 2 RSOs', '₹12.50']);
+    assert.deepEqual(lastWords({ ...goldPlainBill, amount: null }), ['₹25 split between 2 RSOs', '—']);
+
+    /* A head from before the split (never released): no `pay`, and `shared`
+       where `rsos` now is. Nothing breaks and no figure is made up: each class
+       says its amount was not reported, and a row shows the amount as it was
+       saved and claims no split. */
+    assert.equal(payoutBillSummary(UNSPLIT_BILL_HEAD), ['3 bills with Kitty at 50% or more of the bill',
+        `${group('Diamond 1 bill')} amount not reported`, `${group('Antique 1 bill')} amount not reported`, `${group('Gold Plain 1 bill')} amount not reported`].join(' · '));
+    const unsplit = payoutBillList(UNSPLIT_BILL_HEAD, payoutRs);
+    assert.deepEqual(unsplit.rows.map((row) => [row.id, row.detail, row.amount]), [
+        ['Bill 1016 · QA1 · 3 Oct', 'bill ₹1,00,000 · Kitty ₹61,000 (61%) · Gold Plain + Diamond + Antique → Antique', '₹50'],
+        ['Bill 1017 · QA1 · 4 Oct', 'bill ₹80,000 · Kitty ₹40,000 (50%) · Diamond → Diamond', '₹100'],
+        ['Bill 1024 · QA2 · 11 Oct', 'bill ₹1,00,000 · Kitty ₹50,000 (50%) · Gold Plain + Diamond → Gold Plain', '₹25'],
+    ]);
+    assert.equal(unsplit.more, 0);
+    assert.doesNotMatch(`${payoutBillSummary(UNSPLIT_BILL_HEAD)} ${JSON.stringify(unsplit)}`, /split|another RSO|×|NaN|undefined|₹0(?![\d,.])/);
+
+    /* A bill with only other items on it has an empty mix and is paid at the general rate. */
+    const others = payoutBillList({ bills: 1, list: [{ invno: '1021', showroom: 'QA1', date: '2026-10-09', bill_value: 10000, kitty_amount: 6000, share_pct: 60, mix: '', paid_as: 'gold_plain', amount: 25 }] }, payoutRs);
+    assert.equal(others.rows[0].detail, 'bill ₹10,000 · Kitty ₹6,000 (60%) · other items only → Gold Plain');
+
+    /* More than 100 bills: the first 100 are listed and the rest are counted, never dropped silently. */
+    const hundred = Array.from({ length: 100 }, (_, index) => ({ ...BILL_HEAD.list[1], invno: String(2000 + index) }));
+    assert.equal(payoutBillList({ ...BILL_HEAD, bills: 112, list: hundred, list_more: 12 }, payoutRs).more, 12);
+    assert.equal(payoutBillList({ ...BILL_HEAD, bills: 112, list: hundred }, payoutRs).more, 12, 'a short list is noticed even without list_more');
+    assert.equal(payoutBillList({ ...BILL_HEAD, bills: 100, list: hundred, list_more: 0 }, payoutRs).more, 0);
+
+    /* A bill line with figures missing names them; nothing reads ₹0. */
+    const thin = payoutBillList({ bills: 1, list: [{ invno: ' ', showroom: null, date: null, mix: 'diamond', paid_as: null }] }, payoutRs).rows[0];
+    assert.deepEqual([thin.id, thin.detail, thin.amount], ['Bill number not recorded', 'bill not reported · Kitty not reported · Diamond → not reported', '—']);
+    assert.deepEqual(payoutBillList(NO_BILL_HEAD, payoutRs), { rows: [], more: 0 });
+    assert.deepEqual(payoutBillList(undefined, payoutRs), { rows: [], more: 0 });
+});
+
+test('owner 9-Oct-2026: an RSO\'s part of a bill keeps its paise, and a whole amount stays whole', () => {
+    const parts = [[12.5, '₹12.50'], [8.33, '₹8.33'], [24.99, '₹24.99'], [162.5, '₹162.50'], [1237.5, '₹1,237.50'], ['12.50', '₹12.50'],
+        [5, '₹5'], [25, '₹25'], [50, '₹50'], [100, '₹100'], [100000, '₹1,00,000'], ['25.00', '₹25'], [0, '₹0']];
+    for (const [value, text] of parts) assert.equal(payoutPartRs(value), text, String(value));
+    /* The page's own rupee format has no paise, which is why a part is not printed with it. */
+    assert.doesNotMatch(`${payoutRs(12.5)} ${payoutRs(8.33)}`, /\./);
+    /* A figure that was not sent is the page's dash, or the word asked for: never ₹0. */
+    for (const missing of [undefined, null, '', ' ', 'abc', false, Number.NaN, Number.POSITIVE_INFINITY]) assert.equal(payoutPartRs(missing), '—', String(missing));
+    assert.equal(payoutPartRs(undefined, 'rate not reported,'), 'rate not reported,');
+});
+
+test('owner 9-Oct-2026: every head bar is toned by a token that every theme defines, one tone to a head', () => {
+    const heads = [...RSO_HEADS, ...pageHeadDefs('HEAD_DEFS_STAFF')];
+    /* The colour blocks of the tokens file: the :root fallback and the three themes that sit on .ax-root. */
+    const tokens = readFileSync(new URL('../src/anvatrix/design/tokens.css', import.meta.url), 'utf8');
+    const themes = [':root', '.ax-root, .ax-root[data-theme="light"]', '.ax-root[data-theme="dark"]', '.ax-root[data-theme="ai"]'].map((selector) => {
+        const start = tokens.indexOf(`${selector} {`);
+        assert.ok(start >= 0, `tokens.css has no "${selector}" block`);
+        return { selector, body: tokens.slice(start, tokens.indexOf('}', start)) };
+    });
+    const toneOf = new Map();
+    for (const head of heads) {
+        const token = /^var\((--[a-z-]+)\)$/.exec(head.tone)?.[1];
+        assert.ok(token, `${head.key}: a head bar is toned by a theme token, never a literal colour`);
+        /* The names used until 9-Oct-2026 were set nowhere, so every bar was drawn with no fill. */
+        for (const theme of themes) assert.match(theme.body, new RegExp(`\\s${token}:\\s*#[0-9a-f]{6,8};`), `${token} (${head.label}) is not set in "${theme.selector}"`);
+        /* A head on both lists keeps its tone. */
+        if (toneOf.has(head.key)) assert.equal(head.tone, toneOf.get(head.key), `${head.key} has two tones`);
+        toneOf.set(head.key, head.tone);
+    }
+    assert.deepEqual([...toneOf.keys()].sort(), ['antique', 'collection', 'diamond', 'kitty', 'kitty_bill', 'sale', 'special_other']);
+    assert.equal(new Set(toneOf.values()).size, toneOf.size, `two heads share a tone: ${JSON.stringify([...toneOf])}`);
+    assert.doesNotMatch(payoutPageSource, /var\(--color-/);
+});
+
+test('owner 9-Oct-2026: a month whose plan is not saved says so above the RSO payout list, and a refused Finalize shows the server\'s words', () => {
+    assert.equal(payoutPlanNote('last_month'),
+        'This month\'s incentive plan is not saved yet. It is worked out on last month\'s plan until it is saved on Set RSO Incentive.');
+    assert.equal(payoutPlanNote('default'),
+        'This month\'s incentive plan is not saved yet. It is worked out on the built-in template until it is saved on Set RSO Incentive.');
+    /* A saved month carries no plan_source, and nothing is claimed for a value this page does not know. */
+    for (const other of [undefined, null, '', 'saved', 'template', 'toString', 0, true, {}]) assert.equal(payoutPlanNote(other), null, String(other));
+
+    /* The notice is drawn on the RSO tab only (the staff classes have no such plan), from the payload's plan_source,
+       with the page's other month-level notices: after the Finalize error and above the class tabs and the list. */
+    const drawn = '{isRso && !loading && !error && <PlanNotSavedNote planSource={data?.plan_source} />}';
+    const finalizeError = '{finalizeFailure && <p className="tgx-feedback" role="alert">{finalizeFailure}</p>}';
+    const at = (text) => payoutPageSource.indexOf(text);
+    assert.ok(at(finalizeError) > 0 && at(drawn) > at(finalizeError), 'the notice is not with the month-level notices');
+    assert.ok(at(drawn) < at('<div className="tva-tabs" role="tablist"') && at(drawn) < at('id="tgx-payout-list"'), 'the notice is not above the list');
+    assert.equal(payoutPageSource.split('<PlanNotSavedNote ').length - 1, 1, 'one notice');
+    /* The download of such a month carries the same sentence in its report block. */
+    assert.match(payoutPageSource, /const planNote = isRso \? payoutPlanNote\(data\?\.plan_source\) : null;/);
+    assert.match(payoutPageSource, /\.\.\.\(planNote \? \[\['Incentive plan', planNote\]\] : \[\]\),/);
+
+    /* Finalize is refused for such a month (409 INCENTIVE_PLAN_NOT_SAVED). The page shows the server's own sentence,
+       unchanged, where every Finalize error is shown. */
+    for (const message of [
+        'Save this month\'s plan on Set RSO Incentive before finalizing. It is still worked out on last month\'s plan.',
+        'Save this month\'s plan on Set RSO Incentive before finalizing. It is still worked out on the built-in template.',
+    ]) {
+        const refusal = { response: { status: 409, data: { message, code: 'INCENTIVE_PLAN_NOT_SAVED' } } };
+        assert.equal(getApiErrorMessage(refusal, 'Could not finalize RSO incentive.'), message);
+    }
+    assert.ok(payoutPageSource.includes('catch (e) {setFinalizeFailure(getApiErrorMessage(e, `Could not finalize ${label} incentive.`));}'), 'a failed Finalize no longer shows the server\'s message');
 });
 
 test('the special-tag download carries a report block and keeps tag IDs as text above the four import columns', () => {

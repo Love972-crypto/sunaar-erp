@@ -53,8 +53,12 @@ router.get ('/rso-missing',     allowSet, ctrl.getMissingEmpCode);   // RSOs (sa
 router.get ('/rso-untargeted',  allowSet, ctrl.getUntargeted);      // RSOs with sales/kitty but no target set
 router.post('/rso-status',      allowSet, ctrl.setRsoActive);      // mark an RSO active/inactive (alert dismiss)
 
-/* incentive config (Phase 2) — VIEW for set-roles; EDIT admin-only */
-router.get ('/incentive', allowView,  ctrl.getIncentive);
+/* incentive config (Phase 2) — READ and EDIT admin-only. Owner 9-Oct-2026:
+   only a Super admin or an Admin reads the month's plan; an RSO or manager
+   login reads its own payout through /incentive-payout and never the plan.
+   The Kitty on bill rule is a Super admin's alone to change (enforced in
+   saveIncentiveConfig, owner 9-Oct-2026). */
+router.get ('/incentive', allowAdmin, ctrl.getIncentive);
 router.put ('/incentive', allowAdmin, ctrl.saveIncentive);
 
 /* staff incentive config — SM / FM / Other Staff (Sale/Diamond/Antique/Kitty slabs) */

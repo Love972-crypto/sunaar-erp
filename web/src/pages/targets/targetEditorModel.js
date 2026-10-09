@@ -914,6 +914,165 @@ export const payoutTargetText = (head, format) => {
     return head.target_blank ? `${amount} · counted as 0 (blank)` : amount;
 };
 
+/* ─── incentive payout: the October-2026 options (owner 9-Oct-2026) ────
+   Two things a month can switch on, both saved per month on Set RSO
+   Incentive. A payout that carries neither reads exactly as it did.
+
+     • Diamond / Antique slab picked by SHOWROOM SHARE: the head carries
+       basis 'showroom_share', the showroom's category sale and its total
+       sale. The slab % is still paid on the RSO's own sale, and the RSO's
+       own target plays no part, so the head has no target to show.
+     • "Kitty on bill": a flat amount for each sale bill whose Kitty (SLS +
+       Draw discount) is the month's set share of the bill value or more,
+       shared equally between the RSOs who sold on the bill.
+
+   These lines explain pay, so a figure the engine did not send is a word
+   here, never ₹0. `format` is the page's own rupee format. Pure. */
+const payoutFigure = (value) => (typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')) && Number.isFinite(Number(value));
+const payoutAmount = (value, format, missing = 'not reported') => (payoutFigure(value) ? format(Number(value)) : missing);
+
+/** An RSO's part of a "Kitty on bill" amount. Owner 9-Oct-2026: the bill's
+ *  amount is shared equally between the RSOs who sold on it, so a part can
+ *  carry paise: ₹25 between two is ₹12.50 each, between three ₹8.33. The
+ *  page's rupee format rounds to whole rupees and would print ₹13 and ₹8, so
+ *  these figures keep their paise; a whole amount stays whole (₹25, never
+ *  ₹25.00). A figure the engine did not send is `missing`, never ₹0. */
+export const payoutPartRs = (value, missing = '—') => (payoutFigure(value)
+    ? `₹${Number(value).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace(/\.00$/, '')}`
+    : missing);
+
+/** The showroom-share part of a Diamond / Antique head line: the share that
+ *  picked the slab, the two showroom figures behind it, and the RSO's own
+ *  sale the slab % is paid on. The share is printed as the engine sent it
+ *  (floored to 2 decimals there), never rounded here: 8.99 must not read as
+ *  9 beside a 9% slab. `codes` names the showrooms pooled for an RSO who sold
+ *  in two or more ("QA1 + QA2"), the way the gate notes do. A share that
+ *  could not be worked out (the showroom has no sale) is said in words. */
+export const payoutShareText = (head, label, format, codes = '') => {
+    const where = codes ? ` (${codes})` : '';
+    const share = payoutFigure(head?.share_pct)
+        ? `showroom share${where} ${head.share_pct}% (${label} ${payoutAmount(head.share_actual, format)} of total sale ${payoutAmount(head.share_total, format)})`
+        : `showroom share${where} not available (no showroom sale)`;
+    return `${share} · own sale ${payoutAmount(head?.actual, format)}`;
+};
+
+/* The three rate classes of a bill, highest rate first in the owner's plan
+   (₹100 / ₹50 / ₹25). A class this page does not know is named as sent. */
+const BILL_CLASS_LABELS = { diamond: 'Diamond', antique: 'Antique', gold_plain: 'Gold Plain' };
+const billClassLabel = (key) => BILL_CLASS_LABELS[key] || String(key ?? '').replace(/_/g, ' ').trim();
+/* "2026-10-03" → "3 Oct": the bill's day inside the payout month. The month
+   name comes from MONTH_SHORT, not from the browser ("Sep" vs "Sept"). */
+const billDay = (date) => {
+    const text = String(date ?? '').trim();
+    const match = /^\d{4}-(\d{2})-(\d{2})/.exec(text);
+    const month = match ? MONTH_SHORT[Number(match[1]) - 1] : null;
+    return month ? `${Number(match[2])} ${month}` : text;
+};
+
+/** The line under the "Kitty on bill" head: how many bills qualified and at
+ *  what share, then what each rate class earned this RSO ("Diamond 1 bill
+ *  ₹100"). Owner 9-Oct-2026: a bill's amount is shared equally between the
+ *  RSOs who sold on it, so the figure is the RSO's own rupees for the class
+ *  (`pay`), never count × rate: one Gold Plain bill sold with another RSO is
+ *  ₹12.50, not ₹25. A head with no `pay` (the shape before the split, which
+ *  was never released) names its bills and says the amount was not reported. */
+export const payoutBillSummary = (head) => {
+    if (!payoutFigure(head?.bills)) return 'bills not reported';
+    const bills = Number(head.bills);
+    if (bills <= 0) return 'no qualifying bill';
+    const share = payoutFigure(head.min_share_pct) ? `${head.min_share_pct}%` : 'the set share';
+    /* No-break spaces inside one group: on a phone the line then breaks at
+       a " · " and never between a count and its amount ("Diamond 3 bills" /
+       "₹300"). */
+    const group = (text) => text.replace(/ /g, '\u00a0');
+    const classes = [...new Set([...Object.keys(BILL_CLASS_LABELS), ...Object.keys(head.counts || {})])]
+        .filter((key) => Number(head.counts?.[key]) > 0)
+        .map((key) => {
+            const count = Number(head.counts[key]);
+            const named = `${billClassLabel(key)} ${count} bill${count === 1 ? '' : 's'}`;
+            const pay = head.pay?.[key];
+            return payoutFigure(pay) ? group(`${named} ${payoutPartRs(pay)}`) : `${group(named)} amount not reported`;
+        });
+    return [`${bills} bill${bills === 1 ? '' : 's'} with Kitty at ${share} or more of the bill`, ...classes].join(' · ');
+};
+
+/** The bills behind a "Kitty on bill" head, one row each: which bill, why it
+ *  qualified and what it was paid as, and this RSO's part of its amount. A
+ *  bill sold by two or more RSOs says so with the bill's full amount ("₹25
+ *  split between 2 RSOs", owner 9-Oct-2026); the row's amount is still the
+ *  RSO's own part. `more` is how many qualifying bills are counted in the
+ *  head but not listed (the engine lists the first 100, by date). A bill
+ *  with no main category on it has an empty mix and is paid at the general
+ *  rate. `format` prints the bill's own value and Kitty amount. */
+export const payoutBillList = (head, format) => {
+    const list = Array.isArray(head?.list) ? head.list : [];
+    const rows = list.map((bill, index) => {
+        const mix = String(bill?.mix ?? '').split('+').map((part) => part.trim()).filter(Boolean);
+        /* A split is said only when the engine says between how many RSOs
+           (it sends `rsos` for two or more). A row that carries `shared`
+           instead (the shape built before the split, never released) named
+           no number and paid one RSO the whole amount: it is not a split. */
+        const rsos = payoutFigure(bill?.rsos) && Number(bill.rsos) > 1 ? Number(bill.rsos) : 0;
+        return {
+            key: `${index}:${bill?.showroom ?? ''}:${bill?.invno ?? ''}`,
+            id: [
+                `Bill ${isBlankValue(bill?.invno) ? 'number not recorded' : String(bill.invno).trim()}`,
+                isBlankValue(bill?.showroom) ? '' : String(bill.showroom).trim(),
+                billDay(bill?.date),
+            ].filter(Boolean).join(' · '),
+            detail: `bill ${payoutAmount(bill?.bill_value, format)} · Kitty ${payoutAmount(bill?.kitty_amount, format)}`
+                + `${payoutFigure(bill?.share_pct) ? ` (${bill.share_pct}%)` : ''}`
+                + ` · ${mix.length ? mix.map(billClassLabel).join(' + ') : 'other items only'}`
+                + ` → ${isBlankValue(bill?.paid_as) ? 'not reported' : billClassLabel(bill.paid_as)}`
+                + `${rsos ? ` · ${payoutPartRs(bill.rate, 'rate not reported,')} split between ${rsos} RSOs` : ''}`,
+            amount: payoutPartRs(bill?.amount),
+        };
+    });
+    const counted = payoutFigure(head?.bills) ? Number(head.bills) : rows.length;
+    const more = payoutFigure(head?.list_more) && Number(head.list_more) > 0 ? Number(head.list_more) : Math.max(0, counted - rows.length);
+    return { rows, more };
+};
+
+/** Labels of the heads whose slab this payout picked by showroom share. */
+export const payoutShareHeads = (rows, headDefs) => (headDefs || [])
+    .filter((head) => (rows || []).some((row) => row?.heads?.[head.key]?.basis === 'showroom_share'))
+    .map((head) => head.label);
+
+/** The month's "Kitty on bill" head, from the first row that carries one
+ *  (the engine puts it on every RSO row while the rule is on); else null. */
+export const payoutBillRule = (rows) => (rows || []).find((row) => row?.heads?.kitty_bill)?.heads.kitty_bill ?? null;
+
+/** Report-block notes for a payout that uses the October-2026 options: one
+ *  sentence each on what the figure in that head's column is. Empty for a
+ *  payout that uses neither, so an older month's file gains no line. */
+export const payoutHeadNotes = (rows, headDefs) => {
+    const notes = [];
+    const shareHeads = payoutShareHeads(rows, headDefs);
+    if (shareHeads.length) {
+        notes.push(['Showroom share', `${shareHeads.join(' and ')}: the slab is picked by showroom share `
+            + '(the category\'s sale ÷ the total sale of the showroom the RSO sold in), and the slab % is paid on the RSO\'s own sale.']);
+    }
+    const bill = payoutBillRule(rows);
+    if (bill) {
+        /* Owner 9-Oct-2026: every RSO who sold on the bill gets an equal part
+           of its amount; it is not credited to the one who sold the most. */
+        notes.push(['Kitty on bill', 'A flat amount for each sale bill on which Kitty (SLS + Draw discount) is '
+            + `${payoutFigure(bill.min_share_pct) ? `${bill.min_share_pct}%` : 'the set share'} or more of the bill value, shared equally between the RSOs who sold on the bill.`]);
+    }
+    return notes;
+};
+
+/** The notice above the RSO payout list for a month whose plan was never
+ *  saved on Set RSO Incentive. Owner 9-Oct-2026: such a month is still worked
+ *  out, on last month's plan or on the built-in template, and the engine
+ *  says which (`plan_source`); the page must say so, and Finalize is refused
+ *  until the plan is saved. null for a saved month, which carries no
+ *  plan_source, and for any value this page does not know. */
+export const payoutPlanNote = (planSource) => {
+    const basis = planSource === 'last_month' ? 'last month\'s plan' : planSource === 'default' ? 'the built-in template' : null;
+    return basis ? `This month's incentive plan is not saved yet. It is worked out on ${basis} until it is saved on Set RSO Incentive.` : null;
+};
+
 /** CSV for the payout list: the report block (month, class, view, as-of,
  *  coverage) and one row per person. Emp code and showroom code are text
  *  columns, so a code such as 0012 keeps its zeros in a spreadsheet. A head

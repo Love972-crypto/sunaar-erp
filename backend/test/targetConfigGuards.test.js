@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { pool } from '../src/config/db.js';
 import {
-    saveStore, saveRso, getStaffIncentive, saveStaffIncentive, getScoring, saveScoring, saveIncentive,
+    saveStore, saveRso, getStaffIncentive, saveStaffIncentive, getScoring, saveScoring, getIncentive, saveIncentive,
 } from '../src/controllers/targets.controller.js';
 import { getConfig, saveConfig, startBackfill } from '../src/controllers/kitty.controller.js';
 import { cutoffFingerprint, normaliseCutoffInput, DEFAULT_CUTOFF } from '../src/services/kittyStorage.service.js';
@@ -25,6 +25,9 @@ const disposable = await requireDisposableUrl('TARGET_CONFIG_GUARDS_TEST_URL',
     /^sunaar_target_config_guards_test_[a-z0-9_]+$/, { appPool: pool });
 const skip = disposable.skip;
 const admin = { role: 'admin', id: 1, sub: 1, account_type: 'admin', full_name: 'Synthetic admin' };
+/* Owner 9-Oct-2026: only a Super admin may set, change or clear the "Kitty on
+   bill" rule. Every other request in this file is made as the admin above. */
+const superAdmin = { role: 'super_admin', id: 2, sub: 2, account_type: 'admin', full_name: 'Synthetic super admin' };
 
 const response = () => {
     const state = { status: 200, body: null };
@@ -374,6 +377,139 @@ test('PG: Kitty cut-offs need the loaded fingerprint; a stale one is 409 and the
         call(saveConfig, { body: { month, same, perScheme: [], expected_fingerprint: current.body.fingerprint } })));
     assert.deepEqual(racing.map((reply) => reply.status).sort(), [200, 409]);
     assert.equal((await readCutoffs()).length, 1);
+});
+
+/* Owner 9-Oct-2026: two per-month choices on the RSO incentive. "Slab picked
+   by" (own target or showroom share, Diamond and Antique) is stored on the
+   slab rows; the "Kitty on bill" rule is stored whole beside the Kitty
+   settings. A save replaces the whole config, so a save that does not carry
+   them (a tab opened before the release) is accepted only while the month's
+   effective value is the default; otherwise it is refused and nothing is
+   written, or the choice would be lost and pay would move with it.
+   The bill rule is a Super admin's alone (owner 9-Oct-2026): an admin's save
+   keeps the month's effective rule as it stands, and one that would change,
+   switch off, clear or create a rule is refused (403), nothing written. */
+const BILL_RULE = Object.freeze({
+    enabled: true, min_share_pct: 50, amount_gold_plain: 25, amount_antique: 50, amount_diamond: 100,
+    mix: Object.freeze({
+        gold_plain: 'gold_plain', diamond: 'diamond', antique: 'antique',
+        'gold_plain+diamond': 'gold_plain', 'diamond+antique': 'diamond', 'gold_plain+antique': 'antique', 'gold_plain+diamond+antique': 'antique',
+    }),
+    others_as: 'ignore',
+});
+const billRule = (over = {}) => ({ ...BILL_RULE, mix: { ...BILL_RULE.mix }, ...over });
+const NOT_LOADED = { message: 'Load the saved configuration before saving.', code: 'CONFIG_NOT_LOADED' };
+const SUPER_ADMIN_ONLY = { message: 'Only a Super admin can change the Kitty on bill rule.', code: 'KITTY_BILL_SUPER_ADMIN_ONLY' };
+
+test('PG: RSO incentive - "Slab picked by" and "Kitty on bill" are stored and returned whole and audited; a save that does not carry them is refused once the month, or the month it copies, uses them, and no config row is written; only a Super admin changes the bill rule, and an admin\'s save keeps it', { skip }, async () => {
+    const month = '2001-02', next = '2001-03';
+    const stored = async (of) => ({
+        slabs: (await snapshot(`SELECT s.head_slug, s.tier, s.basis FROM targets.incentive_slabs s JOIN targets.schemes sc ON sc.id = s.scheme_id
+            WHERE sc.period_month = $1::date AND s.staff_class = 'rso' ORDER BY 1, 2`, [`${of}-01`])).map((r) => [r.head_slug, r.tier, r.basis]),
+        rule: (await snapshot(`SELECT t.kitty_bill FROM targets.incentive_settings t JOIN targets.schemes sc ON sc.id = t.scheme_id
+            WHERE sc.period_month = $1::date`, [`${of}-01`]))[0]?.kitty_bill ?? null,
+    });
+    /* What every caller sent before 9-Oct-2026. */
+    const old = {
+        settings: { kitty_basis: 'gross', kitty_from_instalment: 6, premature_on_net: true, kitty_negative_deduct_pct: 10, kitty_periods_count: 1, kitty_negative_basis: 'fixed_pct' },
+        slabs: { diamond: [{ threshold_pct: 0, rate: 0.25, rate_type: 'pct' }, { threshold_pct: 9, rate: 0.4, rate_type: 'pct' }], kitty: [{ threshold_pct: 0, rate: 3, rate_type: 'pct' }] },
+        tagBonuses: [], gates: [], specialTags: [],
+    };
+    /* Saved as the admin unless a Super admin is named: only that one may set, change or clear the bill rule. */
+    const save = (config, of = month, user = admin) => call(saveIncentive, { user, body: { month: of, config } });
+    const OWN = { diamond: 'own_target', antique: 'own_target' }, SHARE = { diamond: 'showroom_share', antique: 'own_target' };
+
+    const loaded = await call(getIncentive, { query: { month } });
+    assert.equal(loaded.status, 200, JSON.stringify(loaded.body));
+    assert.deepEqual([loaded.body.source, loaded.body.slabBasis, loaded.body.kittyBill], ['default', OWN, null]);
+
+    /* The old payload still saves, and is stored on the defaults. */
+    const first = await save(old);
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    assert.deepEqual([first.body.source, first.body.slabBasis, first.body.kittyBill], ['saved', OWN, null]);
+    assert.deepEqual(await stored(month), { slabs: [['diamond', 1, 'own_target'], ['diamond', 2, 'own_target'], ['kitty', 1, 'own_target']], rule: null });
+
+    /* The new page sends both. Numbers arrive as typed; keys the server does not know are dropped.
+       An admin cannot create the rule (403, nothing written, the month still on its first save); a Super admin can. */
+    const typed = { ...old, slabBasis: SHARE, kittyBill: billRule({ min_share_pct: '50', amount_diamond: ' 100 ', mix: { ...BILL_RULE.mix, 'diamond+others': 'diamond' }, note: 'x' }) };
+    const refusedCreate = await save(typed);
+    assert.deepEqual([refusedCreate.status, refusedCreate.body], [403, SUPER_ADMIN_ONLY]);
+    assert.deepEqual(await stored(month), { slabs: [['diamond', 1, 'own_target'], ['diamond', 2, 'own_target'], ['kitty', 1, 'own_target']], rule: null });
+    const chosen = await save(typed, month, superAdmin);
+    assert.equal(chosen.status, 200, JSON.stringify(chosen.body));
+    assert.deepEqual([chosen.body.slabBasis, chosen.body.kittyBill], [SHARE, billRule()]);
+    assert.deepEqual(Object.keys(chosen.body.settings).sort(), Object.keys(old.settings).sort(), 'the bill rule is not inside the Kitty settings');
+    assert.deepEqual(chosen.body.slabs.diamond[1], { threshold_pct: 9, rate: 0.4, rate_type: 'pct' }, 'a slab row keeps its three fields');
+    const kept = await stored(month);
+    assert.deepEqual(kept, { slabs: [['diamond', 1, 'showroom_share'], ['diamond', 2, 'showroom_share'], ['kitty', 1, 'own_target']], rule: billRule() });
+
+    /* A save that leaves either one out would wipe it: refused inside the transaction, rolled back, nothing written. */
+    const recorder = recordStatements();
+    try {
+        for (const config of [old, { ...old, slabBasis: SHARE }, { ...old, kittyBill: billRule() }, { ...old, slabBasis: { antique: 'own_target' }, kittyBill: billRule() }]) {
+            const reply = await save(config);
+            assert.equal(reply.status, 422, JSON.stringify(reply.body));
+            assert.deepEqual(reply.body, NOT_LOADED);
+        }
+        assert.deepEqual(recorder.statements.filter((sql) => /^\s*(DELETE|INSERT|UPDATE)\b/i.test(sql)), []);
+        assert.equal(recorder.statements.filter((sql) => sql === 'ROLLBACK').length, 4);
+        assert.equal(recorder.statements.includes('COMMIT'), false);
+    } finally { recorder.restore(); }
+    assert.deepEqual(await stored(month), kept);
+    /* A head that is not named is "unchanged" too, and Antique is still on the default.
+       The admin sends the rule back as it was shown, so the save goes through and the rule is kept. */
+    const partial = await save({ ...old, slabBasis: { diamond: 'showroom_share' }, kittyBill: billRule() });
+    assert.equal(partial.status, 200, JSON.stringify(partial.body));
+    assert.deepEqual(await stored(month), kept);
+    /* An admin's save that would change the rule, switch it off or clear it is refused whole. */
+    for (const kittyBill of [billRule({ amount_diamond: 500 }), billRule({ min_share_pct: 49.99 }), billRule({ enabled: false }), null]) {
+        const reply = await save({ ...old, slabBasis: OWN, kittyBill });
+        assert.deepEqual([reply.status, reply.body], [403, SUPER_ADMIN_ONLY], JSON.stringify(kittyBill));
+    }
+    assert.deepEqual(await stored(month), kept, 'not the rule, and not the basis sent with it either');
+
+    /* Next month has nothing saved and shows this month's config, choices included. */
+    const copied = await call(getIncentive, { query: { month: next } });
+    assert.deepEqual([copied.body.source, copied.body.slabBasis, copied.body.kittyBill], ['last_month', SHARE, billRule()]);
+    /* The refused save writes no config. The month's header row in targets.schemes may exist afterwards: every
+       targets save creates it before its transaction, and an empty one still reads as "nothing saved". */
+    assert.deepEqual((await save(old, next)).body, NOT_LOADED, 'what the admin was shown cannot be dropped by a save that never saw it');
+    assert.deepEqual(await stored(next), { slabs: [], rule: null });
+    /* An admin's first save of the new month cannot drop last month's rule... */
+    assert.deepEqual((await save({ ...old, slabBasis: OWN, kittyBill: null }, next)).body, SUPER_ADMIN_ONLY);
+    assert.deepEqual(await stored(next), { slabs: [], rule: null });
+    /* ...and with the rule as it was shown, the save carries that rule into the month unchanged. The basis is the admin's to choose. */
+    const carried = await save({ ...old, slabBasis: OWN, kittyBill: copied.body.kittyBill }, next);
+    assert.equal(carried.status, 200, JSON.stringify(carried.body));
+    assert.deepEqual([carried.body.source, carried.body.slabBasis, carried.body.kittyBill], ['saved', OWN, billRule()]);
+    assert.deepEqual((await stored(next)).rule, billRule());
+    /* A Super admin's explicit choice for the new month is accepted, and may differ from last month's. */
+    const fresh = await save({ ...old, slabBasis: OWN, kittyBill: null }, next, superAdmin);
+    assert.equal(fresh.status, 200, JSON.stringify(fresh.body));
+    assert.deepEqual([fresh.body.source, fresh.body.slabBasis, fresh.body.kittyBill], ['saved', OWN, null]);
+    assert.equal((await save(old, next)).status, 200, 'with the month on the defaults the old payload is harmless again');
+    assert.deepEqual(await stored(month), kept, 'last month is untouched');
+
+    /* Switched off is still a stored rule; null clears it. Both are a Super admin's to do. */
+    assert.equal((await save({ ...old, slabBasis: SHARE, kittyBill: billRule({ enabled: false }) }, month, superAdmin)).status, 200);
+    assert.equal((await stored(month)).rule.enabled, false);
+    assert.deepEqual((await save({ ...old, slabBasis: SHARE })).body, NOT_LOADED, 'a rule that is off would still be lost');
+    const cleared = await save({ ...old, slabBasis: OWN, kittyBill: null }, month, superAdmin);
+    assert.equal(cleared.status, 200, JSON.stringify(cleared.body));
+    assert.deepEqual(await stored(month), { slabs: [['diamond', 1, 'own_target'], ['diamond', 2, 'own_target'], ['kitty', 1, 'own_target']], rule: null });
+    assert.equal((await save(old)).status, 200);
+
+    /* Each change of only these two parts is on the month's history, with both states. */
+    const trail = await snapshot(`SELECT e.before_state, e.after_state FROM audit.entity_change_events e JOIN targets.schemes sc ON sc.id = e.entity_id
+        WHERE e.entity_type = 'incentive_config' AND sc.period_month = $1::date ORDER BY e.id`, [`${month}-01`]);
+    assert.equal(trail.length, 4, 'first save, the two choices, the rule switched off, both cleared; saving the same again is not an edit');
+    const basisOf = (state) => state.slabs.map((row) => [row.head_slug, row.tier, row.basis]);
+    assert.deepEqual([basisOf(trail[1].before_state), trail[1].before_state.settings.kitty_bill],
+        [[['diamond', 1, 'own_target'], ['diamond', 2, 'own_target'], ['kitty', 1, 'own_target']], null]);
+    assert.deepEqual([basisOf(trail[1].after_state), trail[1].after_state.settings.kitty_bill], [kept.slabs, billRule()]);
+    assert.equal(trail[2].after_state.settings.kitty_bill.enabled, false);
+    assert.deepEqual(trail[3].before_state, trail[2].after_state);
+    assert.deepEqual([basisOf(trail[3].after_state), trail[3].after_state.settings.kitty_bill], [basisOf(trail[1].before_state), null]);
 });
 
 /* ───────────────────────── stubbed database ───────────────────────── */
@@ -739,4 +875,468 @@ test('RSO rows for one emp code merge as before, and the earlier row lists exact
         // Row 1's kitty target is not named by row 3, so it still saves, exactly as it did before W1-08.
         assert.deepEqual(upserts[1].values, [13, 'E:401', 'sale', 'salary_multiple', 7, null, 84000, 13, 'E:401', 'kitty', 'salary_multiple', 2, null, 20000]);
     } finally { pool.query = query; pool.connect = connect; }
+});
+
+/* ── Owner 9-Oct-2026: "Slab picked by" and "Kitty on bill" (see the PG test above) ── */
+
+test('RSO incentive: a "Slab picked by" or "Kitty on bill" value that is not valid is refused naming the field, before any database call', async () => {
+    const base = { settings: {}, slabs: { diamond: [] }, tagBonuses: [], gates: [], specialTags: [] };
+    const calls = await withoutDatabase(async () => {
+        const expect400 = async (config, expected) => {
+            const reply = await call(saveIncentive, { body: { month: '2001-08', config: { ...base, ...config } } });
+            assert.equal(reply.status, 400, JSON.stringify(reply.body));
+            assert.equal(reply.body.code, 'INVALID_TARGET_INPUT');
+            for (const [key, value] of Object.entries(expected)) assert.deepEqual(reply.body[key], value, `${key} of ${JSON.stringify(config)}`);
+        };
+        /* Slab picked by: an object naming Diamond and / or Antique, each own_target or showroom_share. */
+        for (const slabBasis of [null, ['showroom_share'], 'showroom_share', 1]) {
+            await expect400({ slabBasis }, { list: 'slabBasis', message: 'Slab picked by is not a valid entry.' });
+        }
+        await expect400({ slabBasis: { kitty: 'showroom_share' } },
+            { list: 'slabBasis', head_slug: 'kitty', field: 'head_slug', message: 'Slab picked by: only Diamond and Antique have this choice.' });
+        await expect400({ slabBasis: { diamond: 'showroom_share', antique: 'store_share' } },
+            { list: 'slabBasis', head_slug: 'antique', field: 'basis', message: 'Antique: slab picked by must be own_target or showroom_share.' });
+        for (const diamond of [true, null, '', 'SHOWROOM_SHARE']) await expect400({ slabBasis: { diamond } }, { list: 'slabBasis', head_slug: 'diamond', field: 'basis' });
+
+        /* Kitty on bill: null clears it; anything else must be the complete rule. */
+        for (const kittyBill of [[], 'on', true, 50]) await expect400({ kittyBill }, { list: 'kittyBill', message: 'Kitty on bill is not a valid entry.' });
+        for (const min_share_pct of ['', '  ', null, undefined, 'half', true, Number.NaN]) {
+            await expect400({ kittyBill: billRule({ min_share_pct }) },
+                { list: 'kittyBill', field: 'min_share_pct', message: 'Kitty on bill: minimum Kitty share % must be a number.' });
+        }
+        for (const min_share_pct of [0, '0', -5]) {
+            await expect400({ kittyBill: billRule({ min_share_pct }) },
+                { list: 'kittyBill', field: 'min_share_pct', message: 'Kitty on bill: minimum Kitty share % must be more than 0.' });
+        }
+        await expect400({ kittyBill: billRule({ min_share_pct: 1e6 }) }, { field: 'min_share_pct', message: 'Kitty on bill: minimum Kitty share % is too large.' });
+        for (const [cls, label] of [['gold_plain', 'Gold Plain'], ['antique', 'Antique'], ['diamond', 'Diamond']]) {
+            const field = `amount_${cls}`;
+            for (const blank of ['', null, undefined, '25 rupees', {}]) {
+                await expect400({ kittyBill: billRule({ [field]: blank }) }, { list: 'kittyBill', field, message: `Kitty on bill: ${label} bill amount must be a number.` });
+            }
+            await expect400({ kittyBill: billRule({ [field]: -1 }) }, { list: 'kittyBill', field, message: `Kitty on bill: ${label} bill amount cannot be negative.` });
+            await expect400({ kittyBill: billRule({ [field]: 1e10 }) }, { list: 'kittyBill', field, message: `Kitty on bill: ${label} bill amount is too large.` });
+        }
+        for (const mix of [null, undefined, [], 'gold_plain']) {
+            await expect400({ kittyBill: billRule({ mix }) }, { list: 'kittyBill', field: 'mix', message: 'Kitty on bill: the table of which rate a bill gets is missing.' });
+        }
+        const { 'gold_plain+diamond+antique': _all, ...sixMixes } = BILL_RULE.mix;
+        await expect400({ kittyBill: billRule({ mix: sixMixes }) },
+            { list: 'kittyBill', field: 'mix', mix: 'gold_plain+diamond+antique', message: 'Kitty on bill: choose the rate for a Gold Plain + Diamond + Antique bill.' });
+        for (const rate of ['others', 'Diamond', '', null, 100]) {
+            await expect400({ kittyBill: billRule({ mix: { ...BILL_RULE.mix, 'diamond+antique': rate } }) }, { list: 'kittyBill', field: 'mix', mix: 'diamond+antique' });
+        }
+        for (const others_as of ['count', '', null, undefined, true]) {
+            await expect400({ kittyBill: billRule({ others_as }) }, { list: 'kittyBill', field: 'others_as', message: 'Kitty on bill: Others items must be ignore or gold_plain.' });
+        }
+        /* Switched off, the rule is still stored whole, so it is checked the same. */
+        await expect400({ kittyBill: billRule({ enabled: false, amount_diamond: '' }) }, { list: 'kittyBill', field: 'amount_diamond' });
+        /* The lists a save replaces are still checked first. */
+        const reply = await call(saveIncentive, { body: { month: '2001-08', config: { settings: {}, slabs: {}, tagBonuses: [], specialTags: [], slabBasis: null, kittyBill: [] } } });
+        assert.deepEqual([reply.status, reply.body], [422, NOT_LOADED]);
+    });
+    assert.equal(calls, 0);
+});
+
+/** A scripted database for RSO incentive saves of month 2001-09 (scheme 30).
+ *  `current` is that month's stored config as the locked before-state reads
+ *  return it; `previous` is 2001-08's (scheme 29), or null for no such month. */
+const incentiveDb = ({ current = {}, previous = null } = {}) => {
+    const calls = [];
+    const original = { query: pool.query, connect: pool.connect };
+    const run = (via) => async (sql, params = []) => {
+        const text = String(sql?.text ?? sql);
+        calls.push({ via, sql: text, params });
+        if (/FROM targets\.schemes WHERE period_month/.test(text)) {
+            if (params[0] === '2001-09-01') return { rows: [{ id: 30, status: 'draft' }] };
+            return { rows: previous && params[0] === '2001-08-01' ? [{ id: 29, status: 'draft' }] : [] };
+        }
+        if (!/^\s*SELECT/.test(text)) return { rows: [], rowCount: 0 };
+        const state = (params[0] === 29 ? previous : current) || {};
+        if (/FROM targets\.incentive_slabs/.test(text)) return { rows: state.slabs || [] };
+        if (/FROM targets\.incentive_settings/.test(text)) return { rows: state.settings ? [state.settings] : [] };
+        if (/FROM targets\.incentive_gates/.test(text)) return { rows: state.gates || [] };
+        return { rows: [], rowCount: 0 };
+    };
+    pool.query = run('pool');
+    pool.connect = async () => ({ query: run('client'), release: (error) => { calls.push({ via: 'release', sql: 'RELEASE', params: [error] }); } });
+    const client = () => calls.filter((c) => c.via === 'client');
+    return {
+        calls, client,
+        writes: () => client().filter((c) => /^\s*(DELETE|INSERT|UPDATE)\b/.test(c.sql)),
+        slabInserts: () => client().filter((c) => /INSERT INTO targets\.incentive_slabs/.test(c.sql)).map((c) => [c.params[1], c.params[2], c.params.at(-1)]),
+        storedRule: () => client().find((c) => /INSERT INTO targets\.incentive_settings/.test(c.sql)).params[7],
+        restore: () => { pool.query = original.query; pool.connect = original.connect; },
+    };
+};
+const SETTINGS_ROW = { kitty_basis: 'gross', kitty_from_instalment: 6, premature_on_net: true, kitty_negative_deduct_pct: '10.00000000', kitty_periods_count: 1, kitty_negative_basis: 'fixed_pct', kitty_bill: null };
+const slabRow = (head, tier, basis) => ({ head_slug: head, tier, threshold_pct: `${tier - 1}.00000000`, rate: '1.00000000', rate_type: 'pct', basis, note: null });
+const OLD_PAYLOAD = {
+    settings: { kitty_basis: 'gross' }, tagBonuses: [], gates: [], specialTags: [],
+    slabs: { diamond: [{ threshold_pct: 0, rate: 1 }, { threshold_pct: 9, rate: 2 }], antique: [{ threshold_pct: 0, rate: 1 }], kitty: [{ threshold_pct: 0, rate: 3 }] },
+};
+const saveSeptember = (config, user = admin) => call(saveIncentive, { user, body: { month: '2001-09', config } });
+const BASIS_OWN = Object.freeze({ diamond: 'own_target', antique: 'own_target' });
+/** A month's stored config holding this bill rule (null = none). */
+const withRule = (kitty_bill, slabs = [slabRow('diamond', 1, 'own_target')]) => ({ slabs, settings: { ...SETTINGS_ROW, kitty_bill } });
+
+test('RSO incentive: a save without "Slab picked by" or the bill rule is refused inside the transaction, and rolled back, when the month\'s stored config uses them (scripted database)', async () => {
+    for (const [label, current, config] of [
+        ['a showroom-share Diamond ladder', { slabs: [slabRow('diamond', 1, 'showroom_share'), slabRow('diamond', 2, 'showroom_share')], settings: SETTINGS_ROW }, OLD_PAYLOAD],
+        ['a showroom-share Antique ladder', { slabs: [slabRow('antique', 1, 'showroom_share')], settings: SETTINGS_ROW }, OLD_PAYLOAD],
+        ['a saved bill rule', { slabs: [slabRow('diamond', 1, 'own_target')], settings: { ...SETTINGS_ROW, kitty_bill: billRule() } }, OLD_PAYLOAD],
+        /* The month's plan is its list rows (owner 9-Oct-2026); one Kitty slab row is a plan, and the rule saved with it is the month's. */
+        ['a saved bill rule that is switched off', withRule(billRule({ enabled: false }), [slabRow('kitty', 1, 'own_target')]), OLD_PAYLOAD],
+        ['a bill rule, with only the basis sent', withRule(billRule(), [slabRow('kitty', 1, 'own_target')]), { ...OLD_PAYLOAD, slabBasis: { diamond: 'own_target', antique: 'own_target' } }],
+        ['a bill rule beside a gate only', { gates: [{ head_slug: 'kitty', staff_class: 'rso', gate_metric: 'collection', gate_category: null, threshold_pct: '75.00000000', slabs_down: 1, direction: 'down', note: null }],
+            settings: { ...SETTINGS_ROW, kitty_bill: billRule() } }, OLD_PAYLOAD],
+        ['a showroom-share ladder, with only the rule sent', { slabs: [slabRow('antique', 1, 'showroom_share')], settings: SETTINGS_ROW }, { ...OLD_PAYLOAD, kittyBill: null }],
+        ['a showroom-share Antique ladder, with only Diamond named', { slabs: [slabRow('antique', 1, 'showroom_share')], settings: SETTINGS_ROW },
+            { ...OLD_PAYLOAD, slabBasis: { diamond: 'own_target' }, kittyBill: null }],
+    ]) {
+        const db = incentiveDb({ current, previous: { slabs: [slabRow('kitty', 1, 'own_target')] } });
+        try {
+            const reply = await saveSeptember(config);
+            assert.deepEqual([reply.status, reply.body], [422, NOT_LOADED], label);
+            const tx = db.client().map((c) => c.sql);
+            assert.equal(tx[0], 'BEGIN', label);
+            assert.equal(tx.at(-1), 'ROLLBACK', `${label}: rolled back`);
+            assert.equal(tx.filter((sql) => /FOR UPDATE/.test(sql)).length, 5, `${label}: decided on the locked before-state`);
+            assert.deepEqual(db.writes(), [], `${label}: nothing deleted or written`);
+            assert.deepEqual(db.calls.filter((c) => c.via === 'release').map((c) => c.params), [[undefined]], `${label}: the connection goes back to the pool`);
+            assert.equal(db.calls.some((c) => c.params[0] === 29 || c.params[0] === '2001-08-01'), false, `${label}: a month with its own config never looks at last month`);
+        } finally { db.restore(); }
+    }
+});
+
+test('RSO incentive: with nothing stored for the month, a save without the two parts follows last month\'s config exactly as GET shows it (scripted database)', async () => {
+    /* Last month's ladder is on showroom share, or it has a bill rule: GET showed
+       that to the admin, so a save that never saw it is refused. The read of
+       last month runs on the transaction's own connection. */
+    for (const [label, previous] of [
+        ['showroom share', { slabs: [slabRow('diamond', 1, 'showroom_share')], settings: SETTINGS_ROW }],
+        ['a bill rule', { slabs: [slabRow('kitty', 1, 'own_target')], settings: { ...SETTINGS_ROW, kitty_bill: billRule() } }],
+        ['a bill rule beside a gate only', { gates: [{ head_slug: 'kitty', gate_metric: 'collection', gate_category: null, threshold_pct: '75.00000000', slabs_down: 1, direction: 'down' }],
+            settings: { ...SETTINGS_ROW, kitty_bill: billRule() } }],
+    ]) {
+        const db = incentiveDb({ previous });
+        try {
+            const reply = await saveSeptember(OLD_PAYLOAD);
+            assert.deepEqual([reply.status, reply.body], [422, NOT_LOADED], label);
+            assert.deepEqual(db.writes(), [], `${label}: nothing written`);
+            assert.equal(db.client().at(-1).sql, 'ROLLBACK', label);
+            const lastMonth = db.calls.filter((c) => c.params[0] === 29);
+            assert.equal(lastMonth.length, 5, `${label}: last month's five lists were read`);
+            assert.ok(lastMonth.every((c) => c.via === 'client' && !/FOR UPDATE/.test(c.sql)), `${label}: on the transaction's connection, without locking another month`);
+        } finally { db.restore(); }
+    }
+
+    /* Last month on the defaults, last month with nothing but a Kitty settings
+       row (GET does not copy that forward either), or no last month at all:
+       the old payload saves, on own_target and with no rule. */
+    for (const [label, previous] of [
+        ['defaults', { slabs: [slabRow('diamond', 1, 'own_target'), slabRow('kitty', 1, 'own_target')], settings: SETTINGS_ROW }],
+        ['settings only', { settings: { ...SETTINGS_ROW, kitty_bill: billRule() } }],
+        ['no last month', null],
+    ]) {
+        const db = incentiveDb({ previous });
+        try {
+            const reply = await saveSeptember(OLD_PAYLOAD);
+            assert.equal(reply.status, 200, `${label}: ${JSON.stringify(reply.body)}`);
+            assert.deepEqual(db.slabInserts(), [['diamond', 1, 'own_target'], ['diamond', 2, 'own_target'], ['antique', 1, 'own_target'], ['kitty', 1, 'own_target']], label);
+            assert.equal(db.storedRule(), null, `${label}: no rule is stored`);
+            assert.equal(db.client().at(-1).sql, 'COMMIT', label);
+        } finally { db.restore(); }
+    }
+});
+
+test('RSO incentive: what a Super admin\'s save carries is what is written - the basis on every slab row of its head, the bill rule whole - and a head it does not name is left on the default only when it is on the default (scripted database)', async () => {
+    const stored = { slabs: [slabRow('diamond', 1, 'showroom_share'), slabRow('antique', 1, 'showroom_share')], settings: { ...SETTINGS_ROW, kitty_bill: billRule() } };
+    const sent = { ...OLD_PAYLOAD, slabBasis: { diamond: 'showroom_share', antique: 'own_target' },
+        kittyBill: billRule({ min_share_pct: '40', amount_gold_plain: '30', others_as: 'gold_plain', enabled: 'yes', mix: { ...BILL_RULE.mix, extra: 'diamond' } }) };
+    let db = incentiveDb({ current: stored, previous: { slabs: [slabRow('diamond', 1, 'showroom_share')] } });
+    try {
+        const reply = await saveSeptember(sent, superAdmin);
+        assert.equal(reply.status, 200, JSON.stringify(reply.body));
+        assert.deepEqual(db.slabInserts(), [['diamond', 1, 'showroom_share'], ['diamond', 2, 'showroom_share'], ['antique', 1, 'own_target'], ['kitty', 1, 'own_target']],
+            'Kitty and Collection have no such choice');
+        assert.deepEqual(JSON.parse(db.storedRule()), billRule({ enabled: false, min_share_pct: 40, amount_gold_plain: 30, others_as: 'gold_plain' }),
+            'stored as the complete normalised rule; on only when literally true');
+        const settingsInsert = db.client().find((c) => /INSERT INTO targets\.incentive_settings/.test(c.sql));
+        assert.match(settingsInsert.sql, /kitty_bill=EXCLUDED\.kitty_bill/, 'a later save replaces or clears the stored rule');
+        assert.equal(db.calls.some((c) => c.params[0] === 29 || c.params[0] === '2001-08-01'), false, 'a complete payload needs no look at last month');
+        assert.equal(db.client().at(-1).sql, 'COMMIT');
+    } finally { db.restore(); }
+
+    /* null clears the rule. Diamond is not named, and is on the default here, so it stays there. */
+    db = incentiveDb({ current: { slabs: [slabRow('diamond', 1, 'own_target'), slabRow('antique', 1, 'showroom_share')], settings: { ...SETTINGS_ROW, kitty_bill: billRule() } } });
+    try {
+        const reply = await saveSeptember({ ...OLD_PAYLOAD, slabBasis: { antique: 'showroom_share' }, kittyBill: null }, superAdmin);
+        assert.equal(reply.status, 200, JSON.stringify(reply.body));
+        assert.deepEqual(db.slabInserts(), [['diamond', 1, 'own_target'], ['diamond', 2, 'own_target'], ['antique', 1, 'showroom_share'], ['kitty', 1, 'own_target']]);
+        assert.equal(db.storedRule(), null);
+    } finally { db.restore(); }
+
+    /* A Super admin also creates the rule where the month has none, with no look at last month. */
+    db = incentiveDb({ current: { slabs: [slabRow('diamond', 1, 'own_target')], settings: SETTINGS_ROW }, previous: { slabs: [slabRow('kitty', 1, 'own_target')] } });
+    try {
+        const reply = await saveSeptember({ ...OLD_PAYLOAD, slabBasis: BASIS_OWN, kittyBill: billRule({ enabled: false }) }, superAdmin);
+        assert.equal(reply.status, 200, JSON.stringify(reply.body));
+        assert.deepEqual(JSON.parse(db.storedRule()), billRule({ enabled: false }));
+        assert.equal(db.calls.some((c) => c.params[0] === 29 || c.params[0] === '2001-08-01'), false);
+    } finally { db.restore(); }
+});
+
+/* ── Owner 9-Oct-2026: "Kitty on bill" is a Super admin's alone ──
+   "25,50,100 ye amount bhi m dal pau Super admin only", then "the whole
+   Kitty on bill section". An admin keeps every other right on the page. The
+   rule an admin's save stores is the month's effective rule from before the
+   save: the month's own when it has a config, else last month's when that
+   fallback applies, else none. So an admin can never create, alter, switch
+   or clear one, and a payload that tries is refused whole. */
+
+test('RSO incentive: an admin\'s save that would create, change, switch off or clear the Kitty on bill rule is refused (403) inside the transaction and rolled back, with nothing written (scripted database)', async () => {
+    const complete = (kittyBill) => ({ ...OLD_PAYLOAD, slabBasis: BASIS_OWN, kittyBill });
+    const lastMonth = { slabs: [slabRow('kitty', 1, 'own_target')], settings: { ...SETTINGS_ROW, kitty_bill: billRule() } };
+    for (const [label, state, kittyBill] of [
+        ['an amount changed', { current: withRule(billRule()) }, billRule({ amount_diamond: 500 })],
+        ['an amount changed to 0', { current: withRule(billRule()) }, billRule({ amount_gold_plain: 0 })],
+        ['the minimum share changed', { current: withRule(billRule()) }, billRule({ min_share_pct: '49.99' })],
+        ['switched off', { current: withRule(billRule()) }, billRule({ enabled: false })],
+        ['switched on', { current: withRule(billRule({ enabled: false })) }, billRule()],
+        ['one mix mapped elsewhere', { current: withRule(billRule()) }, billRule({ mix: { ...BILL_RULE.mix, 'gold_plain+diamond': 'diamond' } })],
+        ['Others items counted', { current: withRule(billRule()) }, billRule({ others_as: 'gold_plain' })],
+        ['cleared', { current: withRule(billRule()) }, null],
+        ['cleared while switched off', { current: withRule(billRule({ enabled: false })) }, null],
+        ['created where the month has none', { current: withRule(null) }, billRule()],
+        ['created switched off', { current: withRule(null) }, billRule({ enabled: false })],
+        ['created in a month with nothing stored and no last month', {}, billRule()],
+        ['last month\'s rule cleared on the first save of the month', { previous: lastMonth }, null],
+        ['last month\'s rule changed on the first save of the month', { previous: lastMonth }, billRule({ amount_antique: 75 })],
+        /* A Kitty settings row alone is not copied forward (GET shows no rule), so this is creating one. */
+        ['created where last month has only a settings row', { previous: { settings: { ...SETTINGS_ROW, kitty_bill: billRule() } } }, billRule()],
+    ]) {
+        const db = incentiveDb(state);
+        try {
+            const reply = await saveSeptember(complete(kittyBill));
+            assert.deepEqual([reply.status, reply.body], [403, SUPER_ADMIN_ONLY], label);
+            const tx = db.client().map((c) => c.sql);
+            assert.equal(tx[0], 'BEGIN', label);
+            assert.equal(tx.at(-1), 'ROLLBACK', `${label}: rolled back`);
+            assert.equal(tx.includes('COMMIT'), false, label);
+            assert.equal(tx.filter((sql) => /FOR UPDATE/.test(sql)).length, 5, `${label}: decided on the locked before-state`);
+            assert.deepEqual(db.writes(), [], `${label}: nothing deleted or written`);
+            assert.deepEqual(db.calls.filter((c) => c.via === 'release').map((c) => c.params), [[undefined]], `${label}: the connection goes back to the pool`);
+        } finally { db.restore(); }
+    }
+});
+
+test('RSO incentive: an admin\'s save that sends the rule back as it was shown is saved with the rest of the page, and the stored rule is the one from before the save (scripted database)', async () => {
+    const SHARE = { diamond: 'showroom_share', antique: 'own_target' };
+    for (const [label, rule, sent] of [
+        ['a rule that is on', billRule(), billRule()],
+        /* As a page sends it: numbers as typed text, keys the server does not know. */
+        ['numbers sent as text', billRule(), billRule({ min_share_pct: ' 50 ', amount_gold_plain: '25', amount_antique: '50.0', amount_diamond: '1e2', mix: { ...BILL_RULE.mix, extra: 'diamond' }, note: 'x' })],
+        ['a rule that is off', billRule({ enabled: false, min_share_pct: 49.99, others_as: 'gold_plain' }), billRule({ enabled: false, min_share_pct: '49.99', others_as: 'gold_plain' })],
+        ['no rule', null, null],
+    ]) {
+        const db = incentiveDb({ current: withRule(rule), previous: { slabs: [slabRow('diamond', 1, 'showroom_share')], settings: { ...SETTINGS_ROW, kitty_bill: billRule({ amount_diamond: 999 }) } } });
+        try {
+            /* The admin moves Diamond to showroom share in the same save: that part is theirs. */
+            const reply = await saveSeptember({ ...OLD_PAYLOAD, slabBasis: SHARE, kittyBill: sent });
+            assert.equal(reply.status, 200, `${label}: ${JSON.stringify(reply.body)}`);
+            assert.deepEqual(db.slabInserts(), [['diamond', 1, 'showroom_share'], ['diamond', 2, 'showroom_share'], ['antique', 1, 'own_target'], ['kitty', 1, 'own_target']], label);
+            assert.deepEqual(db.storedRule() === null ? null : JSON.parse(db.storedRule()), rule, `${label}: the rule is kept`);
+            assert.equal(db.client().at(-1).sql, 'COMMIT', label);
+            assert.equal(db.calls.some((c) => c.params[0] === 29 || c.params[0] === '2001-08-01'), false, `${label}: a month with its own config never looks at last month`);
+        } finally { db.restore(); }
+    }
+
+    /* What is written is the stored rule itself, not the payload's copy of it:
+       a stored rule holding a number as text reads as the same rule and stays
+       exactly as it was. */
+    const asText = { ...billRule(), min_share_pct: '50', amount_diamond: '100.00' };
+    const db = incentiveDb({ current: withRule(asText) });
+    try {
+        const reply = await saveSeptember({ ...OLD_PAYLOAD, slabBasis: BASIS_OWN, kittyBill: billRule() });
+        assert.equal(reply.status, 200, JSON.stringify(reply.body));
+        assert.deepEqual(JSON.parse(db.storedRule()), asText);
+    } finally { db.restore(); }
+});
+
+test('RSO incentive: an admin\'s first save of a month that has nothing stored carries last month\'s Kitty on bill rule into it unchanged; without that fallback there is no rule to carry (scripted database)', async () => {
+    const lastRule = billRule({ min_share_pct: 60, amount_gold_plain: 30, others_as: 'gold_plain' });
+    /* GET showed last month's config (source last_month), and the page sends the rule back as shown. */
+    let db = incentiveDb({ previous: { slabs: [slabRow('kitty', 1, 'own_target')], settings: { ...SETTINGS_ROW, kitty_bill: lastRule } } });
+    try {
+        const reply = await saveSeptember({ ...OLD_PAYLOAD, slabBasis: BASIS_OWN, kittyBill: lastRule });
+        assert.equal(reply.status, 200, JSON.stringify(reply.body));
+        assert.deepEqual(JSON.parse(db.storedRule()), lastRule, 'last month\'s rule is written into the month');
+        assert.equal(db.client().at(-1).sql, 'COMMIT');
+        /* Inside the transaction (the answer the save returns reads the config again afterwards, on the pool). */
+        const lastMonth = db.client().filter((c) => c.params[0] === 29);
+        assert.equal(lastMonth.length, 5, 'last month\'s five lists were read on the transaction\'s connection');
+        assert.ok(lastMonth.every((c) => !/FOR UPDATE/.test(c.sql)), 'without locking another month');
+        assert.ok(db.client().findIndex((c) => c.params[0] === 29) < db.client().findIndex((c) => /^\s*DELETE/.test(c.sql)), 'before anything is deleted');
+    } finally { db.restore(); }
+
+    /* Last month's rule is switched off: it is still last month's rule, and still carried. */
+    db = incentiveDb({ previous: { slabs: [slabRow('kitty', 1, 'own_target')], settings: { ...SETTINGS_ROW, kitty_bill: billRule({ enabled: false }) } } });
+    try {
+        assert.equal((await saveSeptember({ ...OLD_PAYLOAD, slabBasis: BASIS_OWN, kittyBill: billRule({ enabled: false }) })).status, 200);
+        assert.deepEqual(JSON.parse(db.storedRule()), billRule({ enabled: false }));
+    } finally { db.restore(); }
+
+    /* No rule to carry: last month has none, last month has only a Kitty
+       settings row (GET does not copy that forward), or there is no last
+       month. The admin sends null, as shown, and no rule is stored. */
+    for (const [label, previous] of [
+        ['last month without a rule', { slabs: [slabRow('diamond', 1, 'own_target')], settings: SETTINGS_ROW }],
+        ['settings only', { settings: { ...SETTINGS_ROW, kitty_bill: billRule() } }],
+        ['no last month', null],
+    ]) {
+        db = incentiveDb({ previous });
+        try {
+            const reply = await saveSeptember({ ...OLD_PAYLOAD, slabBasis: BASIS_OWN, kittyBill: null });
+            assert.equal(reply.status, 200, `${label}: ${JSON.stringify(reply.body)}`);
+            assert.equal(db.storedRule(), null, `${label}: no rule is stored`);
+        } finally { db.restore(); }
+    }
+});
+
+const SETTING_KEYS = ['kitty_basis', 'kitty_from_instalment', 'premature_on_net', 'kitty_negative_deduct_pct', 'kitty_periods_count', 'kitty_negative_basis'];
+/** GET the RSO incentive config of 2001-09 from a scripted database (see incentiveDb), with the shape every answer must have. */
+const readSeptember = async (state) => {
+    const db = incentiveDb(state);
+    try {
+        const reply = await call(getIncentive, { query: { month: '2001-09' } });
+        assert.equal(reply.status, 200, JSON.stringify(reply.body));
+        assert.deepEqual(Object.keys(reply.body.settings), SETTING_KEYS, 'settings keeps exactly its six keys');
+        assert.deepEqual(Object.keys(reply.body.slabBasis).sort(), ['antique', 'diamond']);
+        for (const row of Object.values(reply.body.slabs).flat()) assert.deepEqual(Object.keys(row), ['threshold_pct', 'rate', 'rate_type'], 'a slab row keeps its three fields');
+        assert.equal(db.calls.every((c) => c.via === 'pool'), true, 'a read takes no transaction');
+        return reply.body;
+    } finally { db.restore(); }
+};
+
+test('RSO incentive: GET returns "Slab picked by" for both heads and the bill rule (or null) from whichever source it shows - saved, last month or the template - and never inside settings (scripted database)', async () => {
+    const OWN = { diamond: 'own_target', antique: 'own_target' };
+    const read = readSeptember;
+
+    /* Saved: read from each head's tier-1 row; Kitty has no such choice. */
+    const saved = await read({ current: { slabs: [slabRow('antique', 1, 'own_target'), slabRow('diamond', 1, 'showroom_share'), slabRow('diamond', 2, 'showroom_share'),
+        slabRow('kitty', 1, 'showroom_share')], settings: { ...SETTINGS_ROW, kitty_bill: billRule() } } });
+    assert.deepEqual([saved.source, saved.slabBasis, saved.kittyBill], ['saved', { diamond: 'showroom_share', antique: 'own_target' }, billRule()]);
+    /* Saved with a plan row that is not a slab (a gate only): the month is saved, its rule is its own,
+       and with no ladder of its own the template ladders are shown, which are the old plan. */
+    const gateOnly = await read({ current: { gates: [{ head_slug: 'kitty', gate_metric: 'collection', gate_category: null, threshold_pct: '75.00000000', slabs_down: 1, direction: 'down' }],
+        settings: { ...SETTINGS_ROW, kitty_bill: billRule({ enabled: false }) } }, previous: { slabs: [slabRow('diamond', 1, 'showroom_share')] } });
+    assert.deepEqual([gateOnly.source, gateOnly.slabBasis, gateOnly.kittyBill], ['saved', OWN, billRule({ enabled: false })]);
+    assert.deepEqual(gateOnly.slabs.diamond.map((row) => row.threshold_pct), [0, 50, 100], 'the template Diamond ladder is the old one');
+    /* Nothing saved for the month: last month's choices travel with last month's lists. */
+    const copied = await read({ previous: { slabs: [slabRow('diamond', 1, 'own_target'), slabRow('antique', 1, 'showroom_share')], settings: { ...SETTINGS_ROW, kitty_bill: billRule() } } });
+    assert.deepEqual([copied.source, copied.slabBasis, copied.kittyBill], ['last_month', { diamond: 'own_target', antique: 'showroom_share' }, billRule()]);
+    /* Nothing anywhere: the template, on the old basis and with no rule. */
+    const template = await read({});
+    assert.deepEqual([template.source, template.slabBasis, template.kittyBill], ['default', OWN, null]);
+    assert.deepEqual(template.slabs.antique.map((row) => [row.threshold_pct, row.rate]), [[0, 0.1], [50, 0.2], [100, 0.35], [150, 0.5]], 'the template is not the October ladder');
+});
+
+/* ── Owner 9-Oct-2026 ("Dono kar do"): a month's plan is saved only when it has a list row of its own ──
+   The RSO targets Excel import writes a settings row to carry the Kitty
+   periods count, and Finalize used to insert a bare one. Such a month read as
+   "saved" and ran on the template ladders with no gates, no tag bonus and no
+   bill rule, with nobody having chosen that. It is now read like a month with
+   nothing saved: last month's plan when last month has one, else the
+   template, keeping ONE value of its own, the Kitty periods count (the value
+   those writers set, and the one the Kitty sync reads for the month). */
+
+test('RSO incentive: a month with nothing but a settings row is not saved - GET shows last month\'s plan, or the template, with the month\'s own Kitty periods count and nothing else from that row (scripted database)', async () => {
+    const gate = { head_slug: 'diamond', gate_metric: 'store_total_sale', gate_category: null, threshold_pct: '80.00000000', slabs_down: 1, direction: 'down' };
+    /* The month's own row: 3 Kitty periods, as typed in the import. Its other columns are not the month's plan, whatever they hold. */
+    const ownRow = { kitty_basis: 'net_after_refund', kitty_from_instalment: 6, premature_on_net: true, kitty_negative_deduct_pct: '0.00000000', kitty_periods_count: 3,
+        kitty_negative_basis: 'fixed_pct', kitty_bill: billRule({ amount_diamond: 999 }) };
+    const lastMonth = { slabs: [slabRow('diamond', 1, 'showroom_share'), slabRow('diamond', 2, 'showroom_share'), slabRow('kitty', 1, 'own_target')], gates: [gate],
+        settings: { kitty_basis: 'gross', kitty_from_instalment: 8, premature_on_net: false, kitty_negative_deduct_pct: '10.00000000', kitty_periods_count: 1,
+            kitty_negative_basis: 'prev_period_slab', kitty_bill: billRule() } };
+
+    const followed = await readSeptember({ current: { settings: ownRow }, previous: lastMonth });
+    assert.equal(followed.source, 'last_month');
+    assert.deepEqual(followed.settings, { kitty_basis: 'gross', kitty_from_instalment: 8, premature_on_net: false, kitty_negative_deduct_pct: '10.00000000', kitty_periods_count: 3,
+        kitty_negative_basis: 'prev_period_slab' }, 'last month\'s settings, with the month\'s own periods count');
+    assert.deepEqual([followed.slabBasis, followed.kittyBill], [{ diamond: 'showroom_share', antique: 'own_target' }, billRule()], 'last month\'s choices, not the rule on the month\'s own row');
+    assert.deepEqual([Object.keys(followed.slabs), followed.gates], [['diamond', 'kitty'], [{ ...gate, threshold_pct: 80 }]], 'last month\'s lists');
+    /* Exactly what a month with no row at all shows, but for that one value. */
+    assert.deepEqual({ ...followed, settings: { ...followed.settings, kitty_periods_count: 1 } }, await readSeptember({ previous: lastMonth }));
+
+    /* No plan last month (no last month, or only a settings row there as well): the whole template, with the month's own periods count. */
+    for (const previous of [null, { settings: { ...SETTINGS_ROW, kitty_periods_count: 4, kitty_bill: billRule() } }]) {
+        const template = await readSeptember({ current: { settings: ownRow }, previous });
+        assert.equal(template.source, 'default');
+        assert.deepEqual(template.settings, { kitty_basis: 'net_after_refund', kitty_from_instalment: 6, premature_on_net: true, kitty_negative_deduct_pct: 10, kitty_periods_count: 3,
+            kitty_negative_basis: 'fixed_pct' }, 'the template\'s settings (its 10% negative cut, not the row\'s 0), with the month\'s own periods count');
+        assert.deepEqual([template.slabBasis, template.kittyBill], [{ diamond: 'own_target', antique: 'own_target' }, null]);
+        assert.deepEqual([template.slabs.diamond.map((row) => row.threshold_pct), template.gates.length, template.tagBonuses.length], [[0, 50, 100], 4, 2],
+            'its ladders, and its gates and tag bonuses too');
+        assert.deepEqual({ ...template, settings: { ...template.settings, kitty_periods_count: 1 } }, await readSeptember({ previous }));
+    }
+});
+
+test('RSO incentive: the first save of a month that has only a settings row goes by last month\'s choices, as GET showed them - an admin carries last month\'s rule into the month and cannot drop it, and a save that never saw them is refused (scripted database)', async () => {
+    const lastRule = billRule({ min_share_pct: 60, amount_gold_plain: 30 });
+    const SHARE = { diamond: 'showroom_share', antique: 'own_target' };
+    /* What the RSO targets import leaves in the month, and last month's saved plan. */
+    const imported = { settings: { ...SETTINGS_ROW, kitty_periods_count: 3 } };
+    const lastMonth = { slabs: [slabRow('diamond', 1, 'showroom_share'), slabRow('kitty', 1, 'own_target')], settings: { ...SETTINGS_ROW, kitty_bill: lastRule } };
+
+    /* The page sends back what GET showed. An admin's save goes through, and last month's rule is written into the month. */
+    let db = incentiveDb({ current: imported, previous: lastMonth });
+    try {
+        const reply = await saveSeptember({ ...OLD_PAYLOAD, settings: { kitty_basis: 'gross', kitty_periods_count: 3 }, slabBasis: SHARE, kittyBill: lastRule });
+        assert.equal(reply.status, 200, JSON.stringify(reply.body));
+        assert.deepEqual(JSON.parse(db.storedRule()), lastRule, 'last month\'s rule is carried into the month');
+        assert.deepEqual(db.slabInserts(), [['diamond', 1, 'showroom_share'], ['diamond', 2, 'showroom_share'], ['antique', 1, 'own_target'], ['kitty', 1, 'own_target']]);
+        assert.equal(db.client().find((c) => /INSERT INTO targets\.incentive_settings/.test(c.sql)).params[5], 3, 'with the periods count the page loaded');
+        const lastMonthReads = db.client().filter((c) => c.params[0] === 29);
+        assert.equal(lastMonthReads.length, 5, 'last month\'s five lists were read on the transaction\'s connection');
+        assert.ok(lastMonthReads.every((c) => !/FOR UPDATE/.test(c.sql)), 'without locking another month');
+        assert.ok(db.client().findIndex((c) => c.params[0] === 29) < db.client().findIndex((c) => /^\s*DELETE/.test(c.sql)), 'before anything is deleted');
+        assert.equal(db.client().at(-1).sql, 'COMMIT');
+    } finally { db.restore(); }
+
+    /* An admin cannot drop or change the rule the month is on... */
+    for (const [label, kittyBill] of [['dropped', null], ['changed', billRule()]]) {
+        db = incentiveDb({ current: imported, previous: lastMonth });
+        try {
+            const reply = await saveSeptember({ ...OLD_PAYLOAD, slabBasis: SHARE, kittyBill });
+            assert.deepEqual([reply.status, reply.body], [403, SUPER_ADMIN_ONLY], label);
+            assert.deepEqual(db.writes(), [], `${label}: nothing written`);
+            assert.equal(db.client().at(-1).sql, 'ROLLBACK', label);
+        } finally { db.restore(); }
+    }
+    /* ...and a save that does not carry last month's choices (a tab opened before the release) is refused,
+       a Super admin's too: the showroom-share ladder or the rule would be lost with nobody having chosen to. */
+    for (const [label, config] of [['neither part sent', OLD_PAYLOAD], ['only the basis sent', { ...OLD_PAYLOAD, slabBasis: SHARE }], ['only the rule sent', { ...OLD_PAYLOAD, kittyBill: lastRule }]]) {
+        db = incentiveDb({ current: imported, previous: lastMonth });
+        try {
+            const reply = await saveSeptember(config, superAdmin);
+            assert.deepEqual([reply.status, reply.body], [422, NOT_LOADED], label);
+            assert.deepEqual(db.writes(), [], `${label}: nothing written`);
+        } finally { db.restore(); }
+    }
+
+    /* With no plan last month the month is on the template: own_target and no rule, whatever its own settings row holds.
+       The payload from before 9-Oct-2026 saves, and an admin's null is what GET showed, so it is stored. */
+    const rowWithRule = { settings: { ...SETTINGS_ROW, kitty_periods_count: 3, kitty_bill: billRule({ amount_diamond: 999 }) } };
+    for (const [label, previous] of [['no last month', null], ['only a settings row last month too', { settings: { ...SETTINGS_ROW, kitty_bill: billRule() } }]]) {
+        for (const config of [OLD_PAYLOAD, { ...OLD_PAYLOAD, slabBasis: BASIS_OWN, kittyBill: null }]) {
+            db = incentiveDb({ current: rowWithRule, previous });
+            try {
+                const reply = await saveSeptember(config);
+                assert.equal(reply.status, 200, `${label}: ${JSON.stringify(reply.body)}`);
+                assert.equal(db.storedRule(), null, `${label}: no rule is stored`);
+                assert.deepEqual(db.slabInserts().map((row) => row[2]), ['own_target', 'own_target', 'own_target', 'own_target'], label);
+            } finally { db.restore(); }
+        }
+    }
 });

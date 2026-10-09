@@ -16,7 +16,7 @@ import { getApiErrorMessage } from '../../utils/errorText.js';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
 import { ConfirmWithReasonDialog } from '../../components/ui/ConfirmWithReasonDialog.jsx';
 import { downloadCsv } from '../../utils/csv.js';
-import { seedRsoIncentive, incentiveFingerprint, reviewRsoIncentive, specialTagReportCsv } from './rsoIncentiveModel.js';
+import { KITTY_BILL_CLASSES, KITTY_BILL_MIXES, SLAB_BASIS_HEADS, seedRsoIncentive, incentiveFingerprint, reviewRsoIncentive, rsoIncentivePayload, specialTagReportCsv } from './rsoIncentiveModel.js';
 import { LEAVE_WHILE_SAVING, isBlankValue, reasonRefusal, slabLaddersForSave, slabsByThreshold, reviewDialogMessage, reviewDialogTitle, useLeaveGuard, useReasonPrompt } from './targetEditorModel.js';
 import { EditedBadge, MonthStatus, ReadValue, SummaryStrip, TargetCard, plainNumber, rupees } from './TargetCards.jsx';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
@@ -71,6 +71,43 @@ const GATE_DIRECTIONS = [
 const NEG_BASIS = [
 { v: 'fixed_pct', label: 'Fixed % (below)' },
 { v: 'prev_period_slab', label: "Previous period's slab %" }];
+/* The same choice as a summary-tile caption. Seven tiles share the row since
+   "Kitty on bill" joined them (9-Oct-2026), and the full label ended in "…". */
+const NEG_BASIS_SHORT = { fixed_pct: 'Fixed %', prev_period_slab: 'Previous slab %' };
+
+/* Diamond and Antique only (owner 9-Oct-2026): what a slab threshold is a % of.
+   Own target = the RSO's own sale ÷ own target, as always. Showroom share =
+   the showroom's sale of that category ÷ its total sale; the slab % is still
+   paid on the RSO's own sale. Saved per month and per head. */
+const SLAB_BASIS = [
+{ v: 'own_target', label: "RSO's own target %" },
+{ v: 'showroom_share', label: 'Showroom share %' }];
+/* Plain names for the hint: "Antique / PJWS sale ÷ …" would read as a division. */
+const BASIS_HEAD = { diamond: 'Diamond', antique: 'Antique' };
+const basisHint = (slug, basis) => basis === 'showroom_share' ?
+`Showroom's ${BASIS_HEAD[slug]} sale ÷ showroom's total sale. Paid on the RSO's own ${BASIS_HEAD[slug]} sale.` :
+`RSO's own ${BASIS_HEAD[slug]} sale ÷ the RSO's own ${BASIS_HEAD[slug]} target.`;
+
+/* Kitty on bill (owner 9-Oct-2026): a flat ₹ for each sale bill whose Kitty
+   (SLS + Draw discount) is a set share of the bill value. One of three rates,
+   picked by the main categories on the bill. */
+const BILL_RATE_LABEL = { gold_plain: 'Gold Plain', antique: 'Antique', diamond: 'Diamond' };
+const BILL_MIX_LABEL = {
+  gold_plain: 'Gold Plain only',
+  diamond: 'Diamond only',
+  antique: 'Antique only',
+  'gold_plain+diamond': 'Gold Plain + Diamond',
+  'diamond+antique': 'Diamond + Antique',
+  'gold_plain+antique': 'Gold Plain + Antique',
+  'gold_plain+diamond+antique': 'Gold Plain + Diamond + Antique' };
+const BILL_RULE = [
+{ v: 'on', label: 'On' },
+{ v: 'off', label: 'Off' }];
+const BILL_OTHERS = [
+{ v: 'ignore', label: 'Not counted' },
+{ v: 'gold_plain', label: 'Count as Gold Plain' }];
+/* A blank ₹ or % of this section reads as a word, never ₹0. */
+const NOT_SET = 'Not set';
 
 
 export default function SetRsoIncentive() {
@@ -86,6 +123,14 @@ export default function SetRsoIncentive() {
 function RsoIncentiveEditor({ month, actorKey, onMonthChange }) {
   const { user } = useAuth();
   const isAdmin = ADMIN_ROLES.includes(user?.role);
+  /* Owner 9-Oct-2026 (spec section 6): only a Super admin may create, change,
+     switch on or off, or clear the Kitty on bill rule. For an admin that
+     section stays as text while the rest of the page is edited, and the model
+     keeps the rule exactly as the API sent it, sends it back untouched and
+     does not check its figures. The API refuses any other save (403): this is
+     the screen agreeing with that, not the guard. */
+  const canEditBill = user?.role === 'super_admin';
+  const billAccess = { billEditable: canEditBill };
   const navigate = useNavigate();
   const queryKey = useMemo(() => ['targets', 'incentive', { month }], [month]);
   const draftKey = useMemo(() => ['targets', 'incentive-draft', actorKey, month], [actorKey, month]);
@@ -120,16 +165,17 @@ function RsoIncentiveEditor({ month, actorKey, onMonthChange }) {
   const isLocked = scheme?.status === 'locked';
   const dirty = Boolean(editing && cfg && incentiveFingerprint(cfg) !== incentiveFingerprint(baseline));
   const serverChanged = Boolean(editing && baseline && cfgQ.data &&
-  incentiveFingerprint(seedRsoIncentive(cfgQ.data)) !== incentiveFingerprint(baseline));
+  incentiveFingerprint(seedRsoIncentive(cfgQ.data, billAccess)) !== incentiveFingerprint(baseline));
   const busy = Boolean(operation);
   const ro = !editing || busy;
   useEffect(() => {if (failure && !busy) failureRef.current?.focus();}, [failure, busy]);
 
   useEffect(() => {
     if (cfgQ.data && !editing) {
-      const value = seedRsoIncentive(cfgQ.data);setCfg(value);setBaseline(value);
+      const value = seedRsoIncentive(cfgQ.data, billAccess);setCfg(value);setBaseline(value);
     }
-  }, [cfgQ.data, editing]);
+    /* billAccess is rebuilt each render; canEditBill is the value it carries. */
+  }, [cfgQ.data, editing, canEditBill]);
   useEffect(() => {
     /* Keep the observed query and clear its data rather than removing it. */
     if (dirty) queryClient.setQueryData(draftKey, { cfg, baseline });else
@@ -139,7 +185,8 @@ function RsoIncentiveEditor({ month, actorKey, onMonthChange }) {
     const id = focusField.current;
     if (!id) return undefined;
     const section = id.startsWith('inc-special-') ? 'tgx-inc-special' : id.startsWith('inc-slab-') ? 'tgx-inc-slabs' :
-    id.startsWith('inc-bonus-') ? 'tgx-inc-bonus' : id.startsWith('inc-gate-') ? 'tgx-inc-gates' : 'tgx-inc-negcut';
+    id.startsWith('inc-bonus-') ? 'tgx-inc-bonus' : id.startsWith('inc-gate-') ? 'tgx-inc-gates' :
+    id.startsWith('inc-bill-') ? 'tgx-inc-bill' : 'tgx-inc-negcut';
     const toggle = formRef.current?.querySelector(`[aria-controls="${section}"]`);
     if (toggle?.getAttribute('aria-expanded') === 'false') toggle.click();
     const frame = requestAnimationFrame(() => {document.getElementById(id)?.focus();focusField.current = null;});
@@ -149,7 +196,7 @@ function RsoIncentiveEditor({ month, actorKey, onMonthChange }) {
   const discard = () => {
     setEditing(false);setErrors({});setFailure('');
     queryClient.setQueryData(draftKey, null);
-    if (cfgQ.data) {const value = seedRsoIncentive(cfgQ.data);setCfg(value);setBaseline(value);}
+    if (cfgQ.data) {const value = seedRsoIncentive(cfgQ.data, billAccess);setCfg(value);setBaseline(value);}
   };
   /* Nothing unsaved: navigation always goes ahead, and other actions wait for
      the running operation. Unsaved changes: ask first, or, while they are
@@ -175,6 +222,9 @@ function RsoIncentiveEditor({ month, actorKey, onMonthChange }) {
   const setSlab = (head, index, patch) => upd((next) => {next.slabs[head][index] = { ...next.slabs[head][index], ...patch };});
   const addSlab = (head) => upd((next) => {next.slabs[head].push(blankSlab(head));});
   const rmSlab = (head, index) => upd((next) => {next.slabs[head].splice(index, 1);});
+  const setBasis = (head, value) => upd((next) => {next.slabBasis = { ...next.slabBasis, [head]: value };});
+  const setBill = (patch) => upd((next) => {next.kittyBill = { ...next.kittyBill, ...patch };});
+  const setBillMix = (mix, value) => upd((next) => {next.kittyBill.mix = { ...next.kittyBill.mix, [mix]: value };});
   const setBonus = (index, patch) => upd((next) => {next.tagBonuses[index] = { ...next.tagBonuses[index], ...patch };});
   const addBonus = () => upd((next) => {next.tagBonuses.push(blankBonus());});
   const rmBonus = (index) => upd((next) => {next.tagBonuses.splice(index, 1);});
@@ -203,15 +253,17 @@ function RsoIncentiveEditor({ month, actorKey, onMonthChange }) {
 
   };
   /* labelHidden: inside a slab or tag table the column header is the visible
-     label, and the control carries the full name for assistive tech. */
-  const selectField = (label, value, options, action, disabled = ro, labelHidden = false) =>
+     label, and the control carries the full name for assistive tech. extra
+     adds a hint (help), or a fuller name where two cards share one label. */
+  const selectField = (label, value, options, action, disabled = ro, labelHidden = false, extra = {}) =>
   <SelectField
     label={labelHidden ? undefined : label}
     ariaLabel={label}
     value={value}
     options={options}
     onChange={action}
-    disabled={disabled} />;
+    disabled={disabled}
+    {...extra} />;
 
 
   const categories = (value) => {
@@ -263,8 +315,8 @@ function RsoIncentiveEditor({ month, actorKey, onMonthChange }) {
     if (!editing || serverChanged || !begin('save')) return;
     try {
       await queryClient.cancelQueries({ queryKey, exact: true });
-      const result = await targetsApi.saveIncentive(month, config);
-      queryClient.setQueryData(queryKey, result);const value = seedRsoIncentive(result);
+      const result = await targetsApi.saveIncentive(month, rsoIncentivePayload(config, billAccess));
+      queryClient.setQueryData(queryKey, result);const value = seedRsoIncentive(result, billAccess);
       setCfg(value);setBaseline(value);setEditing(false);queryClient.setQueryData(draftKey, null);
       toast.success('Incentive config saved');invalidate();
     } catch (error) {setFailure(getApiErrorMessage(error, 'Could not save incentive. Your draft has been kept.'));} finally
@@ -282,7 +334,7 @@ function RsoIncentiveEditor({ month, actorKey, onMonthChange }) {
        and a server error's row then name the rung the screen shows. */
     const next = { ...cfg, slabs: slabLaddersForSave(cfg.slabs) };
     if (incentiveFingerprint(next) !== incentiveFingerprint(cfg)) setCfg(next);
-    const review = reviewRsoIncentive(next);setErrors(review.errors);setFailure('');
+    const review = reviewRsoIncentive(next, billAccess);setErrors(review.errors);setFailure('');
     const first = Object.keys(review.errors)[0];
     if (first) {focusOn(first);return;}
     if (review.warnings.length) {
@@ -319,7 +371,31 @@ function RsoIncentiveEditor({ month, actorKey, onMonthChange }) {
   const rateText = (rate, type) => isBlankValue(rate) ? MISSING.target : type === 'flat' ? rupees(rate) : `${plainNumber(rate)}%`;
   const pctText = (value) => isBlankValue(value) ? MISSING.target : `${plainNumber(value)}%`;
   const slabCount = cfg ? SLAB_HEADS.reduce((sum, head) => sum + (cfg.slabs[head.slug] || []).length, 0) : 0;
-  const bonusSentence = (row) => `${HEAD_LABEL[row.head_slug] || row.head_slug} · ${catLabel(row.main_category)}: +${pctText(row.bonus_pct)} when the tag value is below ${rupees(row.tag_threshold)}, from slab ${isBlankValue(row.min_tier) ? MISSING.target : plainNumber(row.min_tier)} up`;
+  const shareBasisUsed = cfg ? SLAB_BASIS_HEADS.some((head) => cfg.slabBasis[head] === 'showroom_share' && (cfg.slabs[head] || []).length > 0) : false;
+  /* The tag bonus compares the numeric TAG ID with ≤ (9-Oct-2026: it was worded
+     as a ₹ value below the threshold). A tag number is an ID: no ₹, no commas. */
+  const tagNumberText = (value) => isBlankValue(value) ? MISSING.target : plainNumber(value).replace(/,/g, '');
+  const bonusSentence = (row) => `${HEAD_LABEL[row.head_slug] || row.head_slug} · ${catLabel(row.main_category)}: +${pctText(row.bonus_pct)} on pieces with tag number up to ${tagNumberText(row.tag_threshold)}, from slab ${isBlankValue(row.min_tier) ? MISSING.target : plainNumber(row.min_tier)} up`;
+  /* Kitty on bill as text. Its two cards are marked edited separately: the
+     rule with its amounts, and the table of which rate a bill gets.
+     billLoaded: the API sent a rule. A Super admin's draft is always a
+     complete rule (the screen's pre-fill while the month has none). Anyone
+     else's is the rule as the API sent it, or none at all (bill is null), so
+     every read of it below allows for a missing part. */
+  const billLoaded = cfg?.kittyBillLoaded === true;
+  const bill = cfg && (canEditBill || billLoaded) ? cfg.kittyBill || null : null;
+  const billEditing = Boolean(editing && canEditBill && bill);
+  const billOn = bill?.enabled === true;
+  /* As text, a rule the API sent shows its figures whether it is On or Off.
+     The pre-fill of a month with no rule was never saved: in read mode it is
+     the Off sentence and nothing else. */
+  const billShown = Boolean(bill) && (billOn || billLoaded);
+  const billShare = bill ? plainNumber(bill.min_share_pct, null) : null;
+  const billAmount = (rate, empty = NOT_SET) => rupees(bill?.[`amount_${rate}`], empty);
+  const billPaidAs = (rate) => typeof rate === 'string' && rate ? `${BILL_RATE_LABEL[rate] || rate} · ${billAmount(rate, 'amount not set')}` : NOT_SET;
+  const savedBill = baseline?.kittyBill;
+  const billRuleEdited = Boolean(billEditing && incentiveFingerprint({ ...bill, mix: null }) !== incentiveFingerprint({ ...savedBill, mix: null }));
+  const billMixEdited = Boolean(billEditing && incentiveFingerprint(bill.mix) !== incentiveFingerprint(savedBill?.mix));
   const gateSentence = (row) => {
     const metric = optionLabel(GATE_METRICS, row.gate_metric);
     const category = row.gate_metric === 'store_category_sale' ? ` (${catLabel(row.gate_category)})` : '';
@@ -334,7 +410,7 @@ function RsoIncentiveEditor({ month, actorKey, onMonthChange }) {
     <Surface className={`tgx tgs rso-incentive-editor${editing ? '' : ' tgs-readonly'}`} themeControl={false}>
       <PageHeader
         title="Set RSO Incentive"
-        subtitle="Monthly slabs per head, tag bonuses, gates and special tag rates."
+        subtitle="Monthly slabs per head, tag bonuses, gates, Kitty on bill and special tag rates."
         primary={isAdmin && !editing ?
         <span ref={editingRef}><Button label="Edit" onClick={() => setEditing(true)} disabled={!cfg || busy} /></span> :
         null}
@@ -365,11 +441,15 @@ function RsoIncentiveEditor({ month, actorKey, onMonthChange }) {
         <SummaryStrip
           label={`RSO incentive summary · ${prettyMonth(month)}`}
           items={[
-          { key: 'periods', label: 'Kitty periods', value: isBlankValue(cfg.settings.kitty_periods_count) ? null : plainNumber(cfg.settings.kitty_periods_count), missing: isBlankValue(cfg.settings.kitty_periods_count) ? MISSING.target : undefined, caption: Number(cfg.settings.kitty_periods_count) > 1 ? 'windows in the month' : 'whole month' },
-          { key: 'cut', label: 'Negative cut', value: isBlankValue(cfg.settings.kitty_negative_deduct_pct) ? null : pctText(cfg.settings.kitty_negative_deduct_pct), missing: isBlankValue(cfg.settings.kitty_negative_deduct_pct) ? MISSING.target : undefined, caption: optionLabel(NEG_BASIS, cfg.settings.kitty_negative_basis || 'fixed_pct') },
+          { key: 'periods', label: 'Kitty periods', value: isBlankValue(cfg.settings.kitty_periods_count) ? null : plainNumber(cfg.settings.kitty_periods_count), missing: isBlankValue(cfg.settings.kitty_periods_count) ? MISSING.target : undefined, caption: Number(cfg.settings.kitty_periods_count) > 1 ? 'windows a month' : 'whole month' },
+          { key: 'cut', label: 'Negative cut', value: isBlankValue(cfg.settings.kitty_negative_deduct_pct) ? null : pctText(cfg.settings.kitty_negative_deduct_pct), missing: isBlankValue(cfg.settings.kitty_negative_deduct_pct) ? MISSING.target : undefined, caption: NEG_BASIS_SHORT[cfg.settings.kitty_negative_basis] || NEG_BASIS_SHORT.fixed_pct },
           { key: 'slabs', label: 'Slabs', value: String(slabCount), caption: `over ${SLAB_HEADS.length} heads` },
           { key: 'bonus', label: 'Tag bonuses', value: String(cfg.tagBonuses.length) },
           { key: 'gates', label: 'Gates', value: String(cfg.gates.length) },
+          /* No rule at all is "Not set", never "Off": Off is a rule that was switched off. */
+          bill ?
+          { key: 'bill', label: 'Kitty on bill', value: billOn ? 'On' : 'Off', caption: billOn ? billShare == null ? 'Min share not set' : `≥ ${billShare}% of bill` : undefined } :
+          { key: 'bill', label: 'Kitty on bill', value: null, missing: NOT_SET },
           { key: 'special', label: 'Special tags', value: String(cfg.specialTags.length) }]
           } /> :
         null}
@@ -433,11 +513,19 @@ function RsoIncentiveEditor({ month, actorKey, onMonthChange }) {
               </Section>
 
               {/* Slab ladders: one card per head, one table row per slab */}
-              <Section id="tgx-inc-slabs" title="Incentive slabs" sub="≥ achievement % → rate">
+              <Section id="tgx-inc-slabs" title="Incentive slabs" sub={shareBasisUsed ? '≥ achievement or showroom share % → rate' : '≥ achievement % → rate'}>
                 <div className="tgs-grid tgs-grid--wide">
                   {SLAB_HEADS.map((head) => {
                   const rows = cfg.slabs[head.slug] || [];
-                  const edited = editing && JSON.stringify(rows) !== JSON.stringify(baseline?.slabs?.[head.slug] || []);
+                  /* Diamond and Antique carry the "Slab picked by" choice, and
+                     every name of their threshold follows it (owner 9-Oct-2026).
+                     Kitty and Collection have no choice: basis is undefined.
+                     The choice is stored on the head's slab rows, so it is
+                     offered once the head has a slab: with none there is
+                     nothing to pick, and nowhere for the choice to be saved. */
+                  const basis = cfg.slabBasis[head.slug];
+                  const threshold = basis === 'showroom_share' ? 'Showroom share' : 'Achievement';
+                  const edited = editing && (JSON.stringify(rows) !== JSON.stringify(baseline?.slabs?.[head.slug] || []) || basis !== baseline?.slabBasis?.[head.slug]);
                   return (
                     <TargetCard
                       key={head.slug}
@@ -448,13 +536,21 @@ function RsoIncentiveEditor({ month, actorKey, onMonthChange }) {
                       headline={rows.length ? String(rows.length) : 'None'}
                       headlineMissing={!rows.length}
                       badges={edited ? <EditedBadge edited /> : null}>
+                        {basis && rows.length ?
+                      <div className="tgs-fields">
+                            {editing ?
+                        selectField('Slab picked by', basis, SLAB_BASIS.map((item) => ({ value: item.v, label: item.label })), (value) => setBasis(head.slug, value), ro, false,
+                        { ariaLabel: `${head.label} slab picked by`, help: basisHint(head.slug, basis) }) :
+                        <ReadValue label="Slab picked by">{optionLabel(SLAB_BASIS, basis)}</ReadValue>}
+                          </div> :
+                      null}
                         {rows.length === 0 ? <p className="tgs-empty">No slabs configured for this head.</p> : editing ?
                       <table className="tgs-tiers">
                             <caption className="ax-sr">{`${head.label} slabs`}</caption>
                             <thead>
                               <tr>
                                 <th scope="col" className="tgs-tiers__n">Slab</th>
-                                <th scope="col">≥ Achievement %</th>
+                                <th scope="col">{`≥ ${threshold} %`}</th>
                                 <th scope="col">Rate</th>
                                 <th scope="col">Type</th>
                                 <th scope="col" className="tgs-tiers__act"><span className="ax-sr">Remove</span></th>
@@ -464,8 +560,8 @@ function RsoIncentiveEditor({ month, actorKey, onMonthChange }) {
                               {rows.map((row, index) =>
                           <tr key={index}>
                                   <td className="tgs-tiers__n">{`Slab ${index + 1}`}</td>
-                                  <td data-label="≥ Achievement %">
-                                    {numberField(`inc-slab-${head.slug}-${index}-threshold`, `${head.label} slab ${index + 1} ≥ achievement %`, row.threshold_pct, (value) => setSlab(head.slug, index, { threshold_pct: value }), { labelHidden: true })}
+                                  <td data-label={`≥ ${threshold} %`}>
+                                    {numberField(`inc-slab-${head.slug}-${index}-threshold`, `${head.label} slab ${index + 1} ≥ ${threshold.toLowerCase()} %`, row.threshold_pct, (value) => setSlab(head.slug, index, { threshold_pct: value }), { labelHidden: true })}
                                   </td>
                                   <td data-label="Rate">
                                     {numberField(`inc-slab-${head.slug}-${index}-rate`, `${head.label} slab ${index + 1} rate`, row.rate, (value) => setSlab(head.slug, index, { rate: value }), { labelHidden: true })}
@@ -487,7 +583,7 @@ function RsoIncentiveEditor({ month, actorKey, onMonthChange }) {
                             <thead>
                               <tr>
                                 <th scope="col" className="tgs-tiers__n">Slab</th>
-                                <th scope="col">≥ Achievement</th>
+                                <th scope="col">{`≥ ${threshold}`}</th>
                                 <th scope="col">Rate</th>
                               </tr>
                             </thead>
@@ -495,7 +591,7 @@ function RsoIncentiveEditor({ month, actorKey, onMonthChange }) {
                               {slabsByThreshold(rows).map(({ row, index }, rank) =>
                           <tr key={index}>
                                   <td className="tgs-tiers__n">{`Slab ${rank + 1}`}</td>
-                                  <td data-label="≥ Achievement" className="tgs-tiers__fig">{isBlankValue(row.threshold_pct) ? MISSING.target : `≥ ${plainNumber(row.threshold_pct)}%`}</td>
+                                  <td data-label={`≥ ${threshold}`} className="tgs-tiers__fig">{isBlankValue(row.threshold_pct) ? MISSING.target : `≥ ${plainNumber(row.threshold_pct)}%`}</td>
                                   <td data-label="Rate" className="tgs-tiers__fig">{rateText(row.rate, row.rate_type)}{row.rate_type === 'flat' || isBlankValue(row.rate) ? '' : ` ${RATE_OF[head.slug]}`}</td>
                                 </tr>
                           )}
@@ -510,13 +606,17 @@ function RsoIncentiveEditor({ month, actorKey, onMonthChange }) {
                 </div>
                 <details className="rso-incentive-help"><summary>How incentive slabs work</summary><p className="tgs-note">
                   “≥ X% → Y” = at/above X% achievement, pay Y (% of value, or flat ₹). Lowest row (≥0%) is the below-target floor.
+                  For Diamond and Antique, <strong>Slab picked by</strong> can be <em>Showroom share %</em> instead: X is then the showroom's sale of
+                  that category ÷ the showroom's total sale (the RSO's own target plays no part), and the % is still paid on the RSO's own sale.
                 </p></details>
               </Section>
 
-              {/* Tag bonuses */}
+              {/* Tag bonuses. Worded as a tag NUMBER (9-Oct-2026): the engine pays the
+                  bonus on pieces whose numeric TAG ID is at or below the threshold; it
+                  never was a ₹ value. The saved field is still tag_threshold. */}
               <Section
               id="tgx-inc-bonus"
-              title="Tag-value bonus"
+              title="Tag-number bonus"
               sub={`${cfg.tagBonuses.length} rule${cfg.tagBonuses.length === 1 ? '' : 's'}`}
               right={editing && <Button label="Add bonus" variant="secondary" size="sm" onClick={addBonus} disabled={busy} />}>
                 {cfg.tagBonuses.length === 0 ? <p className="tgs-empty">No tag bonuses configured.</p> :
@@ -527,7 +627,7 @@ function RsoIncentiveEditor({ month, actorKey, onMonthChange }) {
                   <div className="tgs-fields">
                           {selectField(`Bonus ${index + 1} head`, row.head_slug, heads, (value) => setBonus(index, { head_slug: value }))}
                           {selectField(`Bonus ${index + 1} main category`, row.main_category || '', categories(row.main_category), (value) => setBonus(index, { main_category: value }))}
-                          {numberField(`inc-bonus-${index}-threshold`, 'Tag value below ₹', row.tag_threshold, (value) => setBonus(index, { tag_threshold: value }))}
+                          {numberField(`inc-bonus-${index}-threshold`, 'Tag number up to', row.tag_threshold, (value) => setBonus(index, { tag_threshold: value }))}
                           {numberField(`inc-bonus-${index}-rate`, 'Bonus %', row.bonus_pct, (value) => setBonus(index, { bonus_pct: value }))}
                           {numberField(`inc-bonus-${index}-tier`, 'From slab number', row.min_tier, (value) => setBonus(index, { min_tier: value }), { step: 1, min: 1 })}
                           <div className="tgs-field-end"><Button label="Remove bonus" aria-label={`Remove bonus ${index + 1}`} variant="ghost" size="sm" onClick={() => rmBonus(index)} disabled={busy} /></div>
@@ -536,7 +636,7 @@ function RsoIncentiveEditor({ month, actorKey, onMonthChange }) {
                     </TargetCard>
                 )}</div>
               }
-                <details className="rso-incentive-help"><summary>How tag bonuses work</summary><p className="tgs-note">Extra % when a line-item tag value is below the threshold (e.g. Diamond +0.50% if tag &lt; ₹40000), applied from the given slab upward.</p></details>
+                <details className="rso-incentive-help"><summary>How tag bonuses work</summary><p className="tgs-note">Extra % on pieces whose tag number is at or below the threshold (e.g. Diamond +0.50% on tag numbers up to 40000), applied from the given slab upward.</p></details>
               </Section>
 
               {/* Gates */}
@@ -570,6 +670,101 @@ function RsoIncentiveEditor({ month, actorKey, onMonthChange }) {
                   <strong> Up</strong>: “if the metric is at or above the %, it climbs that many slabs” (capped at the top slab).
                   Example: store total sale &lt; 80% → Diamond &amp; Antique drop one slab; Collection ≥ 100% (Up rule) → Kitty climbs one.
                   In kitty periods mode the up/down shift applies to <strong>all periods together</strong>.
+                </p></details>
+              </Section>
+
+              {/* Kitty on bill (owner 9-Oct-2026): a flat ₹ per qualifying sale bill.
+                  Two cards: the rule with its amounts, and which rate a bill gets.
+                  Only a Super admin changes it: for anyone else both cards stay as
+                  text while the rest of the page is edited, under one note, and a
+                  month with no rule says so instead of "Off" (on a plain card: the
+                  sunken look is for a rule that was switched off). As text, a rule
+                  the API sent shows its amounts and table whether it is On or Off;
+                  the screen's pre-fill for a month with no rule was never saved, so
+                  in read mode it is the Off sentence and nothing else. */}
+              <Section id="tgx-inc-bill" title="Kitty on bill" sub="Flat ₹ per qualifying sale bill">
+                {canEditBill ? null : <p className="tgs-note">Only a Super admin can change this section.</p>}
+                {/* tgs-readonly gives the text table its read spacing here while the page itself is in edit mode. */}
+                <div className={`tgs-grid tgs-grid--wide${editing && !billEditing ? ' tgs-readonly' : ''}`}>
+                  <TargetCard
+                    id="tgs-inc-bill-rule"
+                    className={`${billRuleEdited ? 'is-edited' : ''}${billOn || !bill ? '' : ' is-off'}`}
+                    title="Rule and amounts"
+                    headlineLabel="Rule"
+                    headline={bill ? billOn ? 'On' : 'Off' : NOT_SET}
+                    headlineMissing={!bill}
+                    badges={billRuleEdited ? <EditedBadge edited /> : null}>
+                    {billEditing ?
+                  <div className="tgs-fields">
+                        {selectField('Rule', billOn ? 'on' : 'off', BILL_RULE.map((item) => ({ value: item.v, label: item.label })), (value) => setBill({ enabled: value === 'on' }))}
+                        {numberField('inc-bill-share', 'Min Kitty share %', bill.min_share_pct, (value) => setBill({ min_share_pct: value }), { min: 0, placeholder: NOT_SET, help: 'SLS + Draw discount ÷ bill value' })}
+                        {numberField('inc-bill-amount-gold_plain', 'Gold Plain bill ₹', bill.amount_gold_plain, (value) => setBill({ amount_gold_plain: value }), { min: 0, placeholder: NOT_SET, help: 'Also any other bill' })}
+                        {numberField('inc-bill-amount-antique', 'Antique bill ₹', bill.amount_antique, (value) => setBill({ amount_antique: value }), { min: 0, placeholder: NOT_SET })}
+                        {numberField('inc-bill-amount-diamond', 'Diamond bill ₹', bill.amount_diamond, (value) => setBill({ amount_diamond: value }), { min: 0, placeholder: NOT_SET })}
+                        {selectField('Others items', bill.others_as, BILL_OTHERS.map((item) => ({ value: item.v, label: item.label })), (value) => setBill({ others_as: value }))}
+                      </div> :
+                  !bill ?
+                  <p className="tgs-sentence">Not set up. A Super admin sets this rule.</p> :
+                  <>
+                        <p className="tgs-sentence">{!billOn ? 'Off — no per-bill Kitty incentive this month.' : billShare == null ?
+                      'A bill earns a flat amount when Kitty (SLS + Draw discount) reaches the minimum share of the bill value; that share is not set.' :
+                      `A bill earns a flat amount when Kitty (SLS + Draw discount) is ${billShare}% or more of the bill value.`}</p>
+                        {billShown ?
+                    <div className="tgs-fields">
+                          <ReadValue label="Rule">{billOn ? 'On' : 'Off'}</ReadValue>
+                          <ReadValue label="Min Kitty share %" missing={billShare == null}>
+                            <span id="inc-bill-share">{billShare == null ? NOT_SET : `${billShare}%`}</span>
+                          </ReadValue>
+                          {KITTY_BILL_CLASSES.map((rate) =>
+                      <ReadValue key={rate} label={`${BILL_RATE_LABEL[rate]} bill ₹`} missing={plainNumber(bill[`amount_${rate}`], null) == null}>
+                              <span id={`inc-bill-amount-${rate}`}>{billAmount(rate)}</span>
+                            </ReadValue>
+                      )}
+                          <ReadValue label="Others items">{optionLabel(BILL_OTHERS, bill.others_as, NOT_SET)}</ReadValue>
+                        </div> :
+                    null}
+                      </>}
+                  </TargetCard>
+                  {billEditing || billShown ?
+                <TargetCard
+                  id="tgs-inc-bill-mix"
+                  className={`${billMixEdited ? 'is-edited' : ''}${billOn ? '' : ' is-off'}`}
+                  title="Which rate a bill gets"
+                  badges={billMixEdited ? <EditedBadge edited /> : null}>
+                      {/* Editing, a narrow card stacks each row so the select keeps the
+                          room to show its amount; read mode is two short columns of text. */}
+                      <table className={billEditing ? 'tgs-tiers' : 'tgs-tiers tgs-tiers--read tgs-tiers--keep'}>
+                        <caption className="ax-sr">Which rate a bill gets</caption>
+                        <thead>
+                          <tr>
+                            <th scope="col">Items on the bill</th>
+                            <th scope="col">Paid as</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {KITTY_BILL_MIXES.map((mix) =>
+                      <tr key={mix}>
+                              <th scope="row" className="tgs-tiers__head">{BILL_MIX_LABEL[mix]}</th>
+                              {billEditing ?
+                        <td data-label="Paid as" className="tgs-tiers__wide">
+                                  {selectField(`${BILL_MIX_LABEL[mix]} paid as`, bill.mix[mix], KITTY_BILL_CLASSES.map((rate) => ({ value: rate, label: billPaidAs(rate) })), (value) => setBillMix(mix, value), ro, true)}
+                                </td> :
+                        <td data-label="Paid as" className="tgs-tiers__fig">{billPaidAs(bill.mix?.[mix])}</td>}
+                            </tr>
+                      )}
+                        </tbody>
+                      </table>
+                    </TargetCard> :
+                null}
+                </div>
+                <details className="rso-incentive-help"><summary>How Kitty on bill works</summary><p className="tgs-note">
+                  A <strong>bill</strong> is all the lines of one invoice. <strong>Bill value</strong> = final sale price with tax; <strong>Kitty amount</strong> = SLS discount + Draw
+                  discount. The bill qualifies when the Kitty amount is at or above the <strong>Min Kitty share %</strong> of the bill value: at 50%, a
+                  ₹1,00,000 bill needs ₹50,000 of Kitty, so ₹61,000 qualifies and ₹6,000 does not.
+                  <br />
+                  A qualifying bill earns <strong>one</strong> amount (see “Which rate a bill gets”). It is shared equally between the RSOs who sold on that bill:
+                  when two RSOs sold on a bill that earns ₹25, each gets ₹12.50. People on the bill who are not RSOs are not counted.
+                  Returned pieces reduce the bill. Like every other head, the amount is scaled by the scorecard payout %.
                 </p></details>
               </Section>
 

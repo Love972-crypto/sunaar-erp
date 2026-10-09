@@ -12,22 +12,27 @@
  *
  * Pure file reads and pure model functions — no browser, no server, no
  * database. The rendered halves are web/test/org-history.browser.mjs (the
- * panel) and web/test/target-editors.browser.mjs (the Month control).
+ * panel) and web/test/target-editors.browser.mjs (the Month control). One
+ * OB-28 test also draws the panel on the server from an in-memory bundle
+ * (9-Oct-2026): still no browser, and nothing is written to disk.
  *
  *   node --test web/test/owner-round-obg5.test.mjs
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { COMPACT_MAX_WIDTH } from './helpers/viewport.mjs';
 import {
     ACCOUNT_CREATE_LADDER, SHOWROOM_ACCOUNT_ROLES, canEditAccount, isShowroomAccountRole, rolesCreatableBy,
 } from '../src/utils/permissions.js';
 import { userRoleOptions } from '../src/pages/org/userModel.js';
 import {
-    NOT_AVAILABLE, NOT_RECORDED, historyActorAccount, historyActorName, historyActorRole,
-    historyChangedFields, historyEntityId, historyReason, historyScopeFields, historyScopeText,
-    historySource, historySummary, historyValueText, historyWhen, kittyCutoffEntityId,
+    HISTORY_ROW_KEY_FIELDS, NOT_AVAILABLE, NOT_RECORDED, historyActorAccount, historyActorName, historyActorRole,
+    historyChangedFields, historyChanges, historyEntityId, historyListChange, historyReason, historyScopeFields,
+    historyScopeText, historySource, historySummary, historyValueText, historyWhen, kittyCutoffEntityId,
     maySeeEntityHistory,
 } from '../src/pages/org/entityHistoryModel.js';
 
@@ -319,7 +324,10 @@ test('OB-28: missing data reads as words, never as blank or zero', () => {
        so one expanded row printed the array twice as an unreadable wall inside
        a FormDrawer-width column. It now leads with the count, which is the
        fact an admin acts on, and shows the first entries. Scalars, 0 and false
-       are untouched above, and nothing is rounded or invented. */
+       are untouched above, and nothing is rounded or invented.
+       Since 9-Oct-2026 this is the text of a list on ONE side of a change (a
+       create, a delete). A list on both sides is read row by row: the
+       "inside a list" tests below. */
     assert.equal(historyValueText([1, 2]), '2 rows: 1, 2');
     assert.equal(historyValueText([1]), '1 row: 1');
     assert.equal(historyValueText([]), 'No rows', 'an empty stored list is empty, not "0"');
@@ -453,6 +461,590 @@ test('OB-28: what changed is read from the stored states, by their stored keys',
     /* A password change is recorded as a flag; the hash never is. */
     assert.equal(historySummary({ action: 'update', before_state: { email: 'a@b.invalid' }, after_state: { email: 'a@b.invalid', password_changed: true } }),
         'password_changed');
+});
+
+/* ── OB-28, the inside of a list (owner 9-Oct-2026) ───────────────────────
+
+   A save of a month's plan replaces whole lists, so the slabs of an RSO
+   incentive config are audited as every slab row before and every slab row
+   after. Read as two values they printed the first two rows of each side:
+   twice the same two rows, and the rate that moved nowhere on the screen. A
+   field that is a list on BOTH sides is now read row by row. A list on one
+   side only, and every value that is not a list, reads exactly as before
+   (the historyValueText assertions above are unchanged). */
+
+/* A state as GET /api/org/history returns it. PostgreSQL keeps a jsonb
+   object's keys sorted by length, then by bytes, so a slab row comes back as
+   { note, rate, tier, basis, head_slug, rate_type, threshold_pct }. A row's
+   identity is never its first keys, and the model must not rely on it. */
+const jsonb = (value) => {
+    if (Array.isArray(value)) return value.map(jsonb);
+    if (value && typeof value === 'object') {
+        return Object.fromEntries(Object.keys(value)
+            .sort((a, b) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0))
+            .map((key) => [key, jsonb(value[key])]));
+    }
+    return value;
+};
+/* Rows shaped as backend/src/services/targets.service.js stores them
+   (readRsoIncentiveState): numerics stay the text the database returns. */
+const slab = (head, tier, threshold, rate, more = {}) => jsonb({
+    head_slug: head, tier, threshold_pct: threshold, rate, rate_type: 'pct', basis: 'own_target', note: null, ...more,
+});
+const gate = (head, metric, threshold, more = {}) => jsonb({
+    head_slug: head, staff_class: 'rso', gate_metric: metric, gate_category: null, threshold_pct: threshold, slabs_down: 1, direction: 'down', note: null, ...more,
+});
+
+test('OB-28 lists: a row that changed is named, and only its fields that differ are printed', () => {
+    /* The Target row the browser twin stores (org-history.browser.mjs
+       schemeEvents). It read "1 row: {…100} → 1 row: {…200}". */
+    assert.deepEqual(historyListChange(
+        [{ head_slug: 'sale', tier: 1, resolved_value: 100 }],
+        [{ head_slug: 'sale', tier: 1, resolved_value: 200 }],
+    ), {
+        summary: '1 row → 1 row · 1 changed',
+        rows: [{ label: 'Changed row · head_slug sale · tier 1', lines: ['resolved_value 100 → 200'] }],
+        more: null,
+    });
+
+    /* One row of a month's ladder. The row is named by head_slug and tier in
+       that order although the stored row leads with note, rate and tier; the
+       fields that differ follow in their stored order; a value is the text the
+       audit table holds, never rounded; and a note that held nothing reads
+       "Not recorded", as an empty value does on every other line of the panel. */
+    const ladder = [slab('antique', 1, '0.00000000', '0.10000000'), slab('diamond', 1, '0.00000000', '0.25000000'),
+        slab('diamond', 2, '50.00000000', '0.50000000'), slab('kitty', 1, '0.00000000', '3.00000000')];
+    assert.deepEqual(Object.keys(ladder[0]), ['note', 'rate', 'tier', 'basis', 'head_slug', 'rate_type', 'threshold_pct']);
+    const corrected = ladder.map((row) => (row.head_slug === 'diamond' && row.tier === 2
+        ? { ...row, rate: '0.40000000', basis: 'showroom_share', note: 'owner 9-Oct' } : row));
+    assert.deepEqual(historyListChange(ladder, corrected), {
+        summary: '4 rows → 4 rows · 1 changed',
+        rows: [{
+            label: 'Changed row · head_slug diamond · tier 2',
+            lines: ['note Not recorded → owner 9-Oct', 'rate 0.50000000 → 0.40000000', 'basis own_target → showroom_share'],
+        }],
+        more: null,
+    });
+});
+
+test('OB-28 lists: an added or a removed row is told as that, and the rows below it are left alone', () => {
+    /* The Collection slabs are taken out, one Diamond threshold is retyped and
+       a Diamond slab is added. Compared place by place this is three changed
+       rows and a removed one (a Collection row "became" a Diamond row); read
+       row by row it is what the admin did. Diamond tier 1 stands two places
+       higher and is not mentioned: nothing in it moved. */
+    const before = [slab('antique', 1, '0.00000000', '0.10000000'),
+        slab('collection', 1, '90.00000000', '1000.00000000', { rate_type: 'flat' }), slab('collection', 2, '100.00000000', '1500.00000000', { rate_type: 'flat' }),
+        slab('diamond', 1, '0.00000000', '0.25000000'), slab('diamond', 2, '50.00000000', '0.50000000')];
+    const after = [before[0], before[3], { ...before[4], threshold_pct: '9.00000000' },
+        slab('diamond', 3, '10.00000000', '0.80000000', { basis: 'showroom_share' })];
+    assert.deepEqual(historyListChange(before, after), {
+        summary: '5 rows → 4 rows · 1 changed · 1 added · 2 removed',
+        rows: [
+            { label: 'Removed row · head_slug collection · tier 1', lines: ['rate 1000.00000000 · basis own_target · rate_type flat · threshold_pct 90.00000000'] },
+            { label: 'Removed row · head_slug collection · tier 2', lines: ['rate 1500.00000000 · basis own_target · rate_type flat · threshold_pct 100.00000000'] },
+            { label: 'Changed row · head_slug diamond · tier 2', lines: ['threshold_pct 50.00000000 → 9.00000000'] },
+            { label: 'Added row · head_slug diamond · tier 3', lines: ['rate 0.80000000 · basis showroom_share · rate_type pct · threshold_pct 10.00000000'] },
+        ],
+        more: null,
+    });
+    /* An added or removed row says what it holds once: its identity is in the
+       label and is not repeated, and its empty note is not a "Not recorded". */
+    for (const row of historyListChange(before, after).rows) {
+        assert.doesNotMatch(row.lines.join(' '), /head_slug|tier|Not recorded|null/);
+    }
+
+    /* The same save with the whole ladder moved to showroom share, so EVERY
+       row changed and no untouched row is left to line the two lists up by.
+       Each row is still compared with the row of its own head and tier: by
+       place, Collection tier 1 would be "changed" into Diamond tier 1. */
+    const share = (row, more = {}) => ({ ...row, basis: 'showroom_share', ...more });
+    assert.deepEqual(historyListChange(before, [share(before[0]), share(before[3]), share(before[4], { threshold_pct: '9.00000000' }), after[3]]), {
+        summary: '5 rows → 4 rows · 3 changed · 1 added · 2 removed',
+        rows: [
+            { label: 'Changed row · head_slug antique · tier 1', lines: ['basis own_target → showroom_share'] },
+            { label: 'Removed row · head_slug collection · tier 1', lines: ['rate 1000.00000000 · basis own_target · rate_type flat · threshold_pct 90.00000000'] },
+            { label: 'Removed row · head_slug collection · tier 2', lines: ['rate 1500.00000000 · basis own_target · rate_type flat · threshold_pct 100.00000000'] },
+            { label: 'Changed row · head_slug diamond · tier 1', lines: ['basis own_target → showroom_share'] },
+            { label: 'Changed row · head_slug diamond · tier 2', lines: ['basis own_target → showroom_share', 'threshold_pct 50.00000000 → 9.00000000'] },
+            { label: 'Added row · head_slug diamond · tier 3', lines: ['rate 0.80000000 · basis showroom_share · rate_type pct · threshold_pct 10.00000000'] },
+        ],
+        more: null,
+    });
+
+    /* A list kept in the order it was typed (gates, tag bonuses) has no tier:
+       a gate added above the others is one added row. */
+    const gates = [gate('diamond', 'store_total_sale', '80.00'), gate('kitty', 'collection', '75.00')];
+    assert.deepEqual(historyListChange(gates, [gate('antique', 'store_total_sale', '80.00'), ...gates]), {
+        summary: '2 rows → 3 rows · 1 added',
+        rows: [{ label: 'Added row · staff_class rso · head_slug antique · gate_metric store_total_sale', lines: ['direction down · slabs_down 1 · threshold_pct 80.00'] }],
+        more: null,
+    });
+
+    /* An empty list is a list: a month's first save reads as its rows added,
+       and a cleared list as its rows removed. */
+    assert.equal(historyListChange([], gates).summary, 'No rows → 2 rows · 2 added');
+    assert.deepEqual(historyListChange([], gates).rows.map((row) => row.label), [
+        'Added row · staff_class rso · head_slug diamond · gate_metric store_total_sale',
+        'Added row · staff_class rso · head_slug kitty · gate_metric collection',
+    ]);
+    assert.equal(historyListChange(gates, []).summary, '2 rows → No rows · 2 removed');
+});
+
+test('OB-28 lists: the same rows in another order are said to be that, never removed and added', () => {
+    const gates = [gate('diamond', 'store_total_sale', '80.00'), gate('antique', 'store_total_sale', '80.00'), gate('kitty', 'collection', '75.00')];
+    assert.deepEqual(historyListChange(gates, [gates[2], gates[0], gates[1]]), {
+        summary: '3 rows → 3 rows · same rows in a different order', rows: [], more: null,
+    });
+    assert.deepEqual(historyListChange([101, 102], [102, 101]), {
+        summary: '2 rows → 2 rows · same rows in a different order', rows: [], more: null,
+    });
+    /* A value stored twice that lost one copy is a removed row, not an order
+       change: the copy that is left is matched to the one still in its place. */
+    assert.deepEqual(historyListChange([7, 8, 7], [8, 7]), {
+        summary: '3 rows → 2 rows · 1 removed', rows: [{ label: 'Removed', lines: ['7'] }], more: null,
+    });
+    /* The field is still reported (the stored value did move), as that one line. */
+    assert.deepEqual(historyChanges({ action: 'update', before_state: { gates }, after_state: { gates: [gates[2], gates[0], gates[1]] } })
+        .map(({ field, text }) => ({ field, text })), [{ field: 'gates', text: '3 rows → 3 rows · same rows in a different order' }]);
+
+    /* With a real change beside it the change is spelt out and the order is a word. */
+    assert.deepEqual(historyListChange(gates, [gates[2], { ...gates[0], slabs_down: 2 }, gates[1]]), {
+        summary: '3 rows → 3 rows · 1 changed · order changed',
+        rows: [{ label: 'Changed row · staff_class rso · head_slug diamond · gate_metric store_total_sale', lines: ['slabs_down 1 → 2'] }],
+        more: null,
+    });
+});
+
+test('OB-28 lists: when many rows changed the first twelve are spelt out and the rest are counted', () => {
+    const tag = (id, rate) => jsonb({ staff_class: 'rso', main_category: 'DIAMOND JEWELLERY', tag_id: String(id), rate, rate_type: 'flat', note: null });
+    const tags = (count, rate) => Array.from({ length: count }, (_, index) => tag(70000 + index, rate));
+
+    const many = historyListChange(tags(30, '200.00'), tags(30, '250.00'));
+    assert.equal(many.summary, '30 rows → 30 rows · 30 changed', 'the count is of every row, spelt out or not');
+    assert.equal(many.rows.length, 12);
+    assert.deepEqual(many.rows[0], { label: 'Changed row · staff_class rso · main_category DIAMOND JEWELLERY · tag_id 70000', lines: ['rate 200.00 → 250.00'] });
+    assert.equal(many.rows[11].label, 'Changed row · staff_class rso · main_category DIAMOND JEWELLERY · tag_id 70011', 'the first twelve, in the list’s order');
+    assert.equal(many.more, 'and 18 more rows');
+    /* One row past the limit is shown, not counted: "and 1 more" takes its room. */
+    const thirteen = historyListChange(tags(13, '200.00'), tags(13, '250.00'));
+    assert.equal(thirteen.rows.length, 13);
+    assert.equal(thirteen.more, null);
+    const fourteen = historyListChange(tags(14, '200.00'), tags(14, '250.00'));
+    assert.equal(fourteen.rows.length, 12);
+    assert.equal(fourteen.more, 'and 2 more rows');
+    /* A whole list uploaded, a whole list cleared. */
+    assert.deepEqual([historyListChange([], tags(40, '200.00'))].map(({ summary, rows, more }) => [summary, rows.length, more]),
+        [['No rows → 40 rows · 40 added', 12, 'and 28 more rows']]);
+    assert.deepEqual([historyListChange(tags(40, '200.00'), [])].map(({ summary, rows, more }) => [summary, rows.length, more]),
+        [['40 rows → No rows · 40 removed', 12, 'and 28 more rows']]);
+    /* Plain values are named in one line, the first twelve of them. */
+    assert.deepEqual(historyListChange([], Array.from({ length: 30 }, (_, index) => 101 + index)), {
+        summary: 'No rows → 30 rows · 30 added',
+        rows: [{ label: 'Added', lines: ['101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112 · and 18 more'] }],
+        more: null,
+    });
+
+    /* The fields of one row likewise: six, then a count; seven are all shown. */
+    const param = (fields = {}) => jsonb({ param_key: 'total_sale', label: 'Total sale', section: 'Sales', measure: 'achievement_pct', source: 'targets',
+        source_key: 'total_sale', target_value: '100.00', target_method: 'fixed', weightage: '40.00', is_active: true, ...fields });
+    const seven = { label: 'Sale', section: 'Core', measure: 'value', source: 'manual', source_key: 'sale', weightage: '35.00', is_active: false };
+    assert.deepEqual(historyListChange([param()], [param({ ...seven, target_value: '90.00', target_method: 'ratio' })]).rows, [{
+        label: 'Changed row · param_key total_sale',
+        lines: ['label Total sale → Sale', 'source targets → manual', 'measure achievement_pct → value', 'section Sales → Core',
+            'is_active true → false', 'weightage 40.00 → 35.00', 'and 3 more fields'],
+    }]);
+    assert.deepEqual(historyListChange([param()], [param(seven)]).rows[0].lines, [
+        'label Total sale → Sale', 'source targets → manual', 'measure achievement_pct → value', 'section Sales → Core',
+        'is_active true → false', 'weightage 40.00 → 35.00', 'source_key total_sale → sale']);
+});
+
+test('OB-28 lists: a row that holds a breakdown is opened to the figure that moved, its own figures first', () => {
+    /* A finalized payout row (readRsoPayoutState): the whole breakdown is one
+       stored field. Printed whole it is two walls of JSON for every RSO. */
+    const payout = (total, bill) => jsonb({
+        rso_key: 'E:301', emp_code: '301', rso_name: 'ASHA-301', branch_id: 101, branch_code: 'CHK', total,
+        breakdown: { base: total, heads: { diamond: { slab_pay: 3200, gates: [] }, kitty_bill: bill }, showrooms: [{ code: 'CHK' }] },
+    });
+    const before = [payout('3725.00', { bills: 1, total: 25, pay: { gold_plain: 25 }, list: [{ invno: '1024', amount: 25 }] })];
+    const after = [payout('3712.50', { bills: 1, total: 12.5, pay: { gold_plain: 12.5 }, list: [{ invno: '1024', amount: 12.5, rate: 25, rsos: 2 }] })];
+    assert.deepEqual(historyListChange(before, after), {
+        summary: '1 row → 1 row · 1 changed',
+        rows: [{
+            /* A person is named by their key and the name stored beside it. */
+            label: 'Changed row · rso_key E:301 · rso_name ASHA-301',
+            lines: [
+                'total 3725.00 → 3712.50',
+                'breakdown.base 3725.00 → 3712.50',
+                /* A list inside a row is its counts: its rows are a level too deep for a line. */
+                'breakdown.heads.kitty_bill.list 1 row → 1 row · 1 changed',
+                'breakdown.heads.kitty_bill.total 25 → 12.5',
+                'breakdown.heads.kitty_bill.pay.gold_plain 25 → 12.5',
+            ],
+        }],
+        more: null,
+    });
+    /* The same row added: what it holds, top-level figures first, a nested
+       list as its count, and the rest counted. Never the breakdown as JSON. */
+    assert.deepEqual(historyListChange([], after).rows, [{
+        label: 'Added row · rso_key E:301 · rso_name ASHA-301',
+        lines: ['total 3712.50 · emp_code 301 · branch_id 101 · branch_code CHK · breakdown.base 3712.50 · breakdown.showrooms 1 row · and 6 more fields'],
+    }]);
+    assert.doesNotMatch(JSON.stringify(historyListChange([], after)), /\{\\"|\[object/);
+});
+
+test('OB-28 lists: a list of plain values names what was added and what was removed', () => {
+    assert.deepEqual(historyListChange([101, 103], [101, 102]), {
+        summary: '2 rows → 2 rows · 1 added · 1 removed',
+        rows: [{ label: 'Added', lines: ['102'] }, { label: 'Removed', lines: ['103'] }],
+        more: null,
+    });
+    assert.deepEqual(historyListChange(['QA1|7'], ['QA1|7', 'QA2|9', 'QA2|11']), {
+        summary: '1 row → 3 rows · 2 added', rows: [{ label: 'Added', lines: ['QA2|9, QA2|11'] }], more: null,
+    });
+    /* An employee's showrooms beside a scalar field of the same event. */
+    assert.deepEqual(historyChanges({ action: 'update', before_state: { role: 'manager', branch_ids: [101, 103] }, after_state: { role: 'branch_manager', branch_ids: [101, 102] } }), [
+        { field: 'role', text: 'manager → branch_manager', list: null },
+        { field: 'branch_ids', text: '2 rows → 2 rows · 1 added · 1 removed',
+            list: { summary: '2 rows → 2 rows · 1 added · 1 removed', rows: [{ label: 'Added', lines: ['102'] }, { label: 'Removed', lines: ['103'] }], more: null } },
+    ]);
+});
+
+test('OB-28 lists: rows that store no identity are compared and named by their place', () => {
+    /* The scorecard payout bands (targets.service.js SCORING_ROW_READS) are
+       two figures and no key. */
+    const bands = [{ up_to_pct: '50.00', payout_pct: '0.00' }, { up_to_pct: '80.00', payout_pct: '50.00' }, { up_to_pct: null, payout_pct: '100.00' }].map(jsonb);
+    assert.deepEqual(historyListChange(bands, bands.map((band, index) => (index === 1 ? { ...band, payout_pct: '60.00' } : band))), {
+        summary: '3 rows → 3 rows · 1 changed',
+        /* Its place, and the figure of it that did not change, so the place is not all there is to go on. */
+        rows: [{ label: 'Changed row 2 · up_to_pct 80.00', lines: ['payout_pct 50.00 → 60.00'] }],
+        more: null,
+    });
+    /* A band added in the middle is one added row: the bands under it are
+       identical rows that stand one lower, not changed rows. */
+    const wider = [bands[0], jsonb({ up_to_pct: '70.00', payout_pct: '40.00' }), bands[1], bands[2]];
+    assert.deepEqual(historyListChange(bands, wider), {
+        summary: '3 rows → 4 rows · 1 added',
+        rows: [{ label: 'Added row 2', lines: ['up_to_pct 70.00 · payout_pct 40.00'] }],
+        more: null,
+    });
+    /* A removed row's place is the place it held before. */
+    assert.deepEqual(historyListChange(wider, bands).rows, [{ label: 'Removed row 2', lines: ['up_to_pct 70.00 · payout_pct 40.00'] }]);
+    /* Two rows that differ only in the ORDER of their stored keys have no
+       field to name. PostgreSQL never returns that, but it must not read as a
+       change with nothing in it: both rows are printed. */
+    assert.deepEqual(historyListChange([{ a: 1, b: 2 }], [{ b: 2, a: 1 }]).rows[0].lines, ['{"a":1,"b":2} → {"b":2,"a":1}']);
+});
+
+test('OB-28 lists: of two rows stored under one identity, the one that changed least is the earlier self', () => {
+    /* Two Down gates on the same measure. The stricter one is removed and the
+       other edited: taken in order that would read "the first gate changed
+       from 80 to 60, the second was removed". */
+    const strict = gate('diamond', 'store_total_sale', '80.00');
+    const lenient = gate('diamond', 'store_total_sale', '60.00', { slabs_down: 2 });
+    assert.deepEqual(historyListChange([strict, lenient], [{ ...lenient, slabs_down: 3 }]), {
+        summary: '2 rows → 1 row · 1 changed · 1 removed',
+        rows: [
+            { label: 'Removed row · staff_class rso · head_slug diamond · gate_metric store_total_sale', lines: ['direction down · slabs_down 1 · threshold_pct 80.00'] },
+            { label: 'Changed row · staff_class rso · head_slug diamond · gate_metric store_total_sale', lines: ['slabs_down 2 → 3'] },
+        ],
+        more: null,
+    });
+
+    /* That weighing is every row against every row, so it is for the handful
+       of rows that really do share an identity. A long list under one identity
+       (2,000 rows would be four million comparisons on the screen's own
+       thread) is paired in order instead. Here every row's `a` is in the
+       mirror place afterwards: ten rows find the row with their own `a`,
+       forty are taken as they come. */
+    const crossed = (count) => historyListChange(
+        Array.from({ length: count }, (_, index) => ({ staff_class: 'rso', a: index, b: 0 })),
+        Array.from({ length: count }, (_, index) => ({ staff_class: 'rso', a: count - 1 - index, b: 1 })),
+    );
+    assert.equal(crossed(10).summary, '10 rows → 10 rows · 10 changed');
+    assert.deepEqual(crossed(10).rows[0], { label: 'Changed row · staff_class rso', lines: ['b 0 → 1'] });
+    assert.equal(crossed(40).summary, '40 rows → 40 rows · 40 changed');
+    assert.deepEqual(crossed(40).rows[0], { label: 'Changed row · staff_class rso', lines: ['a 0 → 39', 'b 0 → 1'] });
+});
+
+test('OB-28 lists: a list on one side only, and every value that is not a list, keeps its text exactly', () => {
+    assert.equal(historyListChange(undefined, [1]), null);
+    assert.equal(historyListChange([1], null), null);
+    assert.equal(historyListChange({ a: 1 }, { a: 2 }), null, 'an object is not a list');
+    assert.equal(historyListChange('a', 'b'), null);
+
+    /* A create has no before state and a delete no after state: the list is
+       its count and its first rows, as it was. */
+    const rows = [{ branch_id: 101 }, { branch_id: 102 }, { branch_id: 103 }];
+    assert.deepEqual(historyChanges({ action: 'create', before_state: null, after_state: { store_targets: rows } }), [
+        { field: 'store_targets', text: 'Not recorded → 3 rows: {"branch_id":101}, {"branch_id":102} · and 1 more', list: null }]);
+    assert.deepEqual(historyChanges({ action: 'delete', before_state: { store_targets: rows }, after_state: null }), [
+        { field: 'store_targets', text: '3 rows: {"branch_id":101}, {"branch_id":102} · and 1 more → Not recorded', list: null }]);
+    assert.deepEqual(historyChanges({ action: 'update', before_state: { scope_branch_ids: null }, after_state: { scope_branch_ids: [101] } }), [
+        { field: 'scope_branch_ids', text: 'Not recorded → 1 row: 101', list: null }]);
+
+    /* The Kitty on bill rule is an OBJECT inside the settings object (spec
+       2.1: targets.incentive_settings.kitty_bill), not a list. A change of one
+       amount inside it reads as the two stored values, as every object does. */
+    const RULE = { enabled: true, min_share_pct: 50, amount_gold_plain: 25, amount_antique: 50, amount_diamond: 100,
+        mix: { gold_plain: 'gold_plain', 'gold_plain+diamond': 'gold_plain' }, others_as: 'ignore' };
+    const settings = (kittyBill) => ({ kitty_basis: 'gross', kitty_periods_count: 1, kitty_bill: kittyBill });
+    const ruleChange = { action: 'update', before_state: { settings: settings(RULE) }, after_state: { settings: settings({ ...RULE, amount_diamond: 150 }) } };
+    assert.deepEqual(historyChanges(ruleChange), [{
+        field: 'settings',
+        text: `${JSON.stringify(settings(RULE))} → ${JSON.stringify(settings({ ...RULE, amount_diamond: 150 }))}`,
+        list: null,
+    }]);
+    assert.equal(historyChanges(ruleChange)[0].text,
+        `${historyValueText(ruleChange.before_state.settings)} → ${historyValueText(ruleChange.after_state.settings)}`);
+    /* The rule switched on for the first time: none before, an object after. */
+    assert.deepEqual(historyChanges({ action: 'update', before_state: { kitty_bill: null }, after_state: { kitty_bill: { enabled: true } } }), [
+        { field: 'kitty_bill', text: 'Not recorded → {"enabled":true}', list: null }]);
+
+    /* Scalars, 0, false and an empty value: unchanged. */
+    assert.deepEqual(historyChanges({ action: 'update', before_state: { is_active: true, location: '', tier: 0 }, after_state: { is_active: false, location: 'New Street', tier: 1 } }), [
+        { field: 'is_active', text: 'true → false', list: null },
+        { field: 'location', text: 'Not recorded → New Street', list: null },
+        { field: 'tier', text: '0 → 1', list: null },
+    ]);
+    /* The one line of every field is the old text wherever no list is involved. */
+    for (const change of historyChangedFields(ruleChange)) {
+        assert.equal(historyChanges(ruleChange).find((entry) => entry.field === change.field).text,
+            `${historyValueText(change.before)} → ${historyValueText(change.after)}`);
+    }
+});
+
+test('OB-28 lists: a list that did not change is not reported, and an event is read list by list', () => {
+    const gates = [gate('diamond', 'store_total_sale', '80.00')];
+    const event = {
+        action: 'update',
+        before_state: { period_month: '2026-10', staff_class: 'rso', gates, slabs: [slab('diamond', 1, '0.00000000', '0.25000000')], special_tags: [] },
+        after_state: { period_month: '2026-10', staff_class: 'rso', gates: [...gates], slabs: [slab('diamond', 1, '0.00000000', '0.30000000')], special_tags: [] },
+    };
+    assert.deepEqual(historyChanges(event).map((change) => change.field), ['slabs'], 'the gates and the empty tag list are not there at all');
+    assert.equal(historySummary(event), 'slabs');
+    assert.deepEqual(historyChanges(event)[0], {
+        field: 'slabs',
+        text: '1 row → 1 row · 1 changed',
+        list: { summary: '1 row → 1 row · 1 changed', rows: [{ label: 'Changed row · head_slug diamond · tier 1', lines: ['rate 0.25000000 → 0.30000000'] }], more: null },
+    });
+    /* Asked about two identical lists directly: the counts, and no row. */
+    assert.deepEqual(historyListChange(gates, [...gates]), { summary: '1 row → 1 row', rows: [], more: null });
+    assert.deepEqual(historyListChange([], []), { summary: 'No rows → No rows', rows: [], more: null });
+    assert.deepEqual(historyChanges({ action: 'lock' }), []);
+    assert.deepEqual(historyChanges(null), []);
+});
+
+test('OB-28 lists: the other screens’ lists read by the keys their rows are stored under', () => {
+    /* Every key a row is named by is a column a state reader stores. */
+    const writers = ['targets.service.js', 'kittyStorage.service.js']
+        .map((file) => fs.readFileSync(new URL(`../../backend/src/services/${file}`, import.meta.url), 'utf8')).join('\n');
+    for (const key of HISTORY_ROW_KEY_FIELDS) assert.match(writers, new RegExp(String.raw`\b${key}\b`), `${key} is a stored column`);
+
+    /* Showroom targets (readStoreTargetsState): one target raised, one tier added. */
+    const storeTarget = (branch, tier, param, value) => jsonb({ branch_id: branch, head_slug: 'sale', tier, method: 'absolute', param, resolved_value: value, note: null });
+    assert.deepEqual(historyListChange(
+        [storeTarget(101, 1, '10000000.0000', '10000000.00'), storeTarget(102, 1, '5000000.0000', '5000000.00')],
+        [storeTarget(101, 1, '12000000.0000', '12000000.00'), storeTarget(101, 2, '15000000.0000', '15000000.00'), storeTarget(102, 1, '5000000.0000', '5000000.00')],
+    ), {
+        summary: '2 rows → 3 rows · 1 changed · 1 added',
+        rows: [
+            { label: 'Changed row · branch_id 101 · head_slug sale · tier 1', lines: ['param 10000000.0000 → 12000000.0000', 'resolved_value 10000000.00 → 12000000.00'] },
+            { label: 'Added row · branch_id 101 · head_slug sale · tier 2', lines: ['param 15000000.0000 · method absolute · resolved_value 15000000.00'] },
+        ],
+        more: null,
+    });
+
+    /* RSO targets (readRsoTargetsState). An RSO is the same RSO in another
+       showroom: on a person's row branch_id is a fact that changed, not a new
+       row. A showroom-target row above is the opposite, and stays keyed by it. */
+    const salary = (key, branch, name) => jsonb({ rso_key: key, branch_id: branch, rso_name: name, emp_code: key.slice(2), salary: '18000.00' });
+    assert.deepEqual(historyListChange([salary('E:301', 101, 'ASHA-301'), salary('E:303', 102, 'MEENA-303')], [salary('E:301', 102, 'ASHA-301')]), {
+        summary: '2 rows → 1 row · 1 changed · 1 removed',
+        rows: [
+            { label: 'Changed row · rso_key E:301 · rso_name ASHA-301', lines: ['branch_id 101 → 102'] },
+            { label: 'Removed row · rso_key E:303 · rso_name MEENA-303', lines: ['salary 18000.00 · emp_code 303 · branch_id 102'] },
+        ],
+        more: null,
+    });
+    const rsoTarget = (key, multiple, value) => jsonb({ rso_key: key, head_slug: 'diamond', method: 'salary_multiple', multiple, param: null, resolved_value: value, note: null });
+    assert.deepEqual(historyListChange([rsoTarget('E:301', '20.00', '360000.00')], [rsoTarget('E:301', '25.00', '450000.00')]).rows, [
+        { label: 'Changed row · rso_key E:301 · head_slug diamond', lines: ['multiple 20.00 → 25.00', 'resolved_value 360000.00 → 450000.00'] }]);
+
+    /* Scoring (scoringState): parameters by param_key, the switched-off
+       showrooms as plain ids, a manual value by parameter and showroom. */
+    const param = (key, weightage) => jsonb({ param_key: key, label: key, section: 'Sales', weightage, is_active: true });
+    const manual = (value) => jsonb({ param_key: 'mystery_audit', branch_id: 101, value });
+    assert.deepEqual(historyChanges({
+        action: 'update',
+        before_state: { period_month: '2026-10', staff_class: 'rso', params: [param('total_sale', '40.00'), param('diamond', '30.00')], showroom_off: [103], manual: [manual('8.00')] },
+        after_state: { period_month: '2026-10', staff_class: 'rso', params: [param('total_sale', '35.00'), param('diamond', '35.00')], showroom_off: [103, 105], manual: [manual('9.00')] },
+    }).map(({ field, text, list }) => ({ field, text, rows: list.rows })), [
+        { field: 'params', text: '2 rows → 2 rows · 2 changed', rows: [
+            { label: 'Changed row · param_key total_sale', lines: ['weightage 40.00 → 35.00'] },
+            { label: 'Changed row · param_key diamond', lines: ['weightage 30.00 → 35.00'] }] },
+        { field: 'showroom_off', text: '1 row → 2 rows · 1 added', rows: [{ label: 'Added', lines: ['105'] }] },
+        { field: 'manual', text: '1 row → 1 row · 1 changed', rows: [{ label: 'Changed row · branch_id 101 · param_key mystery_audit', lines: ['value 8.00 → 9.00'] }] },
+    ]);
+
+    /* A staff class's slabs (staffIncentiveState) carry no basis and no note. */
+    assert.deepEqual(historyListChange(
+        [jsonb({ head_slug: 'sale', tier: 1, threshold_pct: '90.00000000', rate: '2000.00000000', rate_type: 'flat' })],
+        [jsonb({ head_slug: 'sale', tier: 1, threshold_pct: '90.00000000', rate: '2500.00000000', rate_type: 'flat' })],
+    ).rows, [{ label: 'Changed row · head_slug sale · tier 1', lines: ['rate 2000.00000000 → 2500.00000000'] }]);
+
+    /* Kitty cut-offs (cutoffState): one override added, one changed. */
+    assert.deepEqual(historyListChange(
+        [{ scheme_name: 'GOLD PLUS', prematured_inst_no: 8 }],
+        [{ scheme_name: 'DIAMOND DELIGHT', prematured_inst_no: 10 }, { scheme_name: 'GOLD PLUS', prematured_inst_no: 9 }],
+    ).rows, [
+        { label: 'Added row · scheme_name DIAMOND DELIGHT', lines: ['prematured_inst_no 10'] },
+        { label: 'Changed row · scheme_name GOLD PLUS', lines: ['prematured_inst_no 8 → 9'] },
+    ]);
+});
+
+test('OB-28 lists: the panel keeps one line in the fact and spells the rows out under the facts', () => {
+    const panel = read('src/pages/org/EntityHistoryPanel.jsx');
+    assert.match(panel, /const changes = historyChanges\(row\);/);
+    assert.match(panel, /changes\.map\(\(change\) => \(\{ k: change\.field, v: change\.text \}\)\)/,
+        'every changed field is still one fact, under its stored key');
+    /* The rows go under the facts, at the card's width: a fact is one narrow
+       cell of a grid, where a before and after would wrap into a ribbon. */
+    assert.match(panel, /const lists = changes\.filter\(\(change\) => change\.list\?\.rows\.length\);/);
+    assert.match(panel, /detail: lists\.length \? listChanges\(lists\) : null,/, 'an event with no list change adds nothing under its facts');
+    assert.match(panel, /data-history-list=\{field\}/, 'each list is found by its stored key');
+    assert.match(panel, /<strong>What changed in \{field\}<\/strong>/);
+    assert.match(panel, /<span className="ax-muted">\{entry\.label\}<\/span>/);
+    assert.match(panel, /\{entry\.lines\.map\(\(line, at\) => <span key=\{at\}>\{line\}<\/span>\)\}/);
+    assert.match(panel, /\{list\.more \? <span className="ax-muted">\{list\.more\}<\/span> : null\}/, 'the rows not spelt out are counted on the screen too');
+    /* The wording is the model's, where it is tested: the panel prints. */
+    assert.doesNotMatch(panel.replace(/\/\*[\s\S]*?\*\//g, ''), /historyValueText|historyListChange|JSON\.stringify/);
+    assert.doesNotMatch(panel, /<table|<tbody|<tr[\s>]/, 'still no hand-rolled table');
+});
+
+/* The panel itself, drawn. It is bundled in memory with the repo's own esbuild
+   and rendered on the server, the way rso-incentive-model.test.mjs draws its
+   page: nothing is written to disk and no browser or Vite server starts. The
+   query, the session and the API client are stand-ins; RecordList, Pager and
+   the rest are the real ones. RecordList keeps every card's body in the
+   document (it is closed by CSS), so the markup holds what an opened card
+   shows. The browser twin still owns layout, paging and the open/close. */
+const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const HISTORY_STAND_INS = {
+    '/src/hooks/useApiQuery.js': 'export const useApiQuery = () => ({ data: globalThis.__historyPanel.reply, loading: false, error: null, refetch() {} });',
+    '/src/context/AuthContext.jsx': 'export const useAuth = () => ({ user: globalThis.__historyPanel.user });',
+    '/src/api/org.js': 'export const orgApi = {};',
+};
+let historyPanelBundle;
+const loadHistoryPanel = () => (historyPanelBundle ||= (async () => {
+    const built = await createRequire(import.meta.url)('esbuild').build({
+        stdin: {
+            contents: `
+                import { createElement } from 'react';
+                import { renderToStaticMarkup } from 'react-dom/server';
+                import { EntityHistoryPanel } from './src/pages/org/EntityHistoryPanel.jsx';
+                export const draw = (props) => renderToStaticMarkup(createElement(EntityHistoryPanel, props));`,
+            resolveDir: webRoot,
+            loader: 'jsx',
+        },
+        bundle: true,
+        format: 'esm',
+        platform: 'node',
+        write: false,
+        jsx: 'automatic',
+        loader: { '.css': 'empty', '.jsx': 'jsx', '.svg': 'empty', '.png': 'empty', '.webp': 'empty' },
+        define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{}' },
+        /* react-dom/server's CommonJS build requires Node built-ins at run time. */
+        banner: { js: `import { createRequire } from 'node:module'; const require = createRequire(${JSON.stringify(pathToFileURL(path.resolve(webRoot, 'package.json')).href)});` },
+        plugins: [{
+            name: 'history-panel-stand-ins',
+            setup(build) {
+                build.onResolve({ filter: /.*/ }, (args) => {
+                    if (!args.importer || args.namespace === 'stand-in' || !args.path.startsWith('.')) return null;
+                    const file = path.resolve(args.resolveDir, args.path).replace(/\\/g, '/');
+                    const name = Object.keys(HISTORY_STAND_INS).find((key) => file.endsWith(key));
+                    return name ? { path: name, namespace: 'stand-in' } : null;
+                });
+                build.onLoad({ filter: /.*/, namespace: 'stand-in' }, (args) => ({ contents: HISTORY_STAND_INS[args.path], loader: 'js', resolveDir: webRoot }));
+            },
+        }],
+        logLevel: 'silent',
+    });
+    return import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);
+})());
+/** The cards of a trail of `events`, as markup, as `role` sees `entityType`. */
+const drawHistory = async (events, { role = 'super_admin', entityType = 'incentive_config' } = {}) => {
+    const { draw } = await loadHistoryPanel();
+    globalThis.__historyPanel = {
+        user: { role },
+        reply: {
+            data: events.map((event, index) => ({
+                id: 900 - index, entity_type: entityType, entity_id: 555, actor_type: 'admin', actor_id: 3, actor_name: 'Synthetic Admin',
+                actor_role: 'super_admin', reason: null, source_ref: 'PUT /api/targets/incentive', created_at: '2026-10-09T08:30:00.000Z', ...event,
+            })),
+            pagination: { page: 1, perPage: 50, total: events.length, pages: 1 },
+        },
+    };
+    /* defaultOpen: a closed panel draws only its toggle (and asks for nothing). */
+    const html = draw({ entityType, entityId: 555, recordLabel: 'this month’s incentive scheme', defaultOpen: true });
+    return { html, cards: html.split('<div class="ax-list-card"').slice(1) };
+};
+const factOf = (card, key) => new RegExp(`<div class="ax-list-fact-k">${key}</div><div class="ax-list-fact-v">([^<]*)</div>`).exec(card)?.[1];
+
+test('OB-28 lists, drawn: the fact keeps one line and the rows are spelt out under the facts of that card only', async () => {
+    const gates = [gate('diamond', 'store_total_sale', '80.00'), gate('kitty', 'collection', '75.00')];
+    const { html, cards } = await drawHistory([
+        { action: 'update',
+            before_state: { period_month: '2026-10', staff_class: 'rso', settings: { kitty_basis: 'gross' }, gates,
+                slabs: [slab('diamond', 1, '0.00000000', '0.25000000'), slab('diamond', 2, '10.00000000', '0.80000000')] },
+            after_state: { period_month: '2026-10', staff_class: 'rso', settings: { kitty_basis: 'net_after_refund' }, gates: [gates[1], gates[0]],
+                slabs: [slab('diamond', 1, '0.00000000', '0.25000000'), slab('diamond', 2, '9.00000000', '0.40000000'), slab('diamond', 3, '10.00000000', '0.80000000')] } },
+        /* The Target row of the browser twin (org-history.browser.mjs schemeEvents). */
+        { action: 'update',
+            before_state: { period_month: '2026-09', part: 'store_targets', branch_ids: [101, 102], store_targets: [{ head_slug: 'sale', tier: 1, resolved_value: 100 }] },
+            after_state: { period_month: '2026-09', part: 'store_targets', branch_ids: [101, 102], store_targets: [{ head_slug: 'sale', tier: 1, resolved_value: 200 }] } },
+        /* A flat Organisation record. */
+        { action: 'deactivate', before_state: { code: 'QA1', is_active: true }, after_state: { code: 'QA1', is_active: false } },
+    ]);
+    assert.equal(cards.length, 3);
+
+    /* Every changed field is one fact under its stored key: a list is its two
+       row counts and what happened to its rows; anything else is as it was. */
+    assert.equal(factOf(cards[0], 'slabs'), '2 rows → 3 rows · 1 changed · 1 added');
+    assert.equal(factOf(cards[0], 'gates'), '2 rows → 2 rows · same rows in a different order');
+    assert.equal(factOf(cards[0], 'settings'), '{&quot;kitty_basis&quot;:&quot;gross&quot;} → {&quot;kitty_basis&quot;:&quot;net_after_refund&quot;}');
+    assert.equal(factOf(cards[0], 'Record'), 'period_month 2026-10 · staff_class rso');
+    /* Under the facts: the rows of the list that has rows to spell out. The
+       reordered gates have none, and the settings object is not a list. */
+    assert.ok(cards[0].includes('<div class="ax-list-detail"><div class="ax-stack ax-list-fact-v" style="gap:var(--space-4)">'
+        + '<div class="ax-stack" style="gap:var(--space-3)" data-history-list="slabs"><strong>What changed in slabs</strong>'
+        + '<div class="ax-stack"><span class="ax-muted">Changed row · head_slug diamond · tier 2</span>'
+        + '<span>rate 0.80000000 → 0.40000000</span><span>threshold_pct 10.00000000 → 9.00000000</span></div>'
+        + '<div class="ax-stack"><span class="ax-muted">Added row · head_slug diamond · tier 3</span>'
+        + '<span>rate 0.80000000 · basis own_target · rate_type pct · threshold_pct 10.00000000</span></div>'
+        + '</div></div></div>'), cards[0]);
+    assert.equal(cards[0].split('data-history-list=').length - 1, 1, 'one list is spelt out: neither the gates nor the settings');
+
+    /* What the browser twin's Target card now holds. */
+    assert.equal(factOf(cards[1], 'store_targets'), '1 row → 1 row · 1 changed');
+    assert.ok(cards[1].includes('data-history-list="store_targets"><strong>What changed in store_targets</strong>'
+        + '<div class="ax-stack"><span class="ax-muted">Changed row · head_slug sale · tier 1</span><span>resolved_value 100 → 200</span></div></div>'), cards[1]);
+
+    /* A record with no list is exactly the card it was: no block under its facts. */
+    assert.equal(factOf(cards[2], 'is_active'), 'true → false');
+    assert.doesNotMatch(cards[2], /ax-list-detail|data-history-list/);
+
+    assert.doesNotMatch(html, /undefined|NaN|\[object/);
+    /* Many rows: twelve drawn, the rest counted on the card. */
+    const tags = (rate) => Array.from({ length: 30 }, (_, index) => jsonb({ staff_class: 'rso', main_category: 'DIAMOND JEWELLERY', tag_id: String(70000 + index), rate, rate_type: 'flat', note: null }));
+    const many = (await drawHistory([{ action: 'update', before_state: { special_tags: tags('200.00') }, after_state: { special_tags: tags('250.00') } }])).cards[0];
+    assert.equal(factOf(many, 'special_tags'), '30 rows → 30 rows · 30 changed');
+    assert.equal(many.split('<span class="ax-muted">Changed row · ').length - 1, 12);
+    assert.ok(many.includes('<span>rate 200.00 → 250.00</span></div><span class="ax-muted">and 18 more rows</span></div>'), many.slice(-400));
+
+    /* The panel still only narrows a screen: an admin gets nothing on an admin account. */
+    assert.equal((await drawHistory([], { role: 'admin', entityType: 'admin' })).html, '');
+    assert.equal((await drawHistory([], { role: 'branch_manager' })).html, '');
 });
 
 test('OB-28: a record id the endpoint would refuse means no panel at all', () => {

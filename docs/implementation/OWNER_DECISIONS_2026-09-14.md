@@ -582,3 +582,212 @@ Also fixed on the same pages, because each made a total wrong (found by an audit
 Found and left for the owner (not changed): the Product Pcs's Norms pages count the warehouse's stock as surplus in their DIFFERENCE totals and count stock in slabs without a norm; the stock page "Above Product Norm" counts the warehouse's stock as over norm; a deactivated product's stock is not shown on Category Norms; unconfigured rows show no FY sales; one bill line naming two products blanks both products' sales; two products whose names differ only in capitals are allowed.
 
 Nothing in this batch was checked on real data, and nothing was deployed by the AI.
+
+## Twenty-seventh batch (9-Oct-2026, RSO incentive plan for October 2026)
+
+The owner sent this month's RSO incentive plan and asked whether the code can calculate it. The owner's words: **"is baar RSO ke liye ye incentive plan kiya h iski calculation code me check kro h ki nahi agar nhi h to fir hum ise code me apply krenge koi sawal h to puch lena. but galti nhi ."** (this time this is the incentive plan for the RSOs; check whether its calculation is in the code or not; if it is not, we will then put it in the code; ask if there is a question; but no mistakes.)
+
+The plan as sent, word for word:
+
+```
+kitty incentive
+
+Below  target 3 %
+100%  target 5 %
+175 % target  8.50 %
+300 % target 10%
+( if  Kitty target achieve less than 80% of your store kitty target than Rso incentive will down one slab )
+(If Kitty target achieve more than 100% of your store target than Rso incentive will up one slab )
+
+After premature - net value incentive will issue your current slab
+
+If your 75 % collection target not achieve than your kitty incentive one slab down
+
+If your 90 % collection target achieve than your kitty incentive one slab up
+
+net value after refund select (all saving schemes   )(6th instalment )
+
+If your kitty achievement is in negative amount than  deduction is flat 10 %
+
+If the kitty amount on the bill is 50% then you will get Rs. 25
+
+If the kitty amount on the bill is 50% (only antique )then you will get Rs 50
+
+If the kitty amount on the bill  is 50 % ( only diamond) then you will get Rs 100
+all bold communication incentives  considering when bill is not splitting
+
+RSO TARGET
+
+ Salary*2 ( for 10 days )
+
+Diamond  target
+
+.50 % extra if tag less than 70000
+
+Flat without condition get .25%
+Achieve 9% of diamond share in store target get .40%
+Achieve 10 % of diamond share in store target get .80 %
+Achieve 11 % of diamond share in store target get 1%
+Achieve 12 % of diamond share in store target get 1.25%
+( if store total sale  target achieve less than 80 % - you will get one slab down in your diamonds incentive )
+Antique target
+
+.25 % extra if less than 70000
+
+Flat without condition get .10 %
+ Achieve 27 % of store target get .20 %
+Achieve 28.5 % of store target get  .35 %
+Achieve 30 % of your store target get .50 %
+Achieve 33 % of your store target get .60 %
+( if store total sale target achieve less than 80 % - you will get one slab down in your antique incentive )
+```
+
+The owner then named what is new this month: **"sab amost h but jo main change hue h"** [the Diamond target and Antique target sections] **"---------"** [the three Kitty-on-bill lines] **"ye h main change kitty and all sab thik h."** (almost all of it is as before; these are the main changes; Kitty and the rest are fine.)
+
+The check of the plan against the code found two things the code could not do, and they were built: picking the Diamond / Antique slab by the showroom's share, and the flat amount for Kitty on the bill. Everything else in the plan is a value typed on Set RSO Incentive for the month (row D10). The rules as built are in `docs/target-vs-achievement.md` §5c.
+
+**This batch has two rounds, both on 9-Oct-2026.** The first round is recorded first, as it stood when it was reported to the owner at 13:35 IST. The owner then answered questions 11 to 23, and that second round is recorded after row 13 below. Where the second round changed a first-round row, a note in that row says so, and the first-round wording is kept as the record. The second round was built the same afternoon; like the first, it is not published.
+
+**The questions asked and the owner's answers, in order.** The answers are copied from the session record as they stand, spelling included.
+
+| # | Asked | The owner's answer |
+|---|---|---|
+| 1 | Which share picks the Diamond / Antique slab? (the showroom's share of its total sale / the RSO's own share / the showroom's share of its sale TARGET) | Chose **"Showroom ka share"**: the showroom's diamond sale ÷ the showroom's total sale, the same way the Showroom Manager, Floor Manager and Other Staff incentive already works. The % stays on the RSO's own diamond / antique sale. |
+| 2 | What does "Kitty amount on the bill is 50%" mean? | Typed: **"jaha se sales data nikta h waha apko sls discount dikhega ab sala discount jese 50000 ka h to bill ki value 100000 honi chiaye final sales price with tax jo hna wo yaha main catagory dekh lena"** |
+| 3 | What is a split bill ("when bill is not splitting")? | Typed: **"ye aap ignore kro "** |
+| 4 | From which month? | Chose **"October 2026 se"**: September and earlier months stay on the old rule. |
+| 5 | Is it "bill double the SLS discount or more", or "double or less"? | Typed: **"Bill ki value 10000 h to sls discount 10000/2 krke jo value aayegi wo hona chiaye"** (so the Kitty amount must be half the bill value or more; see the worked example in answer 7). |
+| 6 | Are the ₹25 / ₹50 / ₹100 multiplied by the scorecard payout % or paid in full? | Chose **"Baaki incentive jaisa"**: inside the RSO's incentive and scaled by the scorecard payout %, like Kitty, Diamond and Collection. |
+| 7 | May a read-only query be run on real data to see how the SLS discount sits on the bill lines? | Did not allow a query; explained instead: **"yaha m samjhata hu apko / sabse pheli baar "Tag Wise Sales Details (HO) Wali Report se ye niklega "MasterCat" And "INVNO" yaha ek "INVNO" me alag alag "MasterCat" ho skti h to hame "INVNO" KA sum krke hoga or "slsdisc"+"Drawdisc" ko plus krne pr jo value aayegi us bill me wo total kitni h. jese manlo ek bill h 100000 ka jisme 3 item h gold plan (20000) ka, diamond (40000) ka antiqe (40000) ka invno number 1015 h to ab jese diamond ke item me slsdisc 1000 ka or drawdisc 5000 ka h to total sls ho gya 6000 to 100000/2 krke 50000 aaya but sls 6000 ka h to isko nhi milega but gara yaha jese diamond me slsdisc 1000 h or drawdisc antique me 60000 h to total sls ho gya 61000 ka to value 50000 se jayda aa gyi hna to usko incentive milega. / 25 milega, 50 ya 100 ye / Gold Plain + Diamond : Gold Plain / Diamond + Antique: Diamond / Gold Plain + Antique: Antique / Gold+Diamond+Antique: Antique / ese h. ho skta h aage change krna pde jese Gold Plain + Diamond : Gold Plain likha h but yaha baad me diamond krna pde to wo bhi dekh lena UI ko ese he bnana or haa ui ux ka ache se dhyan rakhna h apko."** |
+| 8 | The sales data also has a MasterCat "Others", which the list does not mention. How are Others items counted? | Chose **"Others ko mat ginein"**: the rate is decided by Gold Plain / Diamond / Antique only; Diamond + Others = Diamond; a bill of Others alone = ₹25. It stays a setting on the screen. |
+| 9 | (not asked; the owner added this) | **"25,50,100 ye amount bhi m dal pau Super admin only"** |
+| 10 | Does "Super admin only" cover just the three amounts, or the whole Kitty on bill section? | Chose **"Poora Kitty on bill hissa"**: amounts, On/Off, the 50%, the mixed-bill table and the Others setting are all Super admin only; an Admin sees the section read-only and keeps every other right on Set RSO Incentive. |
+
+| Topic | Decision |
+|---|---|
+| D1. What picks the Diamond / Antique slab | **The showroom's share** (answer 1): the showroom's Diamond sale ÷ the showroom's total sale, and the same for Antique. Both are actual sales of the month, not targets. The slab's % is still paid on the RSO's own Diamond / Antique sale. In such a month the RSO's own Diamond / Antique target plays no part in the slab. On Set RSO Incentive it is the choice **"Slab picked by"** on the Diamond and Antique cards: "RSO's own target %" (the old rule, and the default) or "Showroom share %". |
+| D2. From which month | **October 2026** (answer 4). September and earlier months stay on the old rule. No date is written in the code: each month follows what was saved for that month, and a month that never chose the new options is worked out as before. **Second round:** for a month whose own plan was never saved, see D11. |
+| D3. What the Kitty amount and the bill value are | Both come from the sales data (the owner: the "Tag Wise Sales Details (HO)" report) and are added up over every line of one bill (INVNO), because one INVNO can hold more than one MasterCat. **Kitty amount = SLS discount + Draw discount** (`slsdisc` + `drawdisc`). **Bill value = final sale price with tax.** |
+| D4. When a bill qualifies | **When the Kitty amount is half of the bill value or more** (answers 2, 5 and 7). The half (50%) is a value on the screen. The owner's example: bill number 1015 of ₹1,00,000 with three items, Gold Plain ₹20,000, Diamond ₹40,000 and Antique ₹40,000. Half of the bill is ₹50,000. If the Diamond item has SLS discount ₹1,000 and Draw discount ₹5,000, the Kitty amount is ₹6,000: no incentive. If the Diamond item has SLS discount ₹1,000 and the Antique item has Draw discount ₹60,000, the Kitty amount is ₹61,000, more than ₹50,000: the bill earns the incentive. |
+| D5. How much, and the mixed-bill table | **One flat amount for each qualifying bill**, by the main category on it: Gold Plain ₹25, Antique ₹50, Diamond ₹100. For a bill with more than one main category the owner gave this table (answer 7): Gold Plain + Diamond = Gold Plain; Diamond + Antique = Diamond; Gold Plain + Antique = Antique; Gold Plain + Diamond + Antique = Antique. The owner said the table may change later (Gold Plain + Diamond may have to become Diamond), so every row is a choice on the screen, and the three amounts are values on the screen. |
+| D6. Others items | **Not counted** (answer 8). The rate is decided by Gold Plain, Diamond and Antique only: Diamond + Others = Diamond, and a bill of Others alone = ₹25. It stays a setting on the screen ("Others items": "Not counted" or "Count as Gold Plain"). |
+| D7. Split bills | **Ignored** (answer 3). The plan's line "all bold communication incentives  considering when bill is not splitting" is not applied by the code: a split bill is not detected, and each bill number is judged on its own. |
+| D8. Scorecard | **Like the rest of the incentive** (answer 6). The per-bill amount is inside the RSO's incentive and is multiplied by the scorecard payout %, like Kitty, Diamond and Collection. |
+| D9. Who may change Kitty on bill | **Super admin only, the whole section** (answers 9 and 10). The three amounts, On / Off, the 50%, the mixed-bill table and the Others setting can be changed by a Super admin only. An Admin sees the section read-only and keeps every other right on Set RSO Incentive. No role was renamed or added. |
+| D10. What stays a value on the screen and needs no code | Everything else in the plan is typed on Set RSO Incentive for the month, with what the screen could already do: the Kitty slabs (3%, 5% from 100%, 8.5% from 175%, 10% from 300%); the Kitty gates (below 80% of the store Kitty target one slab down, 100% one slab up; collection target below 75% one slab down, 90% one slab up); the flat 10% deduction on a negative Kitty; the tag extra (Diamond 0.50%, Antique 0.25%, tag 70000); and "store total sale below 80% of its target: one slab down" for Diamond and Antique. The new Diamond and Antique ladders are typed too (Diamond 0.25% flat, 0.40% from 9%, 0.80% from 10%, 1% from 11%, 1.25% from 12%; Antique 0.10% flat, 0.20% from 27%, 0.35% from 28.5%, 0.50% from 30%, 0.60% from 33%), with "Slab picked by" set to "Showroom share %". None of these numbers is in the code. **They must not be typed before the new version is published:** the released version would read 9 / 10 / 11 / 12 and 27 / 28.5 / 30 / 33 as % of the RSO's own target. |
+
+**Decided by the builder without asking.** The owner was told these on 9-Oct-2026. No objection is on record yet; none of them is an owner decision. **Second round:** B1 is withdrawn, and the owner's rule (D12 and D13) replaces it. B2 to B7 were not asked again and stand as built.
+
+| Topic | What was built |
+|---|---|
+| B1. A bill with two RSOs | ~~It is credited to the one who sold the most on it (the thank-you-call rule of 19-Sep-2026). A tie goes to the lower emp code.~~ **WITHDRAWN, 9-Oct-2026 (second round).** Replaced by the owner's rule: the bill's one amount is shared equally between the RSOs who sold on it, and people on the bill who are not RSOs are not counted (answers 14 and 15; D12 and D13). The withdrawn rule was built in the morning and was never published. |
+| B2. Returns | A piece returned in the same month takes its value and its Kitty amount back out of the bill. A bill returned in full earns nothing. A return in a later month does not take back an amount already paid. |
+| B3. A bill of Others items alone | It is paid the Gold Plain amount (₹25 in the October plan). It has no amount of its own. |
+| B4. Lines that are not a bill, and bills nobody sold | Lines with no bill number are not a bill. An emp code that is on a bill only for a return is never credited. A bill on which nobody with an emp code sold is credited to nobody. **Second round:** these stand. In the words of the new rule, a seller of a bill is an emp code whose line values on that bill add up to more than 0, a return line counting negative. So a person who is on a bill only for a return, or whose pieces on it all came back in the same month, is not one of its sellers and takes no part in the split. This is the builder's reading of "the RSOs who sold on the bill" and was not asked; it differs from "anyone with a sale line on the bill" only when a person's own returns on the bill are at least what they sold on it. A bill with no RSO among its sellers pays nobody (D13). |
+| B5. An RSO with no showroom on record | There is no showroom share for them. The screen says "showroom share not available (no showroom sale)" and the slab is picked with 0, which is the flat slab of the October ladders. |
+| B6. An RSO who sold in two or more showrooms | They are measured on the pooled share of those showrooms: the showrooms' category sale added up ÷ their total sale added up (the 1-Oct-2026 rule for showroom checks). |
+| B7. The tag bonus wording | On Set RSO Incentive "Tag value below ₹" now reads "Tag number up to", because the engine has compared the tag NUMBER since 28-Jun-2026. The calculation did not change. |
+
+**Not asked of the owner in the first round; left as typed values on the screen.** V1, V2, V4 and V5 were asked in the second round, and the answer is noted in each row. V3 was not asked. V6 was put to the owner after the hand-over on 9-Oct-2026 and is closed (see its row).
+
+| Point in the plan | How it stands |
+|---|---|
+| V1. Tag extra: from which slab | The plan states no slab condition. It is the admin's value to type: "From slab number" 1 pays the extra on the flat slab too; 2 pays it only from the 9% / 27% slab. **Decided in the second round (answer 16, "Haan, sabko"):** on every slab, the flat one included, so "From slab number" 1 is typed for Diamond and for Antique (D14). No code. |
+| V2. "tag less than 70000" | The engine pays the extra on tag numbers up to and including the number typed. With 70000 typed, tag 70000 itself counts; 69999 gives strictly "less than 70000". **Decided in the second round (answer 17, "Haan, 70000 bhi"):** tag 70000 itself earns the extra, so 70000 is typed (D15). No code. |
+| V3. Diamond top step | The plan's top step is 12%. The Showroom Manager ladder uses 12.5%. The screen accepts whatever is typed. Not asked: it is a value the owner types, and the publish steps give the plan's 12. Not a question for the owner (see V6). |
+| V4. "RSO TARGET Salary*2 ( for 10 days )" | The owner did not define it, and nothing was built for it. If it is the Kitty target, it is entered as Kitty × 6 with Kitty periods 3. **Answered in the second round (answer 19):** the owner says it is already set, so nothing is built (D17). The answer does not say which target it is, and no value on the real screens was read to check it, so the first-round guess in this row (Kitty × 6 with Kitty periods 3) is not confirmed. |
+| V5. The flat Collection incentive (₹1,000 / ₹1,500) | It is not in the new plan. It keeps paying while its slab rows are saved. **Decided in the second round (answer 18, "Nahi, band karo"):** it stops from October 2026 (D16). No code was changed for it: both slabs of the "Kitty Collection (flat ₹)" card are removed when the October plan is saved. Until they are removed and the plan is saved, it keeps paying. |
+| V6. Kitty slab up: "more than 100%" | The plan says "more than 100%" of the store Kitty target. An Up gate applies at its % or more (the rule of 5-Jul-2026), so with 100 typed, exactly 100% also moves one slab up. Put to the owner after the hand-over, on 9-Oct-2026 at about 19:00 IST ("at exactly 100%, should the RSO move one slab up?"). The owner: **"ek slab up ka already set h bhai kyo faltu ka sawal kr rhe h"** (the one slab up is already set; why ask a pointless question). Closed: the Up gate stays as the owner has it set on the screen, at 100% or more. Not to be asked again. |
+
+**Found in the first round and left for the owner (not changed then).** Each is older behaviour, and each needed the owner's decision. **Second round:** row 1 was decided and built (D11). Rows 2 to 6 were not asked and are not changed; where the second round touches one of them, a note in the row says how.
+
+1. **A month's plan must be saved for that month.** **Second round: decided by the owner (answer 11, "Dono kar do") and built; D11 says what holds now.** The rest of this row is the first-round finding. It is still how the released version behaves, until the new version is published. A month that has only a settings row counts as "saved". The RSO targets Excel import (its Kitty Periods column) and Finalize each create such a row. From then on the month no longer follows last month's plan: it reads the built-in June-2026 ladders with no gates, no tag bonus, a 0% negative cut and no Kitty on bill rule. For the new plan this means that a month which only inherited October's plan pays on it at its first Finalize, but the live view and a Re-finalize afterwards drop it. ~~So the plan must be saved on Set RSO Incentive for every month, before that month's Excel import or Finalize. Recommended and not built: refuse Finalize until the month's plan is saved.~~
+2. In a month that inherits last month's config, last month's special tags are shown but not applied. **Second round: not asked, not changed, and it now covers more months.** Since D11 a month with only a settings row also runs on last month's plan. In every month that runs on last month's plan, last month's special tags are shown on Set RSO Incentive but are not used in the live figures; they are used from the moment the month's own plan is saved. A special tag replaces the slab on its piece, so the live figure can be lower or higher than it becomes after the save. A finalized payout is not affected, because Finalize now needs the saved plan (D11). The question for the owner is in the list at the end of the second round.
+3. One sale line whose RSO name ends in a run of digits longer than a 32-bit number (a phone number, for example) makes the whole month's RSO payout refuse with 409. The released code does this too.
+4. The Showroom Manager, Floor Manager and Other Staff incentive works its share out with a plain float, so a showroom exactly on 28.5% can read 28.499999999999996 and miss that slab. It was not touched. The RSO showroom share is worked out on whole paise, so a showroom exactly on a threshold reaches it.
+5. `kitty_basis`, `kitty_from_instalment` and `premature_on_net` are stored, but no calculation reads them. The plan's "6th instalment" is the per-month cut-off on the Kitty Schemes screen.
+6. A refused save (422 or 403) on a month that has no scheme row yet leaves an empty row in `targets.schemes`. No config row is written. Every other save of this service does the same. **Second round:** not changed. The refused Finalize of D11 does not add to it: by the order of the code it is refused before the month's scheme row is created.
+
+**Found by the last check of the first round and left for the owner (not changed then).** These come with the new head or were seen beside it; none moves a rupee that the rules above do not already describe. **Second round:** rows 7, 9, 10 and 11 were decided and built, row 8 was decided and left as built, and rows 12 and 13 are not changed. The status is noted in each row, and the first-round wording is kept.
+
+7. **A qualifying bill can pay nobody, and the page does not say so.** **Second round: the rule itself changed (answers 12 to 15) and the new rule is built; see D12 and D13.** First-round finding: The bill is credited to the emp code that sold the most on it (B1). If that person is not on the month's RSO payout (a Floor Manager, an Other Staff member, an RSO with no salary row for the month), nobody is paid for the bill, including an RSO who sold the smaller part of it, and no count of such bills is shown. Possible and not built: show how many qualifying bills were credited to nobody on the payout, or credit the RSO who sold the most among the RSOs on the bill. **What holds now:** every RSO on the bill gets an equal part, so an RSO who sold the smaller part is paid, and a Floor Manager on the same bill takes nothing away from them. Still true: a qualifying bill with no RSO among its sellers pays nobody, and the page shows no count of such bills. The owner decided who is paid ("Sirf RSO me"); a count of the bills that paid nobody was not asked for and is not built.
+8. **A manager sees an RSO's bills from other showrooms.** **Second round: decided by the owner (answer 20, "Theek hai, dikhne do"). Left as built; see D18.** A branch manager, manager or floor manager sees the rows of the RSOs of their showroom, and the Bill-wise list of an RSO who also sold elsewhere shows those bills too: bill number, showroom code, date, bill value and Kitty amount. No customer name or mobile is in the list. Until now such a viewer saw that RSO's totals only.
+9. **Reading is open, changing is not.** **Second round: decided by the owner (answer 21, "Haan, band karo") and built; see D19.** First-round finding: `GET /api/targets/incentive` answers every login that may view targets, an RSO login included, so the month's ladders and the Kitty on bill amounts can be read through the API by staff. The Set RSO Incentive screen itself is shown to Super admin and Admin only, and only a Super admin can change the Kitty on bill rule. The route guard was not changed (answer 10 was about changing). **What holds now:** `GET /api/targets/incentive` answers a Super admin or an Admin only; every other login is refused (403). Not asked and not changed: the Showroom Manager / Floor Manager / Other Staff plan (`GET /api/targets/staff-incentive`) and the scorecard (`GET /api/targets/scoring`) still answer every login that may view targets. Also not asked and not changed: the RSO targets Excel template (`GET /api/targets/rso/template`) prints the month's Kitty periods, which is one value of the plan, and the server gives that file to a showroom manager or floor manager login as well. No slab, rate or amount of the plan is in it.
+10. **The change history shows a list by its first two rows.** **Second round: decided by the owner (answer 23, "Haan, theek karo") and built; see D21.** First-round finding: A save that changes only Diamond's "Slab picked by" is recorded correctly, but "Show history" prints the same two (Antique) rows before and after, so the change cannot be read there. Older limit of the panel; any change to a Diamond or Kitty slab reads the same way.
+11. **The bars under "Incentive by head" paint no fill** on Incentive (₹), in the released version too: their colours point at tokens that do not exist. The rupee figures and percentages beside them are right. The new head inherits it. **Second round: decided by the owner (answer 22, "Haan, theek karo") and built; see D20.**
+12. **Three older database tests carry stale totals.** `incentiveBaseSourceFailure.postgres.test.js` still expects -180 where the 1-Oct-2026 rule (a negative incentive is not scaled by the scorecard) gives -200. They skip on this laptop, so nothing shows them failing.
+13. **A phone app built from an older version keeps the older screens.** If the Android app is in use, it shows the old Incentive page until a new app is built: the total would then include Kitty on bill with no line for it.
+
+### Second round of the twenty-seventh batch (9-Oct-2026, afternoon)
+
+The first round was reported to the owner at 13:35 IST, with its open points. The owner wrote: **"JO KAMI H EK EK KRKE PUCHO AASAN BHASAH ME"** (ask me about the shortcomings one by one, in simple language). The points were then asked one at a time. The answers are copied from the session record as they stand, spelling included. Questions 12 to 15 are about one point: who is paid when several people sold on one bill.
+
+| # | Asked | The owner's answer |
+|---|---|---|
+| 11 | A month whose plan was never saved on Set RSO Incentive, after that month's RSO targets Excel upload or a Finalize, silently runs on the old June ladders (no gates, no tag bonus, no Kitty on bill). How should it be? (both: keep following last month's plan AND refuse Finalize until the plan is saved / only refuse Finalize / leave it) | Chose **"Dono kar do"**: until the new month's plan is saved, last month's plan keeps running; and Finalize is refused until that month's plan is saved. |
+| 12 | A bill sold by a Floor Manager (Rs 60,000) and an RSO (Rs 40,000) qualifies. The amount goes to whoever sold most, and the Floor Manager is not an RSO, so nobody is paid. What should happen? | Typed: **"YAHA US TIME PR DENE JO ITEM KA ROS H JESE MANLO KI EK BILL PR 6 ITEM H JO 4 LOGO NE BECTHA BUT SLSDISC OR DRAWDISC 2 ITEM PR HE LGA TO US ITEM PR JO RSO H SIRF USKO DENA H"** (first idea: pay the RSO of the items that carry the discount). Superseded by answer 14. |
+| 13 | If the discount sits on the items of two different RSOs (A Rs 40,000, B Rs 20,000) and the bill's amount is Rs 50, who gets it? | Typed: **"AGAR ALAG ALAG RSO H TO US RSO KA COUNT KARNEGE INDUSARL WALA KYOKI YE GALAT H AGAR BILL VALUE/2 KRKE EK KA 50% YA USSE JAYADA H USKO DENEGE JISKA NHI H USKO NHI DENGE AGAR 2 RSO H TO OR YE SORF RSO KE LIYE HE H "** (second idea: judge each RSO on their own; and: this is for RSOs only). Superseded by answer 14, except "only for RSOs", which stands. |
+| 14 | Is each RSO's 50% taken of their own items or of the whole bill? | Typed: **"ISE HUM SIMOLE KRTE H JITNE RSO UNTE ME AADHA AADHA BAT JAYE .** / **PHELE WALE KO CHORDO JESE MALO 5 RSO H AB GOLD PLAN KA DE RHE H 25 RS TO 25/5 KRKE SAB KO MIL JAYE YE SABSE SAHI FESLA H"** (make it simple: split it equally between however many RSOs there are; drop the earlier ideas; five RSOs and Gold Plain's Rs 25 means 25/5 each; this is the best decision). **This is the rule that was built.** |
+| 15 | A bill sold by one Floor Manager and two RSOs with Rs 100: split between the RSOs only, or between all three sellers? | Chose **"Sirf RSO me"**: the Floor Manager is not counted; the two RSOs get Rs 50 each. |
+| 16 | Does the tag extra (tag numbers up to 70000) also apply on the lowest slab? | Chose **"Haan, sabko"**: yes, on every slab ("From slab number" 1). |
+| 17 | Does tag number 70000 itself earn the extra? | Chose **"Haan, 70000 bhi"**: yes (type 70000). |
+| 18 | The flat Collection incentive (Rs 1,000 at 90%, Rs 1,500 at 100%) is not in the new plan. Pay it in October? | Chose **"Nahi, band karo"**: stop it from October. |
+| 19 | What target is "RSO TARGET: Salary*2 (for 10 days)"? | Typed: **"YE ALREADY SET H YE KYO PUCH RHE HO "** (it is already set; nothing to build). |
+| 20 | A showroom manager sees, in an RSO's Bill-wise list, that RSO's bills from other showrooms (no customer name or mobile). Is that fine? | Chose **"Theek hai, dikhne do"**: leave it. |
+| 21 | Any RSO or manager login can read the month's plan numbers without the screen. Stop that? | Chose **"Haan, band karo"**: only Super admin and Admin may read the plan. |
+| 22 | The bars under "Incentive by head" paint no colour (older flaw). Fix? | Chose **"Haan, theek karo"**. |
+| 23 | "Show history" prints the same text before and after when only a Diamond slab or "Slab picked by" changed. Fix? | Chose **"Haan, theek karo"**. |
+
+| Topic | Decision |
+|---|---|
+| D11. A month whose plan is not saved | **Both** (answer 11, "Dono kar do"): until a month's own plan is saved on Set RSO Incentive, last month's plan keeps running for it; and Finalize is refused until that month's plan is saved. As built: a month's plan counts as saved only when the month has at least one row of its own on Set RSO Incentive, which is a slab, a tag bonus, a gate or a special tag. A settings row alone is not a plan. The RSO targets Excel import leaves such a row (for its Kitty Periods column), and so did a Finalize of the released version. A month with only that row now follows last month's plan, like a month with nothing saved, and keeps one value of its own: its Kitty periods (B10). If last month has no plan either, the built-in template is used. One part of last month's plan is not carried: its special tags (row 2 above, still open). While a month is in this state, Incentive (₹) says above the RSO list: "This month's incentive plan is not saved yet. It is worked out on last month's plan until it is saved on Set RSO Incentive." (or "... on the built-in template ..."), and Set RSO Incentive shows the badge "From last month" (or "Template"). "Finalize & Save" and "Re-finalize" are refused with: "Save this month's plan on Set RSO Incentive before finalizing. It is still worked out on last month's plan." (or "... on the built-in template."). A refused Finalize saves nothing. A finalized month is a stored record and does not move. Finalize for Showroom Manager, Floor Manager and Other Staff is not affected. **What changes at the publish for a month that is in this state today:** its live figures stop reading the built-in June-2026 ladders and follow last month's plan instead (row 1 above). |
+| D12. One bill sold by several RSOs | **The bill's one amount is shared equally between the RSOs who sold on it** (answer 14). Answers 12 and 13 were earlier ideas, and the owner set them aside in answer 14 ("PHELE WALE KO CHORDO"). The owner's example: five RSOs on a Gold Plain bill of ₹25 get 25 ÷ 5 = ₹5 each. Two RSOs get ₹12.50 each. The bill is still judged as a whole, as in D3 to D6: its value, its Kitty amount, the 50% test and its one amount are unchanged. Only who receives the amount changed. This replaces builder decision B1. |
+| D13. People on the bill who are not RSOs | **Not counted** (answer 15, "Sirf RSO me"; the owner had also written in answer 13 that this is for RSOs only). A bill with ₹100 sold by one Floor Manager and two RSOs pays ₹50 to each RSO. A bill sold by one Floor Manager and one RSO pays the RSO the full amount. A bill on which no RSO sold pays nobody. As built, an RSO of a bill is a seller who is on that month's RSO payout (B9). |
+| D14. Tag extra: from which slab | **Every slab, the flat one included** (answer 16, "Haan, sabko"). "From slab number" 1 is typed for the Diamond bonus and for the Antique bonus. No code. |
+| D15. Tag number 70000 itself | **It earns the extra** (answer 17, "Haan, 70000 bhi"). 70000 is typed in "Tag number up to". No code. |
+| D16. The flat Collection incentive (₹1,000 at 90%, ₹1,500 at 100%) | **It stops from October 2026** (answer 18, "Nahi, band karo"). No code was changed for it: when the October plan is saved, both slabs of the "Kitty Collection (flat ₹)" card are removed, and an RSO's row on Incentive (₹) then has no Collection line. Each RSO's Collection target on Set RSO Targets stays, because the Kitty gates read it (collection target below 75%: one slab down; 90%: one slab up). |
+| D17. "RSO TARGET Salary*2 ( for 10 days )" | **Already set**, the owner says (answer 19). Nothing is built for it. The answer does not say which target it is, and no value on the real screens was read (V4). |
+| D18. A manager seeing an RSO's bills of other showrooms | **Left as it is** (answer 20, "Theek hai, dikhne do"). A showroom manager sees, in the Bill-wise list of an RSO of their showroom, that RSO's bills from other showrooms too: bill number, showroom, date, bill value and Kitty amount. No customer name or mobile is in the list. |
+| D19. Who can read the month's plan | **Super admin and Admin only** (answer 21, "Haan, band karo"). The server now gives the month's RSO plan (`GET /api/targets/incentive`) to a Super admin or an Admin only, and refuses every other login. The Set RSO Incentive screen was already shown to those two roles only. An RSO or manager login still opens Incentive (₹) and reads its own payout there. That payout still shows what explains the pay on it: the slab % paid, the share % of the Kitty on bill rule and the amount of each bill; the reply behind the page also carries the month's three bill amounts. |
+| D20. The bars under "Incentive by head" | **Fixed** (answer 22, "Haan, theek karo"). On Incentive (₹) each head's bar now has its own colour, in "Incentive by head" and in a showroom's split under "Incentive by showroom". The colours are the app's existing theme colours. The rupee figures and percentages beside the bars were right before and did not change. |
+| D21. "Show history" | **Fixed** (answer 23, "Haan, theek karo"). When a save changed a list (the slabs of a plan, for example), the history now gives the number of rows before and after and how many changed, and under it each row that differs with what changed in it, for example "Changed row · head_slug diamond · tier 1" with "basis own_target → showroom_share". Rows that were added or removed are listed too. The same history panel is used on other screens, so a changed list reads this way there as well. |
+
+**Decided by the builder in the second round, without asking.** None of them is an owner decision, and no answer to them is on record.
+
+| Topic | What was built |
+|---|---|
+| B8. Paise when a bill is shared | An RSO's part of a bill is worked out to the paisa. Three RSOs sharing ₹25 get ₹8.33 each, so that bill pays ₹24.99 in all and one paisa is not paid. An RSO's parts of several bills are added first and rounded once, so an RSO with three such bills gets ₹25.00. The examples on record (the owner's 25 ÷ 5 in answer 14, and the ₹100 between two RSOs of question 15) divide evenly; answers 11 to 23 hold no question about a bill that does not. The comment above `kittyBillHead` in the code says the same: builder decision B8, not yet asked of the owner. |
+| B9. Who is "an RSO" on a bill | A seller of the bill who is on that month's RSO payout: a person with an RSO row for the month on Set RSO Targets who is not on record under another role (the paid-by-role rule of 1-Oct-2026). The whole month's list is used, the same for every viewer, so what an RSO is paid does not depend on who opens the page. It follows that an RSO who sold on a bill but has no RSO row for that month is not counted and gets nothing from it; the same person earns nothing under any other head that month either. |
+| B10. Kitty periods of a month that has only a settings row | When such a month follows last month's plan (D11), one value still comes from its own row: the Kitty periods count. It is the only value the RSO targets Excel import sets, and the Kitty sync reads it for that month, so the payout and the sync split the month the same way. Every other setting, the slabs, the tag bonuses, the gates, "Slab picked by" and the Kitty on bill rule come from last month's plan. |
+| B11. Finalize is refused for older months too | The refusal of D11 applies to a first Finalize and to a Re-finalize, of any month. A month that was finalized earlier without a saved plan keeps its saved figures. Its "View live" figures can differ from them (row 1), and "Re-finalize" on it is refused until its plan is saved. |
+| B12. Where paise are shown | On Incentive (₹) the Kitty on bill figure keeps its paise on its own line, in "Incentive by head" and in a showroom's split: ₹12.50, not ₹13. A person's total, a showroom's total, the grand total and the downloaded file stay in whole rupees, as before (row 14). |
+
+**Found in the second round and left for the owner (not changed).**
+
+14. **The downloaded file shows Kitty on bill in whole rupees.** An RSO who shared a ₹25 bill with one other RSO sees ₹12.50 on the page. In "Download CSV" every amount is in whole rupees, so each of the two reads 13 in the "Kitty on bill (₹)" column, and 13 + 13 = 26. A person's total, a showroom's total and the grand total are in whole rupees on the page and in the file, as they always were. Not asked yet.
+15. **A plan saved with every list empty is still "not saved".** If a plan is saved with no slab, no tag bonus, no gate and no special tag at all, the save is accepted, but the month has no row of its own. It then goes on following last month's plan (or the template): of what was just saved only the Kitty periods count is read (B10); the other Kitty settings and the Kitty on bill rule are not, and Finalize stays refused. It follows from D11 as built. Nobody was asked whether a plan with no row at all can be meant.
+
+**A question the owner asked while the second round was being built (14:30 IST). It is not a decision.** The owner wrote: **"ek rso ka diamond or antique target showroom ki sales pr depand krta h to set kese hoga"** (an RSO's Diamond or Antique target depends on the showroom's sales, so how will it be set?). The answer given in the session, from the code as built in the first round:
+
+- Nothing is set for each RSO. On Set RSO Incentive the Diamond card and the Antique card each have "Slab picked by". Choosing "Showroom share %" and typing the ladder is all that is saved, once for the month.
+- The share is worked out by the system from the sale data: the showroom's Diamond (or Antique) sale ÷ the showroom's total sale. No number is typed for it. It moves through the month with the sales and is fixed when the month is finalized.
+- Every RSO of the showroom gets the same slab, and the slab % is paid on each RSO's own Diamond (or Antique) sale. Example: showroom total sale ₹1,00,00,000, Diamond ₹10,40,000, share 10.40%, slab 0.80%; an RSO who sold Diamond ₹4,00,000 earns ₹3,200. (An RSO who sold in two or more showrooms is measured on those showrooms together, B6.)
+- "Store total sale below 80%: one slab down" needs the showroom's Total Sale target, on Set Showroom Targets as before.
+- Under this option the RSO's own Diamond / Antique target on Set RSO Targets plays no part in picking the slab.
+
+The owner was asked to write an example if something else was meant (for instance the RSO's own Diamond sale ÷ the RSO's own total sale). No reply to that is on record, so D1 stands as answered in question 1.
+
+**Still open after the second round.**
+
+- **V3 and V6 are closed.** After the hand-over the owner was asked about V6 and answered **"ek slab up ka already set h bhai kyo faltu ka sawal kr rhe h"**. What is set on a screen is the owner's and is not to be asked about: the Kitty slab up works as the gate is set (at 100% or more), and the Diamond top step is the value the owner types (the plan says 12). After this answer the lead put no further question to the owner. The points below stay as built and are on record here in case the owner raises one.
+- **The builder's decisions B2 to B12.** No owner answer to them is on record.
+- **Row 2, special tags while a month runs on last month's plan.** The question to ask, with an example and no leaning: September's plan has a special 2% on tag 777. October's plan is not saved yet, so October runs on September's plan. An RSO sells a ₹1,00,000 piece with tag 777 in October. Before October's plan is saved, should Incentive (₹) show for that piece (A) September's special 2%, which is ₹2,000, or (B) no special, only the normal slab, with the special starting when October's plan is saved? Today it is (B). In both cases the final payout is made only after the plan is saved.
+- **Row 14, paise in the downloaded file.** The question to ask: two RSOs sold one bill that earns ₹25. On the screen each sees ₹12.50. In the downloaded file every amount is in whole rupees, so each reads 13 there (13 + 13 = 26). Should the "Kitty on bill (₹)" column of the file show paise (12.50), or are whole rupees fine?
+- **Row 15**, a plan saved with no row at all.
+- **What is left of rows 7 and 9:** no count is shown of qualifying bills that paid nobody; the staff plan and the scorecard can still be read by every login that may view targets.
+- **Rows 3, 4, 5, 6, 12 and 13**, unchanged.
+- **Whether the owner meant something else by the 14:30 question** (no reply on record).
+
+The owner did not allow a query on real data and explained the data instead (answer 7). So it was not checked whether the SLS discount and Draw discount columns are filled on the real sale lines, how a return line carries its signs, how many bills qualify, or how often one bill carries more than one RSO. If those columns are empty in the real data, every RSO's Kitty on bill line will read "no qualifying bill".
+
+Nothing in this batch was checked on real data, and nothing was deployed by the AI.
