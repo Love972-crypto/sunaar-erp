@@ -1278,13 +1278,16 @@ const ensureIncentive = async () => {
        only: what the slab threshold is measured on.
      · "Kitty on bill" (targets.incentive_settings.kitty_bill): a flat amount
        per qualifying sale bill, paid at the rate of the bill's item mix. No
-       amount, multiple, share or mix is a constant here: they are typed on
-       the screen and stored. Which bills qualify is the rule's method
-       (KITTY_BILL_UPSELL below):
-         - by upsell (owner 10-Oct-2026 midday): the bill's invoice amount
-           is a set multiple of the SLS amount paid on it, or more;
-         - a rule saved before that names no method: its Kitty (SLS + Draw
-           discount) is a set share of the bill value, or more. What the
+       amount, percentage, multiple, share or mix is a constant here: they
+       are typed on the screen and stored. Which bills qualify is told by the
+       shape the month's rule was saved in (KITTY_BILL_UPSELL below):
+         - by upsell % (owner 10-Oct-2026 afternoon): the bill's upsell,
+           (invoice amount − SLS amount paid on it) ÷ invoice amount, is a
+           set percentage or more;
+         - by upsell as a multiple (owner, that midday): the bill's invoice
+           amount is a set multiple of the SLS amount paid on it, or more;
+         - a rule saved before that midday names no method: its Kitty (SLS +
+           Draw discount) is a set share of the bill value, or more. What the
            bill value is, is stored too (owner 10-Oct-2026 morning, "Bill
            value from"): the bill's MRP with tax, or its final sale price
            with tax. */
@@ -1353,11 +1356,61 @@ const kittyBillBaseOf = (rule) => (kittyBillHasBase(rule) ? rule.base : 'final_p
    of the share and the base. A rule saved before that has no `method`: it
    stays on the discount share, read, checked, compared, paid and shown as it
    always was, until a Super admin saves the rule again. A release must not
-   move a saved month, and nothing is migrated. */
+   move a saved month, and nothing is migrated.
+   That afternoon the owner said it in the owner's own formula ("muje upsell
+   pr dena h ab yaha (Invoice_Amt-SLS)/Invoice_Amt: if Value Get >=50% usko
+   dena h 25,50,100 wala samjhe ab ye final h"). The rule is entered, stored,
+   tested and shown as an upsell %: (invoice amount − SLS amount) ÷ invoice
+   amount, at the month's `min_upsell_pct` or more. At the owner's 50 that is
+   the test a multiple of 2 makes ((I − S) ÷ I ≥ 50% is I ≥ 2 × S for I > 0),
+   so the same six of the owner's ten rows qualify and nobody's pay moves: SLS
+   40,000 on a bill of 84,930 is an upsell of 52.90%, SLS 54,321 on a bill of
+   54,321 one of 0%. The owner did not recognise the rule in a multiple.
+   So a stored rule is one of three shapes, told by its keys:
+     A  no `method`: the discount share, saved before that midday;
+     B  `method` and no `min_upsell_pct`: by upsell as a multiple
+        (`min_multiple`), saved by that midday's release, or since by a page
+        loaded before the afternoon's, where no rule by upsell % is in effect;
+     C  `method` and `min_upsell_pct`: by upsell %, with no multiple, share
+        or base. A rule that holds both figures (no release stores one) is
+        this shape.
+   Each stays the shape it was saved in, with its own test, head and words,
+   until a Super admin saves the rule again: the same reason, a release must
+   not move a saved month. */
 const KITTY_BILL_UPSELL = 'sls_upsell';
 /** Was a rule's method sent, or stored? A rule saved before 10-Oct-2026
  *  midday has none, and a page loaded before that release sends none. */
 const kittyBillHasMethod = (rule) => rule.method !== undefined;
+/** Was a rule's minimum upsell % sent, or stored? A rule by upsell saved
+ *  before 10-Oct-2026 afternoon has none (it holds a multiple), and a page
+ *  loaded before that release sends none. */
+const kittyBillHasUpsellPct = (rule) => rule.min_upsell_pct !== undefined;
+/* What a bill by upsell is tested on and what its row shows for it, by the
+   key the rule holds its minimum under, as the fixed texts of the reader's
+   SQL (kittyUpsellBills). `i` is the bill's payment side: its invoice amount
+   and the SLS amount paid on it, both NUMERIC, and $5 the month's minimum.
+   Both tests are a multiplication against the minimum, never a division by
+   it and never a figure worked out of it beforehand (no "100 − the %" in
+   JavaScript: a double would move the boundary), so a bill at exactly the
+   minimum is never lost: 1,00,000 on 50,000 is exactly 50%, and 1,50,000 on
+   1,00,000 (33.3333…%) is in at 33.33 and out at 33.34. What the row shows
+   is cut to 2 decimals and never rounded, so 49.99999% does not read as 50
+   nor 1.999 times as 2. Its divisor is guarded although every bill returned
+   has both amounts above 0: where a plan works a division out is the
+   planner's choice.
+   These fixed texts are the only difference between the two statements and
+   the only way the rule's shape reaches SQL: the reader picks a pair by the
+   checked rule and never places anything the rule holds. */
+const KITTY_BILL_UPSELL_BY = Object.freeze({
+    min_multiple: Object.freeze({
+        qualifies: 'i.invoice_amount >= i.sls_amount * $5::numeric',
+        shown: 'TRUNC(i.invoice_amount / NULLIF(i.sls_amount, 0), 2)::float AS multiple',
+    }),
+    min_upsell_pct: Object.freeze({
+        qualifies: '(i.invoice_amount - i.sls_amount) * 100 >= i.invoice_amount * $5::numeric',
+        shown: 'TRUNC((i.invoice_amount - i.sls_amount) * 100 / NULLIF(i.invoice_amount, 0), 2)::float AS upsell_pct',
+    }),
+});
 
 /** Has a month a plan of its own? Only when it has a list row of its own: a
  *  slab, tag bonus, gate or special tag row (owner 9-Oct-2026, "Dono kar do").
@@ -1551,7 +1604,15 @@ const slabBasisInput = (raw) => {
  *  minimum multiple, a number above 0, in place of the share and the base:
  *  neither is asked for, and neither is stored if it is sent. A rule without
  *  a method is a discount-share rule, checked and stored exactly as it was
- *  before the method existed. */
+ *  before the method existed.
+ *  A rule by upsell that holds a minimum upsell % (owner 10-Oct-2026
+ *  afternoon: "(Invoice_Amt-SLS)/Invoice_Amt: if Value Get >=50%") is a rule
+ *  by upsell %, even when the key is there with a blank or a null in it: the
+ *  % must be a number above 0 and below 100 (an upsell of 100% cannot happen
+ *  on a bill that has an SLS amount), and the multiple, like the share and
+ *  the base, is neither asked for nor stored. A rule by upsell without that
+ *  key is one by multiple, as a page loaded before that release sends it,
+ *  and is checked and stored exactly as that release did. */
 const kittyBillInput = (raw) => {
     if (raw === undefined || raw === null) return raw;
     const where = { label: 'Kitty on bill', details: { list: 'kittyBill' } };
@@ -1564,11 +1625,18 @@ const kittyBillInput = (raw) => {
         return n;
     };
     const byUpsell = kittyBillHasMethod(raw);
-    let minShare, minMultiple;
+    const byUpsellPct = byUpsell && kittyBillHasUpsellPct(raw);
+    let minShare, minMultiple, minUpsellPct;
     if (byUpsell) {
         if (raw.method !== KITTY_BILL_UPSELL) throw refuse('method', `the method must be ${KITTY_BILL_UPSELL}.`);
-        minMultiple = number('min_multiple', 'minimum bill ÷ SLS', LIMITS.threshold);
-        if (!(minMultiple > 0)) throw refuse('min_multiple', 'minimum bill ÷ SLS must be more than 0.');
+        if (byUpsellPct) {
+            minUpsellPct = number('min_upsell_pct', 'minimum upsell %', LIMITS.threshold);
+            if (!(minUpsellPct > 0)) throw refuse('min_upsell_pct', 'minimum upsell % must be more than 0.');
+            if (!(minUpsellPct < 100)) throw refuse('min_upsell_pct', 'minimum upsell % must be less than 100.');
+        } else {
+            minMultiple = number('min_multiple', 'minimum bill ÷ SLS', LIMITS.threshold);
+            if (!(minMultiple > 0)) throw refuse('min_multiple', 'minimum bill ÷ SLS must be more than 0.');
+        }
     } else {
         minShare = number('min_share_pct', 'minimum Kitty share %', LIMITS.threshold);
         if (!(minShare > 0)) throw refuse('min_share_pct', 'minimum Kitty share % must be more than 0.');
@@ -1588,6 +1656,7 @@ const kittyBillInput = (raw) => {
         mix[key] = raw.mix[key];
     }
     if (raw.others_as !== 'ignore' && raw.others_as !== 'gold_plain') throw refuse('others_as', 'Others items must be ignore or gold_plain.');
+    if (byUpsellPct) return { enabled: raw.enabled === true, method: KITTY_BILL_UPSELL, min_upsell_pct: minUpsellPct, ...amounts, mix, others_as: raw.others_as };
     if (byUpsell) return { enabled: raw.enabled === true, method: KITTY_BILL_UPSELL, min_multiple: minMultiple, ...amounts, mix, others_as: raw.others_as };
     const base = kittyBillBaseOf(raw);
     if (!KITTY_BILL_BASES.includes(base)) throw refuse('base', 'Bill value from must be final_price_with_tax or mrp_with_tax.');
@@ -1609,7 +1678,13 @@ const kittyBillInput = (raw) => {
  *  minimum multiple by upsell; the minimum share and the base on the
  *  discount share. A rule by upsell never equals a discount-share rule,
  *  whatever else the two share, and a stored method that is not the one
- *  there is equals nothing that can be sent. */
+ *  there is equals nothing that can be sent.
+ *  Nor does a rule by upsell % (owner 10-Oct-2026 afternoon) ever equal one
+ *  by multiple, not even 50% against a multiple of 2, which pay the same
+ *  bills: they are two shapes, and each is stored, shown and worded as its
+ *  own. Two rules by upsell % agree on the minimum upsell %; a stored rule
+ *  that holds both figures is one by upsell %, so its multiple is not
+ *  compared. */
 const sameKittyBillRule = (sent, stored) => {
     if (sent === null || stored === null) return sent === stored;
     const sameNumber = (field) => { const n = readConfigNumber(stored[field]); return n !== null && n === sent[field]; };
@@ -1617,7 +1692,9 @@ const sameKittyBillRule = (sent, stored) => {
         && isPlainObject(stored.mix) && KITTY_BILL_MIX_KEYS.every((key) => sent.mix[key] === stored.mix[key])
         && sent.others_as === stored.others_as;
     if (kittyBillHasMethod(sent) || kittyBillHasMethod(stored)) {
-        return sent.method === stored.method && sent.enabled === (stored.enabled === true) && sameNumber('min_multiple') && sameAmountsAndMix();
+        const byUpsellPct = kittyBillHasUpsellPct(sent);
+        return sent.method === stored.method && byUpsellPct === kittyBillHasUpsellPct(stored)
+            && sent.enabled === (stored.enabled === true) && sameNumber(byUpsellPct ? 'min_upsell_pct' : 'min_multiple') && sameAmountsAndMix();
     }
     return sent.enabled === (stored.enabled === true) && sameNumber('min_share_pct')
         && sameAmountsAndMix()
@@ -1631,7 +1708,8 @@ const sameKittyBillRule = (sent, stored) => {
  *  The same goes for the bill rule's base (10-Oct-2026): a discount-share
  *  kittyBill always names one, and kittyBillBaseSent says whether the payload
  *  did. The rule's method (10-Oct-2026 midday) needs no such flag: kittyBill
- *  names a method only when the payload did. */
+ *  names a method only when the payload did. Nor does its minimum upsell %
+ *  (10-Oct-2026 afternoon): kittyBill holds one only when the payload did. */
 const validateRsoIncentivePayload = (payload) => {
     if (!isPlainObject(payload) || !isPlainObject(payload.slabs) || !isPlainObject(payload.settings)
         || !['tagBonuses', 'gates', 'specialTags'].every((key) => Array.isArray(payload[key]))
@@ -1757,6 +1835,18 @@ const readRsoIncentiveState = async (client, schemeId, periodMonth, { lock = fal
  *  "a rule sent without its base": it is how a Super admin moves a month
  *  off the discount share, from either base.
  *
+ *  And so is the minimum upsell % (owner 10-Oct-2026 afternoon). A page
+ *  loaded before that release sends a rule by upsell with its multiple and
+ *  no upsell %. Where the month's effective rule is by upsell %, that save
+ *  would put the month back on a multiple with nobody having chosen to:
+ *  refused (422) too, whoever sends it, and before the 403 for the same
+ *  reason as the two above. So the month's effective rule is now looked up
+ *  for a rule by multiple as well, and only a rule by upsell % in a complete
+ *  payload needs no look at it: there is nothing in that one that a page
+ *  could have failed to load. A rule by multiple is still taken where no
+ *  rule by upsell % is in effect: on the discount share, on a multiple, or
+ *  with no rule.
+ *
  *  Owner 9-Oct-2026 ("25,50,100 ye amount bhi m dal pau Super admin only",
  *  then "the whole Kitty on bill section"): only a Super admin sets,
  *  changes, switches on or off, or clears the bill rule. For anyone else the
@@ -1769,8 +1859,9 @@ const resolveIncentiveChoices = async (client, { input, before, month, user }) =
     const ruleIsKept = user?.role !== 'super_admin';
     const methodNotSent = isPlainObject(input.kittyBill) && !kittyBillHasMethod(input.kittyBill);
     const baseNotSent = methodNotSent && !input.kittyBillBaseSent;
+    const upsellPctNotSent = isPlainObject(input.kittyBill) && kittyBillHasMethod(input.kittyBill) && !kittyBillHasUpsellPct(input.kittyBill);
     let effective = null;
-    if (ruleIsKept || input.kittyBill === undefined || methodNotSent || SLAB_BASIS_HEADS.some((head) => sent[head] === undefined)) {
+    if (ruleIsKept || input.kittyBill === undefined || methodNotSent || upsellPctNotSent || SLAB_BASIS_HEADS.some((head) => sent[head] === undefined)) {
         const stored = planHasRows(before.slabs, before.tag_bonuses, before.gates, before.special_tags);
         if (stored) effective = { slabBasis: slabBasisOf(before.slabs), kittyBill: before.settings?.kitty_bill ?? null };
         else {
@@ -1786,10 +1877,12 @@ const resolveIncentiveChoices = async (client, { input, before, month, user }) =
     }
     if (input.kittyBill === undefined && effective.kittyBill !== null) throw configNotLoaded();
     /* Before the 403 below on purpose: an admin's page that never saw the
-       method or the base must be told to load the configuration, not that it
-       changed a rule. */
+       method, the base or the upsell % must be told to load the
+       configuration, not that it changed a rule. */
     if (methodNotSent && isPlainObject(effective.kittyBill) && effective.kittyBill.method === KITTY_BILL_UPSELL) throw configNotLoaded();
     if (baseNotSent && isPlainObject(effective.kittyBill) && effective.kittyBill.base === 'mrp_with_tax') throw configNotLoaded();
+    if (upsellPctNotSent && isPlainObject(effective.kittyBill) && effective.kittyBill.method === KITTY_BILL_UPSELL
+        && kittyBillHasUpsellPct(effective.kittyBill)) throw configNotLoaded();
     if (!ruleIsKept) return { slabBasis, kittyBill: input.kittyBill ?? null };
     /* The rule GET showed this caller: an object, or none. */
     const kept = isPlainObject(effective.kittyBill) ? effective.kittyBill : null;
@@ -4094,8 +4187,9 @@ const sheetRowOf = (record, index) => (Number.isInteger(record?.__rowNum__) ? re
    amount per qualifying sale bill, shared equally between the RSOs who sold
    on it (kittyBills, kittyBillShares, kittyBillHead). A month that saved
    neither is computed exactly as before. Which bills qualify is the month's
-   rule: by upsell (owner 10-Oct-2026 midday, kittyUpsellBills), or, in a
-   month whose rule was saved before that, by the discount share (kittyBills).
+   rule: by upsell (owner 10-Oct-2026; as an upsell % since that afternoon,
+   as a multiple in a month still on one; kittyUpsellBills), or, in a month
+   whose rule was saved before that, by the discount share (kittyBills).
    ═══════════════════════════════════════════════════════════════════════ */
 const HEAD_CAT = { diamond: 'diamond-jewellery', antique: 'pjws', 'gold-plain': 'gold-plain', others: 'others' };
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -4320,19 +4414,42 @@ const kittyBills = async ({ month, rule }) => {
 
 /** "Kitty on bill" by upsell (owner 10-Oct-2026 midday: "invoice amount >=
  *  sls*2 ... kis catagory me ye hame tag wise sales report se pta chalega ...
- *  agar ek bill pr 2 rso h to 2no me bat jayega incentive"): the month's
- *  bills whose invoice amount is the rule's multiple of the SLS amount paid
- *  on them, or more → [bill], each bill once, with the emp codes who sold on
- *  it. A bill is one bill number in one showroom (_branch_id, or the code
- *  where a row has none) in the month, and two sources meet on it:
+ *  agar ek bill pr 2 rso h to 2no me bat jayega incentive"; and that
+ *  afternoon: "(Invoice_Amt − SLS) ÷ Invoice_Amt ≥ 50% → ₹25 / ₹50 / ₹100.
+ *  aap ye lgao or haa bill number or showroom code ko mila k ek unique id
+ *  bnana fir calculation krna kyoki chk me bhi bill number 6085 hoga to dlk
+ *  me bhi"): the month's bills whose upsell is the rule's minimum or more →
+ *  [bill], each bill once, with the emp codes who sold on it.
+ *  A bill is one showroom CODE + bill number in the month. That pair is its
+ *  unique id, on its payment rows and on its sale lines alike. The showroom
+ *  of a row is the code of the branch its _branch_id names, and the row's own
+ *  code where that names none (the row is not resolved yet, or carries an id
+ *  no branch has), trimmed and upper-cased. Each source is grouped by the
+ *  pair, and the two meet where BOTH parts are equal. So bill 6085 of CHK and
+ *  bill 6085 of DLK are two bills, each tested on its own amounts and paid to
+ *  its own sellers: pooled on the number they would read 1,40,000 on 80,000
+ *  and CHK's would not be paid, and with the sale lines crossed DLK's seller
+ *  would be paid for CHK's bill. Until that afternoon the showroom was the
+ *  branch id, and the code only where a row had none: a payment row that was
+ *  not resolved never met the sale lines of its own showroom that were, nor
+ *  the other way round, and rows of one bill, some resolved and some not,
+ *  were two bills. Now they are one bill and their amounts add up. A row with
+ *  no showroom at all (no branch, and a blank code) belongs to no bill, and
+ *  two such rows never meet on the bill number alone. The same number in the
+ *  next month is another bill.
  *    · its Payment-Wise Collection rows (payments.collections) say whether it
  *      qualifies. Its invoice amount is Σ invoice_amt and its SLS amount
  *      Σ sls over those rows, each as the data gives it: an invoice can have
  *      more than one row, a return among them. A bill with a row whose
  *      invoice amount is missing is left out, because a missing figure is
- *      never read as 0. It qualifies when both sums are above 0 and invoice
- *      amount ≥ SLS amount × the month's multiple, compared in SQL on NUMERIC
- *      so a bill at exactly the multiple is never lost to a float;
+ *      never read as 0. It qualifies when both sums are above 0 and the
+ *      rule's own test holds (KITTY_BILL_UPSELL_BY), made in SQL on NUMERIC
+ *      so a bill at exactly the minimum is never lost to a float. By upsell
+ *      %: (invoice amount − SLS amount) × 100 ≥ invoice amount × the month's
+ *      minimum upsell %. By multiple, in a month whose rule is still on a
+ *      multiple: invoice amount ≥ SLS amount × the month's multiple, as
+ *      released. A bill with no SLS amount never qualifies: by the formula
+ *      alone it would read 100%, and the owner was told it is not counted;
  *    · its sale lines (sales.transactions) say what was sold on it and by
  *      whom, read the way kittyBills reads them on the final sale price: the
  *      main categories with a net value above 0, and the emp codes whose line
@@ -4354,77 +4471,93 @@ const kittyBills = async ({ month, rule }) => {
  *  for any bill (kittyBillShares). Rows and lines with a blank bill number
  *  take no part, and the bill number is trimmed on both sides so that the
  *  two meet.
- *  `multiple`, for the screen, is invoice amount ÷ SLS amount cut to 2
- *  decimals and never rounded: 1.999 must not read as having reached 2. Its
- *  divisor is guarded although every bill returned has an SLS amount above
- *  0: where a plan works a division out is the planner's choice.
+ *  For the screen a bill carries the figure its rule tests it on, cut to 2
+ *  decimals and never rounded: by upsell % its `upsell_pct` (91.6980…% reads
+ *  91.69, and 49.99999…% never reads as 50), by multiple its `multiple`
+ *  (1.999 must not read as having reached 2). `code` is the showroom of its
+ *  unique id, and `branch_id` the branch id its rows carry, its payment rows
+ *  first and its sale lines where those carry none: the pages show the
+ *  branch's own code for it (computeIncentive).
  *  One statement: each source is grouped by bill, and the two are joined on
  *  the bill. The saved rule is first checked the way a save checks it, so a
  *  rule a save would refuse stops the payout (409 through incentiveSources)
- *  and is never paid on a guess. The multiple reaches the statement as a
- *  parameter, never as text. */
+ *  and is never paid on a guess. The rule's minimum, a % or a multiple,
+ *  reaches the statement as a parameter, never as text and never through a
+ *  figure worked out here; which test it is put to is one of two fixed texts,
+ *  picked by the key the checked rule holds it under. A rule that holds both
+ *  keys is checked as one by upsell %, and is read as that. */
 const kittyUpsellBills = async ({ month, rule }) => {
     const pm = normMonth(month);
-    const { min_multiple: minMultiple } = kittyBillInput(rule);
+    const checked = kittyBillInput(rule);
+    const minimumKey = kittyBillHasUpsellPct(checked) ? 'min_upsell_pct' : 'min_multiple';
+    const by = KITTY_BILL_UPSELL_BY[minimumKey];
     const { rows } = await pool.query(
         `WITH paid AS (
-            SELECT _branch_id AS branch_id,
-                   CASE WHEN _branch_id IS NULL THEN UPPER(TRIM(code)) END AS code_key,
-                   UPPER(TRIM(code)) AS code, BTRIM(invoice_no) AS invno, invoice_date, invoice_amt, sls
-              FROM payments.collections
-             WHERE invoice_date >= $1 AND invoice_date < ($1::date + INTERVAL '1 month')
-               AND invoice_no IS NOT NULL AND BTRIM(invoice_no) <> ''
+            SELECT UPPER(BTRIM(COALESCE(b.code, p.code))) AS showroom, p.branch_id, p.invno, p.invoice_date, p.invoice_amt, p.sls
+              FROM (
+                SELECT _branch_id AS branch_id, code, BTRIM(invoice_no) AS invno, invoice_date, invoice_amt, sls
+                  FROM payments.collections
+                 WHERE invoice_date >= $1 AND invoice_date < ($1::date + INTERVAL '1 month')
+                   AND invoice_no IS NOT NULL AND BTRIM(invoice_no) <> ''
+              ) p
+              -- HISTORICAL: the code of the showroom a payment row of that month belongs to.
+              LEFT JOIN core.branches b ON b.id = p.branch_id
          ), invoice AS (
-            SELECT branch_id, code_key, invno, MAX(code) AS code, MIN(invoice_date) AS first_day,
+            SELECT showroom, invno, MAX(branch_id) AS branch_id, MIN(invoice_date) AS first_day,
                    CASE WHEN COUNT(*) FILTER (WHERE invoice_amt IS NULL) > 0 THEN NULL ELSE SUM(invoice_amt) END AS invoice_amount,
                    SUM(COALESCE(sls, 0)) AS sls_amount
               FROM paid
-             GROUP BY branch_id, code_key, invno
+             WHERE showroom <> ''
+             GROUP BY showroom, invno
          ), line AS (
-            SELECT _branch_id AS branch_id,
-                   CASE WHEN _branch_id IS NULL THEN UPPER(TRIM(code)) END AS code_key,
-                   BTRIM(invno) AS invno,
-                   NULLIF(COALESCE((regexp_match(rsoname,'(\\d+)\\s*$'))[1],(regexp_match(rsoname,'^\\s*(\\d+)'))[1]),'')::int AS emp,
-                   ${KITTY_BILL_LINE_VALUE.final_price_with_tax} AS amt,
-                   CASE WHEN _main_category = $2 THEN 'gold_plain' WHEN _main_category = $3 THEN 'diamond'
-                        WHEN _main_category = $4 THEN 'antique' ELSE 'others' END AS cls
-              FROM sales.transactions
-             WHERE sale_date >= $1 AND sale_date < ($1::date + INTERVAL '1 month')
-               AND invno IS NOT NULL AND TRIM(invno) <> ''
+            SELECT UPPER(BTRIM(COALESCE(b.code, l.code))) AS showroom, l.branch_id, l.invno, l.emp, l.amt, l.cls
+              FROM (
+                SELECT _branch_id AS branch_id, code, BTRIM(invno) AS invno,
+                       NULLIF(COALESCE((regexp_match(rsoname,'(\\d+)\\s*$'))[1],(regexp_match(rsoname,'^\\s*(\\d+)'))[1]),'')::int AS emp,
+                       ${KITTY_BILL_LINE_VALUE.final_price_with_tax} AS amt,
+                       CASE WHEN _main_category = $2 THEN 'gold_plain' WHEN _main_category = $3 THEN 'diamond'
+                            WHEN _main_category = $4 THEN 'antique' ELSE 'others' END AS cls
+                  FROM sales.transactions
+                 WHERE sale_date >= $1 AND sale_date < ($1::date + INTERVAL '1 month')
+                   AND invno IS NOT NULL AND TRIM(invno) <> ''
+              ) l
+              -- HISTORICAL: the code of the showroom a sale line of that month was sold in.
+              LEFT JOIN core.branches b ON b.id = l.branch_id
          ), seller AS (
-            SELECT branch_id, code_key, invno, emp, SUM(amt) AS amt,
+            SELECT showroom, invno, emp, MAX(branch_id) AS branch_id, SUM(amt) AS amt,
                    COALESCE(SUM(amt) FILTER (WHERE cls = 'gold_plain'), 0) AS gold_plain,
                    COALESCE(SUM(amt) FILTER (WHERE cls = 'diamond'), 0) AS diamond,
                    COALESCE(SUM(amt) FILTER (WHERE cls = 'antique'), 0) AS antique,
                    COALESCE(SUM(amt) FILTER (WHERE cls = 'others'), 0) AS others
               FROM line
-             GROUP BY branch_id, code_key, invno, emp
+             WHERE showroom <> ''
+             GROUP BY showroom, invno, emp
          ), sold AS (
-            SELECT branch_id, code_key, invno, SUM(amt) AS sale_value,
+            SELECT showroom, invno, MAX(branch_id) AS branch_id, SUM(amt) AS sale_value,
                    (SUM(gold_plain) > 0) AS has_gold_plain, (SUM(diamond) > 0) AS has_diamond,
                    (SUM(antique) > 0) AS has_antique, (SUM(others) > 0) AS has_others,
                    ARRAY_AGG('E:'||emp ORDER BY emp) FILTER (WHERE emp IS NOT NULL AND amt > 0) AS sellers
               FROM seller
-             GROUP BY branch_id, code_key, invno
+             GROUP BY showroom, invno
          )
-         SELECT i.branch_id, i.code, i.invno, to_char(i.first_day, 'YYYY-MM-DD') AS bill_date,
+         SELECT COALESCE(i.branch_id, s.branch_id) AS branch_id, i.showroom AS code, i.invno, to_char(i.first_day, 'YYYY-MM-DD') AS bill_date,
                 i.invoice_amount::float AS bill_value, i.sls_amount::float AS sls_amount,
-                TRUNC(i.invoice_amount / NULLIF(i.sls_amount, 0), 2)::float AS multiple,
+                ${by.shown},
                 s.has_gold_plain, s.has_diamond, s.has_antique, s.has_others, s.sellers
            FROM invoice i
-           JOIN sold s ON s.branch_id IS NOT DISTINCT FROM i.branch_id
-                      AND s.code_key IS NOT DISTINCT FROM i.code_key AND s.invno = i.invno
+           JOIN sold s ON s.showroom = i.showroom AND s.invno = i.invno
           WHERE s.sellers IS NOT NULL AND s.sale_value > 0
             AND i.sls_amount > 0 AND i.invoice_amount > 0
-            AND i.invoice_amount >= i.sls_amount * $5::numeric`,
-        [pm, HEAD_CAT['gold-plain'], HEAD_CAT.diamond, HEAD_CAT.antique, minMultiple]);
+            AND ${by.qualifies}`,
+        [pm, HEAD_CAT['gold-plain'], HEAD_CAT.diamond, HEAD_CAT.antique, checked[minimumKey]]);
     return rows.map((r) => {
         /* As in kittyBills: every row has its sellers (the WHERE above), and
            one without them is a read gone wrong, never a bill that pays nobody. */
         if (!Array.isArray(r.sellers)) throw new Error('Kitty on bill: a bill was read without its sellers.');
         return {
             invno: r.invno, branch_id: r.branch_id, code: r.code, date: r.bill_date,
-            bill_value: Number(r.bill_value) || 0, sls_amount: Number(r.sls_amount) || 0, multiple: Number(r.multiple) || 0,
+            bill_value: Number(r.bill_value) || 0, sls_amount: Number(r.sls_amount) || 0,
+            ...(minimumKey === 'min_upsell_pct' ? { upsell_pct: Number(r.upsell_pct) || 0 } : { multiple: Number(r.multiple) || 0 }),
             present: { gold_plain: r.has_gold_plain === true, diamond: r.has_diamond === true, antique: r.has_antique === true, others: r.has_others === true },
             sellers: r.sellers.map(String),
         };
@@ -4583,9 +4716,17 @@ const KITTY_BILL_LIST_MAX = 100;
  *  and its share; bill_value is then the bill's invoice amount. It has no
  *  min_share_pct, base, kitty_amount or share_pct, and the pages word the
  *  head by that. Which rate, the split, the counts and the rounding are the
- *  same on every method. */
+ *  same on every method.
+ *  In a month whose rule is by upsell % (owner 10-Oct-2026 afternoon) the
+ *  head holds the minimum upsell % where a rule by multiple holds its
+ *  multiple, and a row the bill's upsell % (`upsell_pct`) where that one
+ *  gives how many times over the bill is: the owner's formula, in the
+ *  owner's units. It has no min_multiple and its rows no multiple. The head
+ *  of a month still on a multiple, like the two on the discount share, is
+ *  the head that month has always had, key for key. */
 const kittyBillHead = (bills, rule, showroomOf = (bill) => bill.code) => {
     const byUpsell = rule.method === KITTY_BILL_UPSELL;
+    const byUpsellPct = byUpsell && kittyBillHasUpsellPct(rule);
     const amounts = Object.fromEntries(KITTY_BILL_CLASSES.map((cls) => [cls, Number(rule[`amount_${cls}`]) || 0]));
     const counts = Object.fromEntries(KITTY_BILL_CLASSES.map((cls) => [cls, 0]));
     const parts = Object.fromEntries(KITTY_BILL_CLASSES.map((cls) => [cls, 0]));   // unrounded
@@ -4600,17 +4741,21 @@ const kittyBillHead = (bills, rule, showroomOf = (bill) => bill.code) => {
             counts[paidAs] += 1;
             parts[paidAs] += part;
             /* What the bill was measured by, in the place the row has always had for it. */
-            const measured = byUpsell
-                ? { sls_amount: r2(bill.sls_amount), multiple: bill.multiple }
-                : { kitty_amount: r2(bill.kitty_amount), share_pct: bill.share_pct };
+            const measured = byUpsellPct
+                ? { sls_amount: r2(bill.sls_amount), upsell_pct: bill.upsell_pct }
+                : byUpsell
+                    ? { sls_amount: r2(bill.sls_amount), multiple: bill.multiple }
+                    : { kitty_amount: r2(bill.kitty_amount), share_pct: bill.share_pct };
             return { invno: bill.invno, showroom: showroomOf(bill), date: bill.date, bill_value: r2(bill.bill_value), ...measured,
                 mix, paid_as: paidAs, rate: amounts[paidAs], ...(rsos > 1 ? { rsos } : {}), amount: r2(part) };
         });
     const pay = Object.fromEntries(KITTY_BILL_CLASSES.map((cls) => [cls, r2(parts[cls])]));
     const total = KITTY_BILL_CLASSES.reduce((sum, cls) => sum + parts[cls], 0);
-    const measure = byUpsell
-        ? { method: KITTY_BILL_UPSELL, min_multiple: Number(rule.min_multiple) }
-        : { min_share_pct: Number(rule.min_share_pct), ...(rule.base === 'mrp_with_tax' ? { base: 'mrp_with_tax' } : {}) };
+    const measure = byUpsellPct
+        ? { method: KITTY_BILL_UPSELL, min_upsell_pct: Number(rule.min_upsell_pct) }
+        : byUpsell
+            ? { method: KITTY_BILL_UPSELL, min_multiple: Number(rule.min_multiple) }
+            : { min_share_pct: Number(rule.min_share_pct), ...(rule.base === 'mrp_with_tax' ? { base: 'mrp_with_tax' } : {}) };
     return { bills: list.length, ...measure,
         counts, amounts, pay, total: r2(total),
         list: list.slice(0, KITTY_BILL_LIST_MAX), ...(list.length > KITTY_BILL_LIST_MAX ? { list_more: list.length - KITTY_BILL_LIST_MAX } : {}) };
@@ -4687,9 +4832,11 @@ export const computeIncentive = async ({ month, user }) => {
            10-Oct-2026 midday). A rule that names one is read by upsell, from
            the Payment-Wise Collection rows and the sale lines, as a source
            of its own: a payments table that cannot be read, or is not
-           there, refuses the payout like any other failed read. A rule that
-           names none is read exactly as before, with the one statement over
-           the sale lines and nothing from the payment rows. */
+           there, refuses the payout like any other failed read. That one
+           reader serves a rule by upsell % (owner 10-Oct-2026 afternoon)
+           and a rule still on a multiple alike. A rule that names no method
+           is read exactly as before, with the one statement over the sale
+           lines and nothing from the payment rows. */
         ...(billRule ? [
             kittyBillHasMethod(billRule)
                 ? src.read('kitty_bill_upsell', () => kittyUpsellBills({ month, rule: billRule }), { empty: [] })
@@ -4973,7 +5120,8 @@ export const computeIncentive = async ({ month, user }) => {
                between the RSOs who sold on it (kittyBillShares). The
                showroom shown is the branch's own code where the bill's rows
                resolved to a branch, else the code those rows carry (its sale
-               lines; by upsell, its payment rows). */
+               lines; by upsell, the showroom code of the bill's unique id,
+               which unresolved payment rows and sale lines share). */
             const head = kittyBillHead(billsByRso.get(rk) || [], billRule,
                 (bill) => maps.branchById.get(Number(bill.branch_id))?.code ?? bill.code);
             total += head.total;

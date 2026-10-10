@@ -6,6 +6,8 @@ Plain-language notes for the owner and staff about what changes on screen. Nothi
 
 **Note of 10-Oct-2026, afternoon.** These notes now end with two parts dated 10-Oct-2026. The owner committed the first of them, "10-Oct-2026: Kitty on bill, a choice of what the 50% is measured on", as `5c6769d` and pushed it at about midday. The last part, "10-Oct-2026 (second publish): Kitty on bill by upsell", is not published yet. It changes which bill earns the Kitty on bill amount, so the lines above it that describe the 50% rule carry a note pointing to it.
 
+**Note of 10-Oct-2026, late afternoon.** These notes now end with three parts dated 10-Oct-2026. The owner committed the second of them, "10-Oct-2026 (second publish): Kitty on bill by upsell", as `faca49e` and pushed it at about 15:00 IST. The last part, "10-Oct-2026 (third publish): Kitty on bill, the rule as an upsell %, and a bill is one showroom code + bill number", is not published yet. It pays the same bills as the second part at the owner's 50%; it changes how the rule is written and how a bill is identified. The owner had asked why bill 6802 of showroom CHK was not in the list: the reason is not known, and the last part is not a known fix for it.
+
 ## Scheme Calling is simpler (owner request, 2-Oct-2026)
 
 Staff said the Scheme Calling screen was too complex for calling. It now shows only what a caller needs.
@@ -236,11 +238,11 @@ Sources: `backend/src/services/targets.service.js` (the two bill values, the che
 
 ## 10-Oct-2026 (second publish): Kitty on bill by upsell
 
-At midday on 10-Oct-2026, about an hour after the part above was pushed, the owner showed ten real bills from the Payment-Wise Collection report and changed which bill earns the Kitty on bill amount. The new rule is built. It is not published yet.
+At midday on 10-Oct-2026, about an hour after the part above was pushed, the owner showed ten real bills from the Payment-Wise Collection report and changed which bill earns the Kitty on bill amount. The new rule is built. It is not published yet. [10-Oct-2026, late afternoon: the owner committed this part as `faca49e` and pushed it at about 15:00 IST. The same afternoon the owner asked for the rule to be written as an upsell %, and for a bill to be one showroom code + bill number; see the next part. Once that third publish is done, the form no longer offers "Min bill ÷ SLS". What this part describes then holds for a rule that was saved with it, for as long as it is not saved again, except how a bill is identified, which the next part changes for it too.]
 
 **Where this stands**
 
-- **Implemented:** yes, on 10-Oct-2026, on the laptop. It has not been committed or sent to the server.
+- **Implemented:** yes, on 10-Oct-2026, on the laptop. It has not been committed or sent to the server. [Late afternoon: committed by the owner as `faca49e` and pushed at about 15:00 IST.]
 - **Tested locally:** on the laptop, with invented bills and with the owner's ten rows typed in as test bills. The results of the final check are the lead's to record in the implementation log (entry of 10 October 2026, afternoon).
 - **Verified in production:** no. Nothing of this was checked on the live system. The only real figures seen are the ten report rows, which the owner sent as a picture. The payment rows and the sale lines stored in the app were not read.
 
@@ -274,6 +276,8 @@ At midday on 10-Oct-2026, about an hour after the part above was pushed, the own
 4. Look at the table "Which rate a bill gets" and set its rows as wanted.
 5. Press **Save incentive**. Until this save October stays on the old rule.
 
+[10-Oct-2026, third publish: once the next part is published the form has "Min upsell %" in the place of "Min bill ÷ SLS", so step 2 can no longer be done as written. The steps to do then are in the next part.]
+
 Pressing Edit already shows "Unsaved changes" on such a month, before anything is typed: the form has moved the rule to the new one, and saving stores it. Cancel leaves the saved rule as it was. Any save by a Super admin moves the month, also a save made for another part of the page. An Admin's save does not move it.
 
 The steps in full are in `docs/deploy/PUBLISH_STEPS_2026-10-10b.md`.
@@ -299,3 +303,74 @@ The steps in full are in `docs/deploy/PUBLISH_STEPS_2026-10-10b.md`.
 - The phone app, as before.
 
 Sources: `backend/src/services/targets.service.js` (the read of the payment rows with the sale lines, the check of the saved rule, the refusal of an old page, what the payout carries), `web/src/pages/targets/SetRsoIncentive.jsx` and `rsoIncentiveModel.js` (the form, the two notes and what Edit does), `web/src/pages/targets/targetEditorModel.js` (the Incentive page words and the CSV note). The rules in full: `docs/target-vs-achievement.md` §5c, "Kitty on bill by upsell". Owner decisions: `OWNER_DECISIONS_2026-09-14.md`, batch 27, fourth round.
+
+## 10-Oct-2026 (third publish): Kitty on bill, the rule as an upsell %, and a bill is one showroom code + bill number
+
+On the afternoon of 10-Oct-2026, after the part above was pushed, the owner asked why one bill was not in the list (showroom CHK, bill 6802). In the same conversation the owner wrote the rule as a formula and added one instruction. Both are built. They are not published yet.
+
+**Where this stands**
+
+- **Implemented:** yes, on 10-Oct-2026, on the laptop. It has not been committed or sent to the server.
+- **Tested locally:** on the laptop, with invented bills and with the owner's ten rows typed in as test bills. The results of the final check are the lead's to record in the implementation log (entry of 10 October 2026, late afternoon).
+- **Verified in production:** no. Nothing of this was checked on the live system or on real data. No new real figure was seen for this part.
+- **Bill 6802 of CHK:** why it was not in the list is not known. The live data was not read, and the bill's report lines were not seen. This part is not a known fix for that bill.
+
+**What changes**
+
+- **The rule is written in the owner's formula.** Upsell % = (Invoice_Amt − SLS) ÷ Invoice_Amt. A sale bill earns its flat amount when its upsell % is the month's **"Min upsell %"** or more; the owner's value is 50. The owner's words: "(Invoice_Amt-SLS)/Invoice_Amt: if Value Get >=50% usko dena h 25,50,100 wala". Both amounts still come from the Payment-Wise Collection report.
+- **It pays the same bills.** An upsell of 50% or more is the same as a bill of at least 2 times its SLS. Three of the owner's ten rows (showroom CHK, 2-Oct-2026):
+
+  | Invoice | Invoice amount | SLS paid | Upsell | Upsell % | Result |
+  |---|---|---|---|---|---|
+  | 6851 | ₹84,930 | ₹40,000 | ₹44,930 | 52.90% | earns the amount |
+  | 6874 | ₹54,321 | ₹54,321 | ₹0 | 0% | earns nothing |
+  | 6877 | ₹3,85,451 | ₹32,000 | ₹3,53,451 | 91.69% | earns the amount |
+
+  Of the ten, the same six earn the amount (6851, 6877, 6887, 6892, 6894 and 6911) and the same four do not (6874, 6875, 6881 and 6895).
+- **A bill is one showroom code + bill number.** The owner's words: "bill number or showroom code ko mila k ek unique id bnana fir calculation krna kyoki chk me bhi bill number 6085 hoga to dlk me bhi". Bill 6085 of CHK and bill 6085 of DLK are two bills. Each is judged on its own amounts and paid to its own RSOs. Bills were already kept apart by showroom. What is new: the payment line and the sale lines of a bill now always meet on the showroom's code. Until now, a line on which the app had not recognised the showroom did not meet the lines of the same showroom on which it had.
+- **A bill with no SLS amount is still not counted.** By the formula alone such a bill would read 100%. The rule is for bills that have an SLS amount.
+- **How much, and for whom, is as before.** ₹25, or ₹50 for an Antique bill, or ₹100 for a Diamond bill, by the table "Which rate a bill gets". One bill is shared equally between its RSOs, and the scorecard applies.
+
+**What changes by itself when this is published, and what does not**
+
+- **A rule that is already saved stays as it is saved**, with its own words, until a Super admin saves it again. October 2026 is such a month.
+  - If October is saved with "Min bill ÷ SLS" (the part above), its section shows the note: "This month's rule is saved as a multiple of the SLS amount (bill ≥ 2 × SLS). A Super admin stores it as an upsell % by opening Edit and saving."
+  - If October is still saved on the oldest rule, its section shows the note it shows today: "This month's rule is still on the old method (Kitty discount as a share of the bill). A Super admin moves it to the new method by opening Edit and saving."
+- **One thing applies at once, without a save:** for a month saved with "Min bill ÷ SLS", a bill is one showroom code + bill number from the publish on. Where the app has recognised the showroom on every line of a bill, nothing changes. Where it has not, such a line now meets the bill of its own showroom. Whether the real data has such lines is not known.
+- **A month still on the oldest rule** (Kitty discount as a share of the bill) is worked out exactly as before.
+- **The database is not changed.** No new table, no new column, nothing to migrate.
+
+**What the Super admin does after the publish**
+
+1. Refresh the page. Open Set Targets → Set RSO Incentive and choose October 2026.
+2. Press **Edit**. In the section "Kitty on bill" the form now has **"Min upsell %"** where "Min bill ÷ SLS" was, with "(Invoice_Amt − SLS) ÷ Invoice_Amt" under it. Check that it shows **50**. If it is blank, type 50: it is blank only when another number than 2 was saved in "Min bill ÷ SLS", because the app does not turn that number into a % by itself.
+3. Set **Rule** to **On**, if bills are to be paid. A rule that is Off pays no bill.
+4. Look at the three lines of the table "Which rate a bill gets" and set its rows as wanted.
+5. Press **Save incentive**. Until this save October stays on the rule exactly as it is saved now.
+
+Pressing Edit already shows "Unsaved changes" on such a month, before anything is typed: the form has turned the rule into an upsell %, and saving stores it. Cancel leaves the saved rule as it was. Any save by a Super admin stores the upsell %, also a save made for another part of the page. An Admin's save does not change the rule.
+
+The steps in full are in `docs/deploy/PUBLISH_STEPS_2026-10-10c.md`.
+
+**What the screens show after that save**
+
+- **Set RSO Incentive:** the rule's sentence reads "A bill earns a flat amount when its upsell, (invoice amount − SLS paid) ÷ invoice amount, is 50% or more." The tile on top reads "Upsell ≥ 50%" under On. "Min upsell %" reads 50%. The note about the older rule is gone.
+- **Incentive (₹):** the Kitty on bill line reads, for example, "3 bills with an upsell of 50% or more · Gold Plain 3 bills ₹75". In the "Bill-wise list" a bill reads "bill ₹84,930 · SLS ₹40,000 (upsell 52.9%) · Gold Plain → Gold Plain", with ₹25 beside it. The % is cut to two decimals and never rounded up: invoice 6877 reads 91.69, not 91.7.
+- **An Admin** sees the section as text, as before.
+
+**A page left open from before the publish**
+
+- **Set RSO Incentive:** once a month is saved as an upsell %, a save from such an old page is refused with "Load the saved configuration before saving." Nothing is saved. Refresh the page and save again.
+- **Incentive (₹):** an old page shows a month saved as an upsell % with the older words until it is refreshed. The rupees on it are right.
+
+**Decided while building and not asked of the owner** (batch 27, fifth round, has the list): a saved rule stays as it was saved until a Super admin saves it again; the "50" is a field on the screen, "Min upsell %", which must be more than 0 and less than 100; pressing Edit fills in 50 for a rule saved with "Min bill ÷ SLS" 2 or on the oldest rule, and leaves the field blank for any other saved multiple; a bill with no SLS amount is not counted; and the showroom of a line is the app's own code for the showroom it belongs to, or the code written on the line where the app has not recognised the showroom.
+
+**Not checked yet**
+
+- Anything on the live system or on real data. The ten report rows of the part above are still all that was seen of real data, as a picture.
+- Why bill 6802 of CHK was not in the list. If it is still missing after the publish and the save, its line in the Payment-Wise Collection report and its line in the Tag Wise Sales Details report are what is needed to find the reason.
+- Whether any payment line or sale line stored in the app is one on which the showroom was not recognised. Only for such lines does "one showroom code + bill number" change which lines make one bill.
+- Going back to the older version after a month is saved as an upsell %. Run once on the laptop on invented bills: the older code refuses to show that month's RSO incentive while the rule is On, and pays as before while it is Off; it does not pay a wrong amount. Not tried on the server.
+- The phone app, as before.
+
+Sources: `backend/src/services/targets.service.js` (the test as an upsell %, the showroom code + bill number of a bill, the check of the saved rule, the refusal of an old page, what the payout carries), `web/src/pages/targets/SetRsoIncentive.jsx` and `rsoIncentiveModel.js` (the form, the notes and what Edit does), `web/src/pages/targets/targetEditorModel.js` (the Incentive page words and the CSV note). The rules in full: `docs/target-vs-achievement.md` §5c, "Kitty on bill by upsell %: the rules as they are now". Owner decisions: `OWNER_DECISIONS_2026-09-14.md`, batch 27, fifth round.

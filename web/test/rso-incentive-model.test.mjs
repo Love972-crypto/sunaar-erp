@@ -5,8 +5,8 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import {
-    KITTY_BILL_BASES, KITTY_BILL_CLASSES, KITTY_BILL_MIXES, KITTY_BILL_UPSELL, SLAB_BASIS_HEADS, defaultKittyBill, isKittyBillUpsell, kittyBillBase,
-    kittyBillUpsellDraft, seedRsoIncentive, incentiveFingerprint,
+    KITTY_BILL_BASES, KITTY_BILL_CLASSES, KITTY_BILL_MIXES, KITTY_BILL_SHAPES, KITTY_BILL_UPSELL, SLAB_BASIS_HEADS, defaultKittyBill, isKittyBillUpsell, kittyBillBase,
+    kittyBillShape, kittyBillUpsellDraft, seedRsoIncentive, incentiveFingerprint,
     reviewRsoIncentive, rsoIncentivePayload, validateRsoIncentive, specialTagCsv,
 } from '../src/pages/targets/rsoIncentiveModel.js';
 import {
@@ -74,7 +74,15 @@ test('CSV uses canonical escaping, preserves zero IDs and numeric rates, and neu
    saved before that has no `method`: it is on the OLD method (the Kitty
    discount as a share of the bill) and stays on it, read and returned as it
    is, until a Super admin saves it again. The screen's pre-fill and its form
-   are on the new method only. */
+   are on the new method only.
+   Owner 10-Oct-2026 afternoon (spec section 14): the new method is entered,
+   stored and shown as an UPSELL %, the owner's own formula, (Invoice_Amt −
+   SLS) ÷ Invoice_Amt at `min_upsell_pct` or more. So a stored rule has one of
+   three shapes (spec 14.1): A, no `method` (the old method); B, `method` and
+   `min_multiple` (what the release of midday saved, a multiple); C, `method`
+   and `min_upsell_pct` (what the screen saves now). A stored A or B stays as
+   it is, read and returned in its own shape, until a Super admin saves it
+   again. The screen's pre-fill and its form are shape C only. */
 
 const SUPER = { billEditable: true };
 /* The config keys PUT /targets/incentive knows. */
@@ -90,14 +98,25 @@ const OCTOBER_RULE = {
     },
     others_as: 'ignore', base: 'mrp_with_tax',
 };
-/* The screen's pre-fill since 10-Oct-2026 midday: the same amounts and rate
-   table on the NEW method, the bill at 2 times the SLS amount paid on it. A
-   new-method rule is exactly these eight keys, in this order (spec 13.3). */
+/* What the screen pre-filled from 10-Oct-2026 midday until that afternoon,
+   and so a rule a month may hold (shape B): the same amounts and rate table
+   on the NEW method as a multiple, the bill at 2 times the SLS amount paid on
+   it. A rule saved as a multiple is exactly these eight keys, in this order
+   (spec 13.3). */
 const UPSELL_PREFILL = {
     enabled: false, method: 'sls_upsell', min_multiple: 2, amount_gold_plain: 25, amount_antique: 50, amount_diamond: 100,
     mix: { ...OCTOBER_RULE.mix }, others_as: 'ignore',
 };
 const UPSELL_KEYS = ['enabled', 'method', 'min_multiple', 'amount_gold_plain', 'amount_antique', 'amount_diamond', 'mix', 'others_as'];
+/* The screen's pre-fill since 10-Oct-2026 afternoon (spec 14.1): the same
+   amounts and rate table by upsell %, the bill at an upsell of 50% or more. A
+   rule by upsell % (shape C) is exactly these eight keys, in this order, and
+   carries no `min_multiple`, no `min_share_pct` and no `base`. */
+const PCT_PREFILL = {
+    enabled: false, method: 'sls_upsell', min_upsell_pct: 50, amount_gold_plain: 25, amount_antique: 50, amount_diamond: 100,
+    mix: { ...OCTOBER_RULE.mix }, others_as: 'ignore',
+};
+const PCT_KEYS = ['enabled', 'method', 'min_upsell_pct', 'amount_gold_plain', 'amount_antique', 'amount_diamond', 'mix', 'others_as'];
 /* The keys of an old-method rule as a Super admin's page reads it, in its order. */
 const OLD_METHOD_KEYS = ['enabled', 'min_share_pct', 'amount_gold_plain', 'amount_antique', 'amount_diamond', 'mix', 'others_as', 'base'];
 /* A rule as the API returns it once saved: a NUMERIC may arrive as text. It
@@ -106,17 +125,35 @@ const savedRule = () => ({
     enabled: true, min_share_pct: '60.00', amount_gold_plain: '30', amount_antique: 75, amount_diamond: 150,
     mix: { ...OCTOBER_RULE.mix, 'gold_plain+diamond': 'diamond' }, others_as: 'gold_plain',
 });
-/* A rule saved on the new method, as the API returns it: the same amounts and
-   rate table as savedRule(), the bill at 2.5 times the SLS amount. */
+/* A rule saved on the new method as a multiple (shape B), as the API returns
+   it: the same amounts and rate table as savedRule(), the bill at 2.5 times
+   the SLS amount. */
 const upsellRule = () => ({
     enabled: true, method: 'sls_upsell', min_multiple: '2.50', amount_gold_plain: '30', amount_antique: 75, amount_diamond: 150,
     mix: { ...OCTOBER_RULE.mix, 'gold_plain+diamond': 'diamond' }, others_as: 'gold_plain',
 });
-/* savedRule() after the conversion of spec 13.4: On, its three amounts, its
-   rate table and its Others choice kept, and the multiple 2. This is what a
-   Super admin's Edit makes of it, and what a Super admin's save sends. */
+/* savedRule() after the conversion of spec 13.4, as the release of midday
+   made it: On, its three amounts, its rate table and its Others choice kept,
+   and the multiple 2. A month saved by that release may hold exactly this
+   rule (shape B at the owner's own multiple). Since that afternoon a Super
+   admin's Edit and save make SAVED_RULE_AS_PCT of savedRule(), below. */
 const SAVED_RULE_CONVERTED = {
     enabled: true, method: 'sls_upsell', min_multiple: 2, amount_gold_plain: 30, amount_antique: 75, amount_diamond: 150,
+    mix: { ...OCTOBER_RULE.mix, 'gold_plain+diamond': 'diamond' }, others_as: 'gold_plain',
+};
+/* A rule saved by upsell % (shape C), as the API returns it: the same amounts
+   and rate table as savedRule(), the bill at an upsell of 60% or more. */
+const pctRule = () => ({
+    enabled: true, method: 'sls_upsell', min_upsell_pct: '60.00', amount_gold_plain: '30', amount_antique: 75, amount_diamond: 150,
+    mix: { ...OCTOBER_RULE.mix, 'gold_plain+diamond': 'diamond' }, others_as: 'gold_plain',
+});
+/* savedRule() after the conversion of spec 14.6: On, its three amounts, its
+   rate table and its Others choice kept, and "Min upsell %" 50. This is what
+   a Super admin's Edit makes of it, and what a Super admin's save sends. It
+   is also what Edit makes of SAVED_RULE_CONVERTED: a multiple of exactly 2 is
+   the same test as 50%. */
+const SAVED_RULE_AS_PCT = {
+    enabled: true, method: 'sls_upsell', min_upsell_pct: 50, amount_gold_plain: 30, amount_antique: 75, amount_diamond: 150,
     mix: { ...OCTOBER_RULE.mix, 'gold_plain+diamond': 'diamond' }, others_as: 'gold_plain',
 };
 const reply = (extra = {}) => ({
@@ -131,10 +168,12 @@ test('the screen lists both slab heads, the three rates and the seven mixes the 
     /* The order the "Which rate a bill gets" table lists them: one category, then two, then all three. */
     assert.deepEqual(KITTY_BILL_MIXES, ['gold_plain', 'diamond', 'antique', 'gold_plain+diamond', 'diamond+antique', 'gold_plain+antique', 'gold_plain+diamond+antique']);
     assert.deepEqual([...KITTY_BILL_MIXES].sort(), Object.keys(OCTOBER_RULE.mix).sort());
-    /* The pre-fill is on the new method (spec 13.1): Off, the bill at 2 times its SLS amount, ₹25 / ₹50 / ₹100,
-       the owner's rate table, others ignored. Nothing of the old method is in it. */
-    assert.deepEqual(defaultKittyBill(), UPSELL_PREFILL);
-    assert.deepEqual(Object.keys(defaultKittyBill()), UPSELL_KEYS);
+    /* The pre-fill is by upsell % (spec 14.1): Off, the bill at an upsell of 50% or more, ₹25 / ₹50 / ₹100,
+       the owner's rate table, others ignored. Nothing of the old method or of the multiple is in it. */
+    assert.deepEqual(defaultKittyBill(), PCT_PREFILL);
+    assert.deepEqual(Object.keys(defaultKittyBill()), PCT_KEYS);
+    assert.equal(defaultKittyBill().min_upsell_pct, 50);
+    for (const key of ['min_multiple', 'min_share_pct', 'base']) assert.equal(Object.hasOwn(defaultKittyBill(), key), false, key);
     assert.equal(KITTY_BILL_UPSELL, 'sls_upsell');
     /* The two bases the API stores for an old-method rule. */
     assert.deepEqual(KITTY_BILL_BASES, ['mrp_with_tax', 'final_price_with_tax']);
@@ -148,14 +187,14 @@ test('the screen lists both slab heads, the three rates and the seven mixes the 
 test('seed (Super admin): a month with no rule saved gets the October pre-fill switched off, and both heads on own target', () => {
     for (const data of [reply(), reply({ kittyBill: null, slabBasis: null }), reply({ kittyBill: undefined, slabBasis: undefined })]) {
         const config = seedRsoIncentive(data, SUPER);
-        assert.deepEqual(config.kittyBill, UPSELL_PREFILL);
+        assert.deepEqual(config.kittyBill, PCT_PREFILL);
         assert.deepEqual(config.slabBasis, { diamond: 'own_target', antique: 'own_target' });
     }
     /* Each seed owns its copy: editing one draft never changes the next month's pre-fill. */
     const first = seedRsoIncentive(reply(), SUPER);
-    first.kittyBill.mix.diamond = 'antique'; first.kittyBill.amount_diamond = 1; first.kittyBill.min_multiple = 9; first.slabBasis.diamond = 'showroom_share';
+    first.kittyBill.mix.diamond = 'antique'; first.kittyBill.amount_diamond = 1; first.kittyBill.min_upsell_pct = 9; first.slabBasis.diamond = 'showroom_share';
     const second = seedRsoIncentive(reply(), SUPER);
-    assert.deepEqual(second.kittyBill, UPSELL_PREFILL);
+    assert.deepEqual(second.kittyBill, PCT_PREFILL);
     assert.deepEqual(second.slabBasis, { diamond: 'own_target', antique: 'own_target' });
 });
 
@@ -191,7 +230,7 @@ test('seed: a missing slabBasis head is own target, and an incomplete rule never
     assert.deepEqual(partial.mix, OCTOBER_RULE.mix, 'an unknown rate falls back to the pre-fill and an unknown mix is dropped');
     assert.equal(partial.others_as, 'ignore');
     /* Not a rule at all: the pre-fill. */
-    for (const value of ['on', 5, true, []]) assert.deepEqual(seedRsoIncentive(reply({ kittyBill: value }), SUPER).kittyBill, UPSELL_PREFILL);
+    for (const value of ['on', 5, true, []]) assert.deepEqual(seedRsoIncentive(reply({ kittyBill: value }), SUPER).kittyBill, PCT_PREFILL);
 });
 
 test('fingerprint: a typed amount equals its number; a basis, rule, figure, mix or others change is a change', () => {
@@ -229,31 +268,43 @@ test('fingerprint: a typed amount equals its number; a basis, rule, figure, mix 
     assert.equal(parsed.kittyBill.enabled, true);
 });
 
-test('validation (Super admin): Kitty on bill needs a multiple above 0 and amounts of 0 or more, whether the rule is on or off', () => {
+test('validation (Super admin): Kitty on bill needs an upsell % above 0 and below 100 and amounts of 0 or more, whether the rule is on or off', () => {
     assert.deepEqual(validateRsoIncentive(seedRsoIncentive(reply(), SUPER), SUPER), {}, 'the pre-fill is a valid rule');
-    const config = seedRsoIncentive(reply({ kittyBill: upsellRule() }), SUPER);
+    const config = seedRsoIncentive(reply({ kittyBill: pctRule() }), SUPER);
     assert.deepEqual(validateRsoIncentive(config, SUPER), {});
 
-    /* "Min bill ÷ SLS" (spec 13.1: a number above 0), in the page's own words for a number field. */
-    const multipleError = (value) => { const draft = structuredClone(config); draft.kittyBill.min_multiple = value; return validateRsoIncentive(draft, SUPER)['inc-bill-multiple']; };
-    assert.equal(multipleError(''), 'Enter a number.');
-    assert.equal(multipleError(' '), 'Enter a number.');
-    assert.equal(multipleError(null), 'Enter a number.');
-    assert.equal(multipleError(undefined), 'Enter a number.');
-    assert.equal(multipleError('abc'), 'Enter a number.');
-    assert.equal(multipleError('2x'), 'Enter a number.');
-    assert.equal(multipleError(Number.NaN), 'Enter a number.');
-    assert.equal(multipleError(Number.POSITIVE_INFINITY), 'Enter a number.');
-    assert.equal(multipleError(0), 'Enter more than 0.');
-    assert.equal(multipleError('0'), 'Enter more than 0.');
-    assert.equal(multipleError('0.00'), 'Enter more than 0.');
-    assert.equal(multipleError(-5), 'Enter more than 0.');
-    assert.equal(multipleError('-2'), 'Enter more than 0.');
-    /* Neither a ceiling nor a floor of 1 is invented: the specification asks for a number above 0. */
-    for (const value of [0.01, 0.5, 1, '1.5', 2, '2', '2.50', 3, 12.75, 1000]) assert.equal(multipleError(value), undefined, String(value));
-    /* Only the multiple is in error: the id is the id of its field on the page, and nothing else is named. */
-    const blank = structuredClone(config); blank.kittyBill.min_multiple = '';
-    assert.deepEqual(validateRsoIncentive(blank, SUPER), { 'inc-bill-multiple': 'Enter a number.' });
+    /* "Min upsell %" (spec 14.6: a number, more than 0 and less than 100; blank is refused), in the page's own
+       words for a number field. Changed by spec section 14: the released test checked the multiple here. */
+    const pctError = (value) => { const draft = structuredClone(config); draft.kittyBill.min_upsell_pct = value; return validateRsoIncentive(draft, SUPER)['inc-bill-upsell']; };
+    assert.equal(pctError(''), 'Enter a number.');
+    assert.equal(pctError(' '), 'Enter a number.');
+    assert.equal(pctError(null), 'Enter a number.');
+    assert.equal(pctError(undefined), 'Enter a number.');
+    assert.equal(pctError('abc'), 'Enter a number.');
+    assert.equal(pctError('50%'), 'Enter a number.');
+    assert.equal(pctError(Number.NaN), 'Enter a number.');
+    assert.equal(pctError(Number.POSITIVE_INFINITY), 'Enter a number.');
+    assert.equal(pctError(0), 'Enter more than 0.');
+    assert.equal(pctError('0'), 'Enter more than 0.');
+    assert.equal(pctError('0.00'), 'Enter more than 0.');
+    assert.equal(pctError(-5), 'Enter more than 0.');
+    assert.equal(pctError('-50'), 'Enter more than 0.');
+    /* 100 itself is refused: an upsell of 100% cannot happen on a bill that has an SLS amount. */
+    assert.equal(pctError(100), 'Enter less than 100.');
+    assert.equal(pctError('100'), 'Enter less than 100.');
+    assert.equal(pctError('100.00'), 'Enter less than 100.');
+    assert.equal(pctError(100.01), 'Enter less than 100.');
+    assert.equal(pctError(150), 'Enter less than 100.');
+    assert.equal(pctError('150'), 'Enter less than 100.');
+    /* Everything strictly between is taken as typed: no step, no rounding and no other floor or ceiling is invented. */
+    for (const value of [0.01, '0.5', 1, 33.33, '33.33', 50, '50', '50.00', 60, 99, 99.99, '99.99']) assert.equal(pctError(value), undefined, String(value));
+    /* Only the % is in error: the id is the id of its field on the page, and nothing else is named. */
+    const blank = structuredClone(config); blank.kittyBill.min_upsell_pct = '';
+    assert.deepEqual(validateRsoIncentive(blank, SUPER), { 'inc-bill-upsell': 'Enter a number.' });
+    for (const [value, message] of [[0, 'Enter more than 0.'], [100, 'Enter less than 100.'], [150, 'Enter less than 100.'], ['abc', 'Enter a number.']]) {
+        const draft = structuredClone(config); draft.kittyBill.min_upsell_pct = value;
+        assert.deepEqual(validateRsoIncentive(draft, SUPER), { 'inc-bill-upsell': message }, String(value));
+    }
 
     for (const rate of KITTY_BILL_CLASSES) {
         const amountError = (value) => { const draft = structuredClone(config); draft.kittyBill[`amount_${rate}`] = value; return validateRsoIncentive(draft, SUPER); };
@@ -264,26 +315,26 @@ test('validation (Super admin): Kitty on bill needs a multiple above 0 and amoun
     }
 
     /* The API stores the whole rule and refuses a blank figure even while the rule is off. */
-    const off = structuredClone(config); off.kittyBill.enabled = false; off.kittyBill.min_multiple = '';
-    assert.deepEqual(Object.keys(validateRsoIncentive(off, SUPER)), ['inc-bill-multiple']);
+    const off = structuredClone(config); off.kittyBill.enabled = false; off.kittyBill.min_upsell_pct = '';
+    assert.deepEqual(Object.keys(validateRsoIncentive(off, SUPER)), ['inc-bill-upsell']);
 
     /* Errors come in the page's order, so the first one focused is the first on screen:
-       … Gates, Kitty on bill (multiple, Gold Plain, Antique, Diamond), Special tags. */
+       … Gates, Kitty on bill (upsell %, Gold Plain, Antique, Diamond), Special tags. */
     const all = seedRsoIncentive(reply({
         gates: [{ head_slug: 'kitty', gate_metric: 'collection', threshold_pct: '', slabs_down: 1 }],
-        kittyBill: { ...upsellRule(), min_multiple: 0, amount_gold_plain: '', amount_antique: -1, amount_diamond: 'x' },
+        kittyBill: { ...pctRule(), min_upsell_pct: 0, amount_gold_plain: '', amount_antique: -1, amount_diamond: 'x' },
         specialTags: [{ tag_id: ' ', rate: 2, rate_type: 'pct' }],
     }), SUPER);
-    assert.deepEqual(Object.keys(validateRsoIncentive(all, SUPER)), ['inc-gate-0-threshold', 'inc-bill-multiple',
+    assert.deepEqual(Object.keys(validateRsoIncentive(all, SUPER)), ['inc-gate-0-threshold', 'inc-bill-upsell',
         'inc-bill-amount-gold_plain', 'inc-bill-amount-antique', 'inc-bill-amount-diamond', 'inc-special-0-tag']);
     /* They block the save; none of them is a review-and-save-anyway warning. */
     const review = reviewRsoIncentive(all, SUPER);
     assert.deepEqual(Object.keys(review.errors), Object.keys(validateRsoIncentive(all, SUPER)));
     assert.deepEqual(review.warnings, []);
 
-    /* A draft that is still on the old method (the page turns it into a new-method one when Edit is pressed):
+    /* A draft that is still on the old method (the page turns it into a rule by upsell % when Edit is pressed):
        what is checked is the rule the save would send. Its share is not sent and has no field any more, so
-       a blank or zero share stops nothing; its multiple is the conversion's 2; its amounts are checked. */
+       a blank or zero share stops nothing; its % is the conversion's 50; its amounts are checked. */
     for (const share of ['', 0, -5, 'abc', null]) {
         const old = seedRsoIncentive(reply({ kittyBill: { ...savedRule(), min_share_pct: share } }), SUPER);
         assert.equal(isKittyBillUpsell(old.kittyBill), false);
@@ -291,8 +342,16 @@ test('validation (Super admin): Kitty on bill needs a multiple above 0 and amoun
     }
     const oldAmount = seedRsoIncentive(reply({ kittyBill: { ...savedRule(), amount_antique: '' } }), SUPER);
     assert.deepEqual(validateRsoIncentive(oldAmount, SUPER), { 'inc-bill-amount-antique': 'Enter a number.' });
-    /* No id of the old method's share is ever reported: the page has no field of that id to focus. */
-    for (const draft of [config, blank, off, all, oldAmount]) assert.equal(Object.hasOwn(validateRsoIncentive(draft, SUPER), 'inc-bill-share'), false);
+    /* A draft that is still stored as a multiple (spec 14.6). At exactly 2 the conversion's % is 50, a valid rule.
+       At any other multiple the % is blank until the Super admin types it, and blank is refused on the field:
+       nothing is worked out from the multiple, so nothing wrong can be sent in its place. */
+    assert.deepEqual(validateRsoIncentive(seedRsoIncentive(reply({ kittyBill: structuredClone(SAVED_RULE_CONVERTED) }), SUPER), SUPER), {});
+    const byMultiple = seedRsoIncentive(reply({ kittyBill: upsellRule() }), SUPER);   // 2.5 times
+    assert.deepEqual(validateRsoIncentive(byMultiple, SUPER), { 'inc-bill-upsell': 'Enter a number.' });
+    /* No id of the old method's share or of the multiple is ever reported: the page has no field of that id to focus. */
+    for (const draft of [config, blank, off, all, oldAmount, byMultiple]) {
+        for (const id of ['inc-bill-share', 'inc-bill-multiple']) assert.equal(Object.hasOwn(validateRsoIncentive(draft, SUPER), id), false, id);
+    }
 });
 
 test('saved payload (Super admin): both slab heads, the rule on the new method with its figures as numbers, and an untouched Off pre-fill as null', () => {
@@ -310,33 +369,34 @@ test('saved payload (Super admin): both slab heads, the rule on the new method w
 
     /* Retyping the same figures is still untouched. */
     const retyped = structuredClone(fresh);
-    retyped.kittyBill.min_multiple = '2.0'; retyped.kittyBill.amount_gold_plain = '25.0';
+    retyped.kittyBill.min_upsell_pct = '50.0'; retyped.kittyBill.amount_gold_plain = '25.0';
     assert.equal(rsoIncentivePayload(retyped, SUPER).kittyBill, null);
 
-    /* Switched on: the complete rule on the new method, every figure a number, the keys exactly those of spec 13.3. */
+    /* Switched on: the complete rule by upsell %, every figure a number, the keys exactly those of spec 14.1. */
     const on = structuredClone(fresh);
-    on.kittyBill.enabled = true; on.kittyBill.min_multiple = '2'; on.kittyBill.amount_diamond = '100.50';
-    assert.deepEqual(rsoIncentivePayload(on, SUPER).kittyBill, { ...UPSELL_PREFILL, enabled: true, amount_diamond: 100.5 });
-    assert.deepEqual(Object.keys(rsoIncentivePayload(on, SUPER).kittyBill), UPSELL_KEYS);
+    on.kittyBill.enabled = true; on.kittyBill.min_upsell_pct = '50'; on.kittyBill.amount_diamond = '100.50';
+    assert.deepEqual(rsoIncentivePayload(on, SUPER).kittyBill, { ...PCT_PREFILL, enabled: true, amount_diamond: 100.5 });
+    assert.deepEqual(Object.keys(rsoIncentivePayload(on, SUPER).kittyBill), PCT_KEYS);
     assert.equal(on.kittyBill.amount_diamond, '100.50', 'the draft keeps what was typed');
     assert.equal(JSON.stringify(rsoIncentivePayload(on, SUPER).kittyBill).includes('"100.50"'), false);
-    assert.equal(rsoIncentivePayload(on, SUPER).kittyBill.min_multiple, 2);
+    assert.equal(rsoIncentivePayload(on, SUPER).kittyBill.min_upsell_pct, 50);
+    assert.equal(Object.hasOwn(rsoIncentivePayload(on, SUPER).kittyBill, 'min_multiple'), false, 'no multiple is sent any more');
 
     /* Off, but something was changed: the rule is saved so the change is not lost. */
-    const offMultiple = structuredClone(fresh); offMultiple.kittyBill.min_multiple = '3';
-    assert.deepEqual(rsoIncentivePayload(offMultiple, SUPER).kittyBill, { ...UPSELL_PREFILL, min_multiple: 3 });
+    const offPct = structuredClone(fresh); offPct.kittyBill.min_upsell_pct = '60';
+    assert.deepEqual(rsoIncentivePayload(offPct, SUPER).kittyBill, { ...PCT_PREFILL, min_upsell_pct: 60 });
     const offAmount = structuredClone(fresh); offAmount.kittyBill.amount_antique = '60';
-    assert.deepEqual(rsoIncentivePayload(offAmount, SUPER).kittyBill, { ...UPSELL_PREFILL, amount_antique: 60 });
+    assert.deepEqual(rsoIncentivePayload(offAmount, SUPER).kittyBill, { ...PCT_PREFILL, amount_antique: 60 });
     const offMix = structuredClone(fresh); offMix.kittyBill.mix['gold_plain+diamond'] = 'diamond';
-    assert.deepEqual(rsoIncentivePayload(offMix, SUPER).kittyBill, { ...UPSELL_PREFILL, mix: { ...UPSELL_PREFILL.mix, 'gold_plain+diamond': 'diamond' } });
+    assert.deepEqual(rsoIncentivePayload(offMix, SUPER).kittyBill, { ...PCT_PREFILL, mix: { ...PCT_PREFILL.mix, 'gold_plain+diamond': 'diamond' } });
     const offOthers = structuredClone(fresh); offOthers.kittyBill.others_as = 'gold_plain';
-    assert.deepEqual(rsoIncentivePayload(offOthers, SUPER).kittyBill, { ...UPSELL_PREFILL, others_as: 'gold_plain' });
+    assert.deepEqual(rsoIncentivePayload(offOthers, SUPER).kittyBill, { ...PCT_PREFILL, others_as: 'gold_plain' });
 
-    /* A rule saved on the new method goes back as it came; switching it off keeps its figures. */
-    const saved = seedRsoIncentive(reply({ slabBasis: { diamond: 'showroom_share', antique: 'showroom_share' }, kittyBill: upsellRule() }), SUPER);
+    /* A rule saved by upsell % goes back as it came; switching it off keeps its figures. */
+    const saved = seedRsoIncentive(reply({ slabBasis: { diamond: 'showroom_share', antique: 'showroom_share' }, kittyBill: pctRule() }), SUPER);
     assert.deepEqual(rsoIncentivePayload(saved, SUPER).slabBasis, { diamond: 'showroom_share', antique: 'showroom_share' });
     assert.deepEqual(rsoIncentivePayload(saved, SUPER).kittyBill, saved.kittyBill);
-    assert.deepEqual(rsoIncentivePayload(saved, SUPER).kittyBill, { ...SAVED_RULE_CONVERTED, min_multiple: 2.5 });
+    assert.deepEqual(rsoIncentivePayload(saved, SUPER).kittyBill, { ...SAVED_RULE_AS_PCT, min_upsell_pct: 60 });
     const switchedOff = structuredClone(saved); switchedOff.kittyBill.enabled = false;
     assert.deepEqual(rsoIncentivePayload(switchedOff, SUPER).kittyBill, { ...saved.kittyBill, enabled: false });
 
@@ -361,16 +421,17 @@ test('saved payload (Super admin): both slab heads, the rule on the new method w
    switched off, so the history said "cleared" and an admin would read "Not
    set up". Null is right only for a month that never had a rule. */
 test('saved payload (Super admin): a month that had a rule always gets the complete rule back; only a month with none stays null', () => {
-    const october = seedRsoIncentive(reply({ kittyBill: { ...UPSELL_PREFILL, enabled: true } }), SUPER);
+    /* Changed by spec section 14: the pre-fill is by upsell %, so the rule that looks exactly like it is too. */
+    const october = seedRsoIncentive(reply({ kittyBill: { ...PCT_PREFILL, enabled: true } }), SUPER);
     assert.equal(october.kittyBillLoaded, true);
     const switchedOff = structuredClone(october); switchedOff.kittyBill.enabled = false;
-    assert.deepEqual(rsoIncentivePayload(switchedOff, SUPER).kittyBill, UPSELL_PREFILL);
+    assert.deepEqual(rsoIncentivePayload(switchedOff, SUPER).kittyBill, PCT_PREFILL);
 
     /* A rule already saved Off with exactly those figures survives a save of something else. */
-    const savedOff = seedRsoIncentive(reply({ kittyBill: structuredClone(UPSELL_PREFILL) }), SUPER);
+    const savedOff = seedRsoIncentive(reply({ kittyBill: structuredClone(PCT_PREFILL) }), SUPER);
     assert.equal(savedOff.kittyBillLoaded, true);
     savedOff.settings.kitty_negative_deduct_pct = '7';
-    assert.deepEqual(rsoIncentivePayload(savedOff, SUPER).kittyBill, UPSELL_PREFILL);
+    assert.deepEqual(rsoIncentivePayload(savedOff, SUPER).kittyBill, PCT_PREFILL);
 
     /* A month with no rule: a draft with the very same rule is the unsaved pre-fill, and goes as null. */
     const fresh = seedRsoIncentive(reply(), SUPER);
@@ -382,17 +443,23 @@ test('saved payload (Super admin): a month that had a rule always gets the compl
        exactly like the untouched pre-fill, and it still goes as a rule, never as null. */
     const oldOff = seedRsoIncentive(reply({ kittyBill: structuredClone(OCTOBER_RULE) }), SUPER);
     assert.equal(oldOff.kittyBillLoaded, true);
-    assert.deepEqual(rsoIncentivePayload(oldOff, SUPER).kittyBill, UPSELL_PREFILL);
-    assert.deepEqual(rsoIncentivePayload({ ...oldOff, kittyBill: kittyBillUpsellDraft(oldOff.kittyBill) }, SUPER).kittyBill, UPSELL_PREFILL);
-    /* Last month's rule carried into a month with no config of its own is a rule the API sent, on either method. */
-    for (const rule of [UPSELL_PREFILL, OCTOBER_RULE]) {
+    assert.deepEqual(rsoIncentivePayload(oldOff, SUPER).kittyBill, PCT_PREFILL);
+    assert.deepEqual(rsoIncentivePayload({ ...oldOff, kittyBill: kittyBillUpsellDraft(oldOff.kittyBill) }, SUPER).kittyBill, PCT_PREFILL);
+    /* So is the pre-fill of the release of midday, saved Off as a multiple of 2 (spec 14.6): converted it is
+       the untouched pre-fill figure for figure, and it goes as a rule by upsell %, never as null. */
+    const multipleOff = seedRsoIncentive(reply({ kittyBill: structuredClone(UPSELL_PREFILL) }), SUPER);
+    assert.equal(multipleOff.kittyBillLoaded, true);
+    assert.deepEqual(rsoIncentivePayload(multipleOff, SUPER).kittyBill, PCT_PREFILL);
+    assert.deepEqual(rsoIncentivePayload({ ...multipleOff, kittyBill: kittyBillUpsellDraft(multipleOff.kittyBill) }, SUPER).kittyBill, PCT_PREFILL);
+    /* Last month's rule carried into a month with no config of its own is a rule the API sent, in any shape. */
+    for (const rule of [PCT_PREFILL, UPSELL_PREFILL, OCTOBER_RULE]) {
         assert.equal(seedRsoIncentive({ ...reply({ kittyBill: structuredClone(rule) }), source: 'last_month' }, SUPER).kittyBillLoaded, true);
     }
     /* What the API sent decides, not what the screen makes of it: these are not rules. */
     for (const value of [undefined, null, 'on', 5, true, []]) assert.equal(seedRsoIncentive(reply({ kittyBill: value }), SUPER).kittyBillLoaded, false, String(value));
     /* The note is the draft's own: no payload carries it, and it is part of the dirty check like the rest. */
-    for (const draft of [october, switchedOff, savedOff, fresh, oldOff]) assert.equal(Object.hasOwn(rsoIncentivePayload(draft, SUPER), 'kittyBillLoaded'), false);
-    assert.notEqual(incentiveFingerprint(fresh), incentiveFingerprint(seedRsoIncentive(reply({ kittyBill: structuredClone(UPSELL_PREFILL) }), SUPER)),
+    for (const draft of [october, switchedOff, savedOff, fresh, oldOff, multipleOff]) assert.equal(Object.hasOwn(rsoIncentivePayload(draft, SUPER), 'kittyBillLoaded'), false);
+    assert.notEqual(incentiveFingerprint(fresh), incentiveFingerprint(seedRsoIncentive(reply({ kittyBill: structuredClone(PCT_PREFILL) }), SUPER)),
         'a rule saved while the page was open is seen as a change of the saved config');
 });
 
@@ -458,10 +525,10 @@ test('section 6: without billEditable the payload returns the loaded rule untouc
             assert.deepEqual(Object.keys(payload).sort(), API_KEYS, 'kittyBillLoaded is never sent');
         }
     }
-    /* The same loaded rule in a Super admin's hands is their draft, and since 10-Oct-2026 midday their save sends
-       it on the new method (spec 13.3): complete, figures as numbers, the multiple 2, and neither share nor base. */
+    /* The same loaded rule in a Super admin's hands is their draft, and since 10-Oct-2026 afternoon their save sends
+       it by upsell % (spec 14.5): complete, figures as numbers, "Min upsell %" 50, and neither share nor base. */
     assert.deepEqual(rsoIncentivePayload(seedRsoIncentive(reply({ kittyBill: rules['an On rule whose figures came as text'] }), SUPER), SUPER).kittyBill,
-        SAVED_RULE_CONVERTED);
+        SAVED_RULE_AS_PCT);
 });
 
 test('section 6: without billEditable no Kitty-on-bill figure is checked, so one can never stop the rest of a save', () => {
@@ -477,7 +544,7 @@ test('section 6: without billEditable no Kitty-on-bill figure is checked, so one
     assert.deepEqual(Object.keys(reviewRsoIncentive(config).errors), ['inc-slab-diamond-0-rate']);
     /* The option alone decides: the same draft is checked for a Super admin, as the rule their save would send.
        Since 10-Oct-2026 midday that is the rule on the new method: its three amounts are checked, and the old
-       method's blank share is not, because it is not sent and has no field (its multiple is the conversion's 2). */
+       method's blank share is not, because it is not sent and has no field (its % is the conversion's 50). */
     assert.deepEqual(Object.keys(validateRsoIncentive(config, SUPER)), ['inc-slab-diamond-0-rate',
         'inc-bill-amount-gold_plain', 'inc-bill-amount-antique', 'inc-bill-amount-diamond']);
     assert.deepEqual(Object.keys(reviewRsoIncentive(config, SUPER).errors), Object.keys(validateRsoIncentive(config, SUPER)));
@@ -540,12 +607,12 @@ test('section 12 seed: a stored old-method rule is on the base it names, a rule 
     assert.deepEqual(live.kittyBill, { ...OCTOBER_RULE, base: 'final_price_with_tax' });
     assert.equal(live.kittyBillLoaded, true);
 
-    /* No rule at all: the pre-fill, switched off. Since 10-Oct-2026 midday it is on the new method (spec 13.1),
-       which has no base and no share: neither key is in it. */
+    /* No rule at all: the pre-fill, switched off. Since 10-Oct-2026 midday it is on the new method (spec 13.1,
+       by upsell % since that afternoon, spec 14.1), which has no base and no share: neither key is in it. */
     for (const key of ['base', 'min_share_pct']) assert.equal(Object.hasOwn(defaultKittyBill(), key), false, key);
     for (const kittyBill of [null, undefined]) {
         const fresh = seedRsoIncentive(reply({ kittyBill }), SUPER);
-        assert.deepEqual(fresh.kittyBill, UPSELL_PREFILL);
+        assert.deepEqual(fresh.kittyBill, PCT_PREFILL);
         for (const key of ['base', 'min_share_pct']) assert.equal(Object.hasOwn(fresh.kittyBill, key), false, key);
         assert.equal(fresh.kittyBill.enabled, false);
         assert.equal(fresh.kittyBillLoaded, false);
@@ -570,18 +637,18 @@ test('section 12 seed: a stored old-method rule is on the base it names, a rule 
 });
 
 test('section 12 payload: anyone else returns the loaded rule with its base key or without it; a Super admin\'s save no longer sends a base at all; an untouched pre-fill is still null', () => {
-    /* Super admin (changed by spec section 13): whichever base the stored rule is on, and with none, the
-       save sends the rule on the new method, which has neither a base nor a share. The base a draft holds
-       is not sent and decides nothing. */
+    /* Super admin (changed by spec section 13, and by section 14 for the figure): whichever base the stored
+       rule is on, and with none, the save sends the rule on the new method, by upsell % at 50, which has
+       neither a base nor a share. The base a draft holds is not sent and decides nothing. */
     for (const stored of [storedOn('mrp_with_tax'), storedOn('final_price_with_tax'), savedRule(), storedOn('mrp')]) {
         const draft = seedRsoIncentive(reply({ kittyBill: stored }), SUPER);
         draft.settings.kitty_negative_deduct_pct = '7';
         const sent = rsoIncentivePayload(draft, SUPER).kittyBill;
-        assert.deepEqual(sent, SAVED_RULE_CONVERTED, JSON.stringify(stored.base));
-        assert.deepEqual(Object.keys(sent), UPSELL_KEYS);
+        assert.deepEqual(sent, SAVED_RULE_AS_PCT, JSON.stringify(stored.base));
+        assert.deepEqual(Object.keys(sent), PCT_KEYS);
         for (const other of KITTY_BILL_BASES) {
             const moved = structuredClone(draft); moved.kittyBill.base = other;
-            assert.deepEqual(rsoIncentivePayload(moved, SUPER).kittyBill, SAVED_RULE_CONVERTED);
+            assert.deepEqual(rsoIncentivePayload(moved, SUPER).kittyBill, SAVED_RULE_AS_PCT);
         }
         /* Nothing a draft can hold as its base stops a save. */
         assert.deepEqual(validateRsoIncentive(draft, SUPER), {});
@@ -592,14 +659,14 @@ test('section 12 payload: anyone else returns the loaded rule with its base key 
     assert.equal(rsoIncentivePayload(fresh, SUPER).kittyBill, null);
     /* ...and switched on as pre-filled it is the complete rule on the new method, with no base. */
     const on = structuredClone(fresh); on.kittyBill.enabled = true;
-    assert.deepEqual(rsoIncentivePayload(on, SUPER).kittyBill, { ...UPSELL_PREFILL, enabled: true });
+    assert.deepEqual(rsoIncentivePayload(on, SUPER).kittyBill, { ...PCT_PREFILL, enabled: true });
     assert.equal(Object.hasOwn(rsoIncentivePayload(on, SUPER).kittyBill, 'base'), false);
 
     /* A rule the released code saved Off (the October amounts and rate table, no base) is a rule: it is
        never sent as null, although after the conversion it is the pre-fill figure for figure. */
     const live = seedRsoIncentive(reply({ kittyBill: releasedOffRule() }), SUPER);
     live.settings.kitty_negative_deduct_pct = '7';
-    assert.deepEqual(rsoIncentivePayload(live, SUPER).kittyBill, UPSELL_PREFILL);
+    assert.deepEqual(rsoIncentivePayload(live, SUPER).kittyBill, PCT_PREFILL);
 
     /* Anyone else: the loaded rule goes back exactly as it came, with the key and without it, so the API
        finds the rule it holds and the rest of the save goes through (spec 12.3: an Admin's untouched
@@ -645,11 +712,13 @@ test('section 13: the rule live for October 2026 opens as it is stored; a Super 
         assert.deepEqual(opened.kittyBill, { ...liveOctoberRule(), enabled: stored.enabled, base }, at);
         assert.equal(isKittyBillUpsell(opened.kittyBill), false, at);
         assert.equal(incentiveFingerprint(opened), incentiveFingerprint(seedRsoIncentive(reply({ kittyBill: stored }), SUPER)), at);
-        /* Edit: the draft is the same rule on the new method, the bill at 2 times its SLS amount. That is an unsaved change. */
-        const converted = { enabled: stored.enabled, method: 'sls_upsell', min_multiple: 2, amount_gold_plain: 25, amount_antique: 50, amount_diamond: 100,
+        /* Edit: the draft is the same rule on the new method, the bill at an upsell of 50% or more (changed by spec
+           section 14: the released draft held the multiple 2). That is an unsaved change. */
+        const converted = { enabled: stored.enabled, method: 'sls_upsell', min_upsell_pct: 50, amount_gold_plain: 25, amount_antique: 50, amount_diamond: 100,
             mix: liveOctoberRule().mix, others_as: 'ignore' };
         const editing = { ...opened, kittyBill: kittyBillUpsellDraft(opened.kittyBill) };
         assert.deepEqual(editing.kittyBill, converted, at);
+        assert.equal(JSON.stringify(editing.kittyBill), JSON.stringify(converted), at);
         assert.notEqual(incentiveFingerprint(editing), incentiveFingerprint(opened), at);
         assert.deepEqual(validateRsoIncentive(editing, SUPER), {}, at);
         /* Save, with nothing touched and with something else changed: the converted rule, and only it. */
@@ -660,7 +729,7 @@ test('section 13: the rule live for October 2026 opens as it is stored; a Super 
         const on = structuredClone(editing); on.kittyBill.enabled = true;
         assert.deepEqual(rsoIncentivePayload(on, SUPER).kittyBill, { ...converted, enabled: true }, at);
         assert.deepEqual(rsoIncentivePayload(on, SUPER).kittyBill.mix, liveOctoberRule().mix, at);
-        assert.notDeepEqual(rsoIncentivePayload(on, SUPER).kittyBill.mix, UPSELL_PREFILL.mix, at);
+        assert.notDeepEqual(rsoIncentivePayload(on, SUPER).kittyBill.mix, PCT_PREFILL.mix, at);
         /* An admin's save of that month, before the Super admin's save and after it: the rule exactly as it is stored. */
         for (const held of [stored, { ...converted, enabled: true }]) {
             const admin = seedRsoIncentive(reply({ kittyBill: held }));
@@ -756,37 +825,41 @@ test('section 13 seed (Super admin): a stored rule stays on the method it was sa
     assert.equal(seedRsoIncentive(reply({ kittyBill: upsellRule() })).kittyBill.min_multiple, '2.50');
 });
 
-test('section 13 conversion: an old-method rule becomes a new-method draft, its switch, amounts, rate table and Others choice kept, and the multiple 2', () => {
+/* Changed by spec section 14 (14.6): the draft Edit makes is by upsell %, so every expectation of this test that
+   read the released conversion's multiple 2 now reads "Min upsell %" 50. What is kept of the owner's rule, and
+   how, is as released. The conversion from a rule saved as a multiple is the test after this one. */
+test('section 13 conversion: an old-method rule becomes a new-method draft, its switch, amounts, rate table and Others choice kept, and the upsell % 50', () => {
     /* savedRule(): On, share 60, ₹30 / ₹75 / ₹150, Gold Plain + Diamond paid as Diamond, others counted as Gold Plain. */
-    assert.deepEqual(kittyBillUpsellDraft(savedRule()), SAVED_RULE_CONVERTED);
-    assert.deepEqual(Object.keys(kittyBillUpsellDraft(savedRule())), UPSELL_KEYS);
-    assert.equal(JSON.stringify(kittyBillUpsellDraft(savedRule())), JSON.stringify(SAVED_RULE_CONVERTED));
+    assert.deepEqual(kittyBillUpsellDraft(savedRule()), SAVED_RULE_AS_PCT);
+    assert.deepEqual(Object.keys(kittyBillUpsellDraft(savedRule())), PCT_KEYS);
+    assert.equal(JSON.stringify(kittyBillUpsellDraft(savedRule())), JSON.stringify(SAVED_RULE_AS_PCT));
     /* From the draft a Super admin's page holds (what Edit converts): the same. */
-    assert.deepEqual(kittyBillUpsellDraft(seedRsoIncentive(reply({ kittyBill: savedRule() }), SUPER).kittyBill), SAVED_RULE_CONVERTED);
+    assert.deepEqual(kittyBillUpsellDraft(seedRsoIncentive(reply({ kittyBill: savedRule() }), SUPER).kittyBill), SAVED_RULE_AS_PCT);
     /* Whatever base it was on, On or Off: the switch is kept and the base leaves with the old method. */
     for (const base of [...KITTY_BILL_BASES, undefined]) {
         for (const enabled of [true, false]) {
             const converted = kittyBillUpsellDraft({ ...storedOn(base), enabled });
-            assert.deepEqual(converted, { ...SAVED_RULE_CONVERTED, enabled }, `${base} ${enabled}`);
-            for (const key of ['min_share_pct', 'base']) assert.equal(Object.hasOwn(converted, key), false, key);
+            assert.deepEqual(converted, { ...SAVED_RULE_AS_PCT, enabled }, `${base} ${enabled}`);
+            for (const key of ['min_share_pct', 'base', 'min_multiple']) assert.equal(Object.hasOwn(converted, key), false, key);
         }
     }
-    /* The multiple is 2 whatever the old share was: a share of the bill and a multiple of the SLS amount are
-       different figures, so none is worked out from the other. A stray multiple on an old-method rule is not kept. */
-    for (const share of [50, 60, '33.33', 100, 200, 0, '', null]) assert.equal(kittyBillUpsellDraft({ ...savedRule(), min_share_pct: share }).min_multiple, 2, String(share));
-    assert.equal(kittyBillUpsellDraft({ ...savedRule(), min_multiple: 5 }).min_multiple, 2);
-    assert.equal(defaultKittyBill().min_multiple, 2, 'the 2 is the pre-fill\'s own');
+    /* The % is 50 whatever the old share was: a share of the bill taken by the Kitty discount and the upsell on
+       the SLS amount paid are different figures, so none is worked out from the other (a share of 60 does not
+       become 60, nor 40). A stray multiple on an old-method rule is not read either. */
+    for (const share of [50, 60, '33.33', 100, 200, 0, '', null]) assert.equal(kittyBillUpsellDraft({ ...savedRule(), min_share_pct: share }).min_upsell_pct, 50, String(share));
+    for (const stray of [5, 3, 2, '', null]) assert.deepEqual(kittyBillUpsellDraft({ ...savedRule(), min_multiple: stray }), SAVED_RULE_AS_PCT, String(stray));
+    assert.equal(defaultKittyBill().min_upsell_pct, 50, 'the 50 is the pre-fill\'s own');
     /* The owner's October rule of the old method, and the rule live on 10-Oct-2026 with its own rate table. */
-    assert.deepEqual(kittyBillUpsellDraft(OCTOBER_RULE), UPSELL_PREFILL);
-    assert.deepEqual(kittyBillUpsellDraft(liveOctoberRule()), { ...UPSELL_PREFILL, mix: liveOctoberRule().mix });
+    assert.deepEqual(kittyBillUpsellDraft(OCTOBER_RULE), PCT_PREFILL);
+    assert.deepEqual(kittyBillUpsellDraft(liveOctoberRule()), { ...PCT_PREFILL, mix: liveOctoberRule().mix });
     /* What is kept is kept as it is read everywhere else: a missing amount stays blank (never the pre-fill's),
        a rate the screen does not know falls back to the pre-fill's row, On only when literally true. */
     const gaps = kittyBillUpsellDraft({ enabled: 'true', min_share_pct: 50, amount_gold_plain: '25', amount_antique: null, mix: { diamond: 'platinum' }, others_as: 'everything' });
-    assert.deepEqual(gaps, { ...UPSELL_PREFILL, amount_gold_plain: 25, amount_antique: '', amount_diamond: '' });
+    assert.deepEqual(gaps, { ...PCT_PREFILL, amount_gold_plain: 25, amount_antique: '', amount_diamond: '' });
 
-    /* A rule already on the new method needs no conversion: it comes out as it went in, its own multiple kept. */
-    assert.deepEqual(kittyBillUpsellDraft(upsellRule()), { ...SAVED_RULE_CONVERTED, min_multiple: 2.5 });
-    for (const stored of [upsellRule(), structuredClone(UPSELL_PREFILL), null]) {
+    /* A rule already by upsell % needs no conversion: it comes out as it went in, its own % kept. */
+    assert.deepEqual(kittyBillUpsellDraft(pctRule()), { ...SAVED_RULE_AS_PCT, min_upsell_pct: 60 });
+    for (const stored of [pctRule(), structuredClone(PCT_PREFILL), null]) {
         const opened = seedRsoIncentive(reply({ kittyBill: stored }), SUPER);
         const editing = { ...opened, kittyBill: kittyBillUpsellDraft(opened.kittyBill) };
         assert.deepEqual(editing.kittyBill, opened.kittyBill);
@@ -801,7 +874,7 @@ test('section 13 conversion: an old-method rule becomes a new-method draft, its 
     assert.equal(editing.kittyBillLoaded, true);
 
     /* Not a rule at all: the pre-fill, a copy of its own each time. */
-    for (const value of [null, undefined, 'on', 5, true, []]) assert.deepEqual(kittyBillUpsellDraft(value), UPSELL_PREFILL, String(value));
+    for (const value of [null, undefined, 'on', 5, true, []]) assert.deepEqual(kittyBillUpsellDraft(value), PCT_PREFILL, String(value));
     assert.notEqual(kittyBillUpsellDraft(null), kittyBillUpsellDraft(null));
     assert.notEqual(kittyBillUpsellDraft(null).mix, kittyBillUpsellDraft(null).mix);
     /* The conversion reads the rule: it never writes into it and shares nothing with it. */
@@ -812,18 +885,208 @@ test('section 13 conversion: an old-method rule becomes a new-method draft, its 
     assert.equal(JSON.stringify(rule), wire);
 });
 
-test('section 13 payload: a Super admin always sends a rule on the new method, exactly the eight keys of the contract; anyone else returns the stored rule untouched, on its own method; an untouched pre-fill is null', () => {
-    const converted = { ...SAVED_RULE_CONVERTED, min_multiple: 2.5 };
+/* ─── Spec section 14 (owner 10-Oct-2026 afternoon): the rule as an upsell % ──
+   "(Invoice_Amt-SLS)/Invoice_Amt: if Value Get >=50% usko dena h 25,50,100
+   wala": the new method is entered, stored and shown as upsell % = (invoice
+   amount − SLS amount) ÷ invoice amount, at `min_upsell_pct` or more. At the
+   owner's 50 that is the test the release of midday stored as a multiple of
+   2. A stored rule has one of three shapes and stays the shape it was saved
+   in until a Super admin saves it again; the pre-fill, the form and a Super
+   admin's save are shape C only. */
+
+test('section 14 shapes: a rule is told apart by its method and its min_upsell_pct key, the way the API tells it', () => {
+    assert.deepEqual(KITTY_BILL_SHAPES, ['discount_share', 'upsell_multiple', 'upsell_pct']);
+    /* A: no method. Whatever else it holds, a stray multiple or a stray % included. */
+    for (const rule of [{}, savedRule(), OCTOBER_RULE, releasedOffRule(), liveOctoberRule(), storedOn('mrp_with_tax'), { min_multiple: 2 }, { min_upsell_pct: 50 },
+        { ...savedRule(), min_multiple: 2, min_upsell_pct: 50 }, { method: 'discount_share', min_upsell_pct: 50 }, { method: 'SLS_UPSELL', min_upsell_pct: 50 }, null, undefined, 'sls_upsell']) {
+        assert.equal(kittyBillShape(rule), 'discount_share', JSON.stringify(rule));
+    }
+    /* B: the method and no min_upsell_pct key. It is what the release of midday stored, with or without a readable multiple. */
+    const { min_multiple: _multiple, ...noMultiple } = upsellRule();
+    for (const rule of [upsellRule(), UPSELL_PREFILL, SAVED_RULE_CONVERTED, noMultiple, { method: 'sls_upsell' }, { ...upsellRule(), min_multiple: '' },
+        { ...upsellRule(), min_share_pct: 50, base: 'mrp_with_tax' }, { ...upsellRule(), min_upsell_pct: undefined }]) {
+        assert.equal(kittyBillShape(rule), 'upsell_multiple', JSON.stringify(rule));
+    }
+    /* C: the method and the key, whatever the key holds (the API then refuses a blank or a null, it does not read
+       the rule as a multiple). A rule that holds both figures, which no release stores, is by % (spec 14.1). */
+    for (const rule of [pctRule(), PCT_PREFILL, SAVED_RULE_AS_PCT, defaultKittyBill(), { method: 'sls_upsell', min_upsell_pct: 50 }, { ...pctRule(), min_upsell_pct: '' },
+        { ...pctRule(), min_upsell_pct: null }, { ...pctRule(), min_upsell_pct: 0 }, { ...pctRule(), min_upsell_pct: 'abc' }, { ...upsellRule(), min_upsell_pct: 50 },
+        { ...pctRule(), min_multiple: 2, min_share_pct: 50, base: 'mrp_with_tax' }]) {
+        assert.equal(kittyBillShape(rule), 'upsell_pct', JSON.stringify(rule));
+    }
+    /* B and C are both on the new method; only A is on the old one. */
+    for (const rule of [upsellRule(), pctRule()]) assert.equal(isKittyBillUpsell(rule), true);
+    /* Every name it returns is one of the three, and a rule as the API returns it survives JSON unchanged in shape. */
+    for (const rule of [savedRule(), upsellRule(), pctRule(), { ...pctRule(), min_upsell_pct: null }]) {
+        assert.ok(KITTY_BILL_SHAPES.includes(kittyBillShape(rule)));
+        assert.equal(kittyBillShape(JSON.parse(JSON.stringify(rule))), kittyBillShape(rule));
+    }
+});
+
+test('section 14 seed (Super admin): each of the three stored shapes is carried in its own shape, complete and in its own key order', () => {
+    const seed = (kittyBill) => seedRsoIncentive(reply({ kittyBill }), SUPER);
+    /* C, what this screen saves: the % and the amounts as numbers, the rest as saved, the eight keys of spec 14.1 in their order. */
+    const config = seed(pctRule());
+    assert.deepEqual(config.kittyBill, { ...SAVED_RULE_AS_PCT, min_upsell_pct: 60 });
+    assert.deepEqual(Object.keys(config.kittyBill), PCT_KEYS);
+    assert.equal(JSON.stringify(config.kittyBill), JSON.stringify({ ...SAVED_RULE_AS_PCT, min_upsell_pct: 60 }));
+    assert.equal(kittyBillShape(config.kittyBill), 'upsell_pct');
+    assert.equal(config.kittyBillLoaded, true);
+    assert.deepEqual(seed({ ...pctRule(), enabled: false }).kittyBill, { ...config.kittyBill, enabled: false });
+    assert.deepEqual(seed(structuredClone(PCT_PREFILL)).kittyBill, PCT_PREFILL);
+    /* Stored in another order, with keys of the other two shapes left on it and one the screen does not know: the same draft. */
+    const reordered = { others_as: 'gold_plain', base: 'mrp_with_tax', min_share_pct: 50, min_multiple: 3, mix: pctRule().mix, amount_diamond: '150', amount_antique: 75,
+        amount_gold_plain: 30, future_key: 'x', min_upsell_pct: 60, method: 'sls_upsell', enabled: true };
+    assert.deepEqual(seed(reordered).kittyBill, config.kittyBill);
+    assert.deepEqual(Object.keys(seed(reordered).kittyBill), PCT_KEYS);
+    assert.equal(incentiveFingerprint(seed(reordered)), incentiveFingerprint(config));
+    /* The % as stored: numeric text is its number, anything else stays as it is or blank. Never 50, never 0. */
+    for (const [stored, read] of [['60', 60], ['33.33', 33.33], [50, 50], ['50.00', 50], [0, 0], [100, 100], ['', ''], ['abc', 'abc'], [null, ''], [true, '']]) {
+        assert.equal(seed({ ...pctRule(), min_upsell_pct: stored }).kittyBill.min_upsell_pct, read, JSON.stringify(stored));
+    }
+
+    /* B, what the release of midday saved: it STAYS a multiple here (read mode shows what is stored, and the
+       unsaved-change check compares the draft with it). Its multiple as a number, no % added, its own eight keys. */
+    const multiple = seed(upsellRule());
+    assert.deepEqual(multiple.kittyBill, { ...SAVED_RULE_CONVERTED, min_multiple: 2.5 });
+    assert.deepEqual(Object.keys(multiple.kittyBill), UPSELL_KEYS);
+    assert.equal(JSON.stringify(multiple.kittyBill), JSON.stringify({ ...SAVED_RULE_CONVERTED, min_multiple: 2.5 }));
+    assert.equal(kittyBillShape(multiple.kittyBill), 'upsell_multiple');
+    assert.equal(Object.hasOwn(multiple.kittyBill, 'min_upsell_pct'), false, 'a rule saved as a multiple gains no %');
+    assert.equal(multiple.kittyBillLoaded, true);
+    assert.deepEqual(seed(structuredClone(SAVED_RULE_CONVERTED)).kittyBill, SAVED_RULE_CONVERTED);
+    assert.deepEqual(seed(structuredClone(UPSELL_PREFILL)).kittyBill, UPSELL_PREFILL);
+    for (const [stored, read] of [[2, 2], ['2', 2], ['2.00', 2], [3, 3], ['', ''], ['abc', 'abc'], [null, '']]) {
+        const seeded = seed({ ...upsellRule(), min_multiple: stored }).kittyBill;
+        assert.equal(seeded.min_multiple, read, JSON.stringify(stored));
+        assert.deepEqual(Object.keys(seeded), UPSELL_KEYS, JSON.stringify(stored));
+    }
+
+    /* A, saved before midday: as released, on its share and its base, with neither a method nor a %. */
+    const old = seed(savedRule());
+    assert.deepEqual(old.kittyBill, {
+        enabled: true, min_share_pct: 60, amount_gold_plain: 30, amount_antique: 75, amount_diamond: 150,
+        mix: { ...OCTOBER_RULE.mix, 'gold_plain+diamond': 'diamond' }, others_as: 'gold_plain', base: 'final_price_with_tax',
+    });
+    assert.deepEqual(Object.keys(old.kittyBill), OLD_METHOD_KEYS);
+    assert.equal(kittyBillShape(old.kittyBill), 'discount_share');
+    /* A stray % on a rule that does not say it is on the new method is not read: the rule is on the old one. */
+    assert.deepEqual(seed({ ...savedRule(), min_upsell_pct: 40, min_multiple: 5 }).kittyBill, old.kittyBill);
+
+    /* The three shapes with the same switch, amounts and rate table are three different stored configs. */
+    const prints = [savedRule(), upsellRule(), structuredClone(SAVED_RULE_CONVERTED), pctRule(), structuredClone(SAVED_RULE_AS_PCT)].map((rule) => incentiveFingerprint(seed(rule)));
+    assert.equal(new Set(prints).size, prints.length, 'B never reads as C, not even a multiple of 2 against 50%');
+
+    /* No rule: the pre-fill, shape C, never loaded. */
+    assert.deepEqual(seed(null).kittyBill, PCT_PREFILL);
+    assert.equal(seed(null).kittyBillLoaded, false);
+
+    /* The seed reads the reply; it never writes into it. */
+    for (const stored of [pctRule(), upsellRule(), savedRule()]) {
+        const data = reply({ kittyBill: stored });
+        const wire = JSON.stringify(data.kittyBill);
+        const draft = seedRsoIncentive(data, SUPER);
+        draft.kittyBill.mix.diamond = 'antique'; draft.kittyBill.min_upsell_pct = 9; draft.kittyBill.min_multiple = 9;
+        assert.equal(JSON.stringify(data.kittyBill), wire);
+    }
+
+    /* Anyone else (spec section 6): the rule exactly as the API sent it, in any shape: no method, %, multiple, share
+       or base is added, dropped or corrected, and numeric text is not rewritten. */
+    for (const sent of [pctRule(), structuredClone(PCT_PREFILL), reordered, { ...pctRule(), min_upsell_pct: null }, upsellRule(), structuredClone(UPSELL_PREFILL), savedRule(), storedOn('mrp_with_tax')]) {
+        for (const options of [undefined, {}, { billEditable: false }]) {
+            const loaded = seedRsoIncentive(reply({ kittyBill: sent }), options);
+            assert.equal(JSON.stringify(loaded.kittyBill), JSON.stringify(sent));
+            assert.notEqual(loaded.kittyBill, sent, 'a copy, never the reply\'s own object');
+            assert.equal(kittyBillShape(loaded.kittyBill), kittyBillShape(sent));
+            assert.equal(loaded.kittyBillLoaded, true);
+        }
+    }
+    assert.equal(seedRsoIncentive(reply({ kittyBill: pctRule() })).kittyBill.min_upsell_pct, '60.00');
+});
+
+test('section 14 conversion: Edit always makes a rule by upsell %; from the old method 50, from a multiple of exactly 2 it is 50, from any other multiple BLANK, from a % the stored %, from nothing the pre-fill', () => {
+    /* From A (the test above, in one line): 50. */
+    assert.deepEqual(kittyBillUpsellDraft(savedRule()), SAVED_RULE_AS_PCT);
+
+    /* From B at exactly 2, the owner's own multiple and the same test as 50%: "Min upsell %" 50. The switch, the
+       amounts, the rate table and the Others choice are kept, and the multiple leaves with its shape. */
+    assert.deepEqual(kittyBillUpsellDraft(SAVED_RULE_CONVERTED), SAVED_RULE_AS_PCT);
+    assert.equal(JSON.stringify(kittyBillUpsellDraft(SAVED_RULE_CONVERTED)), JSON.stringify(SAVED_RULE_AS_PCT));
+    assert.deepEqual(kittyBillUpsellDraft(UPSELL_PREFILL), PCT_PREFILL);
+    /* 2 as the API may return it (a number, or numeric text) is exactly 2. */
+    for (const two of [2, '2', '2.0', '2.00', ' 2 ']) {
+        const draft = kittyBillUpsellDraft({ ...upsellRule(), min_multiple: two });
+        assert.deepEqual(draft, SAVED_RULE_AS_PCT, JSON.stringify(two));
+        assert.equal(Object.hasOwn(draft, 'min_multiple'), false, JSON.stringify(two));
+    }
+    /* From B at any other multiple: BLANK. The Super admin types it; nothing is converted by arithmetic. For each
+       multiple below, the figure arithmetic would give ((m − 1) ÷ m × 100: 3 → 66.67, 2.5 → 60, 4 → 75, 1 → 0)
+       is not in the draft, and neither is 50. */
+    for (const other of ['2.50', 2.5, 3, '3', 4, 1, 1.99, 2.01, '2.0001', 12.75, 0, -2, '', 'abc', null, true]) {
+        const draft = kittyBillUpsellDraft({ ...upsellRule(), min_multiple: other });
+        assert.deepEqual(draft, { ...SAVED_RULE_AS_PCT, min_upsell_pct: '' }, JSON.stringify(other));
+        assert.equal(draft.min_upsell_pct, '', JSON.stringify(other));
+        assert.deepEqual(Object.keys(draft), PCT_KEYS, JSON.stringify(other));
+    }
+    const { min_multiple: _multiple, ...noMultiple } = upsellRule();
+    assert.equal(kittyBillUpsellDraft(noMultiple).min_upsell_pct, '', 'a rule saved as a multiple that holds none: blank too');
+    /* From the draft a Super admin's page holds (the seed, then Edit): the same two answers. */
+    const pressEdit = (stored) => { const opened = seedRsoIncentive(reply({ kittyBill: stored }), SUPER); return [opened, { ...opened, kittyBill: kittyBillUpsellDraft(opened.kittyBill) }]; };
+    for (const [stored, pct] of [[structuredClone(SAVED_RULE_CONVERTED), 50], [{ ...upsellRule(), min_multiple: '2.00' }, 50], [upsellRule(), ''], [{ ...upsellRule(), min_multiple: 3 }, '']]) {
+        const [opened, editing] = pressEdit(stored);
+        assert.deepEqual(editing.kittyBill, { ...SAVED_RULE_AS_PCT, min_upsell_pct: pct }, JSON.stringify(stored.min_multiple));
+        /* Either way it is an unsaved change from the moment Edit is pressed: saving changes the stored rule. */
+        assert.notEqual(incentiveFingerprint(editing), incentiveFingerprint(opened), JSON.stringify(stored.min_multiple));
+        assert.equal(kittyBillShape(opened.kittyBill), 'upsell_multiple', 'only the draft moves');
+        assert.equal(editing.kittyBillLoaded, true);
+    }
+
+    /* From C: the stored %, as stored. No conversion, so pressing Edit is not an unsaved change. */
+    for (const [stored, pct] of [['60.00', 60], [50, 50], ['33.33', 33.33], [0.01, 0.01], [99.99, 99.99]]) {
+        const [opened, editing] = pressEdit({ ...pctRule(), min_upsell_pct: stored });
+        assert.deepEqual(editing.kittyBill, { ...SAVED_RULE_AS_PCT, min_upsell_pct: pct }, JSON.stringify(stored));
+        assert.equal(incentiveFingerprint(editing), incentiveFingerprint(opened), JSON.stringify(stored));
+    }
+    /* A rule that holds both figures is by %: its % is kept and its multiple is not read, not even a 2. */
+    assert.deepEqual(kittyBillUpsellDraft({ ...pctRule(), min_multiple: 2 }), { ...SAVED_RULE_AS_PCT, min_upsell_pct: 60 });
+    assert.equal(kittyBillUpsellDraft({ ...upsellRule(), min_multiple: 2, min_upsell_pct: '' }).min_upsell_pct, '', 'a blank % is not filled from the multiple');
+
+    /* From nothing: the pre-fill, 50, and pressing Edit on it is not an unsaved change. */
+    const [fresh, freshEditing] = pressEdit(null);
+    assert.deepEqual(freshEditing.kittyBill, PCT_PREFILL);
+    assert.equal(incentiveFingerprint(freshEditing), incentiveFingerprint(fresh));
+
+    /* The conversion is settled: converting its own result changes nothing. */
+    for (const stored of [savedRule(), upsellRule(), SAVED_RULE_CONVERTED, pctRule(), null]) {
+        const once = kittyBillUpsellDraft(stored);
+        assert.equal(JSON.stringify(kittyBillUpsellDraft(once)), JSON.stringify(once));
+    }
+    /* It reads the rule: it never writes into it. */
+    const rule = upsellRule();
+    const wire = JSON.stringify(rule);
+    kittyBillUpsellDraft(rule).mix.diamond = 'antique';
+    assert.equal(JSON.stringify(rule), wire);
+});
+
+/* Changed by spec section 14 (14.5): a Super admin's save sends shape C, so every expectation of this test that
+   read a rule by multiple as what is sent now reads the rule by upsell %; a month stored as a multiple is a
+   stored shape of its own, with its own rows. What anyone else returns is as released, on every shape. */
+test('section 13 payload: a Super admin always sends a rule on the new method, by upsell %, exactly the eight keys of the contract; anyone else returns the stored rule untouched, in its own shape; an untouched pre-fill is null', () => {
+    const converted = { ...SAVED_RULE_AS_PCT, min_upsell_pct: 60 };
     /* [what the API stores, what a Super admin's save sends for it] */
     const shapes = {
-        'old method, no base': [savedRule(), SAVED_RULE_CONVERTED],
-        'old method on MRP': [storedOn('mrp_with_tax'), SAVED_RULE_CONVERTED],
-        'old method on the final sale price': [storedOn('final_price_with_tax'), SAVED_RULE_CONVERTED],
-        'old method, Off, the October figures on MRP': [structuredClone(OCTOBER_RULE), UPSELL_PREFILL],
-        'old method, Off, no base (saved by the code of 9-Oct-2026)': [releasedOffRule(), UPSELL_PREFILL],
-        'new method': [upsellRule(), converted],
-        'new method, Off and equal to the pre-fill': [structuredClone(UPSELL_PREFILL), UPSELL_PREFILL],
-        'new method with keys of the old one left on it': [{ ...upsellRule(), min_share_pct: 50, base: 'mrp_with_tax' }, converted],
+        'old method, no base': [savedRule(), SAVED_RULE_AS_PCT],
+        'old method on MRP': [storedOn('mrp_with_tax'), SAVED_RULE_AS_PCT],
+        'old method on the final sale price': [storedOn('final_price_with_tax'), SAVED_RULE_AS_PCT],
+        'old method, Off, the October figures on MRP': [structuredClone(OCTOBER_RULE), PCT_PREFILL],
+        'old method, Off, no base (saved by the code of 9-Oct-2026)': [releasedOffRule(), PCT_PREFILL],
+        'a multiple of 2 (saved by the release of midday)': [structuredClone(SAVED_RULE_CONVERTED), SAVED_RULE_AS_PCT],
+        'a multiple of 2 that came as text': [{ ...upsellRule(), min_multiple: '2.00' }, SAVED_RULE_AS_PCT],
+        'a multiple of 2, Off and equal to that release\'s pre-fill': [structuredClone(UPSELL_PREFILL), PCT_PREFILL],
+        'a multiple of 2 with keys of the old method left on it': [{ ...SAVED_RULE_CONVERTED, min_share_pct: 50, base: 'mrp_with_tax' }, SAVED_RULE_AS_PCT],
+        'upsell %': [pctRule(), converted],
+        'upsell %, Off and equal to the pre-fill': [structuredClone(PCT_PREFILL), PCT_PREFILL],
+        'upsell % with keys of the other two shapes left on it': [{ ...pctRule(), min_multiple: 3, min_share_pct: 50, base: 'mrp_with_tax' }, converted],
     };
     for (const [name, [stored, expected]] of Object.entries(shapes)) {
         /* A Super admin: from the draft as loaded (the model converts on the way) and from the draft the page
@@ -834,54 +1097,86 @@ test('section 13 payload: a Super admin always sends a rule on the new method, e
             const sent = rsoIncentivePayload(draft, SUPER).kittyBill;
             assert.deepEqual(sent, expected, name);
             assert.equal(JSON.stringify(sent), JSON.stringify(expected), `${name}: the keys in the contract's order`);
-            assert.deepEqual(Object.keys(sent), UPSELL_KEYS, name);
+            assert.deepEqual(Object.keys(sent), PCT_KEYS, name);
             assert.equal(sent.method, 'sls_upsell', name);
-            for (const key of ['min_share_pct', 'base']) assert.equal(Object.hasOwn(sent, key), false, `${name}: ${key} is not sent`);
-            for (const key of ['min_multiple', 'amount_gold_plain', 'amount_antique', 'amount_diamond']) assert.equal(typeof sent[key], 'number', `${name}: ${key}`);
+            assert.equal(kittyBillShape(sent), 'upsell_pct', name);
+            for (const key of ['min_multiple', 'min_share_pct', 'base']) assert.equal(Object.hasOwn(sent, key), false, `${name}: ${key} is not sent`);
+            for (const key of ['min_upsell_pct', 'amount_gold_plain', 'amount_antique', 'amount_diamond']) assert.equal(typeof sent[key], 'number', `${name}: ${key}`);
             assert.deepEqual(Object.keys(sent.mix), KITTY_BILL_MIXES, name);
             assert.deepEqual(Object.keys(rsoIncentivePayload(draft, SUPER)).sort(), API_KEYS, name);
             assert.deepEqual(validateRsoIncentive(draft, SUPER), {}, name);
         }
-        /* Anyone else: the rule exactly as the API sent it, whatever the admin changed elsewhere. */
+    }
+    /* A month stored at another multiple than 2: a Super admin's draft has no % until one is typed, so the save
+       is stopped on the field before anything is sent. What the payload would carry is the blank, never a figure
+       worked out from the multiple, and the API refuses a blank. Typed, it is sent as typed. */
+    const others = {
+        'a multiple of 2.5': upsellRule(),
+        'a multiple of 3, Off': { ...upsellRule(), enabled: false, min_multiple: 3 },
+        'a multiple that is blank': { ...upsellRule(), min_multiple: '' },
+    };
+    for (const [name, stored] of Object.entries(others)) {
+        const opened = seedRsoIncentive(reply({ kittyBill: stored }), SUPER);
+        const editing = { ...opened, kittyBill: kittyBillUpsellDraft(opened.kittyBill) };
+        for (const draft of [opened, editing]) {
+            assert.deepEqual(validateRsoIncentive(draft, SUPER), { 'inc-bill-upsell': 'Enter a number.' }, name);
+            const sent = rsoIncentivePayload(draft, SUPER).kittyBill;
+            assert.deepEqual(sent, { ...SAVED_RULE_AS_PCT, enabled: stored.enabled, min_upsell_pct: '' }, name);
+            assert.deepEqual(Object.keys(sent), PCT_KEYS, name);
+            assert.equal(Object.hasOwn(sent, 'min_multiple'), false, name);
+        }
+        const typed = structuredClone(editing); typed.kittyBill.min_upsell_pct = '55';
+        assert.deepEqual(validateRsoIncentive(typed, SUPER), {}, name);
+        assert.deepEqual(rsoIncentivePayload(typed, SUPER).kittyBill, { ...SAVED_RULE_AS_PCT, enabled: stored.enabled, min_upsell_pct: 55 }, name);
+    }
+    /* Anyone else: the rule exactly as the API sent it, whatever the admin changed elsewhere, on every stored shape. */
+    for (const [name, stored] of [...Object.entries(shapes).map(([name, [stored]]) => [name, stored]), ...Object.entries(others)]) {
         const wire = JSON.stringify(stored);
         for (const options of [undefined, {}, { billEditable: false }]) {
             const draft = seedRsoIncentive(reply({ kittyBill: stored }), options);
             draft.settings.kitty_negative_deduct_pct = '7'; draft.slabBasis.diamond = 'showroom_share';
             const payload = rsoIncentivePayload(draft, options);
             assert.equal(JSON.stringify(payload.kittyBill), wire, name);
-            for (const key of ['method', 'min_multiple', 'min_share_pct', 'base']) {
+            for (const key of ['method', 'min_upsell_pct', 'min_multiple', 'min_share_pct', 'base']) {
                 assert.equal(Object.hasOwn(payload.kittyBill, key), Object.hasOwn(stored, key), `${name}: ${key} is neither added nor dropped`);
             }
             assert.equal(isKittyBillUpsell(payload.kittyBill), isKittyBillUpsell(stored), `${name}: it stays on its method`);
+            assert.equal(kittyBillShape(payload.kittyBill), kittyBillShape(stored), `${name}: it stays in its shape`);
             assert.equal(payload.settings.kitty_negative_deduct_pct, '7', 'the rest of the save still goes');
             assert.equal(payload.slabBasis.diamond, 'showroom_share');
             assert.deepEqual(Object.keys(payload).sort(), API_KEYS, name);
             assert.deepEqual(validateRsoIncentive(draft, options), {}, name);
         }
     }
+    /* The three stored shapes are all in that table. */
+    assert.deepEqual([...new Set([...Object.values(shapes).map(([stored]) => stored), ...Object.values(others)].map(kittyBillShape))].sort(), [...KITTY_BILL_SHAPES].sort());
 
     /* What a Super admin typed is what is sent, as numbers; the draft keeps the text. */
     const typed = { ...seedRsoIncentive(reply({ kittyBill: savedRule() }), SUPER) };
-    typed.kittyBill = { ...kittyBillUpsellDraft(typed.kittyBill), enabled: false, min_multiple: '2.50', amount_gold_plain: '40' };
-    assert.deepEqual(rsoIncentivePayload(typed, SUPER).kittyBill, { ...SAVED_RULE_CONVERTED, enabled: false, min_multiple: 2.5, amount_gold_plain: 40 });
-    assert.equal(typed.kittyBill.min_multiple, '2.50');
-    assert.equal(JSON.stringify(rsoIncentivePayload(typed, SUPER).kittyBill).includes('"2.50"'), false);
+    typed.kittyBill = { ...kittyBillUpsellDraft(typed.kittyBill), enabled: false, min_upsell_pct: '62.50', amount_gold_plain: '40' };
+    assert.deepEqual(rsoIncentivePayload(typed, SUPER).kittyBill, { ...SAVED_RULE_AS_PCT, enabled: false, min_upsell_pct: 62.5, amount_gold_plain: 40 });
+    assert.equal(typed.kittyBill.min_upsell_pct, '62.50');
+    assert.equal(JSON.stringify(rsoIncentivePayload(typed, SUPER).kittyBill).includes('"62.50"'), false);
+    /* 33.33 goes as 33.33: the page rounds nothing on the way (the engine compares exactly, spec 14.2). */
+    const exact = structuredClone(typed); exact.kittyBill.min_upsell_pct = '33.33';
+    assert.equal(rsoIncentivePayload(exact, SUPER).kittyBill.min_upsell_pct, 33.33);
+    assert.ok(JSON.stringify(rsoIncentivePayload(exact, SUPER).kittyBill).includes('"min_upsell_pct":33.33,'));
 
     /* A month with no rule. A Super admin's pre-fill, untouched, goes as null ("never configured"): as loaded,
-       after Edit, and with its own figures retyped. Switched on, or with its multiple changed, it is a rule. */
+       after Edit, and with its own figures retyped. Switched on, or with its % changed, it is a rule. */
     const fresh = seedRsoIncentive(reply(), SUPER);
     assert.equal(fresh.kittyBillLoaded, false);
     const edited = { ...fresh, kittyBill: kittyBillUpsellDraft(fresh.kittyBill) };
-    const retyped = structuredClone(edited); retyped.kittyBill.min_multiple = '2.00'; retyped.kittyBill.amount_diamond = '100';
+    const retyped = structuredClone(edited); retyped.kittyBill.min_upsell_pct = '50.00'; retyped.kittyBill.amount_diamond = '100';
     for (const draft of [fresh, edited, retyped]) {
         const payload = rsoIncentivePayload(draft, SUPER);
         assert.ok(Object.hasOwn(payload, 'kittyBill'));
         assert.equal(payload.kittyBill, null);
     }
     const on = structuredClone(edited); on.kittyBill.enabled = true;
-    assert.deepEqual(rsoIncentivePayload(on, SUPER).kittyBill, { ...UPSELL_PREFILL, enabled: true });
-    const tripled = structuredClone(edited); tripled.kittyBill.min_multiple = '3';
-    assert.deepEqual(rsoIncentivePayload(tripled, SUPER).kittyBill, { ...UPSELL_PREFILL, min_multiple: 3 });
+    assert.deepEqual(rsoIncentivePayload(on, SUPER).kittyBill, { ...PCT_PREFILL, enabled: true });
+    const raised = structuredClone(edited); raised.kittyBill.min_upsell_pct = '60';
+    assert.deepEqual(rsoIncentivePayload(raised, SUPER).kittyBill, { ...PCT_PREFILL, min_upsell_pct: 60 });
     /* Anyone else: null goes back, never the pre-fill and never a missing key. */
     for (const options of [undefined, {}, { billEditable: false }]) {
         const none = rsoIncentivePayload(seedRsoIncentive(reply(), options), options);
@@ -890,20 +1185,25 @@ test('section 13 payload: a Super admin always sends a rule on the new method, e
     }
 });
 
-test('section 13: without billEditable no figure of a new-method rule is checked either; for a Super admin its multiple and amounts are', () => {
-    const broken = { ...upsellRule(), min_multiple: '', amount_gold_plain: '', amount_antique: -1, amount_diamond: 'x' };
-    const config = seedRsoIncentive(reply({ kittyBill: broken }));
-    for (const options of [undefined, {}, { billEditable: false }]) {
-        assert.deepEqual(validateRsoIncentive(config, options), {});
-        assert.deepEqual(reviewRsoIncentive(config, options), { errors: {}, warnings: [] });
-        assert.equal(JSON.stringify(rsoIncentivePayload(config, options).kittyBill), JSON.stringify(broken), 'and it goes back as it came');
+/* Changed by spec section 14: the figure a Super admin's save is checked on is the upsell %, on the field
+   inc-bill-upsell; the released test read the multiple's id here. The first rule is one saved as a multiple
+   that holds none (its % is blank after the conversion); the second is one by upsell % that holds none. */
+test('section 13: without billEditable no figure of a new-method rule is checked either; for a Super admin its upsell % and amounts are', () => {
+    for (const broken of [{ ...upsellRule(), min_multiple: '', amount_gold_plain: '', amount_antique: -1, amount_diamond: 'x' },
+        { ...pctRule(), min_upsell_pct: '', amount_gold_plain: '', amount_antique: -1, amount_diamond: 'x' }]) {
+        const config = seedRsoIncentive(reply({ kittyBill: broken }));
+        for (const options of [undefined, {}, { billEditable: false }]) {
+            assert.deepEqual(validateRsoIncentive(config, options), {});
+            assert.deepEqual(reviewRsoIncentive(config, options), { errors: {}, warnings: [] });
+            assert.equal(JSON.stringify(rsoIncentivePayload(config, options).kittyBill), JSON.stringify(broken), 'and it goes back as it came');
+        }
+        assert.deepEqual(validateRsoIncentive(config, SUPER), {
+            'inc-bill-upsell': 'Enter a number.', 'inc-bill-amount-gold_plain': 'Enter a number.',
+            'inc-bill-amount-antique': 'Enter 0 or more.', 'inc-bill-amount-diamond': 'Enter a number.',
+        });
+        assert.deepEqual(Object.keys(reviewRsoIncentive(config, SUPER).errors), ['inc-bill-upsell', 'inc-bill-amount-gold_plain', 'inc-bill-amount-antique', 'inc-bill-amount-diamond']);
+        assert.deepEqual(reviewRsoIncentive(config, SUPER).warnings, []);
     }
-    assert.deepEqual(validateRsoIncentive(config, SUPER), {
-        'inc-bill-multiple': 'Enter a number.', 'inc-bill-amount-gold_plain': 'Enter a number.',
-        'inc-bill-amount-antique': 'Enter 0 or more.', 'inc-bill-amount-diamond': 'Enter a number.',
-    });
-    assert.deepEqual(Object.keys(reviewRsoIncentive(config, SUPER).errors), ['inc-bill-multiple', 'inc-bill-amount-gold_plain', 'inc-bill-amount-antique', 'inc-bill-amount-diamond']);
-    assert.deepEqual(reviewRsoIncentive(config, SUPER).warnings, []);
 });
 
 test('section 13 fingerprint: a typed multiple equals its number, and a change of the multiple or of the method is a change', () => {
@@ -923,6 +1223,30 @@ test('section 13 fingerprint: a typed multiple equals its number, and a change o
     const parsed = JSON.parse(print);
     assert.deepEqual(parsed.kittyBill, { ...SAVED_RULE_CONVERTED, min_multiple: 2.5 });
     assert.equal(parsed.kittyBill.method, 'sls_upsell');
+});
+
+test('section 14 fingerprint: a typed upsell % equals its number, and a change of the %, or of the shape, is a change', () => {
+    const config = seedRsoIncentive(reply({ kittyBill: pctRule() }), SUPER);   // 60%
+    const print = incentiveFingerprint(config);
+    for (const typed of ['60', '60.0', '60.00', 60, '060', ' 60 ']) {
+        const draft = structuredClone(config); draft.kittyBill.min_upsell_pct = typed;
+        assert.equal(incentiveFingerprint(draft), print, JSON.stringify(typed));
+    }
+    for (const other of ['', '50', 50, 59.99, '60.01', 'abc', null]) {
+        const draft = structuredClone(config); draft.kittyBill.min_upsell_pct = other;
+        assert.notEqual(incentiveFingerprint(draft), print, JSON.stringify(other));
+    }
+    /* The same switch, amounts and rate table in either older shape are another stored rule: a month saved as a
+       multiple of 2 is not a month saved at 50%, so Edit on it is an unsaved change and its save is a change. */
+    const fifty = incentiveFingerprint(seedRsoIncentive(reply({ kittyBill: structuredClone(SAVED_RULE_AS_PCT) }), SUPER));
+    assert.notEqual(incentiveFingerprint(seedRsoIncentive(reply({ kittyBill: structuredClone(SAVED_RULE_CONVERTED) }), SUPER)), fifty);
+    assert.notEqual(incentiveFingerprint(seedRsoIncentive(reply({ kittyBill: savedRule() }), SUPER)), fifty);
+    /* The number rule reaches the % only as a number field: nothing else of the rule changes kind, and a
+       fraction is kept as it is (33.33 is never 33). */
+    const parsed = JSON.parse(print);
+    assert.deepEqual(parsed.kittyBill, { ...SAVED_RULE_AS_PCT, min_upsell_pct: 60 });
+    const fraction = structuredClone(config); fraction.kittyBill.min_upsell_pct = '33.33';
+    assert.equal(JSON.parse(incentiveFingerprint(fraction)).kittyBill.min_upsell_pct, 33.33);
 });
 
 /* The model and the page meet in three places a model test cannot see: the
@@ -955,16 +1279,23 @@ test('page contract: the save sends the model payload, and each Kitty-on-bill er
     }
     assert.match(page, /<Section id="tgx-inc-bill" title="Kitty on bill"/);
     assert.match(page, /id\.startsWith\('inc-bill-'\)\s*\?\s*'tgx-inc-bill'/);
-    /* Section 13: the form is the new method's, so the four ids are the multiple and the three amounts. */
-    const broken = seedRsoIncentive(reply({ kittyBill: { ...upsellRule(), min_multiple: '', amount_gold_plain: '', amount_antique: '', amount_diamond: '' } }), SUPER);
+    /* Section 14: the form is the upsell %'s, so the four ids are the % and the three amounts (changed: the
+       released form's first id was the multiple's). */
+    const broken = seedRsoIncentive(reply({ kittyBill: { ...pctRule(), min_upsell_pct: '', amount_gold_plain: '', amount_antique: '', amount_diamond: '' } }), SUPER);
     const ids = Object.keys(validateRsoIncentive(broken, SUPER));
-    assert.deepEqual(ids, ['inc-bill-multiple', 'inc-bill-amount-gold_plain', 'inc-bill-amount-antique', 'inc-bill-amount-diamond']);
+    assert.deepEqual(ids, ['inc-bill-upsell', 'inc-bill-amount-gold_plain', 'inc-bill-amount-antique', 'inc-bill-amount-diamond']);
     for (const id of ids) {
         assert.ok(id.startsWith('inc-bill-'), id);
         assert.ok(page.includes(`numberField('${id}',`), `${id} has an input`);
     }
-    /* The old method has no field left: neither its share nor "Bill value from" can be typed or chosen. */
+    /* The field writes the % and nothing else, with the owner's formula as its help line. */
+    assert.match(page, /numberField\('inc-bill-upsell', BILL_UPSELL_LABEL, bill\.min_upsell_pct, \(value\) => setBill\(\{ min_upsell_pct: value \}\), \{ min: 0, placeholder: NOT_SET, help: BILL_UPSELL_FORMULA \}\)/);
+    assert.ok(page.includes("const BILL_UPSELL_LABEL = 'Min upsell %';"));
+    assert.ok(page.includes("const BILL_UPSELL_FORMULA = '(Invoice_Amt − SLS) ÷ Invoice_Amt';"), 'the minus sign U+2212 and the division sign U+00F7');
+    /* The old method has no field left: neither its share nor "Bill value from" can be typed or chosen. Nor has
+       the multiple since spec section 14: it is text only, for a rule that was saved as one. */
     assert.doesNotMatch(page, /numberField\('inc-bill-share'|selectField\('Bill value from'|min_share_pct: value|base: value/);
+    assert.doesNotMatch(page, /numberField\('inc-bill-multiple'|min_multiple: value/);
     /* Section 13.4: editing starts in one place, the Edit button, and there a Super admin's draft is turned into
        a new-method rule by the model's conversion before the form is drawn. Any other way into edit mode
        would show the form on a rule it cannot edit. Only the draft is converted: the page never converts
@@ -977,9 +1308,16 @@ test('page contract: the save sends the model payload, and each Kitty-on-bill er
     /* With no reply to seed from (the draft outlived the config query), discard puts back the config as it was
        loaded, the baseline: read mode never keeps the draft that was discarded (drawn further down). */
     assert.match(page, /const discard = \(\) => \{\s*setEditing\(false\);[^\n]*\n[^\n]*\n\s*if \(cfgQ\.data\) \{\s*const value = seedRsoIncentive\(cfgQ\.data, billAccess\);\s*setCfg\(value\);\s*setBaseline\(value\);\s*\}\s*else\s+setCfg\(baseline\);\s*\};/);
-    /* Which note is shown is decided by the STORED rule (the baseline), never by the draft, which Edit has moved. */
-    assert.match(page, /const billStoredOld = baseline\?\.kittyBillLoaded === true && !isKittyBillUpsell\(savedBill\);/);
+    /* Which note is shown is decided by the STORED rule (the baseline), never by the draft, which Edit has moved.
+       Changed by spec section 14: the stored rule has three shapes, so the page reads its shape where the
+       released page asked only whether it was on the old method; the multiple a note names is the stored one. */
+    assert.match(page, /const billStoredShape = baseline\?\.kittyBillLoaded === true \? kittyBillShape\(savedBill\) : null;/);
+    assert.match(page, /billStoredShape === 'upsell_multiple' \? billMultipleNote\(plainNumber\(savedBill\.min_multiple, null\)\) : null;/);
     assert.match(page, /const savedBill = baseline\?\.kittyBill;/);
+    /* The rule on screen is read by its shape in one place, and every shape name the page uses is one the model knows. */
+    assert.match(page, /const billShape = kittyBillShape\(bill\);/);
+    for (const name of new Set(page.match(/'(?:discount_share|upsell_multiple|upsell_pct)'/g))) assert.ok(KITTY_BILL_SHAPES.includes(name.slice(1, -1)), name);
+    for (const shape of KITTY_BILL_SHAPES) assert.ok(page.includes(`${shape}:`) && page.includes(`'${shape}'`), `${shape} has its sentence, its caption and its branch`);
     /* The tag bonus compares the numeric TAG ID with ≤: no wording as a ₹ value is left. */
     assert.match(page, /'Tag number up to'/);
     assert.doesNotMatch(page, /Tag value below|tag value is below|Tag-value|tag &lt; ₹/);
@@ -1234,9 +1572,10 @@ test('section 6 on screen: while an admin edits the page, Kitty on bill stays te
     assert.equal(owner.editing, true);
     assert.equal(occurrences(owner.html, BILL_NOTE), 0);
     /* Changed by spec section 13: the form is the new method's. The stored rule is on the old one, so the draft
-       holds the multiple 2 where the share 60 was, and the share has no field. The rest of the rule is the owner's. */
-    assert.match(owner.cards, /<input[^>]*id="inc-bill-multiple"[^>]*value="2"/);
-    assert.doesNotMatch(owner.cards, /id="inc-bill-share"/);
+       holds the upsell % 50 (spec section 14; the multiple 2 before it) where the share 60 was, and the share has
+       no field. The rest of the rule is the owner's. */
+    assert.match(owner.cards, /<input[^>]*id="inc-bill-upsell"[^>]*value="50"/);
+    assert.doesNotMatch(owner.cards, /id="inc-bill-share"|id="inc-bill-multiple"/);
     for (const [rate, amount] of [['gold_plain', 30], ['antique', 75], ['diamond', 150]]) {
         assert.match(owner.cards, new RegExp(`<input[^>]*id="inc-bill-amount-${rate}"[^>]*value="${amount}"`));
     }
@@ -1271,11 +1610,12 @@ test('section 6 on screen: a month with no rule reads "Not set up" to an admin, 
     assert.equal(occurrences(read.html, BILL_NOTE) + occurrences(read.html, BILL_NOT_SET_UP), 0);
 
     /* A Super admin, editing: the owner's October figures are in the fields, switched off. Changed by spec
-       section 13: the pre-fill is on the new method, so its first figure is the multiple 2, not a share of 50. */
+       section 13: the pre-fill is on the new method, and by section 14 its first figure is the upsell % 50
+       (the multiple 2 before it), not a share of 50. */
     const edit = await openScreen({ role: 'super_admin', kittyBill: null, editing: true });
     assert.match(edit.cards, /role="combobox"[^>]*aria-label="Rule"[^>]*><span class="ax-select-value">Off<\/span>/);
-    assert.match(edit.cards, /<input[^>]*id="inc-bill-multiple"[^>]*value="2"/);
-    assert.doesNotMatch(edit.cards, /id="inc-bill-share"/);
+    assert.match(edit.cards, /<input[^>]*id="inc-bill-upsell"[^>]*value="50"/);
+    assert.doesNotMatch(edit.cards, /id="inc-bill-share"|id="inc-bill-multiple"/);
     for (const [rate, amount] of [['gold_plain', 25], ['antique', 50], ['diamond', 100]]) {
         assert.match(edit.cards, new RegExp(`<input[^>]*id="inc-bill-amount-${rate}"[^>]*value="${amount}"`));
     }
@@ -1383,8 +1723,11 @@ const gridCells = (card) => {
 };
 /* The seven values of an old-method rule as text, in the card's order. */
 const RULE_FIELDS = ['Rule', 'Min Kitty share %', 'Bill value from', 'Gold Plain bill ₹', 'Antique bill ₹', 'Diamond bill ₹', 'Others items'];
-/* The six of the new method (spec 13.4): the form's fields and, as text, a new-method rule's values. */
+/* The six of the new method as a multiple (spec 13.4): as text, the values of a rule saved as one. Until
+   10-Oct-2026 afternoon they were the form's fields too. */
 const UPSELL_FIELDS = ['Rule', 'Min bill ÷ SLS', 'Gold Plain bill ₹', 'Antique bill ₹', 'Diamond bill ₹', 'Others items'];
+/* The six of the new method as an upsell % (spec 14.6): the form's fields and, as text, such a rule's values. */
+const PCT_FIELDS = ['Rule', 'Min upsell %', 'Gold Plain bill ₹', 'Antique bill ₹', 'Diamond bill ₹', 'Others items'];
 /* What a reader sees of a piece of markup: its text, with the escapes React writes undone. Bold and
    italic leave nothing behind (a word in bold still touches the bracket after it); any other tag is a break. */
 const shownText = (html) => html.replace(/<\/?(?:strong|em|span)\b[^>]*>/g, '').replace(/<[^>]+>/g, ' ')
@@ -1526,11 +1869,27 @@ test('section 12 on screen: with no rule there is no "Bill value from" to read, 
    above, kept as they were) under one note that says so. Pressing Edit turns
    a Super admin's draft into a new-method rule; on a month stored on the old
    method that is an unsaved change at once, and the note then says what
-   saving does. */
+   saving does.
+   Since 10-Oct-2026 afternoon (spec section 14, 14.6) the form's second field
+   is "Min upsell %", with the owner's formula as its help line, and Edit turns
+   the draft into a rule by upsell %. As text there are three read modes: a
+   rule by upsell % (its sentence, "Min upsell %" with a % sign, the caption
+   "Upsell ≥ n%"); a rule saved as a multiple, exactly as the release of
+   midday showed it, under ONE new note; an old-method rule, exactly as
+   released, under its released note. While a Super admin edits a month in
+   either older shape, the note says what saving stores. */
 const OLD_METHOD_NOTE = "This month's rule is still on the old method (Kitty discount as a share of the bill). A Super admin moves it to the new method by opening Edit and saving.";
-const MOVES_NOTE = 'Saving moves this month\'s rule to the new method: the bill must be at least "Min bill ÷ SLS" times the SLS amount paid on it.';
-const MULTIPLE_HELP = 'Invoice amount ÷ SLS paid';
+/* The ONE note a month saved as a multiple gains (spec 14.6), with the multiple as the screen shows it; a rule
+   that holds no multiple reads a word there (the builder's wording: the spec gives the sentence for a number). */
+const MULTIPLE_NOTE = (multiple) => `This month's rule is saved as a multiple of the SLS amount (${multiple == null ? 'multiple not set' : `bill ≥ ${multiple} × SLS`}). A Super admin stores it as an upsell % by opening Edit and saving.`;
+/* What a Super admin reads while editing a month stored in either older shape (spec 14.6, to the letter). It
+   replaces the released "Saving moves this month's rule to the new method: …" of spec 13.4. */
+const STORES_NOTE = 'Saving stores this month\'s rule as an upsell %: (Invoice_Amt − SLS) ÷ Invoice_Amt must be at least "Min upsell %".';
+/* The help line under "Min upsell %": the owner's own formula with the report's column names, the minus sign
+   U+2212 and the division sign U+00F7 (spec 14.6). */
+const UPSELL_HELP = '(Invoice_Amt − SLS) ÷ Invoice_Amt';
 const UPSELL_SENTENCE = (multiple) => `A bill earns a flat amount when its invoice amount is ${multiple} times the SLS amount paid on it, or more.`;
+const PCT_SENTENCE = (pct) => `A bill earns a flat amount when its upsell, (invoice amount − SLS paid) ÷ invoice amount, is ${pct}% or more.`;
 const MIX_LABEL = {
     gold_plain: 'Gold Plain only', diamond: 'Diamond only', antique: 'Antique only', 'gold_plain+diamond': 'Gold Plain + Diamond',
     'diamond+antique': 'Diamond + Antique', 'gold_plain+antique': 'Gold Plain + Antique', 'gold_plain+diamond+antique': 'Gold Plain + Diamond + Antique',
@@ -1543,49 +1902,60 @@ const notesAbove = (page) => {
     assert.equal(above.replace(/<p class="tgs-note">[^<]*<\/p>/g, ''), 'class="ax-section-body">', 'above the cards there are notes in the page\'s note style and nothing else');
     return [...above.matchAll(/<p class="tgs-note">([^<]*)<\/p>/g)].map((match) => shownText(match[1]));
 };
-/* The figures of the form, as the page holds them: the multiple and the three amounts. */
+/* The figures of the form, as the page holds them: the upsell % and the three amounts. */
 const billFigures = (page) => page.inputs.filter((input) => String(input.id).startsWith('inc-bill-')).map((input) => [input.id, input.value]);
 const paidAs = (page) => page.selects.filter((select) => select.name.endsWith(' paid as')).map((select) => [select.name, select.value]);
 const tableOf = (mix) => KITTY_BILL_MIXES.map((key) => [`${MIX_LABEL[key]} paid as`, mix[key]]);
 
-test('section 13 on screen: editing, a Super admin gets six fields in the card\'s one grid, "Min bill ÷ SLS" second and built like the card\'s other number field; "Min Kitty share %" and "Bill value from" are gone', async () => {
+/* Changed by spec section 14 (14.6): the form's second field is "Min upsell %" where the released form had "Min
+   bill ÷ SLS". Its place in the grid, its component and its options are the released field's, which is what
+   keeps the row of controls as it was; its id, its label, its help line and what it holds are new. The cases
+   gain the months saved as a multiple: 50 in the field at exactly 2, a blank field at any other multiple. */
+test('section 13 on screen: editing, a Super admin gets six fields in the card\'s one grid, "Min upsell %" second and built like the card\'s other number field; "Min bill ÷ SLS", "Min Kitty share %" and "Bill value from" are gone', async () => {
     const on = ['On', 'on'], off = ['Off', 'off'];
     const counted = ['Count as Gold Plain', 'gold_plain'], ignored = ['Not counted', 'ignore'];
-    /* [what the month holds, the stored rule, the multiple in the field, Rule, the three amounts, Others items, the rate table, stored on the old method] */
+    /* [what the month holds, the stored rule, the % in the field ('' is a blank field), Rule, the three amounts, Others items, the rate table, stored in an older shape] */
     const cases = [
-        ['an old-method rule with no base', savedRule(), 2, on, [30, 75, 150], counted, savedRule().mix, true],
-        ['an old-method rule on MRP', storedOn('mrp_with_tax'), 2, on, [30, 75, 150], counted, savedRule().mix, true],
-        ['an old-method rule on the final sale price', storedOn('final_price_with_tax'), 2, on, [30, 75, 150], counted, savedRule().mix, true],
-        ['an old-method rule, Off, with the October figures', structuredClone(OCTOBER_RULE), 2, off, [25, 50, 100], ignored, OCTOBER_RULE.mix, true],
-        ['the rule live on 10-Oct-2026 (old method, Off, no base, its own rate table)', liveOctoberRule(), 2, off, [25, 50, 100], ignored, liveOctoberRule().mix, true],
-        ['a new-method rule', upsellRule(), 2.5, on, [30, 75, 150], counted, upsellRule().mix, false],
-        ['a new-method rule, Off, at 3 times', { ...upsellRule(), enabled: false, min_multiple: 3 }, 3, off, [30, 75, 150], counted, upsellRule().mix, false],
-        ['a month with no rule: the pre-fill', null, 2, off, [25, 50, 100], ignored, UPSELL_PREFILL.mix, false],
+        ['an old-method rule with no base', savedRule(), 50, on, [30, 75, 150], counted, savedRule().mix, true],
+        ['an old-method rule on MRP', storedOn('mrp_with_tax'), 50, on, [30, 75, 150], counted, savedRule().mix, true],
+        ['an old-method rule on the final sale price', storedOn('final_price_with_tax'), 50, on, [30, 75, 150], counted, savedRule().mix, true],
+        ['an old-method rule, Off, with the October figures', structuredClone(OCTOBER_RULE), 50, off, [25, 50, 100], ignored, OCTOBER_RULE.mix, true],
+        ['the rule live on 10-Oct-2026 (old method, Off, no base, its own rate table)', liveOctoberRule(), 50, off, [25, 50, 100], ignored, liveOctoberRule().mix, true],
+        ['a rule saved as a multiple of 2', structuredClone(SAVED_RULE_CONVERTED), 50, on, [30, 75, 150], counted, SAVED_RULE_CONVERTED.mix, true],
+        ['a rule saved as a multiple of 2, Off (the pre-fill of the release of midday)', structuredClone(UPSELL_PREFILL), 50, off, [25, 50, 100], ignored, UPSELL_PREFILL.mix, true],
+        ['a rule saved as a multiple of 2.5', upsellRule(), '', on, [30, 75, 150], counted, upsellRule().mix, true],
+        ['a rule saved as a multiple of 3, Off', { ...upsellRule(), enabled: false, min_multiple: 3 }, '', off, [30, 75, 150], counted, upsellRule().mix, true],
+        ['a rule by upsell %', pctRule(), 60, on, [30, 75, 150], counted, pctRule().mix, false],
+        ['a rule by upsell %, Off, at 33.33', { ...pctRule(), enabled: false, min_upsell_pct: 33.33 }, 33.33, off, [30, 75, 150], counted, pctRule().mix, false],
+        ['a month with no rule: the pre-fill', null, 50, off, [25, 50, 100], ignored, PCT_PREFILL.mix, false],
     ];
-    for (const [name, kittyBill, multiple, rule, amounts, others, mix, storedOld] of cases) {
+    for (const [name, kittyBill, pct, rule, amounts, others, mix, storedOlder] of cases) {
         const page = await openScreen({ role: 'super_admin', kittyBill, editing: true });
         assert.equal(page.editing, true, name);
         const card = ruleCard(page);
-        /* Six fields in the card's one grid, every one with its label, in the order of spec 13.4. */
+        /* Six fields in the card's one grid, every one with its label, in the order of spec 14.6. */
         assert.equal(occurrences(card, '<div class="tgs-fields">'), 1, name);
-        assert.deepEqual(fieldLabels(card), UPSELL_FIELDS, name);
+        assert.deepEqual(fieldLabels(card), PCT_FIELDS, name);
+        assert.deepEqual(fieldLabels(card), ['Rule', 'Min upsell %', 'Gold Plain bill ₹', 'Antique bill ₹', 'Diamond bill ₹', 'Others items'], name);
         assert.equal((card.match(/<div class="ax-field(?: [^"]*)?">/g) || []).length, 6, `${name}: a field without a label`);
         /* Each of the six is one ordinary cell: the two selects carry one class list, the four number fields
            another, and no tag carries anything more. None spans the row, so three columns are two full rows
-           of three: [Rule | Min bill ÷ SLS | Gold Plain bill ₹] [Antique bill ₹ | Diamond bill ₹ | Others items]. */
+           of three: [Rule | Min upsell % | Gold Plain bill ₹] [Antique bill ₹ | Diamond bill ₹ | Others items]. */
         assert.deepEqual(gridCells(card), [SELECT_CELL, NUMBER_CELL, NUMBER_CELL, NUMBER_CELL, NUMBER_CELL, SELECT_CELL]
             .map((classes) => ({ classes, attributes: '' })), name);
         assert.equal(occurrences(card, 'ax-field-span'), 0, `${name}: no field of the card spans the row`);
-        /* "Min bill ÷ SLS" as drawn: its label, a number input holding the multiple, and its one help line
-           under the control, which describes it. */
-        const field = /<div class="(ax-field[^"]*)"><label class="ax-field-label" for="inc-bill-multiple">([^<]*)<\/label><input id="inc-bill-multiple"([^>]*)\/><div class="ax-field-help" id="inc-bill-multiple-help">([^<]*)<\/div><\/div>/.exec(card);
-        assert.ok(field, `${name}: the Min bill ÷ SLS field is drawn`);
+        /* "Min upsell %" as drawn: its label, a number input holding the %, and its one help line under the
+           control, which describes it. */
+        const field = /<div class="(ax-field[^"]*)"><label class="ax-field-label" for="inc-bill-upsell">([^<]*)<\/label><input id="inc-bill-upsell"([^>]*)\/><div class="ax-field-help" id="inc-bill-upsell-help">([^<]*)<\/div><\/div>/.exec(card);
+        assert.ok(field, `${name}: the Min upsell % field is drawn`);
         assert.equal(field[1], NUMBER_CELL, name);
-        assert.equal(field[2], 'Min bill ÷ SLS', name);
-        assert.equal(field[4], MULTIPLE_HELP, name);
+        assert.equal(field[2], 'Min upsell %', name);
+        assert.equal(field[4], UPSELL_HELP, name);
         assert.ok(field[3].includes(' type="number"') && field[3].includes(' step="any"'), `${name}: a number field that takes decimals`);
-        assert.ok(field[3].includes(' aria-describedby="inc-bill-multiple-help"'), `${name}: the help line describes the field`);
-        assert.ok(field[3].includes(` value="${multiple}"`), `${name}: ${field[3]}`);
+        assert.ok(field[3].includes(' aria-describedby="inc-bill-upsell-help"'), `${name}: the help line describes the field`);
+        assert.ok(field[3].includes(` value="${pct}"`), `${name}: ${field[3]}`);
+        /* A blank field shows the placeholder's word: never a 0, and never a figure worked out from the multiple. */
+        assert.ok(field[3].includes(' placeholder="Not set"'), name);
         assert.equal(field[3].includes(' disabled'), false, `${name}: the field can be typed in`);
         /* Built like the card's other number field that has a help line, "Gold Plain bill ₹": the same markup
            but for the id, the label, the value and the words of the help line. */
@@ -1594,15 +1964,17 @@ test('section 13 on screen: editing, a Super admin gets six fields in the card\'
             assert.ok(found, `${name}: #${id} with its help line`);
             return found.replaceAll(id, 'ID').replace(/>[^<]*<\/label>/, '>LABEL</label>').replace(/ value="[^"]*"/, ' value="VALUE"').replace(/>[^<]*<\/div><\/div>$/, '>HELP</div></div>');
         };
-        assert.equal(shapeOf('inc-bill-multiple'), shapeOf('inc-bill-amount-gold_plain'), name);
+        assert.equal(shapeOf('inc-bill-upsell'), shapeOf('inc-bill-amount-gold_plain'), name);
         assert.ok(card.includes('<div class="ax-field-help" id="inc-bill-amount-gold_plain-help">Also any other bill</div>'), name);
         assert.equal(occurrences(card, 'class="ax-field-help"'), 2, `${name}: the card's two help lines and no third`);
-        /* Gone from the form (spec 13.4), as a field, as text and as an id. */
+        /* Gone from the form, as a field, as text and as an id: the old method's two (spec 13.4) and the
+           multiple with its help line (spec 14.6). */
         assert.doesNotMatch(card, /Min Kitty share %|Bill value from|inc-bill-share|MRP with tax|Final price with tax/, name);
+        assert.doesNotMatch(card, /Min bill ÷ SLS|inc-bill-multiple|Invoice amount ÷ SLS paid/, name);
         assert.equal(page.selects.some((select) => select.name === 'Bill value from'), false, name);
-        assert.equal(page.inputs.some((input) => input.id === 'inc-bill-share'), false, name);
-        /* What the form holds: the multiple, and the owner's own switch, amounts, Others choice and rate table. */
-        assert.deepEqual(billFigures(page).map(([id, value]) => [id, Number(value)]), [['inc-bill-multiple', multiple],
+        assert.equal(page.inputs.some((input) => input.id === 'inc-bill-share' || input.id === 'inc-bill-multiple'), false, name);
+        /* What the form holds: the %, and the owner's own switch, amounts, Others choice and rate table. */
+        assert.deepEqual(billFigures(page).map(([id, value]) => [id, value === '' ? '' : Number(value)]), [['inc-bill-upsell', pct],
             ['inc-bill-amount-gold_plain', amounts[0]], ['inc-bill-amount-antique', amounts[1]], ['inc-bill-amount-diamond', amounts[2]]], name);
         assert.match(card, new RegExp(`role="combobox"[^>]*aria-label="Rule"[^>]*><span class="ax-select-value">${rule[0]}</span>`), name);
         assert.match(card, new RegExp(`role="combobox"[^>]*aria-label="Others items"[^>]*><span class="ax-select-value">${others[0]}</span>`), name);
@@ -1611,17 +1983,18 @@ test('section 13 on screen: editing, a Super admin gets six fields in the card\'
         assert.deepEqual([ruleSelect.value, ruleSelect.options], [rule[1], [{ value: 'on', label: 'On' }, { value: 'off', label: 'Off' }]], name);
         assert.deepEqual([othersSelect.value, othersSelect.options], [others[1], [{ value: 'ignore', label: 'Not counted' }, { value: 'gold_plain', label: 'Count as Gold Plain' }]], name);
         assert.deepEqual(paidAs(page), tableOf(mix), name);
-        /* The tile follows the form. */
-        assert.deepEqual(page.tile, { value: rule[0], missing: false, caption: rule[0] === 'On' ? `Bill ≥ ${multiple} × SLS` : null }, name);
-        /* A month stored on the old method: the draft is already a different rule, so the rule card is marked
-           edited and the page has unsaved changes, under the note that says what saving does. The rate table
-           was not touched. Any other month: nothing is edited and there is no note. */
-        if (storedOld) {
+        /* The tile follows the form; a blank % is a word there too. */
+        assert.deepEqual(page.tile, { value: rule[0], missing: false, caption: rule[0] !== 'On' ? null : pct === '' ? 'Upsell % not set' : `Upsell ≥ ${pct}%` }, name);
+        /* A month stored in an older shape (the old method, or a multiple): the draft is already a different
+           rule, so the rule card is marked edited and the page has unsaved changes, under the note that says
+           what saving stores. The rate table was not touched. Any other month: nothing is edited and there is
+           no note. */
+        if (storedOlder) {
             assert.match(card, /^<article class="tgs-card is-edited[ "]/, name);
             assert.ok(card.includes('Edited · not saved'), name);
             assert.equal(occurrences(page.cards, 'is-edited'), 1, name);
             assert.ok(page.html.includes('Unsaved incentive changes'), name);
-            assert.deepEqual(notesAbove(page), [MOVES_NOTE], name);
+            assert.deepEqual(notesAbove(page), [STORES_NOTE], name);
         } else {
             assert.doesNotMatch(page.cards, /is-edited|Edited/, name);
             assert.equal(page.html.includes('Unsaved incentive changes'), false, name);
@@ -1633,47 +2006,64 @@ test('section 13 on screen: editing, a Super admin gets six fields in the card\'
 });
 
 /* A server render cannot be typed in, so the field's own onChange (the page's handler, kept by the Fields
-   stand-in) is called and the page drawn again, as a browser would after the keystroke. */
-test('section 13 on screen: typing another multiple is an unsaved change of the rule card and the tile follows it at once; blank, the tile says so in words', async () => {
-    const page = await openScreen({ role: 'super_admin', kittyBill: upsellRule(), editing: true });   // On, 2.5 times
-    const others = (drawn) => [billFigures(drawn).filter(([id]) => id !== 'inc-bill-multiple'), drawn.selects.map((select) => [select.name, select.value])];
+   stand-in) is called and the page drawn again, as a browser would after the keystroke.
+   Changed by spec section 14: the field typed in is "Min upsell %" and the tile reads "Upsell ≥ n%"; the
+   released test typed a multiple. Its last part is new: a month saved at another multiple than 2. */
+test('section 13 on screen: typing another upsell % is an unsaved change of the rule card and the tile follows it at once; blank, the tile says so in words', async () => {
+    const page = await openScreen({ role: 'super_admin', kittyBill: pctRule(), editing: true });   // On, 60%
+    const others = (drawn) => [billFigures(drawn).filter(([id]) => id !== 'inc-bill-upsell'), drawn.selects.map((select) => [select.name, select.value])];
     assert.doesNotMatch(page.cards, /is-edited|Edited/);
     assert.equal(page.html.includes('Unsaved incentive changes'), false);
-    assert.deepEqual(page.tile, { value: 'On', missing: false, caption: 'Bill ≥ 2.5 × SLS' });
+    assert.deepEqual(page.tile, { value: 'On', missing: false, caption: 'Upsell ≥ 60%' });
 
-    const three = page.type('inc-bill-multiple', '3');
-    assert.match(ruleCard(three), /<input id="inc-bill-multiple"[^>]* value="3"\/>/);
-    assert.match(ruleCard(three), /^<article class="tgs-card is-edited[ "]/);
-    assert.ok(ruleCard(three).includes('Edited · not saved'));
-    assert.equal(occurrences(three.cards, 'is-edited'), 1, 'the rate table was not touched');
-    assert.ok(three.html.includes('Unsaved incentive changes'));
-    assert.deepEqual(three.tile, { value: 'On', missing: false, caption: 'Bill ≥ 3 × SLS' });
+    const seventy = page.type('inc-bill-upsell', '70');
+    assert.match(ruleCard(seventy), /<input id="inc-bill-upsell"[^>]* value="70"\/>/);
+    assert.match(ruleCard(seventy), /^<article class="tgs-card is-edited[ "]/);
+    assert.ok(ruleCard(seventy).includes('Edited · not saved'));
+    assert.equal(occurrences(seventy.cards, 'is-edited'), 1, 'the rate table was not touched');
+    assert.ok(seventy.html.includes('Unsaved incentive changes'));
+    assert.deepEqual(seventy.tile, { value: 'On', missing: false, caption: 'Upsell ≥ 70%' });
     /* Nothing else of the page moved: the amounts and every select are as they were. */
-    assert.deepEqual(others(three), others(page));
-    /* The month is on the new method: no note comes with the change. */
-    assert.deepEqual(notesAbove(three), []);
+    assert.deepEqual(others(seventy), others(page));
+    /* The month is already stored by upsell %: no note comes with the change. */
+    assert.deepEqual(notesAbove(seventy), []);
 
-    /* A multiple with decimals reads as typed. */
-    const decimal = three.type('inc-bill-multiple', '2.25');
-    assert.deepEqual(decimal.tile, { value: 'On', missing: false, caption: 'Bill ≥ 2.25 × SLS' });
+    /* A % with decimals reads as typed, never rounded. */
+    const decimal = seventy.type('inc-bill-upsell', '33.33');
+    assert.deepEqual(decimal.tile, { value: 'On', missing: false, caption: 'Upsell ≥ 33.33%' });
     /* Blank: the field shows its placeholder and the tile a word, never 0 (the save then asks for the figure). */
-    const blank = decimal.type('inc-bill-multiple', '');
-    assert.match(ruleCard(blank), /<input id="inc-bill-multiple"[^>]* placeholder="Not set"[^>]* value=""\/>/);
-    assert.deepEqual(blank.tile, { value: 'On', missing: false, caption: 'Multiple not set' });
+    const blank = decimal.type('inc-bill-upsell', '');
+    assert.match(ruleCard(blank), /<input id="inc-bill-upsell"[^>]* placeholder="Not set"[^>]* value=""\/>/);
+    assert.deepEqual(blank.tile, { value: 'On', missing: false, caption: 'Upsell % not set' });
     assert.ok(blank.html.includes('Unsaved incentive changes'));
 
     /* Typing the saved figure again leaves nothing to save. */
-    const back = blank.type('inc-bill-multiple', '2.50');
+    const back = blank.type('inc-bill-upsell', '60.00');
     assert.doesNotMatch(back.cards, /is-edited|Edited/);
     assert.equal(back.html.includes('Unsaved incentive changes'), false);
     assert.deepEqual(back.tile, page.tile);
 
-    /* Switched off, the tile names no multiple. */
+    /* Switched off, the tile names no %. */
     back.selects.find((select) => select.name === 'Rule').onChange('off');
     const off = back.redraw();
     assert.deepEqual(off.tile, { value: 'Off', missing: false, caption: null });
     assert.match(ruleCard(off), /^<article class="tgs-card is-edited is-off"/);
-    assert.match(ruleCard(off), /<input id="inc-bill-multiple"[^>]* value="2.50"\/>/, 'its figures stay in the form');
+    assert.match(ruleCard(off), /<input id="inc-bill-upsell"[^>]* value="60.00"\/>/, 'its figures stay in the form');
+
+    /* A month saved at another multiple than 2 opens with the field blank (spec 14.6): nothing is put into it for
+       the Super admin. Typed, the tile follows; the note still says what saving stores, and the card is still
+       edited, because the stored rule is a multiple whatever is typed. */
+    const blankFirst = await openScreen({ role: 'super_admin', kittyBill: upsellRule(), editing: true });   // stored: 2.5 times
+    assert.match(ruleCard(blankFirst), /<input id="inc-bill-upsell"[^>]* placeholder="Not set"[^>]* value=""\/>/);
+    assert.deepEqual(blankFirst.tile, { value: 'On', missing: false, caption: 'Upsell % not set' });
+    assert.deepEqual(notesAbove(blankFirst), [STORES_NOTE]);
+    const typed = blankFirst.type('inc-bill-upsell', '55');
+    assert.match(ruleCard(typed), /<input id="inc-bill-upsell"[^>]* value="55"\/>/);
+    assert.deepEqual(typed.tile, { value: 'On', missing: false, caption: 'Upsell ≥ 55%' });
+    assert.deepEqual(notesAbove(typed), [STORES_NOTE]);
+    assert.match(ruleCard(typed), /^<article class="tgs-card is-edited[ "]/);
+    assert.ok(typed.html.includes('Unsaved incentive changes'));
+    assert.deepEqual(others(typed), others(blankFirst));
 });
 
 test('section 13 on screen: as text, a new-method rule reads its sentence, its six values and the tile caption "Bill ≥ n × SLS", to whoever reads it', async () => {
@@ -1703,9 +2093,11 @@ test('section 13 on screen: as text, a new-method rule reads its sentence, its s
         assert.equal(occurrences(page.cards, '<td data-label="Paid as" class="tgs-tiers__fig">'), 7, at);
         /* Nothing of the old method: no share, no "Bill value from", none of its words. */
         assert.doesNotMatch(page.cards, /Min Kitty share|Bill value from|inc-bill-share|MRP|inal price|final sale price|Draw discount|old method/, at);
-        /* Text only, and no note about methods: an admin reads the one note they always read. */
+        /* Text only. Changed by spec section 14 (14.6): a rule saved as a multiple reads exactly as it did, plus
+           ONE note above the cards that says so; an admin reads it after the note they always read. The
+           released page had no note for such a month. */
         assert.doesNotMatch(page.section, /<input|<button|role="combobox"/, at);
-        assert.deepEqual(notesAbove(page), viewer.role === 'admin' ? [BILL_NOTE] : [], at);
+        assert.deepEqual(notesAbove(page), viewer.role === 'admin' ? [BILL_NOTE, MULTIPLE_NOTE('2.5')] : [MULTIPLE_NOTE('2.5')], at);
         assert.deepEqual(page.tile, { value: 'On', missing: false, caption: 'Bill ≥ 2.5 × SLS' }, at);
         assert.doesNotMatch(page.cards, /is-edited|Edited|undefined|NaN|\[object/, at);
     }
@@ -1738,10 +2130,108 @@ test('section 13 on screen: as text, a new-method rule reads its sentence, its s
         assert.deepEqual(gaps.tile, { value: 'On', missing: false, caption: 'Multiple not set' });
         assert.ok(gaps.cards.includes('<td data-label="Paid as" class="tgs-tiers__fig">platinum · amount not set</td>'));
         assert.doesNotMatch(gaps.cards, /₹0(?![\d,.])|undefined|null|NaN|\[object/);
-        assert.deepEqual(notesAbove(gaps), [BILL_NOTE]);
+        /* Changed by spec section 14: the one new note, and with no multiple stored it names none. */
+        assert.deepEqual(notesAbove(gaps), [BILL_NOTE, MULTIPLE_NOTE(null)]);
+        assert.equal(MULTIPLE_NOTE(null), "This month's rule is saved as a multiple of the SLS amount (multiple not set). A Super admin stores it as an upsell % by opening Edit and saving.");
     }
 });
 
+/* The third read mode (spec 14.6): what this screen saves. The two older shapes read as released: the test above
+   for a rule saved as a multiple, the tests of sections 6 and 12 for an old-method rule. */
+test('section 14 on screen: as text, a rule by upsell % reads its sentence, its six values with "Min upsell %" as a %, and the tile caption "Upsell ≥ n%", to whoever reads it', async () => {
+    const viewers = [{ role: 'super_admin' }, { role: 'admin' }, { role: 'admin', editing: true }];
+    const read = (label, value) => `<div class="tgs-read"><span class="tgs-read__label">${label}</span><span class="tgs-read__value">${value}</span></div>`;
+    for (const viewer of viewers) {
+        const at = `${viewer.role}${viewer.editing ? ' while editing the page' : ''}`;
+        /* pctRule(): On, the % stored as '60.00', ₹30 / ₹75 / ₹150, Gold Plain + Diamond paid as Diamond, others counted. */
+        const page = await openScreen({ ...viewer, kittyBill: pctRule() });
+        assert.equal(page.editing, viewer.editing === true, at);
+        const card = ruleCard(page);
+        assert.equal(ruleSentence(page), PCT_SENTENCE('60'), at);
+        /* Spec 14.6, to the letter. */
+        assert.equal(ruleSentence(page), 'A bill earns a flat amount when its upsell, (invoice amount − SLS paid) ÷ invoice amount, is 60% or more.', at);
+        /* Six values in the card's one grid, in the form's order, each one ordinary cell. */
+        assert.equal(occurrences(card, '<div class="tgs-fields">'), 1, at);
+        assert.deepEqual(readLabels(card), PCT_FIELDS, at);
+        assert.deepEqual(gridCells(card), PCT_FIELDS.map(() => ({ classes: TEXT_CELL, attributes: '' })), at);
+        assert.ok(card.includes(read('Rule', 'On')), at);
+        /* "Min upsell %": the number as saved, with a % sign. */
+        assert.ok(card.includes(read('Min upsell %', '<span id="inc-bill-upsell">60%</span>')), at);
+        for (const [rate, label, amount] of [['gold_plain', 'Gold Plain', '₹30'], ['antique', 'Antique', '₹75'], ['diamond', 'Diamond', '₹150']]) {
+            assert.ok(card.includes(read(`${label} bill ₹`, `<span id="inc-bill-amount-${rate}">${amount}</span>`)), `${at}: ${rate}`);
+        }
+        assert.ok(card.includes(read('Others items', 'Count as Gold Plain')), at);
+        /* The rate table as text, as for any rule the API sent. */
+        assert.ok(page.cards.includes('<table class="tgs-tiers tgs-tiers--read tgs-tiers--keep">'), at);
+        assert.ok(page.cards.includes('<th scope="row" class="tgs-tiers__head">Gold Plain + Diamond</th><td data-label="Paid as" class="tgs-tiers__fig">Diamond · ₹150</td>'), at);
+        assert.equal(occurrences(page.cards, '<td data-label="Paid as" class="tgs-tiers__fig">'), 7, at);
+        /* Nothing of the other two shapes: no multiple, no share, no "Bill value from", none of their words. */
+        assert.doesNotMatch(page.cards, /Min bill ÷ SLS|inc-bill-multiple|times the SLS amount|× SLS|saved as a multiple/, at);
+        assert.doesNotMatch(page.cards, /Min Kitty share|Bill value from|inc-bill-share|MRP|inal price|final sale price|Draw discount|old method/, at);
+        /* Text only, and no note about shapes: an admin reads the one note they always read. */
+        assert.doesNotMatch(page.section, /<input|<button|role="combobox"/, at);
+        assert.deepEqual(notesAbove(page), viewer.role === 'admin' ? [BILL_NOTE] : [], at);
+        assert.deepEqual(page.tile, { value: 'On', missing: false, caption: 'Upsell ≥ 60%' }, at);
+        assert.doesNotMatch(page.cards, /is-edited|Edited|undefined|NaN|\[object/, at);
+    }
+
+    for (const role of ['super_admin', 'admin']) {
+        /* The owner's own value: "50% or more", "50%", "Upsell ≥ 50%". */
+        const fifty = await openScreen({ role, kittyBill: { ...structuredClone(PCT_PREFILL), enabled: true } });
+        assert.equal(ruleSentence(fifty), 'A bill earns a flat amount when its upsell, (invoice amount − SLS paid) ÷ invoice amount, is 50% or more.', role);
+        assert.ok(ruleCard(fifty).includes(read('Min upsell %', '<span id="inc-bill-upsell">50%</span>')), role);
+        assert.deepEqual(fifty.tile, { value: 'On', missing: false, caption: 'Upsell ≥ 50%' }, role);
+        /* A % with decimals is the number as saved, never rounded: 33.33 does not read as 33. */
+        const decimal = await openScreen({ role, kittyBill: { ...pctRule(), min_upsell_pct: '33.33' } });
+        assert.equal(ruleSentence(decimal), PCT_SENTENCE('33.33'), role);
+        assert.ok(ruleCard(decimal).includes('<span id="inc-bill-upsell">33.33%</span>'), role);
+        assert.deepEqual(decimal.tile, { value: 'On', missing: false, caption: 'Upsell ≥ 33.33%' }, role);
+        /* Off: the Off sentence, no caption on the tile, the sunken card; its saved values are still shown. */
+        const off = await openScreen({ role, kittyBill: structuredClone(PCT_PREFILL) });
+        assert.equal(ruleSentence(off), BILL_OFF, role);
+        assert.deepEqual(readLabels(ruleCard(off)), PCT_FIELDS, role);
+        assert.ok(ruleCard(off).includes(read('Rule', 'Off')) && ruleCard(off).includes(read('Min upsell %', '<span id="inc-bill-upsell">50%</span>')), role);
+        assert.match(ruleCard(off), /^<article class="tgs-card  is-off"/, role);
+        assert.deepEqual(off.tile, { value: 'Off', missing: false, caption: null }, role);
+    }
+
+    /* A stored rule by upsell % the screen cannot fully read (no form of this page saves one): an admin's page
+       still draws, every gap a word. On with no % says so in the sentence, in the value and on the tile; it is
+       never read as a multiple, and no figure is made up for it. */
+    for (const editing of [false, true]) {
+        const gaps = await openScreen({ role: 'admin', kittyBill: { enabled: true, method: 'sls_upsell', min_upsell_pct: null, amount_gold_plain: 25, mix: { diamond: 'platinum' } }, editing });
+        assert.equal(ruleSentence(gaps), 'A bill earns a flat amount when its upsell, (invoice amount − SLS paid) ÷ invoice amount, reaches the minimum upsell %; that % is not set.');
+        assert.deepEqual(readLabels(ruleCard(gaps)), PCT_FIELDS);
+        assert.ok(ruleCard(gaps).includes('<span class="tgs-read__value is-missing"><span id="inc-bill-upsell">Not set</span></span>'));
+        assert.ok(ruleCard(gaps).includes('<span id="inc-bill-amount-gold_plain">₹25</span>'));
+        assert.equal(occurrences(ruleCard(gaps), '>Not set</span>'), 4, 'the %, two amounts and Others items');
+        assert.deepEqual(gaps.tile, { value: 'On', missing: false, caption: 'Upsell % not set' });
+        assert.ok(gaps.cards.includes('<td data-label="Paid as" class="tgs-tiers__fig">platinum · amount not set</td>'));
+        assert.doesNotMatch(gaps.cards, /₹0(?![\d,.])|undefined|null|NaN|\[object/);
+        assert.deepEqual(notesAbove(gaps), [BILL_NOTE]);
+    }
+
+    /* The three read modes side by side: the same switch, amounts and rate table in each stored shape read each
+       their own sentence, second value, tile caption and note. A multiple of 2 is never shown as 50%, nor 50% as 2 times. */
+    const modes = [
+        [savedRule(), "A bill earns a flat amount when Kitty (SLS + Draw discount) is 60% or more of the bill's final sale price (with tax).", RULE_FIELDS, '≥ 60% of final price', [OLD_METHOD_NOTE]],
+        [structuredClone(SAVED_RULE_CONVERTED), UPSELL_SENTENCE('2'), UPSELL_FIELDS, 'Bill ≥ 2 × SLS', [MULTIPLE_NOTE('2')]],
+        [structuredClone(SAVED_RULE_AS_PCT), PCT_SENTENCE('50'), PCT_FIELDS, 'Upsell ≥ 50%', []],
+    ];
+    for (const [kittyBill, sentence, labels, caption, notes] of modes) {
+        const page = await openScreen({ role: 'super_admin', kittyBill });
+        assert.equal(ruleSentence(page), sentence);
+        assert.deepEqual(readLabels(ruleCard(page)), labels);
+        assert.deepEqual(page.tile, { value: 'On', missing: false, caption });
+        assert.deepEqual(notesAbove(page), notes);
+    }
+});
+
+/* Changed by spec section 14 (14.6): what a Super admin reads while editing such a month is the new sentence
+   (STORES_NOTE, where the released page said "Saving moves this month's rule to the new method: …"), and the
+   form in front of them has the upsell %'s labels. A month saved as a multiple is no longer a month without a
+   note (it has its own: the test after this one), so the months that have neither note are the months by
+   upsell % and the months with no rule. What an old-method month reads as text is as released. */
 test('section 13 on screen: a month still stored on the old method says so above the cards, and tells a Super admin who is editing what saving does; no other month has either note', async () => {
     const said = (page, note) => occurrences(shownText(page.html), note);
     const olds = [
@@ -1756,28 +2246,76 @@ test('section 13 on screen: a month still stored on the old method says so above
             const page = await openScreen({ ...viewer, kittyBill });
             assert.deepEqual(notesAbove(page), viewer.role === 'admin' ? [BILL_NOTE, OLD_METHOD_NOTE] : [OLD_METHOD_NOTE], at);
             assert.ok(page.cards.includes(`<p class="tgs-note">${asMarkup(OLD_METHOD_NOTE)}</p><div class="tgs-grid tgs-grid--wide`), at);
-            assert.deepEqual([said(page, OLD_METHOD_NOTE), said(page, MOVES_NOTE)], [1, 0], at);
+            assert.deepEqual([said(page, OLD_METHOD_NOTE), said(page, STORES_NOTE)], [1, 0], at);
             assert.deepEqual(readLabels(ruleCard(page)), RULE_FIELDS, `${at}: its seven values, the old method's`);
             assert.doesNotMatch(page.section, /<input|<button|role="combobox"/, at);
             assert.doesNotMatch(page.cards, /is-edited|Edited/, at);
         }
-        /* A Super admin who is editing has the new-method form in front of them, and the other note. */
+        /* A Super admin who is editing has the upsell % form in front of them, and the other note. */
         const edit = await openScreen({ role: 'super_admin', kittyBill, editing: true });
-        assert.deepEqual(notesAbove(edit), [MOVES_NOTE], name);
-        assert.ok(edit.cards.includes(`<p class="tgs-note">${asMarkup(MOVES_NOTE)}</p><div class="tgs-grid tgs-grid--wide">`), name);
-        assert.deepEqual([said(edit, OLD_METHOD_NOTE), said(edit, MOVES_NOTE)], [0, 1], name);
-        assert.deepEqual(fieldLabels(ruleCard(edit)), UPSELL_FIELDS, name);
+        assert.deepEqual(notesAbove(edit), [STORES_NOTE], name);
+        assert.ok(edit.cards.includes(`<p class="tgs-note">${asMarkup(STORES_NOTE)}</p><div class="tgs-grid tgs-grid--wide">`), name);
+        assert.deepEqual([said(edit, OLD_METHOD_NOTE), said(edit, STORES_NOTE)], [0, 1], name);
+        assert.deepEqual(fieldLabels(ruleCard(edit)), PCT_FIELDS, name);
     }
-    /* The note names the field by the label the form gives it. */
-    assert.ok(MOVES_NOTE.includes(`"${UPSELL_FIELDS[1]}"`));
-    /* A month on the new method, or with no rule at all: neither note, to anyone, reading or editing. */
-    for (const kittyBill of [upsellRule(), { ...upsellRule(), enabled: false }, structuredClone(UPSELL_PREFILL), null]) {
+    /* The note names the field by the label the form gives it, and the formula as the field's help line writes it. */
+    assert.ok(STORES_NOTE.includes(`"${PCT_FIELDS[1]}"`));
+    assert.ok(STORES_NOTE.includes(`${UPSELL_HELP} must be at least`));
+    /* A month by upsell %, or with no rule at all: no note about a shape, to anyone, reading or editing. */
+    for (const kittyBill of [pctRule(), { ...pctRule(), enabled: false }, structuredClone(PCT_PREFILL), null]) {
         for (const viewer of [{ role: 'super_admin' }, { role: 'super_admin', editing: true }, { role: 'admin' }, { role: 'admin', editing: true }]) {
-            const at = `${kittyBill ? 'new method' : 'no rule'}, ${viewer.role}${viewer.editing ? ' editing' : ''}`;
+            const at = `${kittyBill ? 'upsell %' : 'no rule'}, ${viewer.role}${viewer.editing ? ' editing' : ''}`;
             const page = await openScreen({ ...viewer, kittyBill });
             assert.deepEqual(notesAbove(page), viewer.role === 'admin' ? [BILL_NOTE] : [], at);
-            assert.deepEqual([said(page, OLD_METHOD_NOTE), said(page, MOVES_NOTE)], [0, 0], at);
+            assert.deepEqual([said(page, OLD_METHOD_NOTE), said(page, STORES_NOTE), said(page, 'is saved as a multiple of the SLS amount')], [0, 0, 0], at);
         }
+    }
+});
+
+/* The ONE note a stored shape B gains (spec 14.6). Everything else such a month reads is the released page's:
+   the test "as text, a new-method rule reads its sentence, its six values…" above, kept as it was but for this
+   note, and the scratch differential against the released page. */
+test('section 14 on screen: a month saved as a multiple says so above the cards, naming its multiple, and tells a Super admin who is editing what saving stores', async () => {
+    const said = (page, note) => occurrences(shownText(page.html), note);
+    /* Spec 14.6, to the letter, at the owner's own multiple. */
+    assert.equal(MULTIPLE_NOTE('2'), "This month's rule is saved as a multiple of the SLS amount (bill ≥ 2 × SLS). A Super admin stores it as an upsell % by opening Edit and saving.");
+    /* [what the month holds, the stored rule, its multiple as the screen shows it (null: none to name)] */
+    const multiples = [
+        ['On, 2 times', structuredClone(SAVED_RULE_CONVERTED), '2'],
+        ['Off, 2 times (the pre-fill of the release of midday)', structuredClone(UPSELL_PREFILL), '2'],
+        ['On, 2.5 times, the multiple as text', upsellRule(), '2.5'],
+        ['Off, 3 times', { ...upsellRule(), enabled: false, min_multiple: 3 }, '3'],
+        ['On, 12.75 times', { ...upsellRule(), min_multiple: 12.75 }, '12.75'],
+        ['On, no multiple stored', { ...upsellRule(), min_multiple: '' }, null],
+        ['nothing but its method and its switch', { enabled: false, method: 'sls_upsell' }, null],
+    ];
+    for (const [name, kittyBill, multiple] of multiples) {
+        const note = MULTIPLE_NOTE(multiple);
+        /* Whoever reads the section as text: the note, once, in the page's note style, directly above the two
+           cards; an admin reads it after the note they always read. */
+        for (const viewer of [{ role: 'super_admin' }, { role: 'admin' }, { role: 'admin', editing: true }]) {
+            const at = `${name}, ${viewer.role}${viewer.editing ? ' while editing the page' : ''}`;
+            const page = await openScreen({ ...viewer, kittyBill });
+            assert.deepEqual(notesAbove(page), viewer.role === 'admin' ? [BILL_NOTE, note] : [note], at);
+            assert.ok(page.cards.includes(`<p class="tgs-note">${asMarkup(note)}</p><div class="tgs-grid tgs-grid--wide`), at);
+            assert.deepEqual([said(page, note), said(page, OLD_METHOD_NOTE), said(page, STORES_NOTE)], [1, 0, 0], at);
+            /* The rule itself reads as the release of midday showed it: six values, "Min bill ÷ SLS" among
+               them, and the multiple's caption on the tile. Nothing of it is shown as an upsell %. */
+            assert.deepEqual(readLabels(ruleCard(page)), UPSELL_FIELDS, at);
+            assert.deepEqual(page.tile, { value: kittyBill.enabled ? 'On' : 'Off', missing: false,
+                caption: !kittyBill.enabled ? null : multiple == null ? 'Multiple not set' : `Bill ≥ ${multiple} × SLS` }, at);
+            assert.doesNotMatch(page.cards, /Min upsell %|inc-bill-upsell|its upsell,|Upsell ≥|50%/, at);
+            assert.doesNotMatch(page.section, /<input|<button|role="combobox"/, at);
+            assert.doesNotMatch(page.cards, /is-edited|Edited/, at);
+        }
+        /* A Super admin who is editing has the upsell % form in front of them, under the note that says what
+           saving stores. The field holds 50 only where the stored multiple is 2; otherwise it is blank. */
+        const edit = await openScreen({ role: 'super_admin', kittyBill, editing: true });
+        assert.deepEqual(notesAbove(edit), [STORES_NOTE], name);
+        assert.ok(edit.cards.includes(`<p class="tgs-note">${asMarkup(STORES_NOTE)}</p><div class="tgs-grid tgs-grid--wide">`), name);
+        assert.deepEqual([said(edit, note), said(edit, OLD_METHOD_NOTE), said(edit, STORES_NOTE)], [0, 0, 1], name);
+        assert.deepEqual(fieldLabels(ruleCard(edit)), PCT_FIELDS, name);
+        assert.deepEqual(billFigures(edit)[0], ['inc-bill-upsell', multiple === '2' ? 50 : ''], name);
     }
 });
 
@@ -1794,22 +2332,23 @@ test('section 13 on screen: pressing Edit turns a Super admin\'s draft into a ne
     assert.deepEqual(read.tile, { value: 'On', missing: false, caption: '≥ 50% of MRP' });
     assert.equal(read.html.includes('Unsaved changes'), false);
 
-    /* Edit. The draft is the owner's rule on the new method: On, the multiple 2, the amounts and the rate table as saved. */
+    /* Edit. The draft is the owner's rule on the new method: On, the upsell % 50 (changed by spec section 14: the
+       released draft held the multiple 2), the amounts and the rate table as saved. */
     const edit = read.press('Edit');
     assert.equal(edit.editing, true);
-    assert.deepEqual(fieldLabels(ruleCard(edit)), UPSELL_FIELDS);
-    assert.deepEqual(billFigures(edit), [['inc-bill-multiple', 2], ['inc-bill-amount-gold_plain', 25], ['inc-bill-amount-antique', 50], ['inc-bill-amount-diamond', 100]]);
+    assert.deepEqual(fieldLabels(ruleCard(edit)), PCT_FIELDS);
+    assert.deepEqual(billFigures(edit), [['inc-bill-upsell', 50], ['inc-bill-amount-gold_plain', 25], ['inc-bill-amount-antique', 50], ['inc-bill-amount-diamond', 100]]);
     assert.equal(edit.selects.find((select) => select.name === 'Rule').value, 'on');
     assert.equal(edit.selects.find((select) => select.name === 'Others items').value, 'ignore');
     assert.deepEqual(paidAs(edit), tableOf(liveOctoberRule().mix));
-    assert.notDeepEqual(paidAs(edit), tableOf(UPSELL_PREFILL.mix), 'the owner\'s own table, not the pre-fill\'s');
+    assert.notDeepEqual(paidAs(edit), tableOf(PCT_PREFILL.mix), 'the owner\'s own table, not the pre-fill\'s');
     /* It counts as edited from that moment (saving changes the rule): the rule card, the page and the save bar say so. */
     assert.match(ruleCard(edit), /^<article class="tgs-card is-edited[ "]/);
     assert.equal(occurrences(edit.cards, 'is-edited'), 1);
     assert.ok(edit.html.includes('<span class="ax-badge ax-badge-warning">Unsaved changes</span>'));
     assert.ok(edit.html.includes('Unsaved incentive changes'));
-    assert.deepEqual(notesAbove(edit), [MOVES_NOTE]);
-    assert.deepEqual(edit.tile, { value: 'On', missing: false, caption: 'Bill ≥ 2 × SLS' });
+    assert.deepEqual(notesAbove(edit), [STORES_NOTE]);
+    assert.deepEqual(edit.tile, { value: 'On', missing: false, caption: 'Upsell ≥ 50%' });
     assert.equal(edit.confirm, null);
 
     /* Cancel: there is an unsaved change, so the page asks first; nothing is discarded before the answer. */
@@ -1828,7 +2367,7 @@ test('section 13 on screen: pressing Edit turns a Super admin\'s draft into a ne
     assert.equal(back.html.includes('Unsaved changes'), false);
     /* Edit again converts again: neither the draft nor the stored rule was left converted. */
     const again = back.press('Edit');
-    assert.deepEqual(notesAbove(again), [MOVES_NOTE]);
+    assert.deepEqual(notesAbove(again), [STORES_NOTE]);
     assert.deepEqual(billFigures(again), billFigures(edit));
     assert.ok(again.html.includes('Unsaved incentive changes'));
 
@@ -1850,13 +2389,15 @@ test('section 13 on screen: pressing Edit turns a Super admin\'s draft into a ne
     assert.equal(adminBack.editing, false);
     assert.equal(adminBack.cards, admin.cards);
 
-    /* A Super admin on a month already on the new method, and on a month with no rule: there is nothing to
-       convert, so Edit is not an unsaved change and Cancel asks nothing. */
-    for (const kittyBill of [upsellRule(), null]) {
+    /* A Super admin on a month already by upsell %, and on a month with no rule: there is nothing to convert, so
+       Edit is not an unsaved change and Cancel asks nothing. Changed by spec section 14: the released loop had a
+       rule saved as a multiple here, which Edit now converts (below). */
+    for (const kittyBill of [pctRule(), null]) {
         const before = await openScreen({ role: 'super_admin', kittyBill });
         const opened = before.press('Edit');
         assert.equal(opened.editing, true);
-        assert.deepEqual(fieldLabels(ruleCard(opened)), UPSELL_FIELDS);
+        assert.deepEqual(fieldLabels(ruleCard(opened)), PCT_FIELDS);
+        assert.deepEqual(billFigures(opened)[0], ['inc-bill-upsell', kittyBill ? 60 : 50]);
         assert.equal(opened.html.includes('Unsaved'), false);
         assert.ok(opened.html.includes('Reviewing saved configuration'));
         assert.doesNotMatch(opened.cards, /is-edited|Edited/);
@@ -1865,6 +2406,47 @@ test('section 13 on screen: pressing Edit turns a Super admin\'s draft into a ne
         assert.equal(closed.confirm, null);
         assert.equal(closed.editing, false);
         assert.equal(closed.cards, before.cards);
+    }
+
+    /* A Super admin on a month saved as a multiple (spec 14.6). Edit turns the draft into a rule by upsell %: 50
+       where the stored multiple is exactly 2, a blank field for any other multiple. Either way it is an unsaved
+       change at once, under the note that says what saving stores, and Cancel puts the stored rule back as it
+       read: a multiple, with its own note. An Admin's Edit converts nothing. */
+    for (const [kittyBill, multiple, pct] of [[structuredClone(SAVED_RULE_CONVERTED), '2', 50], [upsellRule(), '2.5', ''], [{ ...upsellRule(), min_multiple: 3 }, '3', '']]) {
+        const at = `stored at ${multiple} times`;
+        const before = await openScreen({ role: 'super_admin', kittyBill });
+        assert.equal(ruleSentence(before), UPSELL_SENTENCE(multiple), at);
+        assert.deepEqual(notesAbove(before), [MULTIPLE_NOTE(multiple)], at);
+        assert.deepEqual(before.tile, { value: 'On', missing: false, caption: `Bill ≥ ${multiple} × SLS` }, at);
+        assert.equal(before.html.includes('Unsaved changes'), false, at);
+        const opened = before.press('Edit');
+        assert.equal(opened.editing, true, at);
+        assert.deepEqual(fieldLabels(ruleCard(opened)), PCT_FIELDS, at);
+        assert.deepEqual(billFigures(opened), [['inc-bill-upsell', pct], ['inc-bill-amount-gold_plain', 30], ['inc-bill-amount-antique', 75], ['inc-bill-amount-diamond', 150]], at);
+        assert.deepEqual(paidAs(opened), tableOf(upsellRule().mix), at);
+        assert.match(ruleCard(opened), /^<article class="tgs-card is-edited[ "]/, at);
+        assert.equal(occurrences(opened.cards, 'is-edited'), 1, at);
+        assert.ok(opened.html.includes('Unsaved incentive changes'), at);
+        assert.deepEqual(notesAbove(opened), [STORES_NOTE], at);
+        assert.deepEqual(opened.tile, { value: 'On', missing: false, caption: pct === '' ? 'Upsell % not set' : 'Upsell ≥ 50%' }, at);
+        /* No figure worked out from the multiple is anywhere in the form (3 times would be 66.67%, 2.5 times 60%). */
+        assert.doesNotMatch(ruleCard(opened), /66\.6|value="60"/, at);
+        const asked = opened.press('Cancel');
+        assert.equal(asked.confirm?.title, 'Discard unsaved incentive changes?', at);
+        asked.confirm.onConfirm();
+        const back = asked.redraw();
+        assert.equal(back.editing, false, at);
+        assert.equal(back.cards, before.cards, at);
+        assert.deepEqual(back.tile, before.tile, at);
+        assert.equal(back.html.includes('Unsaved changes'), false, at);
+
+        const admin = await openScreen({ role: 'admin', kittyBill });
+        assert.deepEqual(notesAbove(admin), [BILL_NOTE, MULTIPLE_NOTE(multiple)], at);
+        const adminEdit = admin.press('Edit');
+        assert.equal(adminEdit.cards, admin.cards.replace('<div class="tgs-grid tgs-grid--wide">', '<div class="tgs-grid tgs-grid--wide tgs-readonly">'), at);
+        assert.deepEqual(billFigures(adminEdit), [], at);
+        assert.equal(adminEdit.html.includes('Unsaved'), false, at);
+        assert.equal(adminEdit.press('Cancel').cards, admin.cards, at);
     }
 });
 
@@ -1882,13 +2464,15 @@ test('section 13 on screen: Discard with no config reply to put back shows the c
     assert.deepEqual(readLabels(ruleCard(read)), RULE_FIELDS);
     assert.deepEqual(read.tile, { value: 'On', missing: false, caption: '≥ 50% of MRP' });
 
-    /* Back on the page with the kept draft and no reply: the new-method form, with its unsaved change. */
+    /* Back on the page with the kept draft and no reply: the new-method form, with its unsaved change. Changed by
+       spec section 14 in this test: that form is the upsell %'s (its labels, its note, the tile's caption), and
+       the months it is compared with further down are saved by upsell %, as a save of this release stores them. */
     const kept = await openScreen({ role: 'super_admin', kittyBill: stored, editing: true, replyLost: true });
     assert.equal(kept.editing, true);
-    assert.deepEqual(fieldLabels(ruleCard(kept)), UPSELL_FIELDS);
-    assert.deepEqual(notesAbove(kept), [MOVES_NOTE]);
+    assert.deepEqual(fieldLabels(ruleCard(kept)), PCT_FIELDS);
+    assert.deepEqual(notesAbove(kept), [STORES_NOTE]);
     assert.ok(kept.html.includes('Unsaved incentive changes'));
-    assert.deepEqual(kept.tile, { value: 'On', missing: false, caption: 'Bill ≥ 2 × SLS' });
+    assert.deepEqual(kept.tile, { value: 'On', missing: false, caption: 'Upsell ≥ 50%' });
     /* Cancel, then "Discard changes". */
     const discarded = (page, button = 'Cancel') => {
         const asked = page.press(button);
@@ -1904,38 +2488,39 @@ test('section 13 on screen: Discard with no config reply to put back shows the c
     assert.deepEqual(back.tile, read.tile);
     assert.equal(ruleSentence(back), "A bill earns a flat amount when Kitty (SLS + Draw discount) is 50% or more of the bill's MRP (with tax).");
     assert.deepEqual(notesAbove(back), [OLD_METHOD_NOTE]);
-    /* ...and nothing of the draft that was discarded: no multiple, no sentence of the new method, no caption of it. */
+    /* ...and nothing of the draft that was discarded: no upsell %, no multiple, no sentence of the new method, no caption of it. */
     assert.doesNotMatch(back.cards, /Min bill ÷ SLS|inc-bill-multiple|times the SLS amount|is-edited|Edited/);
-    assert.doesNotMatch(String(back.tile.caption), /SLS/);
+    assert.doesNotMatch(back.cards, /Min upsell %|inc-bill-upsell|its upsell,/);
+    assert.doesNotMatch(String(back.tile.caption), /SLS|Upsell/);
     assert.equal(back.html.includes('Unsaved'), false);
     /* Neither the draft nor the rule put back was left converted: Edit converts again, and Discard undoes it again. */
     const again = back.press('Edit');
     assert.equal(again.editing, true);
-    assert.deepEqual(notesAbove(again), [MOVES_NOTE]);
+    assert.deepEqual(notesAbove(again), [STORES_NOTE]);
     assert.deepEqual(billFigures(again), billFigures(kept));
     assert.ok(again.html.includes('Unsaved incentive changes'));
     const backAgain = discarded(again);
     assert.equal(backAgain.editing, false);
     assert.equal(backAgain.cards, read.cards);
     /* When the config does arrive it is what the page shows, whatever was put back. Here the month had
-       meanwhile been saved on the new method, at 3 times, from another screen. */
-    const fresh = backAgain.loaded({ ...upsellRule(), min_multiple: 3 });
+       meanwhile been saved by upsell %, at 70%, from another screen. */
+    const fresh = backAgain.loaded({ ...pctRule(), min_upsell_pct: 70 });
     assert.equal(fresh.editing, false);
-    assert.equal(ruleSentence(fresh), UPSELL_SENTENCE('3'));
-    assert.deepEqual(readLabels(ruleCard(fresh)), UPSELL_FIELDS);
+    assert.equal(ruleSentence(fresh), PCT_SENTENCE('70'));
+    assert.deepEqual(readLabels(ruleCard(fresh)), PCT_FIELDS);
     assert.deepEqual(notesAbove(fresh), []);
-    assert.deepEqual(fresh.tile, { value: 'On', missing: false, caption: 'Bill ≥ 3 × SLS' });
+    assert.deepEqual(fresh.tile, { value: 'On', missing: false, caption: 'Upsell ≥ 70%' });
 
-    /* The path that was there before round 4, for a figure that was typed. A Super admin on a month already on
-       the new method (2.5 times) types another multiple; discarded with no reply, the month reads 2.5 again. */
-    const typed = (await openScreen({ role: 'super_admin', kittyBill: upsellRule(), editing: true, replyLost: true })).type('inc-bill-multiple', '3');
-    assert.deepEqual(typed.tile, { value: 'On', missing: false, caption: 'Bill ≥ 3 × SLS' });
+    /* The path that was there before round 4, for a figure that was typed. A Super admin on a month already by
+       upsell % (60%) types another %; discarded with no reply, the month reads 60% again. */
+    const typed = (await openScreen({ role: 'super_admin', kittyBill: pctRule(), editing: true, replyLost: true })).type('inc-bill-upsell', '70');
+    assert.deepEqual(typed.tile, { value: 'On', missing: false, caption: 'Upsell ≥ 70%' });
     const typedBack = discarded(typed);
     assert.equal(typedBack.editing, false);
-    assert.equal(ruleSentence(typedBack), UPSELL_SENTENCE('2.5'));
-    assert.ok(ruleCard(typedBack).includes('<span id="inc-bill-multiple">2.5</span>'));
-    assert.deepEqual(typedBack.tile, { value: 'On', missing: false, caption: 'Bill ≥ 2.5 × SLS' });
-    assert.equal(typedBack.cards, (await openScreen({ role: 'super_admin', kittyBill: upsellRule() })).cards);
+    assert.equal(ruleSentence(typedBack), PCT_SENTENCE('60'));
+    assert.ok(ruleCard(typedBack).includes('<span id="inc-bill-upsell">60%</span>'));
+    assert.deepEqual(typedBack.tile, { value: 'On', missing: false, caption: 'Upsell ≥ 60%' });
+    assert.equal(typedBack.cards, (await openScreen({ role: 'super_admin', kittyBill: pctRule() })).cards);
     /* An Admin types another negative cut (10% is loaded) on the old-method month; discarded with no reply it
        reads 10% again. The Admin's Kitty on bill section was text all along, and is still the stored rule. */
     const admin = (await openScreen({ role: 'admin', kittyBill: stored, editing: true, replyLost: true })).type('inc-negative-cut', '7');
@@ -1948,52 +2533,78 @@ test('section 13 on screen: Discard with no config reply to put back shows the c
     assert.deepEqual(readLabels(ruleCard(adminBack)), RULE_FIELDS);
 
     /* With nothing unsaved Cancel asks nothing, and read mode is the config as it was loaded, as it always was. */
-    const untouched = await openScreen({ role: 'super_admin', kittyBill: upsellRule(), editing: true, replyLost: true });
+    const untouched = await openScreen({ role: 'super_admin', kittyBill: pctRule(), editing: true, replyLost: true });
     assert.equal(untouched.html.includes('Unsaved'), false);
     const closed = untouched.press('Cancel');
     assert.equal(closed.confirm, null);
     assert.equal(closed.editing, false);
     assert.equal(closed.cards, typedBack.cards);
 
+    /* The same state on a month saved as a multiple (spec section 14): Edit left a draft by upsell % whose field
+       is blank (2.5 times is not 2), kept at once. Discarded with no reply, the month reads as it is stored: a
+       multiple of 2.5 under its own note, never a rule by upsell % with no % set. */
+    const multipleRead = await openScreen({ role: 'super_admin', kittyBill: upsellRule() });
+    const multipleKept = await openScreen({ role: 'super_admin', kittyBill: upsellRule(), editing: true, replyLost: true });
+    assert.deepEqual(fieldLabels(ruleCard(multipleKept)), PCT_FIELDS);
+    assert.deepEqual(billFigures(multipleKept)[0], ['inc-bill-upsell', '']);
+    assert.deepEqual(notesAbove(multipleKept), [STORES_NOTE]);
+    assert.deepEqual(multipleKept.tile, { value: 'On', missing: false, caption: 'Upsell % not set' });
+    const multipleBack = discarded(multipleKept);
+    assert.equal(multipleBack.editing, false);
+    assert.equal(multipleBack.cards, multipleRead.cards);
+    assert.equal(ruleSentence(multipleBack), UPSELL_SENTENCE('2.5'));
+    assert.deepEqual(notesAbove(multipleBack), [MULTIPLE_NOTE('2.5')]);
+    assert.deepEqual(multipleBack.tile, { value: 'On', missing: false, caption: 'Bill ≥ 2.5 × SLS' });
+    assert.doesNotMatch(multipleBack.cards, /Min upsell %|inc-bill-upsell|its upsell,|is-edited|Edited/);
+
     /* The baseline goes back only when there is no reply. With one at hand a discard puts back the reply, the
-       latest one: a Super admin has the old-method month open in edit mode when it is saved on the new method,
-       at 3 times, from another screen. The page says so, and "Load latest configuration" reads the month as it
-       is stored now, not as it was loaded. */
+       latest one: a Super admin has the old-method month open in edit mode when it is saved by upsell %, at
+       70%, from another screen. The page says so, and "Load latest configuration" reads the month as it is
+       stored now, not as it was loaded. */
     const stale = await openScreen({ role: 'super_admin', kittyBill: stored, editing: true });
-    assert.deepEqual(notesAbove(stale), [MOVES_NOTE]);
-    const changed = stale.loaded({ ...upsellRule(), min_multiple: 3 });
+    assert.deepEqual(notesAbove(stale), [STORES_NOTE]);
+    const changed = stale.loaded({ ...pctRule(), min_upsell_pct: 70 });
     assert.equal(changed.editing, true);
     assert.ok(changed.html.includes('The saved configuration changed while you were editing.'));
     const latest = discarded(changed, 'Load latest configuration');
     assert.equal(latest.editing, false);
-    assert.equal(ruleSentence(latest), UPSELL_SENTENCE('3'));
-    assert.deepEqual(readLabels(ruleCard(latest)), UPSELL_FIELDS);
+    assert.equal(ruleSentence(latest), PCT_SENTENCE('70'));
+    assert.deepEqual(readLabels(ruleCard(latest)), PCT_FIELDS);
     assert.deepEqual(notesAbove(latest), []);
-    assert.deepEqual(latest.tile, { value: 'On', missing: false, caption: 'Bill ≥ 3 × SLS' });
+    assert.deepEqual(latest.tile, { value: 'On', missing: false, caption: 'Upsell ≥ 70%' });
 });
 
-test('section 13 on screen: "How Kitty on bill works" explains the new method with two of the owner\'s rows, to whoever reads it and whatever the month holds', async () => {
+/* Rewritten for spec section 14 (14.6): the released test read the block that explained the multiple ("at least
+   Min bill ÷ SLS times the SLS amount", "At 2: … (2.12 times) … (1 time)"). The block now explains the upsell %,
+   in the owner's formula, and says that a bill is one showroom + bill number. What it says about the rate, the
+   RSOs and the split is as released, and the tests of 9-Oct-2026 above still read it untouched. */
+test('section 14 on screen: "How Kitty on bill works" explains the upsell % with two of the owner\'s rows, to whoever reads it and whatever the month holds', async () => {
     /* Two of the ten rows the owner sent on 10-Oct-2026 (Payment-Wise Collection, showroom CHK, 2-Oct-2026):
        invoices 6851 and 6874. The help's figures are worked out from them here, so a typed figure that does
        not follow from a row fails. */
     const qualifies = { invoiceAmt: 84930, sls: 40000 };
     const doesNot = { invoiceAmt: 54321, sls: 54321 };
     const rs = (value) => `₹${value.toLocaleString('en-IN')}`;
-    /* How many times the SLS amount the bill is, as the payout shows it: cut to two decimals, never rounded up. */
-    const multiple = ({ invoiceAmt, sls }) => Math.trunc((invoiceAmt * 100) / sls) / 100;
-    const times = (count) => `${count} ${count === 1 ? 'time' : 'times'}`;
-    const example = `SLS ${rs(qualifies.sls)} on a bill of ${rs(qualifies.invoiceAmt)} qualifies (${times(multiple(qualifies))}), `
-        + `SLS ${rs(doesNot.sls)} on a bill of ${rs(doesNot.invoiceAmt)} does not (${times(multiple(doesNot))}).`;
-    /* Spec section 13.4, to the letter. */
-    assert.equal(example, 'SLS ₹40,000 on a bill of ₹84,930 qualifies (2.12 times), SLS ₹54,321 on a bill of ₹54,321 does not (1 time).');
-    /* The example is given "at 2", the owner's multiple: at 2 the first row qualifies and the second does not
-       (invoice amount ≥ SLS × 2), as the owner's own yes / no column says. */
+    /* Upsell % = (Invoice_Amt − SLS) ÷ Invoice_Amt, as the payout shows it: cut to two decimals, never rounded
+       up (whole hundredths of a % in integers, so no fraction of a double decides a digit). */
+    const upsell = ({ invoiceAmt, sls }) => invoiceAmt - sls;
+    const hundredths = ({ invoiceAmt, sls }) => Math.floor(((invoiceAmt - sls) * 10000) / invoiceAmt);
+    const twoDecimals = (row) => `${Math.floor(hundredths(row) / 100)}.${String(hundredths(row) % 100).padStart(2, '0')}%`;
+    assert.deepEqual([upsell(qualifies), hundredths(qualifies), upsell(doesNot), hundredths(doesNot)], [44930, 5290, 0, 0]);
+    const example = `SLS ${rs(qualifies.sls)} on a bill of ${rs(qualifies.invoiceAmt)} is an upsell of ${rs(upsell(qualifies))}, ${twoDecimals(qualifies)}, and qualifies; `
+        + `SLS ${rs(doesNot.sls)} on a bill of ${rs(doesNot.invoiceAmt)} is ${hundredths(doesNot) / 100}% and does not.`;
+    /* Spec section 14.6, to the letter. */
+    assert.equal(example, 'SLS ₹40,000 on a bill of ₹84,930 is an upsell of ₹44,930, 52.90%, and qualifies; SLS ₹54,321 on a bill of ₹54,321 is 0% and does not.');
+    /* The example is given "at 50", the owner's %: at 50 the first row qualifies and the second does not, as
+       the owner's own yes / no column says (and as the multiple of 2 said: the same bills). */
+    assert.ok(hundredths(qualifies) >= 5000 && hundredths(doesNot) < 5000);
     assert.ok(qualifies.invoiceAmt >= qualifies.sls * 2 && doesNot.invoiceAmt < doesNot.sls * 2);
 
-    const HELP = 'A bill is one invoice number of one showroom. Its SLS amount and its invoice amount come from the Payment-Wise Collection report (its columns SLS and Invoice_Amt). '
-        + 'The bill qualifies when its invoice amount is at least Min bill ÷ SLS times the SLS amount paid on it. '
-        + `At 2: ${example} A bill with no SLS paid on it never qualifies. `
-        + 'The rate (Gold Plain, Diamond or Antique) comes from the sale lines of the same bill number and the table “Which rate a bill gets”. '
+    const HELP = 'A bill is one showroom + bill number, so the same number in two showrooms is two bills. '
+        + 'Its SLS amount and its invoice amount come from the Payment-Wise Collection report (its columns SLS and Invoice_Amt). '
+        + 'Its upsell % is (Invoice_Amt − SLS) ÷ Invoice_Amt, and the bill qualifies when that is Min upsell % or more. '
+        + `At 50: ${example} A bill with no SLS amount is not counted. `
+        + 'The rate (Gold Plain, Diamond or Antique) comes from the sale lines of the same showroom and bill number and the table “Which rate a bill gets”. '
         /* The reviewer's point (10-Oct-2026, round 4): the report has an Rso_name column of its own (6851 reads
            RENU VERMA-177 on the owner's sheet), and the payout does not read it. The RSOs of a bill are the
            sellers on its sale lines (spec 13.2), so two RSOs on the sale lines share the amount whoever the
@@ -2003,46 +2614,60 @@ test('section 13 on screen: "How Kitty on bill works" explains the new method wi
         + 'A qualifying bill earns one amount (see “Which rate a bill gets”). It is shared equally between the RSOs who sold on that bill: '
         + 'when two RSOs sold on a bill that earns ₹25, each gets ₹12.50. People on the bill who are not RSOs are not counted. '
         + 'Like every other head, the amount is scaled by the scorecard payout %.';
-    /* The reviewer's other point: the block explains the new method, and a month whose stored rule is still on
-       the old one is not paid that way. While such a month's section reads as text (to anyone reading, and to
-       an Admin who is editing the rest of the page) the block says so first, on a line of its own, and points
-       at the note above the cards. A Super admin who is editing that month has the new-method form in front of
-       them, under the note that says what saving does: for them the block describes the form, with no such line. */
+    /* The block explains the rule the form offers, and a month whose stored rule is in an older shape is not paid
+       that way. While such a month's section reads as text (to anyone reading, and to an Admin who is editing
+       the rest of the page) the block says so first, on a line of its own, and points at the note above the
+       cards: the released line for a month on the old method, a line of the same kind for a month saved as a
+       multiple. A Super admin who is editing that month has the form in front of them, under the note that says
+       what saving stores: for them the block describes the form, with no such line. */
     const OLD_METHOD_FIRST = "This explains the new method. This month's rule is still on the old one (see the note above).";
-    /* [who reads which month, whether the block opens with the old-method line] */
+    const MULTIPLE_FIRST = "This explains the rule as an upsell %. This month's rule is still saved as a multiple of the SLS amount (see the note above).";
+    /* [who reads which month, the line the block opens with (null: none), the note that line points at] */
     const viewers = [
-        [{ role: 'super_admin', kittyBill: upsellRule() }, false], [{ role: 'super_admin', kittyBill: upsellRule(), editing: true }, false],
-        [{ role: 'admin', kittyBill: upsellRule() }, false], [{ role: 'admin', kittyBill: { ...upsellRule(), enabled: false, min_multiple: 3 }, editing: true }, false],
+        /* A month by upsell %: On or Off, whoever reads it. */
+        [{ role: 'super_admin', kittyBill: pctRule() }, null], [{ role: 'super_admin', kittyBill: pctRule(), editing: true }, null],
+        [{ role: 'admin', kittyBill: pctRule() }, null], [{ role: 'admin', kittyBill: { ...pctRule(), enabled: false, min_upsell_pct: 33.33 }, editing: true }, null],
+        /* A month saved as a multiple: at 2 and at another multiple, On or Off, with no multiple at all. */
+        [{ role: 'super_admin', kittyBill: upsellRule() }, MULTIPLE_FIRST, MULTIPLE_NOTE('2.5')], [{ role: 'super_admin', kittyBill: upsellRule(), editing: true }, null],
+        [{ role: 'admin', kittyBill: structuredClone(SAVED_RULE_CONVERTED) }, MULTIPLE_FIRST, MULTIPLE_NOTE('2')], [{ role: 'admin', kittyBill: structuredClone(UPSELL_PREFILL), editing: true }, MULTIPLE_FIRST, MULTIPLE_NOTE('2')],
+        [{ role: 'super_admin', kittyBill: structuredClone(SAVED_RULE_CONVERTED), editing: true }, null], [{ role: 'admin', kittyBill: { enabled: true, method: 'sls_upsell' } }, MULTIPLE_FIRST, MULTIPLE_NOTE(null)],
         /* A month still on the old method: On or Off, on either base or none, the rule live on 10-Oct-2026, a rule with nothing but its switch. */
-        [{ role: 'super_admin', kittyBill: savedRule() }, true], [{ role: 'super_admin', kittyBill: savedRule(), editing: true }, false],
-        [{ role: 'admin', kittyBill: storedOn('mrp_with_tax') }, true], [{ role: 'admin', kittyBill: savedRule(), editing: true }, true],
-        [{ role: 'super_admin', kittyBill: liveOctoberRule() }, true], [{ role: 'super_admin', kittyBill: liveOctoberRule(), editing: true }, false],
-        [{ role: 'admin', kittyBill: structuredClone(OCTOBER_RULE) }, true], [{ role: 'admin', kittyBill: { enabled: false }, editing: true }, true],
-        [{ role: 'super_admin', kittyBill: null }, false], [{ role: 'super_admin', kittyBill: null, editing: true }, false],
-        [{ role: 'admin', kittyBill: null }, false], [{ role: 'admin', kittyBill: null, editing: true }, false],
+        [{ role: 'super_admin', kittyBill: savedRule() }, OLD_METHOD_FIRST, OLD_METHOD_NOTE], [{ role: 'super_admin', kittyBill: savedRule(), editing: true }, null],
+        [{ role: 'admin', kittyBill: storedOn('mrp_with_tax') }, OLD_METHOD_FIRST, OLD_METHOD_NOTE], [{ role: 'admin', kittyBill: savedRule(), editing: true }, OLD_METHOD_FIRST, OLD_METHOD_NOTE],
+        [{ role: 'super_admin', kittyBill: liveOctoberRule() }, OLD_METHOD_FIRST, OLD_METHOD_NOTE], [{ role: 'super_admin', kittyBill: liveOctoberRule(), editing: true }, null],
+        [{ role: 'admin', kittyBill: structuredClone(OCTOBER_RULE) }, OLD_METHOD_FIRST, OLD_METHOD_NOTE], [{ role: 'admin', kittyBill: { enabled: false }, editing: true }, OLD_METHOD_FIRST, OLD_METHOD_NOTE],
+        /* A month with no rule. */
+        [{ role: 'super_admin', kittyBill: null }, null], [{ role: 'super_admin', kittyBill: null, editing: true }, null],
+        [{ role: 'admin', kittyBill: null }, null], [{ role: 'admin', kittyBill: null, editing: true }, null],
     ];
-    for (const [viewer, oldMethodFirst] of viewers) {
-        const at = `${viewer.role}${viewer.editing ? ' editing' : ''}, ${viewer.kittyBill ? (isKittyBillUpsell(viewer.kittyBill) ? 'new method' : 'old method') : 'no rule'}`;
+    for (const [viewer, first, note] of viewers) {
+        const at = `${viewer.role}${viewer.editing ? ' editing' : ''}, ${viewer.kittyBill ? kittyBillShape(viewer.kittyBill) : 'no rule'}`;
         const page = await openScreen(viewer);
         const text = billHelp(page);
         assert.ok(text, `${at}: the section has no help text`);
-        /* Each thing spec 13.4 asks the block to say, by name, then the whole text. */
+        /* Each thing spec 14.6 asks the block to say, by name, then the whole text. */
         assert.ok(text.includes('Its SLS amount and its invoice amount come from the Payment-Wise Collection report (its columns SLS and Invoice_Amt).'), `${at}: where the two amounts come from`);
-        assert.ok(text.includes('The bill qualifies when its invoice amount is at least Min bill ÷ SLS times the SLS amount paid on it.'), `${at}: when a bill qualifies`);
-        assert.ok(text.includes(`At 2: ${example}`), `${at}: the owner's rows`);
-        assert.ok(text.includes('The rate (Gold Plain, Diamond or Antique) comes from the sale lines of the same bill number and the table “Which rate a bill gets”.'), `${at}: where the rate comes from`);
+        assert.ok(text.includes('Its upsell % is (Invoice_Amt − SLS) ÷ Invoice_Amt,'), `${at}: the owner's formula`);
+        assert.ok(text.includes('the bill qualifies when that is Min upsell % or more.'), `${at}: when a bill qualifies`);
+        assert.ok(text.includes(`At 50: ${example}`), `${at}: the owner's rows`);
+        assert.ok(text.includes('A bill with no SLS amount is not counted.'), `${at}: a bill with no SLS`);
+        assert.ok(text.includes('A bill is one showroom + bill number, so the same number in two showrooms is two bills.'), `${at}: the bill's unique id`);
+        assert.ok(text.includes('The rate (Gold Plain, Diamond or Antique) comes from the sale lines of the same showroom and bill number and the table “Which rate a bill gets”.'), `${at}: where the rate comes from`);
         assert.ok(text.includes("The RSOs who sold on the bill come from those sale lines too, not from the report's Rso_name column."), `${at}: where the RSOs come from`);
         assert.match(text, /A qualifying bill earns one amount .* It is shared equally between the RSOs who sold on that bill:/, `${at}: one amount, shared equally`);
         assert.ok(text.includes('A bill with SLS whose sale lines are not found pays nobody.'), `${at}: a bill with no sale lines`);
-        assert.equal(text, oldMethodFirst ? `${OLD_METHOD_FIRST} ${HELP}` : HELP, at);
-        /* The old-method line is read once, as the block's first line with a break after it, exactly where the note
-           it points at is shown above the cards; everywhere else the block starts with its own first sentence. */
-        assert.equal(occurrences(shownText(page.html), OLD_METHOD_FIRST), oldMethodFirst ? 1 : 0, at);
-        assert.equal(notesAbove(page).includes(OLD_METHOD_NOTE), oldMethodFirst, `${at}: the note the line points at`);
-        assert.ok(page.section.includes(`<summary>How Kitty on bill works</summary><p class="tgs-note">${oldMethodFirst ? `${asMarkup(OLD_METHOD_FIRST)}<br/>` : ''}A <strong>bill</strong> is one invoice number of one showroom.`), at);
+        assert.equal(text, first ? `${first} ${HELP}` : HELP, at);
+        /* The opening line is read once, as the block's first line with a break after it, exactly where the note it
+           points at is shown above the cards; everywhere else the block starts with its own first sentence. */
+        for (const line of [OLD_METHOD_FIRST, MULTIPLE_FIRST]) assert.equal(occurrences(shownText(page.html), line), line === first ? 1 : 0, `${at}: ${line}`);
+        if (first) assert.ok(notesAbove(page).includes(note), `${at}: the note the line points at`);
+        else assert.equal(notesAbove(page).some((shown) => shown === OLD_METHOD_NOTE || shown.includes('is saved as a multiple')), false, `${at}: no note about a shape is shown as text`);
+        assert.ok(page.section.includes(`<summary>How Kitty on bill works</summary><p class="tgs-note">${first ? `${asMarkup(first)}<br/>` : ''}A <strong>bill</strong> is one showroom + bill number,`), at);
         /* The field is named by its own label, in bold, the way the form shows it. */
-        assert.ok(page.section.includes('<strong>Min bill ÷ SLS</strong> times the SLS amount paid on it.'), at);
-        /* Nothing of the old method is explained any more: its share, its bill value, the draw bill, the report's price columns. */
+        assert.ok(page.section.includes('<strong>Min upsell %</strong> or more.'), at);
+        /* Nothing of the multiple is explained any more, and nothing of the old method: its share, its bill value,
+           the draw bill, the report's price columns. */
+        assert.doesNotMatch(text, /Min bill ÷ SLS|times the SLS amount|2\.12 times|1 time\b|At 2:/, at);
         assert.doesNotMatch(text, /Min Kitty share|Bill value|Kitty amount|discount|MRP|final sale price|₹1,00,000|Returned pieces|sold the most|credited to/, at);
         for (const column of REPORT_COLUMNS) assert.equal(occurrences(page.html, column), 0, `${at}: ${column}`);
         assert.doesNotMatch(text, /undefined|NaN|\[object/, at);

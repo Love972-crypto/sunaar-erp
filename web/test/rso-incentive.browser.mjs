@@ -104,6 +104,36 @@
    of RSO 177, and one bill shared by two RSOs) reads "… at 2 times the SLS
    amount or more", "bill ₹84,930 · SLS ₹40,000 (2.12 times) · …" on each
    bill row and names the Payment-Wise Collection in the CSV note.
+   Owner 10-Oct-2026 afternoon (spec section 14): the owner did not recognise
+   the rule in "Min bill ÷ SLS = 2" and gave it in the owner's own formula,
+   "(Invoice_Amt − SLS) ÷ Invoice_Amt ≥ 50%". The form is now the rule by
+   upsell % only: its second field is "Min upsell %" (that formula under it,
+   pre-filled with 50; a blank value, 0 or less and 100 or more are refused
+   on the field before anything is sent), and "Min bill ÷ SLS" is on the
+   screen only as the text of a rule the release of midday saved. So a
+   stored rule has one of three shapes, and each is driven as a Super admin
+   and as an Admin: by upsell % (its sentence, "Min upsell %" as saved with
+   a % sign, "Upsell ≥ n%" on the tile, no note); saved as a multiple (to
+   the letter what that release showed, under the note "… saved as a
+   multiple of the SLS amount (bill ≥ n × SLS) …"; Edit pre-fills 50 when
+   the multiple is exactly 2 and leaves the % BLANK for any other, where
+   Save is refused on the field until one is typed); and on the old method
+   (as released, under its released note; Edit pre-fills 50). While a Super
+   admin edits a month stored in an older shape the note says what saving
+   stores, Cancel puts the stored rule back and Save stores the eight keys
+   of 14.1. The mock answers as 14.5 says (400 for an upsell % that is not a
+   number above 0 and below 100; 422 for a rule by multiple, or without a
+   method, sent to a month that is by upsell %, for every role and before
+   the 403; a rule by multiple never equal to one by %, not even 2 against
+   50) and is put to the test directly. The "Rule and amounts" card is
+   measured with the new field and its help line at the eight widths, and
+   the probe is checked against a planted two-line help under "Min upsell
+   %". On Incentive (₹) a head by upsell % reads "… with an upsell of 50% or
+   more", "bill ₹84,930 · SLS ₹40,000 (upsell 52.9%) · …" on each bill row
+   and the formula in the CSV note; a head saved as a multiple keeps the
+   words of midday; and bill 6085 of CHK and bill 6085 of DLK are two rows
+   of one RSO's list (the owner: "chk me bhi bill number 6085 hoga to dlk
+   me bhi").
    Evidence goes to helpers/evidenceDir.mjs
    (SUNAAR_QA_EVIDENCE_DIR; default: the canonical evidence folder).
    Run from the repo root against a local Vite server:
@@ -154,29 +184,59 @@ const baseOf = (rule) => rule?.base ?? 'final_price_with_tax';
 const billRuleSentence = (share, base) => `A bill earns a flat amount when Kitty (SLS + Draw discount) is ${share}% or more of ${BILL_BASE[base].of}.`;
 const billShareNotSet = (base) => `A bill earns a flat amount when Kitty (SLS + Draw discount) reaches the minimum share of ${BILL_BASE[base].of}; that share is not set.`;
 const billTileCaption = (share, base) => `≥ ${share}% of ${BILL_BASE[base].tile}`;
-/* Owner 10-Oct-2026 midday (spec section 13): the NEW method. A bill earns its amount when its invoice amount is
-   at least `min_multiple` times the SLS amount paid on it (Payment-Wise Collection). A rule on it is exactly the
-   eight keys of 13.3, in the order the API stores them: it names its `method`, and carries neither
-   `min_share_pct` nor `base`. convertedRule is what pressing Edit makes of a rule stored on the old method
-   (13.4): its switch, its three amounts, its rate table and its Others choice are kept, the multiple is 2. The
-   words are the specification's (13.4): the field's label and help line, the rule sentence, the tile caption, and
-   the two notes of a month whose stored rule is still on the old method. */
+/* Owner 10-Oct-2026 midday (spec section 13): the method by UPSELL. A bill earns its amount on what was bought
+   over the SLS amount paid on it (Payment-Wise Collection); such a rule names its `method` and carries neither
+   `min_share_pct` nor `base`. Since the afternoon of that day (spec section 14) a rule by upsell is stored in one
+   of two shapes, which with the old method makes three (14.1):
+     A  billRule()      no `method`: the old method, the Kitty discount as a share of the bill;
+     B  multipleRule()  `method` and `min_multiple`, no `min_upsell_pct`: saved by the release of midday, the invoice
+                        amount at least that many times the SLS amount. On the screen only as text, to the letter
+                        as that release showed it, until a Super admin saves the rule again;
+     C  upsellRule()    `method` and `min_upsell_pct`: the owner's own formula, upsell % = (Invoice_Amt − SLS) ÷
+                        Invoice_Amt at "Min upsell %" or more. The only rule the form offers and the page saves:
+                        exactly the eight keys of 14.1, in the order the API stores them.
+   convertedRule is what pressing Edit makes of a stored rule (14.6): a rule by upsell % that keeps the stored
+   rule's switch, its three amounts, its rate table and its Others choice. Its % is the stored one for shape C, 50
+   for shape A, and for shape B 50 only when the multiple is exactly 2: for any other multiple it is BLANK and the
+   Super admin types it (nothing is converted by arithmetic). The words are the specification's (14.6; for shape B
+   those of 13.4): the field's label and help line, the rule sentences, the tile captions and the notes above the
+   card. */
 const UPSELL = 'sls_upsell';
-const UPSELL_KEYS = ['enabled', 'method', 'min_multiple', 'amount_gold_plain', 'amount_antique', 'amount_diamond', 'mix', 'others_as'];
-const upsellRule = (patch = {}) => ({ enabled: true, method: UPSELL, min_multiple: 2, amount_gold_plain: 25, amount_antique: 50, amount_diamond: 100, mix: { ...BILL_MIX }, others_as: 'ignore', ...patch });
+const UPSELL_KEYS = ['enabled', 'method', 'min_upsell_pct', 'amount_gold_plain', 'amount_antique', 'amount_diamond', 'mix', 'others_as'];
+const MULTIPLE_KEYS = ['enabled', 'method', 'min_multiple', 'amount_gold_plain', 'amount_antique', 'amount_diamond', 'mix', 'others_as'];
+const upsellRule = (patch = {}) => ({ enabled: true, method: UPSELL, min_upsell_pct: 50, amount_gold_plain: 25, amount_antique: 50, amount_diamond: 100, mix: { ...BILL_MIX }, others_as: 'ignore', ...patch });
+const multipleRule = (patch = {}) => ({ enabled: true, method: UPSELL, min_multiple: 2, amount_gold_plain: 25, amount_antique: 50, amount_diamond: 100, mix: { ...BILL_MIX }, others_as: 'ignore', ...patch });
 const isUpsell = (rule) => rule?.method === UPSELL;
-const convertedRule = (rule) => upsellRule({ enabled: rule.enabled === true, amount_gold_plain: rule.amount_gold_plain, amount_antique: rule.amount_antique, amount_diamond: rule.amount_diamond,
-    mix: { ...rule.mix }, others_as: rule.others_as });
+/* The shape of a rule, told the way the API tells it (14.1): `min_upsell_pct` counts as soon as the key is there,
+   whatever it holds, so a rule that holds both figures (no release stores one) is by %. */
+const shapeOf = (rule) => (!isUpsell(rule) ? 'A' : rule.min_upsell_pct !== undefined ? 'C' : 'B');
+const BLANK = '';
+const convertedRule = (rule) => upsellRule({ enabled: rule.enabled === true,
+    min_upsell_pct: shapeOf(rule) === 'C' ? rule.min_upsell_pct : shapeOf(rule) === 'B' && rule.min_multiple !== 2 ? BLANK : 50,
+    amount_gold_plain: rule.amount_gold_plain, amount_antique: rule.amount_antique, amount_diamond: rule.amount_diamond, mix: { ...rule.mix }, others_as: rule.others_as });
+const PCT_LABEL = 'Min upsell %';
+const PCT_HELP = '(Invoice_Amt − SLS) ÷ Invoice_Amt';
+const pctSentence = (pct) => `A bill earns a flat amount when its upsell, (invoice amount − SLS paid) ÷ invoice amount, is ${pct}% or more.`;
+const pctTileCaption = (pct) => `Upsell ≥ ${pct}%`;
+/* Shape B, text only since that afternoon: the label, the sentence and the tile caption of the release of midday.
+   The help line its field had there is gone with the field. */
 const MULTIPLE_LABEL = 'Min bill ÷ SLS';
-const MULTIPLE_HELP = 'Invoice amount ÷ SLS paid';
-const upsellSentence = (multiple) => `A bill earns a flat amount when its invoice amount is ${multiple} times the SLS amount paid on it, or more.`;
-const upsellTileCaption = (multiple) => `Bill ≥ ${multiple} × SLS`;
+const RELEASED_MULTIPLE_HELP = 'Invoice amount ÷ SLS paid';
+const multipleSentence = (multiple) => `A bill earns a flat amount when its invoice amount is ${multiple} times the SLS amount paid on it, or more.`;
+const multipleTileCaption = (multiple) => `Bill ≥ ${multiple} × SLS`;
 const OFF_SENTENCE = 'Off — no per-bill Kitty incentive this month.';
+/* The one note above the "Rule and amounts" card while the month's STORED rule is not yet by upsell % (14.6): which
+   older shape it is in (the released note of the old method; for a rule saved as a multiple, the multiple it
+   holds), and, once a Super admin's Edit has turned the draft into a rule by upsell %, what saving does. The note
+   the release of midday showed there named "Min bill ÷ SLS", a field the form no longer has: it is nowhere now. */
 const OLD_METHOD_NOTE = "This month's rule is still on the old method (Kitty discount as a share of the bill). A Super admin moves it to the new method by opening Edit and saving.";
-const MOVES_NOTE = 'Saving moves this month\'s rule to the new method: the bill must be at least "Min bill ÷ SLS" times the SLS amount paid on it.';
+const multipleNote = (multiple) => `This month's rule is saved as a multiple of the SLS amount (bill ≥ ${multiple} × SLS). A Super admin stores it as an upsell % by opening Edit and saving.`;
+const STORES_NOTE = 'Saving stores this month\'s rule as an upsell %: (Invoice_Amt − SLS) ÷ Invoice_Amt must be at least "Min upsell %".';
+const RELEASED_MOVES_NOTE = 'Saving moves this month\'s rule to the new method: the bill must be at least "Min bill ÷ SLS" times the SLS amount paid on it.';
+const storedNote = (rule) => (rule == null ? null : { A: OLD_METHOD_NOTE, B: multipleNote(rule.min_multiple), C: null }[shapeOf(rule)]);
 const ladder = (...steps) => steps.map(([threshold_pct, rate]) => ({ threshold_pct, rate, rate_type: 'pct' }));
-/* The plan's rule is on the new method unless a check says otherwise: that is the month once a Super admin has
-   opened Edit and saved it after the release. */
+/* The plan's rule is by upsell % unless a check says otherwise: that is the month once a Super admin has opened
+   Edit and saved it after the release of 10-Oct-2026 afternoon. */
 const october = ({ basis = 'showroom_share', kittyBill = upsellRule() } = {}) => ({ ...seed(),
     slabs: { kitty: ladder([0, 3], [100, 5], [175, 8.5], [300, 10]), diamond: ladder([0, 0.25], [9, 0.4], [10, 0.8], [11, 1], [12, 1.25]),
         antique: ladder([0, 0.1], [27, 0.2], [28.5, 0.35], [30, 0.5], [33, 0.6]), collection: [{ threshold_pct: 0, rate: 2, rate_type: 'flat' }] },
@@ -214,20 +274,26 @@ const draftKey = ['targets', 'incentive-draft', `${sessionUser.account_type}:${s
    refused (400); a rule sent without it to a month whose rule is on MRP is a page from before the option and is
    refused for every role (422, before the 403), because it would put the month back on the final sale price; and
    the "did an admin change the rule" test reads a missing base as the final sale price on both sides.
-   Owner 10-Oct-2026 midday (spec section 13.3), the rule's `method`. A rule that names one is on the new method:
-   a method the API does not know is refused (400), and so is a `min_multiple` that is not a number above 0; a
-   share or a base sent with it is neither asked for nor stored. A rule sent WITHOUT a method is an old-method
-   rule, checked and stored as before; sent to a month whose rule is on the new method it is a page from before
-   the release and is refused for every role (422, before the 403), because it would put the month back on the
-   discount share. Two rules are the same only when they are on the same method and agree on that method's
-   fields. The checks run in the API's order: the payload itself (400), then what it left out (422), then who
-   may change the rule (403). */
+   Owner 10-Oct-2026 midday (spec section 13.3), the rule's `method`. A rule that names one is by upsell: a method
+   the API does not know is refused (400); a share or a base sent with it is neither asked for nor stored. A rule
+   sent WITHOUT a method is an old-method rule, checked and stored as before; sent to a month whose rule is by
+   upsell (in either shape) it is a page from before that release and is refused for every role (422, before the
+   403), because it would put the month back on the discount share.
+   Owner 10-Oct-2026 afternoon (spec section 14.5), the rule's `min_upsell_pct`. A rule by upsell that holds the
+   key (whatever is in it) is by upsell %: the % must be a number (blank and null are refused), more than 0 and
+   less than 100 (400, naming the field), and a multiple, a share or a base sent with it is neither asked for nor
+   stored. A rule by upsell WITHOUT the key is one saved as a multiple, as a page loaded before this release sends
+   it: checked and stored exactly as that release did (its `min_multiple` a number above 0), and where the month's
+   rule is by upsell % it is refused for every role (422, before the 403), because it would put the month back on
+   a multiple. Two rules are the same only when they are the same shape and agree on that shape's fields, numbers
+   as numbers: a rule by multiple never equals one by %, not even 2 against 50. The checks run in the API's order:
+   the payload itself (400), then what it left out (422), then who may change the rule (403). */
 const isNumber = (value) => (typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')) && Number.isFinite(Number(value));
-const upsellFields = (rule) => ({ method: rule.method, enabled: rule.enabled === true, min_multiple: Number(rule.min_multiple),
+const upsellFields = (rule) => ({ shape: shapeOf(rule), enabled: rule.enabled === true, minimum: Number(shapeOf(rule) === 'C' ? rule.min_upsell_pct : rule.min_multiple),
     amounts: ['gold_plain', 'antique', 'diamond'].map((rate) => Number(rule[`amount_${rate}`])), mix: Object.keys(BILL_MIX).map((key) => rule.mix?.[key]), others_as: rule.others_as });
 const sameBillRule = (sent, stored) => {
     if (sent == null || stored == null) return sent == null && stored == null;
-    if (sent.method !== undefined || stored.method !== undefined) return isDeepStrictEqual(upsellFields(sent), upsellFields(stored));
+    if (sent.method !== undefined || stored.method !== undefined) return sent.method === stored.method && isDeepStrictEqual(upsellFields(sent), upsellFields(stored));
     return isDeepStrictEqual({ ...sent, base: baseOf(sent) }, { ...stored, base: baseOf(stored) });
 };
 const refusedSave = (config) => {
@@ -237,27 +303,35 @@ const refusedSave = (config) => {
     const sent = config.kittyBill;
     if (sent != null && sent.method !== undefined) {
         if (sent.method !== UPSELL) return invalid('method', `the method must be ${UPSELL}.`);
-        if (!isNumber(sent.min_multiple)) return invalid('min_multiple', 'minimum bill ÷ SLS must be a number.');
-        if (!(Number(sent.min_multiple) > 0)) return invalid('min_multiple', 'minimum bill ÷ SLS must be more than 0.');
+        if (sent.min_upsell_pct !== undefined) {
+            if (!isNumber(sent.min_upsell_pct)) return invalid('min_upsell_pct', 'minimum upsell % must be a number.');
+            if (!(Number(sent.min_upsell_pct) > 0)) return invalid('min_upsell_pct', 'minimum upsell % must be more than 0.');
+            if (!(Number(sent.min_upsell_pct) < 100)) return invalid('min_upsell_pct', 'minimum upsell % must be less than 100.');
+        } else {
+            if (!isNumber(sent.min_multiple)) return invalid('min_multiple', 'minimum bill ÷ SLS must be a number.');
+            if (!(Number(sent.min_multiple) > 0)) return invalid('min_multiple', 'minimum bill ÷ SLS must be more than 0.');
+        }
     } else if (sent != null && 'base' in sent && !Object.hasOwn(BILL_BASE, sent.base)) {
         return invalid('base', 'Bill value from must be final_price_with_tax or mrp_with_tax.');
     }
     if ((config.slabBasis === undefined && shareSaved) || (sent === undefined && data.kittyBill != null)) return notLoaded;
     if (sent != null && sent.method === undefined && isUpsell(data.kittyBill)) return notLoaded;
     if (sent != null && sent.method === undefined && !('base' in sent) && data.kittyBill?.base === 'mrp_with_tax') return notLoaded;
+    if (sent != null && sent.method !== undefined && sent.min_upsell_pct === undefined && data.kittyBill != null && shapeOf(data.kittyBill) === 'C') return notLoaded;
     if (sessionUser.role !== 'super_admin' && sent !== undefined && !sameBillRule(sent, data.kittyBill ?? null)) {
         return { status: 403, json: { code: 'KITTY_BILL_SUPER_ADMIN_ONLY', message: 'Only a Super admin can change the Kitty on bill rule.' } };
     }
     return null;
 };
-/* The config after a save the API accepts. A Super admin's rule is stored complete and normalised. On the new
-   method that is exactly the eight keys of 13.3, numbers as numbers, whatever else the payload carried. On the
-   old method it is the rule with its `base` (one sent without it is on the final sale price). Anyone else's save
-   keeps the stored rule exactly, no key added or dropped. */
+/* The config after a save the API accepts. A Super admin's rule is stored complete and normalised. By upsell %
+   that is exactly the eight keys of 14.1 in their order, numbers as numbers, whatever else the payload carried; as
+   a multiple, the eight keys of 13.3. On the old method it is the rule with its `base` (one sent without it is on
+   the final sale price). Anyone else's save keeps the stored rule exactly, no key added or dropped. */
 const storedRule = (sent) => {
     if (sent == null) return null;
     if (sent.method === undefined) return { ...sent, base: baseOf(sent) };
-    return { enabled: sent.enabled === true, method: UPSELL, min_multiple: Number(sent.min_multiple), amount_gold_plain: Number(sent.amount_gold_plain), amount_antique: Number(sent.amount_antique),
+    const minimum = sent.min_upsell_pct !== undefined ? { min_upsell_pct: Number(sent.min_upsell_pct) } : { min_multiple: Number(sent.min_multiple) };
+    return { enabled: sent.enabled === true, method: UPSELL, ...minimum, amount_gold_plain: Number(sent.amount_gold_plain), amount_antique: Number(sent.amount_antique),
         amount_diamond: Number(sent.amount_diamond), mix: Object.fromEntries(Object.keys(BILL_MIX).map((key) => [key, sent.mix?.[key]])), others_as: sent.others_as };
 };
 const savedConfig = (config) => {
@@ -368,98 +442,118 @@ try {
         'diamond+antique': 'Diamond + Antique', 'gold_plain+antique': 'Gold Plain + Antique', 'gold_plain+diamond+antique': 'Gold Plain + Diamond + Antique' };
     const RATE_LABEL = { gold_plain: 'Gold Plain', antique: 'Antique', diamond: 'Diamond' };
     const mixText = (rule) => Object.entries(MIX_LABEL).map(([mix, label]) => [label, `${RATE_LABEL[rule.mix[mix]]} · ₹${rule[`amount_${rule.mix[mix]}`]}`]);
-    /* ── Owner 10-Oct-2026 midday (spec section 13.4): what the checks read off the "Kitty on bill" section. ── */
-    /* The form of the "Rule and amounts" card: the six fields of the new method, in this order. */
-    const RULE_FIELDS = ['Rule', MULTIPLE_LABEL, 'Gold Plain bill ₹', 'Antique bill ₹', 'Diamond bill ₹', 'Others items'];
-    /* The same card as the text of a rule that is still stored on the old method: its seven values, as released. */
+    /* ── Owner 10-Oct-2026 midday and afternoon (spec sections 13.4 and 14.6): what the checks read off the "Kitty on
+       bill" section. ── */
+    /* The form of the "Rule and amounts" card: the six fields of the rule by upsell %, in this order. */
+    const RULE_FIELDS = ['Rule', PCT_LABEL, 'Gold Plain bill ₹', 'Antique bill ₹', 'Diamond bill ₹', 'Others items'];
+    /* The same card as the text of a rule saved as a multiple: its six values, as the release of midday showed them. */
+    const MULTIPLE_RULE_FIELDS = ['Rule', MULTIPLE_LABEL, 'Gold Plain bill ₹', 'Antique bill ₹', 'Diamond bill ₹', 'Others items'];
+    /* And as the text of a rule that is still stored on the old method: its seven values, as released. */
     const OLD_RULE_FIELDS = ['Rule', 'Min Kitty share %', 'Bill value from', 'Gold Plain bill ₹', 'Antique bill ₹', 'Diamond bill ₹', 'Others items'];
-    /* The card on the owner's screen (three columns): the two rows the specification names, and the three rows the
-       text of an old-method rule had there when it was released. */
+    /* The card on the owner's screen (three columns): the two rows the specification names (the same two for the six
+       values of a rule saved as a multiple), and the three rows the text of an old-method rule had there when it was
+       released. */
     const OWNER_ROWS = [RULE_FIELDS.slice(0, 3), RULE_FIELDS.slice(3)];
+    const MULTIPLE_OWNER_ROWS = [MULTIPLE_RULE_FIELDS.slice(0, 3), MULTIPLE_RULE_FIELDS.slice(3)];
     const OLD_OWNER_ROWS = [OLD_RULE_FIELDS.slice(0, 3), OLD_RULE_FIELDS.slice(3, 6), OLD_RULE_FIELDS.slice(6)];
-    /* The help line under a field of the form; no other field has one. */
-    const RULE_HELP = { [MULTIPLE_LABEL]: MULTIPLE_HELP, 'Gold Plain bill ₹': 'Also any other bill' };
+    /* The help line under a field of the form; no other field has one. Under "Min upsell %" it is the owner's own
+       formula with the report's column names (14.6). */
+    const RULE_HELP = { [PCT_LABEL]: PCT_HELP, 'Gold Plain bill ₹': 'Also any other bill' };
     const ruleCardOf = () => page.locator('#tgs-inc-bill-rule');
     const billFields = () => billSection().locator('input, select, textarea, [role="combobox"]').count();
-    /* "Min bill ÷ SLS" is found as a user finds it: the number field of that name. */
-    const multiple = () => billSection().getByRole('spinbutton', { name: MULTIPLE_LABEL, exact: true });
+    /* "Min upsell %" is found as a user finds it: the number field of that name. */
+    const upsellPct = () => billSection().getByRole('spinbutton', { name: PCT_LABEL, exact: true });
     const selectShown = async (name) => (await billSection().getByRole('combobox', { name, exact: true }).locator('.ax-select-value').innerText()).trim();
     const editedMark = (card) => page.locator(card).getByText('Edited · not saved', { exact: true }).count();
     /* The help or error line a control is described by (a field's id may be generated, so the line is found through its control). */
     const helpOf = async (control) => (await page.locator(`[id="${await control.getAttribute('aria-describedby')}"]`).innerText()).trim();
-    /* "Rule and amounts" as text. A rule on the new method: its six values, the multiple as the number that was
-       saved. A rule on the old method: the seven values the released page showed. */
-    const upsellText = (rule) => [['Rule', rule.enabled ? 'On' : 'Off'], [MULTIPLE_LABEL, String(rule.min_multiple)],
-        ['Gold Plain bill ₹', `₹${rule.amount_gold_plain}`], ['Antique bill ₹', `₹${rule.amount_antique}`], ['Diamond bill ₹', `₹${rule.amount_diamond}`],
+    /* "Rule and amounts" as text, in the shape the rule is stored in. By upsell %: its six values, "Min upsell %" the
+       number as it was saved with a % sign. Saved as a multiple: the six values the release of midday showed, the
+       multiple as the number that was saved. On the old method: the seven values the page before that showed. */
+    const amountsText = (rule) => [['Gold Plain bill ₹', `₹${rule.amount_gold_plain}`], ['Antique bill ₹', `₹${rule.amount_antique}`], ['Diamond bill ₹', `₹${rule.amount_diamond}`],
         ['Others items', rule.others_as === 'gold_plain' ? 'Count as Gold Plain' : 'Not counted']];
-    const ruleText = (rule) => [['Rule', rule.enabled ? 'On' : 'Off'], ['Min Kitty share %', `${rule.min_share_pct}%`], ['Bill value from', BILL_BASE[baseOf(rule)].label],
-        ['Gold Plain bill ₹', `₹${rule.amount_gold_plain}`], ['Antique bill ₹', `₹${rule.amount_antique}`], ['Diamond bill ₹', `₹${rule.amount_diamond}`],
-        ['Others items', rule.others_as === 'gold_plain' ? 'Count as Gold Plain' : 'Not counted']];
+    const upsellText = (rule) => [['Rule', rule.enabled ? 'On' : 'Off'], [PCT_LABEL, `${rule.min_upsell_pct}%`], ...amountsText(rule)];
+    const multipleText = (rule) => [['Rule', rule.enabled ? 'On' : 'Off'], [MULTIPLE_LABEL, String(rule.min_multiple)], ...amountsText(rule)];
+    const ruleText = (rule) => [['Rule', rule.enabled ? 'On' : 'Off'], ['Min Kitty share %', `${rule.min_share_pct}%`], ['Bill value from', BILL_BASE[baseOf(rule)].label], ...amountsText(rule)];
+    /* The words of each stored shape (14.6): its sentence, the caption under the summary tile's "On", its values as
+       text, and the names and owner's-screen rows of those values (for the measured card). */
+    const WORDS = {
+        A: { sentence: (rule) => billRuleSentence(rule.min_share_pct, baseOf(rule)), caption: (rule) => billTileCaption(rule.min_share_pct, baseOf(rule)), text: ruleText, fields: OLD_RULE_FIELDS, ownerRows: OLD_OWNER_ROWS },
+        B: { sentence: (rule) => multipleSentence(rule.min_multiple), caption: (rule) => multipleTileCaption(rule.min_multiple), text: multipleText, fields: MULTIPLE_RULE_FIELDS, ownerRows: MULTIPLE_OWNER_ROWS },
+        C: { sentence: (rule) => pctSentence(rule.min_upsell_pct), caption: (rule) => pctTileCaption(rule.min_upsell_pct), text: upsellText, fields: RULE_FIELDS, ownerRows: OWNER_ROWS } };
     /* A stored rule wherever the section shows it as text: its sentence, its values, the summary tile and its rate
-       table, all worded from the method the rule is stored on (13.4: read mode shows what is STORED). On the new
-       method the sentence and the tile name the multiple; on the old method they read as released, from the rule's
-       base (a rule stored without one is on the final sale price). A rule that is switched Off reads the Off
-       sentence and "Off" on the tile, and still shows its values. No field is left in the section. */
+       table, all worded from the shape the rule is stored in (14.6: read mode shows what is STORED, never the draft).
+       By upsell % the sentence and the tile name the %; saved as a multiple they name the multiple, as the release of
+       midday did; on the old method they read as released, from the rule's base (a rule stored without one is on
+       the final sale price). A rule that is switched Off reads the Off sentence and "Off" on the tile, and still
+       shows its values. No field is left in the section. */
     const assertRuleWords = async (rule, at) => {
-        const upsell = isUpsell(rule);
-        const sentence = !rule.enabled ? OFF_SENTENCE : upsell ? upsellSentence(rule.min_multiple) : billRuleSentence(rule.min_share_pct, baseOf(rule));
-        const caption = !rule.enabled ? null : upsell ? upsellTileCaption(rule.min_multiple) : billTileCaption(rule.min_share_pct, baseOf(rule));
-        assert.equal(await billSentence(), sentence, `${at}: the rule sentence`);
-        assert.deepEqual(await readValues(ruleCardOf()), upsell ? upsellText(rule) : ruleText(rule), `${at}: the rule as text`);
-        assert.deepEqual(await tile('Kitty on bill'), [rule.enabled ? 'On' : 'Off', caption], `${at}: the summary tile`);
+        const words = WORDS[shapeOf(rule)];
+        assert.equal(await billSentence(), rule.enabled ? words.sentence(rule) : OFF_SENTENCE, `${at}: the rule sentence`);
+        assert.deepEqual(await readValues(ruleCardOf()), words.text(rule), `${at}: the rule as text`);
+        assert.deepEqual(await tile('Kitty on bill'), [rule.enabled ? 'On' : 'Off', rule.enabled ? words.caption(rule) : null], `${at}: the summary tile`);
         assert.deepEqual(await mixRows(), mixText(rule), `${at}: which rate a bill gets`);
         assert.equal(await billFields(), 0, `${at}: a field is left in the Kitty on bill section`);
     };
-    /* The form never shows the two fields of the old method (13.4). */
+    /* The form never shows a field of an older shape (13.4, 14.6): neither of the two of the old method, nor "Min
+       bill ÷ SLS" with its help line. */
     const assertNoOldFields = async (at) => {
-        for (const gone of ['Min Kitty share %', 'Bill value from']) {
+        for (const gone of ['Min Kitty share %', 'Bill value from', MULTIPLE_LABEL]) {
             assert.equal(await ruleCardOf().getByText(gone, { exact: true }).count(), 0, `${at}: the form still shows "${gone}"`);
             assert.equal(await billSection().getByRole('combobox', { name: gone, exact: true }).count() + await billSection().getByRole('spinbutton', { name: gone, exact: true }).count(), 0, `${at}: the form still has the field "${gone}"`);
         }
-        assert.equal(await page.locator('#inc-bill-share').count(), 0, `${at}: the share field of the old method is still on the page`);
+        assert.equal(await billSection().getByText(RELEASED_MULTIPLE_HELP, { exact: true }).count(), 0, `${at}: the help line of "${MULTIPLE_LABEL}" is still in the form`);
+        for (const id of ['inc-bill-share', 'inc-bill-multiple']) assert.equal(await page.locator(`#${id}`).count(), 0, `${at}: #${id}, a field of an older shape, is still on the page`);
     };
-    /* The form of a Super admin showing `rule`, a rule on the new method: the six fields in their order, each with
-       the rule's value, "Min bill ÷ SLS" a number field with its help line, and the rate table. */
+    /* The form of a Super admin showing `rule`, a rule by upsell %: the six fields in their order, each with the
+       rule's value, "Min upsell %" a number field with the owner's formula as its help line (blank where Edit left
+       it for the Super admin to type), and the rate table. */
     const assertRuleForm = async (rule, at) => {
         assert.deepEqual(await ruleCardOf().locator('.ax-field-label').allInnerTexts(), RULE_FIELDS, `${at}: the six fields in their order`);
         await assertNoOldFields(at);
         assert.equal(await selectShown('Rule'), rule.enabled ? 'On' : 'Off', `${at}: Rule`);
-        assert.equal(await multiple().getAttribute('type'), 'number', `${at}: "${MULTIPLE_LABEL}" is not a number field`);
-        assert.equal(await multiple().inputValue(), String(rule.min_multiple), `${at}: ${MULTIPLE_LABEL}`);
-        assert.equal(await helpOf(multiple()), MULTIPLE_HELP, `${at}: the help line of "${MULTIPLE_LABEL}"`);
+        assert.equal(await upsellPct().getAttribute('type'), 'number', `${at}: "${PCT_LABEL}" is not a number field`);
+        assert.equal(await upsellPct().inputValue(), String(rule.min_upsell_pct), `${at}: ${PCT_LABEL}`);
+        assert.equal(await helpOf(upsellPct()), PCT_HELP, `${at}: the help line of "${PCT_LABEL}"`);
         for (const rate of ['gold_plain', 'antique', 'diamond']) assert.equal(await page.locator(`#inc-bill-amount-${rate}`).inputValue(), String(rule[`amount_${rate}`]), `${at}: the ${rate} amount`);
         assert.equal(await selectShown('Others items'), rule.others_as === 'gold_plain' ? 'Count as Gold Plain' : 'Not counted', `${at}: Others items`);
         assert.deepEqual(await mixRows(), mixText(rule), `${at}: which rate a bill gets`);
     };
-    /* A rule the page sent, against spec 13.3: exactly the eight keys of a new-method rule with the expected
-       values, numbers as numbers, and nothing of the old method in it. */
+    /* A rule the page sent, against spec 14.1 and 14.5: exactly the eight keys of a rule by upsell % with the
+       expected values, numbers as numbers, and nothing of an older shape in it. */
     const assertUpsellPayload = (sent, expected, at) => {
-        assert.deepEqual(sent, expected, `${at}: the PUT body must carry the complete rule on the new method, numbers as numbers`);
-        assert.deepEqual(Object.keys(sent).sort(), [...UPSELL_KEYS].sort(), `${at}: a new-method rule is exactly the eight keys of spec 13.3`);
+        assert.deepEqual(sent, expected, `${at}: the PUT body must carry the complete rule by upsell %, numbers as numbers`);
+        assert.deepEqual(Object.keys(sent).sort(), [...UPSELL_KEYS].sort(), `${at}: a rule by upsell % is exactly the eight keys of spec 14.1`);
         assert.equal(sent.method, UPSELL, `${at}: the method`);
-        for (const gone of ['min_share_pct', 'base']) assert.equal(gone in sent, false, `${at}: a rule on the new method was sent with ${gone}`);
+        assert.equal(typeof sent.min_upsell_pct, 'number', `${at}: "${PCT_LABEL}" was not sent as a number`);
+        for (const gone of ['min_multiple', 'min_share_pct', 'base']) assert.equal(gone in sent, false, `${at}: a rule by upsell % was sent with ${gone}`);
         assert.deepEqual(Object.keys(sent.mix).sort(), Object.keys(BILL_MIX).sort(), `${at}: the seven mixes`);
     };
     /* A rule a viewer who may not change it sent back: the rule as it was loaded, no key added, dropped or changed. */
     const assertReturnedAsLoaded = (sent, loaded, at) => {
         assert.deepEqual(sent, loaded, `${at}: the save must return the rule exactly as it was loaded`);
-        for (const key of ['method', 'min_multiple', 'min_share_pct', 'base']) assert.equal(key in sent, key in loaded, `${at}: the save ${key in sent ? 'added' : 'dropped'} ${key}`);
+        for (const key of ['method', 'min_upsell_pct', 'min_multiple', 'min_share_pct', 'base']) assert.equal(key in sent, key in loaded, `${at}: the save ${key in sent ? 'added' : 'dropped'} ${key}`);
     };
-    /* The section's one note about its method (13.4). `text` is on the page exactly once, whole, inside the section
-       and above the "Rule and amounts" card, and the other note is nowhere. With `text` null neither note is on the
-       page, and nothing above the cards speaks of an old or a new method. Returns the note as it is drawn. */
+    /* The section's one note about how its rule is stored (14.6). `text` is on the page exactly once, whole, inside
+       the section and above the "Rule and amounts" card, and no other note is anywhere: not the note of the old
+       method, not the note of a rule saved as a multiple (whatever multiple it names), not what saving stores, and
+       never the note of the release of midday. With `text` null none of them is on the page, and nothing above the
+       cards speaks of a method, a multiple or an upsell %. Returns the note as it is drawn. */
+    const MULTIPLE_NOTE_OPENS = "This month's rule is saved as a multiple of the SLS amount";
     const assertMethodNote = async (text, at) => {
-        for (const note of [OLD_METHOD_NOTE, MOVES_NOTE]) {
+        for (const note of [OLD_METHOD_NOTE, STORES_NOTE, RELEASED_MOVES_NOTE]) {
             const times = await page.getByText(note, { exact: true }).count();
             assert.equal(times, note === text ? 1 : 0, `${at}: the note "${note.slice(0, 44)}…" is on the page ${times} time(s)`);
         }
+        const ofMultiple = (await page.locator('p').filter({ hasText: MULTIPLE_NOTE_OPENS }).allInnerTexts()).map((note) => note.trim());
+        assert.deepEqual(ofMultiple, text?.startsWith(MULTIPLE_NOTE_OPENS) ? [text] : [], `${at}: the note of a rule saved as a multiple`);
         if (!text) {
             const above = await billSection().evaluate((section) => {
                 const copy = section.cloneNode(true);
                 for (const part of copy.querySelectorAll('details, .tgs-card')) part.remove();
                 return copy.textContent.replace(/\s+/g, ' ').trim();
             });
-            assert.equal(/\b(old|new) method\b/i.test(above), false, `${at}: the section speaks of a method above its cards: ${above}`);
+            assert.equal(/\b(old|new) method\b|as a multiple|as an upsell %/i.test(above), false, `${at}: the section speaks of how its rule is stored above its cards: ${above}`);
             return null;
         }
         const drawn = await billSection().getByText(text, { exact: true }).evaluate((note) => {
@@ -480,6 +574,16 @@ try {
             && drawn.bottom <= drawn.cardTop + 1, `${at}: the note is not whole, inside its section and above the "Rule and amounts" card: ${JSON.stringify(drawn)}`);
         return drawn;
     };
+    /* "How Kitty on bill works" as one line of text, and how it must open for each stored shape (14.6). The block
+       explains the upsell %, the only rule the form offers. While the stored rule is in an older shape and the
+       section is text, it opens with a line saying so (which rule it explains, and that the month is still on its
+       stored one: on the old method the line as released, for a rule saved as a multiple one that names the upsell %
+       and the multiple); otherwise it opens with its first fact. The words of that line are kept in the report. */
+    const helpText = async () => (await billSection().locator('details.rso-incentive-help').textContent()).replace(/\s+/g, ' ').trim();
+    const HELP_OPENS = {
+        A: /^How Kitty on bill works\s*This explains [^.]*\. This month's rule is still on the old [^.]*\.\s*A bill is one showroom \+ bill number/,
+        B: /^How Kitty on bill works\s*This explains [^.]*upsell %\. This month's rule is still saved as a multiple[^.]*\.\s*A bill is one showroom \+ bill number/,
+        C: /^How Kitty on bill works\s*A bill is one showroom \+ bill number/ };
     /* Images for the owner's review: the whole page (unless `whole` is false), then each part named in `parts` (file
        suffix → selector). The Shell scrolls inside .ax-screen-body, so the viewport is made as tall as the page for
        the shots, then put back. */
@@ -1189,19 +1293,21 @@ try {
     assert.equal('kittyBillLoaded' in lastSave.config, false, 'a screen-only marker reached the API');
 
     /* Edit: the rule is pre-filled with the owner's October values and switched Off, so it only needs switching on.
-       Owner 10-Oct-2026 midday (spec 13.4): the pre-fill is on the new method. The card has six fields, "Min bill ÷
-       SLS" (pre-filled with 2) where "Min Kitty share %" and "Bill value from" were, and neither of those two. A
-       pre-fill is not a change: nothing is marked edited, and the section has no note about a method. */
+       Owner 10-Oct-2026 afternoon (spec 14.1, 14.6): the pre-fill is a rule by upsell %. The card has six fields,
+       "Min upsell %" (pre-filled with the owner's 50, the owner's own formula under it) where the release of midday
+       had "Min bill ÷ SLS", and nothing of an older shape. A pre-fill is not a change: nothing is marked edited,
+       and the section has no note about how its rule is stored. */
     await assertMethodNote(null, 'a month with no rule, read');
     await edit().click(); await save().waitFor();
-    assert.deepEqual(await page.locator('#tgs-inc-bill-rule .ax-field-label').allInnerTexts(), ['Rule', 'Min bill ÷ SLS', 'Gold Plain bill ₹', 'Antique bill ₹', 'Diamond bill ₹', 'Others items']);
+    assert.deepEqual(await page.locator('#tgs-inc-bill-rule .ax-field-label').allInnerTexts(), ['Rule', 'Min upsell %', 'Gold Plain bill ₹', 'Antique bill ₹', 'Diamond bill ₹', 'Others items']);
     await assertRuleForm(upsellRule({ enabled: false }), 'the pre-fill of a month with no rule');
     assert.equal((await billSection().getByRole('combobox', { name: 'Rule', exact: true }).innerText()).trim(), 'Off');
     for (const [id, value] of [['inc-bill-amount-gold_plain', '25'], ['inc-bill-amount-antique', '50'], ['inc-bill-amount-diamond', '100']]) {
         assert.equal(await page.locator(`#${id}`).inputValue(), value, `pre-filled ${id}`);
     }
-    assert.equal(await multiple().inputValue(), '2', 'the pre-fill of a month with no rule is not at 2 times the SLS amount');
-    assert.equal(await helpOf(multiple()), 'Invoice amount ÷ SLS paid');
+    assert.equal(await upsellPct().inputValue(), '50', 'the pre-fill of a month with no rule is not at an upsell of 50%');
+    assert.equal(await helpOf(upsellPct()), '(Invoice_Amt − SLS) ÷ Invoice_Amt');
+    assert.equal(await billSection().getByText('Min bill ÷ SLS', { exact: false }).count(), 0, '"Min bill ÷ SLS" is still in the Kitty on bill section of a month with no rule');
     assert.equal((await billSection().getByRole('combobox', { name: 'Others items', exact: true }).innerText()).trim(), 'Not counted');
     assert.equal((await page.locator('#inc-bill-amount-gold_plain-help').innerText()).trim(), 'Also any other bill');
     assert.deepEqual(await mixRows(), mixText(upsellRule()));
@@ -1230,60 +1336,76 @@ try {
     assert.match((await page.locator('#tgx-inc-slabs details.rso-incentive-help').textContent()).replace(/\s+/g, ' '), /Slab picked by can be Showroom share % instead: .*showroom's total sale/);
 
     /* Kitty on bill: switch it On, change one amount and one "Paid as" row (the options show the amounts as typed).
-       The rule is made from the pre-fill, so it is saved on the new method (owner 10-Oct-2026 midday). */
+       The rule is made from the pre-fill, so it is saved by upsell % (owner 10-Oct-2026 afternoon). */
     await choose('Rule', 'On'); await page.locator('#inc-bill-amount-diamond').fill('150');
     await choose('Gold Plain + Diamond paid as', 'Diamond · ₹150');
     const savedRule = upsellRule({ amount_diamond: 150, mix: { ...BILL_MIX, 'gold_plain+diamond': 'diamond' } });
     assert.deepEqual(await mixRows(), mixText(savedRule));
-    /* A blank "Min bill ÷ SLS", 0 (which would pay every bill that has any SLS on it) or less blocks the save and
-       takes focus: the multiple must be a number above 0 (spec 13.3). */
-    for (const [typed, message] of [['', 'Enter a number.'], ['0', 'Enter more than 0.'], ['-1', 'Enter more than 0.']]) {
+    /* "Min upsell %" must be a number more than 0 and less than 100 (spec 14.6). A blank value, 0 (at which a bill
+       with no upsell at all would be paid) or less, and 100 (which no bill with an SLS amount can reach) or more
+       each block the save on the field, which takes focus, before anything is sent. */
+    for (const [typed, message] of [['', 'Enter a number.'], ['0', 'Enter more than 0.'], ['-1', 'Enter more than 0.'], ['100', 'Enter less than 100.'], ['150', 'Enter less than 100.']]) {
         const before = saves();
-        await multiple().fill(typed); await save().click();
+        await upsellPct().fill(typed); await save().click();
         await ruleCardOf().locator('.ax-field-error', { hasText: message }).waitFor();
-        await page.waitForFunction((field) => document.activeElement === field, await multiple().elementHandle());
-        assert.equal(await helpOf(multiple()), message, `the line under "Min bill ÷ SLS" after "${typed}" was typed`);
-        assert.equal(saves(), before, `a multiple of "${typed}" was sent to the API`);
+        await page.waitForFunction((field) => document.activeElement === field, await upsellPct().elementHandle());
+        assert.equal(await helpOf(upsellPct()), message, `the line under "Min upsell %" after "${typed}" was typed`);
+        assert.equal(saves(), before, `an upsell % of "${typed}" was sent to the API`);
     }
-    await multiple().fill('2'); await save().click(); await edit().waitFor();
+    /* The two ends that are allowed are not refused: just above 0 and just below 100 leave no error line. */
+    for (const typed of ['0.01', '99.99']) {
+        await upsellPct().fill(typed);
+        const before = saves();
+        await save().click(); await edit().waitFor();
+        assert.equal(saves(), before + 1, `an upsell % of ${typed} was not sent`);
+        assert.equal(lastSave.config.kittyBill.min_upsell_pct, Number(typed), `an upsell % of ${typed} was sent as ${JSON.stringify(lastSave.config.kittyBill.min_upsell_pct)}`);
+        await edit().click(); await save().waitFor();
+    }
+    await upsellPct().fill('50'); await save().click(); await edit().waitFor();
     assert.deepEqual(lastSave.config.slabBasis, { diamond: 'showroom_share', antique: 'own_target' });
     assertUpsellPayload(lastSave.config.kittyBill, savedRule, 'a rule made from the pre-fill');
-    assert.deepEqual(lastSave.config.kittyBill, { enabled: true, method: 'sls_upsell', min_multiple: 2, amount_gold_plain: 25, amount_antique: 50, amount_diamond: 150,
-        mix: { ...BILL_MIX, 'gold_plain+diamond': 'diamond' }, others_as: 'ignore' }, 'the PUT body is not the rule of spec 13.3');
+    assert.deepEqual(lastSave.config.kittyBill, { enabled: true, method: 'sls_upsell', min_upsell_pct: 50, amount_gold_plain: 25, amount_antique: 50, amount_diamond: 150,
+        mix: { ...BILL_MIX, 'gold_plain+diamond': 'diamond' }, others_as: 'ignore' }, 'the PUT body is not the rule of spec 14.1');
+    assert.deepEqual(Object.keys(data.kittyBill), UPSELL_KEYS, 'the mock did not store the rule in the key order of spec 14.1');
 
-    /* Read mode: the choice and the saved rule as text, with no field left in the section. The rule is on the new
-       method: its sentence, its "Min bill ÷ SLS" as the number that was saved and the tile's caption say so (the
-       words of spec section 13.4), and there is no note. */
+    /* Read mode: the choice and the saved rule as text, with no field left in the section. The rule is by upsell %:
+       its sentence, its "Min upsell %" as the number that was saved with a % sign, and the tile's caption say so
+       (the words of spec section 14.6), and there is no note. */
     assert.equal(await thresholdHeader('diamond'), '≥ Showroom share');
     assert.equal(await slabCard('diamond').locator('tbody td[data-label="≥ Showroom share"]').count(), 5);
     assert.deepEqual(await readValues(slabCard('diamond')), [['Slab picked by', 'Showroom share %']]);
     assert.equal(await thresholdHeader('antique'), '≥ Achievement');
     assert.deepEqual(await readValues(slabCard('antique')), [['Slab picked by', "RSO's own target %"]]);
     assert.equal(await billFields(), 0, 'read mode keeps a field in the Kitty on bill section');
-    assert.equal(await billSentence(), 'A bill earns a flat amount when its invoice amount is 2 times the SLS amount paid on it, or more.');
+    assert.equal(await billSentence(), 'A bill earns a flat amount when its upsell, (invoice amount − SLS paid) ÷ invoice amount, is 50% or more.');
     assert.deepEqual(await readValues(ruleCardOf()),
-        [['Rule', 'On'], ['Min bill ÷ SLS', '2'], ['Gold Plain bill ₹', '₹25'], ['Antique bill ₹', '₹50'], ['Diamond bill ₹', '₹150'], ['Others items', 'Not counted']]);
+        [['Rule', 'On'], ['Min upsell %', '50%'], ['Gold Plain bill ₹', '₹25'], ['Antique bill ₹', '₹50'], ['Diamond bill ₹', '₹150'], ['Others items', 'Not counted']]);
     assert.deepEqual(await mixRows(), mixText(savedRule));
-    assert.deepEqual(await tile('Kitty on bill'), ['On', 'Bill ≥ 2 × SLS']);
+    assert.deepEqual(await tile('Kitty on bill'), ['On', 'Upsell ≥ 50%']);
     await assertRuleWords(savedRule, 'the rule made from the pre-fill, saved');
-    await assertMethodNote(null, 'a rule saved on the new method');
-    /* Owner 10-Oct-2026 midday (spec section 13.4): the block "How Kitty on bill works" is rewritten for the new
-       method. Both amounts come from the Payment-Wise Collection report (its columns SLS and Invoice_Amt); a bill
-       qualifies at "Min bill ÷ SLS" times the SLS amount; the example is two of the owner's own rows (invoices 6851
-       and 6874: ₹84,930 on an SLS of ₹40,000 is 2.12 times, ₹54,321 on ₹54,321 is 1 time); the rate comes from the
-       sale lines of the same bill number and the rate table; a bill whose sale lines are not found pays nobody. */
-    const billHelp = (await billSection().locator('details.rso-incentive-help').textContent()).replace(/\s+/g, ' ');
-    assert.match(billHelp, /How Kitty on bill works/);
-    for (const fact of [/Payment-Wise Collection report \(its columns SLS and Invoice_Amt\)/, /at least ["“]?Min bill ÷ SLS["”]? times the SLS amount/,
-        /SLS ₹40,000 on a bill of ₹84,930 qualifies \(2\.12 times\)/, /SLS ₹54,321 on a bill of ₹54,321 does not \(1 time\)/,
-        /comes from the sale lines of the same bill number/, /Which rate a bill gets/, /A bill with SLS whose sale lines are not found pays nobody/i]) {
-        assert.match(billHelp, fact, `the help does not explain the new method: ${billHelp}`);
-    }
+    await assertMethodNote(null, 'a rule saved by upsell %');
+    /* Owner 10-Oct-2026 afternoon (spec section 14.6): the block "How Kitty on bill works" is rewritten for the
+       upsell %. Both amounts come from the Payment-Wise Collection report (its columns SLS and Invoice_Amt); the
+       upsell % is (Invoice_Amt − SLS) ÷ Invoice_Amt and a bill qualifies when that is "Min upsell %" or more; the
+       example is two of the owner's own rows (invoices 6851 and 6874: SLS ₹40,000 on a bill of ₹84,930 is an upsell
+       of ₹44,930, 52.90%, and qualifies; ₹54,321 on ₹54,321 is 0% and does not); a bill with no SLS amount is not
+       counted; a bill is one showroom + bill number, so the same number in two showrooms is two bills; the rate
+       comes from the sale lines of the same showroom and bill number and the rate table; a bill whose sale lines
+       are not found pays nobody. This month's rule is by upsell %, so the block opens with its first fact. */
+    const HELP_FACTS = [/Payment-Wise Collection report \(its columns SLS and Invoice_Amt\)/, /upsell % is \(Invoice_Amt − SLS\) ÷ Invoice_Amt/, /qualifies when that is ["“]?Min upsell %["”]? or more/,
+        /SLS ₹40,000 on a bill of ₹84,930 is an upsell of ₹44,930, 52\.90%, and qualifies/, /SLS ₹54,321 on a bill of ₹54,321 is 0% and does not/, /A bill with no SLS amount is not counted/i,
+        /bill is one showroom \+ bill number, so the same number in two showrooms is two bills/, /comes from the sale lines of the same showroom and bill number/, /Which rate a bill gets/,
+        /A bill with SLS whose sale lines are not found pays nobody/i];
+    const billHelp = await helpText();
+    assert.match(billHelp, /^How Kitty on bill works/);
+    for (const fact of HELP_FACTS) assert.match(billHelp, fact, `the help does not explain the upsell %: ${billHelp}`);
+    assert.match(billHelp, HELP_OPENS.C, `the help of a month whose rule is by upsell % does not open with its first fact: ${billHelp.slice(0, 200)}`);
     assert.match(billHelp, /scaled by the scorecard payout %/);
-    /* What explained the old method is gone: the two report columns and the draw bill of section 12, and the
-       ₹1,00,000 bill that needed ₹50,000 of Kitty. */
-    for (const gone of ['MRPWITHTAX', 'FINALSALEPRICEWITHTAX', '₹80,336', '₹50,000 of Kitty']) {
-        assert.equal(billHelp.includes(gone), false, `the help still explains the old method ("${gone}"): ${billHelp}`);
+    /* What explained an older rule is gone: the multiple of the release of midday ("Min bill ÷ SLS", "2.12 times",
+       "1 time"), the two report columns and the draw bill of section 12, and the ₹1,00,000 bill that needed ₹50,000
+       of Kitty. */
+    for (const gone of ['Min bill ÷ SLS', 'times the SLS amount', '2.12 times', '(1 time)', 'MRPWITHTAX', 'FINALSALEPRICEWITHTAX', '₹80,336', '₹50,000 of Kitty']) {
+        assert.equal(billHelp.includes(gone), false, `the help still explains an older rule ("${gone}"): ${billHelp}`);
     }
     /* Second round (owner 9-Oct-2026): the amount is shared equally between the RSOs on the bill; it no longer goes to the one who sold the most. */
     assert.match(billHelp, /shared equally between the RSOs who sold on that bill: when two RSOs sold on a bill that earns ₹25, each gets ₹12\.50/);
@@ -1298,119 +1420,162 @@ try {
     await assertRuleWords({ ...savedRule, enabled: false }, 'a rule switched Off');
     await checkAccessibility(page, 'rso incentive rule switched Off 1440', report.accessibility);
     report.checks.push({ tagNumberWording: 'pass', oldMonthSavedUnchanged: 'pass', billPrefillSwitchedOff: 'pass', slabPickedByNamesFollow: 'pass', kittyAndCollectionHaveNoChoice: 'pass',
-        blankZeroOrNegativeMultipleBlocksSave: 'pass', putCarriesBasisAndCompleteRule: 'pass', readModeShowsSavedRule: 'pass', summaryTileOn: 'pass', ruleOffIsStoredNotCleared: 'pass', billHelpSaysSharedEqually: 'pass',
-        billPrefillIsOnTheNewMethod: 'pass', billFormHasSixFields: 'pass', billHelpExplainsTheNewMethodWithTheOwnersRows: 'pass' });
+        blankZeroNegativeAnd100OrMoreUpsellPctBlockSave: ['', '0', '-1', '100', '150'], upsellPctJustInsideItsLimitsIsSaved: ['0.01', '99.99'], putCarriesBasisAndCompleteRule: 'pass', readModeShowsSavedRule: 'pass',
+        summaryTileOn: 'Upsell ≥ 50%', ruleOffIsStoredNotCleared: 'pass', billHelpSaysSharedEqually: 'pass',
+        billPrefillIsByUpsellPctAt50: 'pass', billFormHasSixFieldsWithMinUpsellPct: 'pass', billHelpExplainsTheUpsellPctWithTheOwnersRows: 'pass' });
 
-    /* ── Owner 10-Oct-2026 midday (spec section 13): a month whose stored rule is on the NEW method, as a Super
-       admin. Read mode shows what is stored: the sentence with the multiple, the six values ("Min bill ÷ SLS" is the
-       number as it was saved, 2.5 here) and "Bill ≥ 2.5 × SLS" under the tile, with no note. Edit shows the six
-       fields with those values and has nothing to convert: nothing is marked edited. Changing "Min bill ÷ SLS" marks
-       that card edited (the rate table is not), and the save sends the rule in the shape of 13.3: exactly its eight
-       keys, numbers as numbers, neither min_share_pct nor base. Saving anything else returns the rule as stored. ── */
-    const storedNew = upsellRule({ min_multiple: 2.5, amount_gold_plain: 30, amount_antique: 60, amount_diamond: 120, mix: { ...BILL_MIX, 'diamond+antique': 'antique' }, others_as: 'gold_plain' });
-    data = october({ kittyBill: storedNew }); await page.goto(url); await edit().waitFor();
-    await assertRuleWords(storedNew, 'a rule stored on the new method, read');
-    assert.equal(await billSentence(), 'A bill earns a flat amount when its invoice amount is 2.5 times the SLS amount paid on it, or more.');
-    assert.deepEqual(await tile('Kitty on bill'), ['On', 'Bill ≥ 2.5 × SLS']);
-    await assertMethodNote(null, 'a rule stored on the new method, read');
+    /* ── Owner 10-Oct-2026 afternoon (spec section 14): a month whose stored rule is by UPSELL % (shape C), as a
+       Super admin. Read mode shows what is stored: the sentence with the %, the six values ("Min upsell %" is the
+       number as it was saved with a % sign, 62.5% here, never rounded) and "Upsell ≥ 62.5%" under the tile, with no
+       note. Edit shows the six fields with those values and has nothing to convert: nothing is marked edited.
+       Changing "Min upsell %" marks that card edited (the rate table is not), and the save sends the rule in the
+       shape of 14.1: exactly its eight keys, numbers as numbers, no min_multiple, min_share_pct or base. Saving
+       anything else returns the rule as stored. ── */
+    const storedPct = upsellRule({ min_upsell_pct: 62.5, amount_gold_plain: 30, amount_antique: 60, amount_diamond: 120, mix: { ...BILL_MIX, 'diamond+antique': 'antique' }, others_as: 'gold_plain' });
+    data = october({ kittyBill: storedPct }); await page.goto(url); await edit().waitFor();
+    await assertRuleWords(storedPct, 'a rule stored by upsell %, read');
+    assert.equal(await billSentence(), 'A bill earns a flat amount when its upsell, (invoice amount − SLS paid) ÷ invoice amount, is 62.5% or more.');
+    assert.deepEqual((await readValues(ruleCardOf()))[1], ['Min upsell %', '62.5%']);
+    assert.deepEqual(await tile('Kitty on bill'), ['On', 'Upsell ≥ 62.5%']);
+    await assertMethodNote(null, 'a rule stored by upsell %, read');
     await edit().click(); await save().waitFor();
-    await assertRuleForm(storedNew, 'a rule stored on the new method, Edit');
-    await assertMethodNote(null, 'a rule stored on the new method, Edit');
-    assert.equal(await unsavedShown(), false, 'Edit on a month whose rule is already on the new method counts as an unsaved change');
-    for (const card of ['#tgs-inc-bill-rule', '#tgs-inc-bill-mix']) assert.equal(await editedMark(card), 0, `Edit on a month whose rule is already on the new method marks ${card} edited`);
-    await multiple().fill('3');
-    assert.equal(await editedMark('#tgs-inc-bill-rule'), 1, 'changing "Min bill ÷ SLS" does not mark "Rule and amounts" edited');
-    assert.equal(await editedMark('#tgs-inc-bill-mix'), 0, 'changing "Min bill ÷ SLS" marks the rate table edited');
-    /* Measured, not asserted (13.4 words the tile for read mode only): what the tile shows while the draft differs. */
-    report.observations.push({ what: 'The "Kitty on bill" tile while "Min bill ÷ SLS" is changed from 2.5 to 3 and not yet saved', tile: await tile('Kitty on bill') });
-    const savesBeforeMultiple = saves();
+    await assertRuleForm(storedPct, 'a rule stored by upsell %, Edit');
+    await assertMethodNote(null, 'a rule stored by upsell %, Edit');
+    assert.equal(await unsavedShown(), false, 'Edit on a month whose rule is already by upsell % counts as an unsaved change');
+    for (const card of ['#tgs-inc-bill-rule', '#tgs-inc-bill-mix']) assert.equal(await editedMark(card), 0, `Edit on a month whose rule is already by upsell % marks ${card} edited`);
+    await upsellPct().fill('60');
+    assert.equal(await editedMark('#tgs-inc-bill-rule'), 1, 'changing "Min upsell %" does not mark "Rule and amounts" edited');
+    assert.equal(await editedMark('#tgs-inc-bill-mix'), 0, 'changing "Min upsell %" marks the rate table edited');
+    /* Measured, not asserted (14.6 words the tile for read mode only): what the tile shows while the draft differs. */
+    report.observations.push({ what: 'The "Kitty on bill" tile while "Min upsell %" is changed from 62.5 to 60 and not yet saved', tile: await tile('Kitty on bill') });
+    const savesBeforePct = saves();
     await save().click(); await edit().waitFor();
-    assert.equal(saves(), savesBeforeMultiple + 1);
-    assertUpsellPayload(lastSave.config.kittyBill, { ...storedNew, min_multiple: 3 }, 'a changed "Min bill ÷ SLS"');
+    assert.equal(saves(), savesBeforePct + 1);
+    assertUpsellPayload(lastSave.config.kittyBill, { ...storedPct, min_upsell_pct: 60 }, 'a changed "Min upsell %"');
     assert.deepEqual(lastSave.config.slabBasis, { diamond: 'showroom_share', antique: 'showroom_share' });
-    await assertRuleWords({ ...storedNew, min_multiple: 3 }, 'after changing "Min bill ÷ SLS" and saving');
-    await assertMethodNote(null, 'after changing "Min bill ÷ SLS" and saving');
-    data = october({ kittyBill: storedNew }); await page.goto(url); await edit().click(); await save().waitFor();
+    await assertRuleWords({ ...storedPct, min_upsell_pct: 60 }, 'after changing "Min upsell %" and saving');
+    await assertMethodNote(null, 'after changing "Min upsell %" and saving');
+    data = october({ kittyBill: storedPct }); await page.goto(url); await edit().click(); await save().waitFor();
     await page.locator('#inc-negative-cut').fill('14'); await save().click(); await edit().waitFor();
-    assertUpsellPayload(lastSave.config.kittyBill, storedNew, 'another change on a month whose rule is on the new method');
+    assertUpsellPayload(lastSave.config.kittyBill, storedPct, 'another change on a month whose rule is by upsell %');
     assert.equal(Number(data.settings.kitty_negative_deduct_pct), 14);
-    await assertRuleWords(storedNew, 'a rule stored on the new method, after another change was saved');
-    /* A rule stored on the new method and switched Off reads Off, with its values. */
+    await assertRuleWords(storedPct, 'a rule stored by upsell %, after another change was saved');
+    /* A rule stored by upsell % and switched Off reads Off, with its values. */
     data = october({ kittyBill: upsellRule({ enabled: false }) }); await page.goto(url); await edit().waitFor();
-    await assertRuleWords(upsellRule({ enabled: false }), 'a rule stored on the new method and switched Off, read');
-    await assertMethodNote(null, 'a rule stored on the new method and switched Off, read');
-    /* A new-method rule with no multiple (the API stores none; a row written by hand could hold one). The words
-       for it are not the specification's, so they are kept in the report and only the page's standing rule is
-       asserted: a missing figure is a word, never a number made up on the page. */
-    data = october({ kittyBill: upsellRule({ min_multiple: null }) }); await page.goto(url); await edit().waitFor();
-    const noMultiple = { sentence: await billSentence(), value: (await readValues(ruleCardOf())).find(([label]) => label === MULTIPLE_LABEL)?.[1] ?? null, tile: await tile('Kitty on bill') };
-    report.observations.push({ what: 'A rule on the new method stored without its multiple, as text', ...noMultiple });
+    await assertRuleWords(upsellRule({ enabled: false }), 'a rule stored by upsell % and switched Off, read');
+    await assertMethodNote(null, 'a rule stored by upsell % and switched Off, read');
+    /* A rule by upsell % with no %, and a rule saved as a multiple with no multiple (the API stores neither; a row
+       written by hand could hold one). The words for them are not the specification's, so they are kept in the
+       report and only the page's standing rule is asserted: a missing figure is a word, never a number made up on
+       the page. */
+    data = october({ kittyBill: upsellRule({ min_upsell_pct: null }) }); await page.goto(url); await edit().waitFor();
+    const noPct = { sentence: await billSentence(), value: (await readValues(ruleCardOf())).find(([label]) => label === PCT_LABEL)?.[1] ?? null, tile: await tile('Kitty on bill') };
+    report.observations.push({ what: 'A rule by upsell % stored without its %, as text', ...noPct });
+    assert.equal(/undefined|null|NaN|\b0% or more| is % or more/.test(noPct.sentence), false, `a rule with no upsell % reads: ${noPct.sentence}`);
+    assert.ok(noPct.value && !/^(0|undefined|null|NaN)?%?$/.test(noPct.value), `"Min upsell %" of a rule with no % reads ${JSON.stringify(noPct.value)}`);
+    assert.equal(/undefined|null|NaN|≥ 0%|≥ +%/.test(noPct.tile[1] ?? ''), false, `the tile of a rule with no upsell % reads ${JSON.stringify(noPct.tile)}`);
+    await assertMethodNote(null, 'a rule by upsell % stored without its %, read');
+    data = october({ kittyBill: multipleRule({ min_multiple: null }) }); await page.goto(url); await edit().waitFor();
+    const noMultiple = { sentence: await billSentence(), value: (await readValues(ruleCardOf())).find(([label]) => label === MULTIPLE_LABEL)?.[1] ?? null, tile: await tile('Kitty on bill'),
+        note: (await page.locator('p').filter({ hasText: MULTIPLE_NOTE_OPENS }).allInnerTexts()).map((note) => note.trim()) };
+    report.observations.push({ what: 'A rule saved as a multiple stored without its multiple, as text', ...noMultiple });
     assert.equal(/undefined|null|NaN|\b0 times| is times/.test(noMultiple.sentence), false, `a rule with no multiple reads: ${noMultiple.sentence}`);
     assert.ok(noMultiple.value && !/^(0|undefined|null|NaN)$/.test(noMultiple.value), `"Min bill ÷ SLS" of a rule with no multiple reads ${JSON.stringify(noMultiple.value)}`);
     assert.equal(/undefined|null|NaN|≥ 0 ×|≥ +×/.test(noMultiple.tile[1] ?? ''), false, `the tile of a rule with no multiple reads ${JSON.stringify(noMultiple.tile)}`);
+    assert.equal(noMultiple.note.length, 1, `a rule saved as a multiple with no multiple has ${noMultiple.note.length} notes about it`);
+    assert.equal(/undefined|null|NaN|≥ 0 ×|≥ +×/.test(noMultiple.note[0]), false, `the note of a rule with no multiple reads: ${noMultiple.note[0]}`);
 
-    /* ── Spec 13.4: a month whose stored rule is still on the OLD method, as a Super admin (one stored without a
-       base, one on MRP, one switched Off). Read mode is what the released page showed for it (its sentence, "Min
-       Kitty share %", "Bill value from", the tile caption) plus one note above the card. Pressing Edit turns the
-       DRAFT into a new-method rule: the six fields, with the rule's switch, its three amounts, its rate table and
-       its Others choice kept and the multiple 2; the note then says what saving does, and the section counts as
-       edited at once (it is: saving changes the rule). Cancel puts the stored rule back and sends nothing. Save
-       stores the new method: the rule goes without min_share_pct and without base, read mode then shows the new
-       method with no note, and the next Edit has nothing to convert. ── */
-    const oldMonths = [
-        { name: 'a rule stored without a base', stored: billRule({ amount_gold_plain: 30, amount_antique: 60, amount_diamond: 120, mix: { ...BILL_MIX, 'diamond+antique': 'antique' }, others_as: 'gold_plain' }) },
-        { name: 'a rule stored on MRP', stored: billRule({ min_share_pct: 62.5, base: 'mrp_with_tax' }) },
-        { name: 'a rule stored switched Off', stored: billRule({ enabled: false, amount_diamond: 150, base: 'final_price_with_tax' }) },
+    /* ── Spec 14.6: a month whose stored rule is in an OLDER shape, as a Super admin. Three saved as a multiple by
+       the release of midday (shape B: at the owner's 2, at 2.5, and at 2 switched Off), and three still on the old
+       method (shape A: one stored without a base, one on MRP, one switched Off). Read mode is exactly what the page
+       that saved the rule showed for it (its sentence, its values, its tile caption) plus ONE note above the card
+       that says which
+       shape it is in, and the help block opens by saying that it explains the upsell %. Pressing Edit turns the
+       DRAFT into a rule by upsell %: the six fields, with the rule's switch, its three amounts, its rate table and
+       its Others choice kept. "Min upsell %" is 50 for a rule on the old method and for one saved at a multiple of
+       exactly 2; for any other multiple it is BLANK, for the Super admin to type (nothing is converted by
+       arithmetic), and Save is refused on the field until it is typed. The note then says what saving stores, and
+       the section counts as edited at once (it is: saving changes the stored rule). Cancel puts the stored rule
+       back and sends nothing. Save stores shape C: the rule goes with min_upsell_pct and without min_multiple,
+       min_share_pct or base, read mode then shows the rule by upsell % with no note, and the next Edit has nothing
+       to convert. ── */
+    const olderMonths = [
+        { name: 'a rule saved as a multiple of 2', stored: multipleRule({ amount_gold_plain: 30, amount_antique: 60, amount_diamond: 120, mix: { ...BILL_MIX, 'diamond+antique': 'antique' }, others_as: 'gold_plain' }) },
+        { name: 'a rule saved as a multiple of 2.5', stored: multipleRule({ min_multiple: 2.5, amount_diamond: 150 }), typed: '60' },
+        { name: 'a rule saved as a multiple of 2 and switched Off', stored: multipleRule({ enabled: false, amount_antique: 75 }) },
+        { name: 'a rule stored on the old method without a base', stored: billRule({ amount_gold_plain: 30, amount_antique: 60, amount_diamond: 120, mix: { ...BILL_MIX, 'diamond+antique': 'antique' }, others_as: 'gold_plain' }) },
+        { name: 'a rule stored on the old method on MRP', stored: billRule({ min_share_pct: 62.5, base: 'mrp_with_tax' }) },
+        { name: 'a rule stored on the old method and switched Off', stored: billRule({ enabled: false, amount_diamond: 150, base: 'final_price_with_tax' }) },
     ];
+    assert.deepEqual(olderMonths.map(({ stored }) => [shapeOf(stored), convertedRule(stored).min_upsell_pct]), [['B', 50], ['B', BLANK], ['B', 50], ['A', 50], ['A', 50], ['A', 50]],
+        'the months of this check are not the shapes of spec 14.6 with what Edit pre-fills for each');
     const movedMonths = [];
-    /* How the block "How Kitty on bill works" opens (its heading and first words). Kept in the report, not asserted:
-       13.4 words the block for the new method only, and on 10-Oct-2026 the page gained a first line for a month
-       whose rule is still on the old one. */
-    const helpOpening = async () => (await billSection().locator('details.rso-incentive-help').textContent()).replace(/\s+/g, ' ').trim().slice(0, 170);
-    for (const { name, stored } of oldMonths) {
+    /* How the block "How Kitty on bill works" opens (its heading and first words), kept in the report as it reads. */
+    const helpOpening = async () => (await helpText()).slice(0, 190);
+    for (const { name, stored, typed } of olderMonths) {
         const converted = convertedRule(stored);
+        const note = storedNote(stored);
+        const blank = converted.min_upsell_pct === BLANK;
+        assert.equal(blank, typed !== undefined, `${name}: a % is typed exactly where Edit leaves it blank`);
         data = october({ kittyBill: stored }); await page.goto(url); await edit().waitFor();
         const loaded = data;
         await assertRuleWords(stored, `${name}, read`);
-        await assertMethodNote(OLD_METHOD_NOTE, `${name}, read`);
+        await assertMethodNote(note, `${name}, read`);
         const helpOpensWith = { read: await helpOpening() };
+        assert.match(await helpText(), HELP_OPENS[shapeOf(stored)], `${name}, read: the help does not open by saying which rule it explains: ${helpOpensWith.read}`);
+        for (const fact of HELP_FACTS) assert.match(await helpText(), fact, `${name}, read: the help does not explain the upsell %`);
         await edit().click(); await save().waitFor();
         await assertRuleForm(converted, `${name}, Edit`);
-        await assertMethodNote(MOVES_NOTE, `${name}, Edit`);
+        await assertMethodNote(STORES_NOTE, `${name}, Edit`);
         assert.equal(await unsavedShown(), true, `${name}: pressing Edit does not count the section as edited`);
         assert.equal(await editedMark('#tgs-inc-bill-rule'), 1, `${name}: pressing Edit does not mark "Rule and amounts" edited`);
         assert.equal(await editedMark('#tgs-inc-bill-mix'), 0, `${name}: pressing Edit marks the rate table edited, which it did not change`);
         const tileWhileEditing = await tile('Kitty on bill');
         helpOpensWith.editing = await helpOpening();
+        assert.match(await helpText(), HELP_OPENS.C, `${name}, Edit: the help still says the month is on its stored rule while the form is open: ${helpOpensWith.editing}`);
         const sentBefore = saves();
+        if (blank) {
+            /* Nothing was worked out from the multiple: the field is empty, and Save is refused on it. */
+            assert.equal(await upsellPct().inputValue(), '', `${name}: Edit put a figure into "Min upsell %"`);
+            await save().click();
+            await ruleCardOf().locator('.ax-field-error', { hasText: 'Enter a number.' }).waitFor();
+            await page.waitForFunction((field) => document.activeElement === field, await upsellPct().elementHandle());
+            assert.equal(await helpOf(upsellPct()), 'Enter a number.', `${name}: the line under a blank "Min upsell %" after Save`);
+            assert.equal(saves(), sentBefore, `${name}: a blank "Min upsell %" was sent to the API`);
+            assert.equal(data, loaded, `${name}: a refused Save changed what is stored`);
+        }
         const cancelAsked = await cancelEdit();
         assert.equal(saves(), sentBefore, `${name}: Cancel sent a save`);
         assert.equal(data, loaded, `${name}: Cancel changed what is stored`);
         await assertRuleWords(stored, `${name}, after Cancel`);
-        await assertMethodNote(OLD_METHOD_NOTE, `${name}, after Cancel`);
+        await assertMethodNote(note, `${name}, after Cancel`);
         assert.equal(await unsavedShown(), false, `${name}: the page still says Unsaved changes after Cancel`);
         await edit().click(); await save().waitFor();
         await assertRuleForm(converted, `${name}, Edit again`);
+        const saved = blank ? { ...converted, min_upsell_pct: Number(typed) } : converted;
+        if (blank) await upsellPct().fill(typed);
         await save().click(); await edit().waitFor();
         assert.equal(saves(), sentBefore + 1, `${name}: Save did not send exactly one save`);
-        assertUpsellPayload(lastSave.config.kittyBill, converted, `${name}, saved from Edit`);
-        assert.deepEqual(data.kittyBill, converted, `${name}: the month is not stored on the new method after the save`);
-        await assertRuleWords(converted, `${name}, after the save`);
+        assertUpsellPayload(lastSave.config.kittyBill, saved, `${name}, saved from Edit`);
+        assert.deepEqual(data.kittyBill, saved, `${name}: the month is not stored by upsell % after the save`);
+        assert.deepEqual(Object.keys(data.kittyBill), UPSELL_KEYS, `${name}: the stored rule is not the eight keys of spec 14.1 in their order`);
+        await assertRuleWords(saved, `${name}, after the save`);
         await assertMethodNote(null, `${name}, after the save`);
         helpOpensWith.afterTheSave = await helpOpening();
+        assert.match(await helpText(), HELP_OPENS.C, `${name}, after the save: the help still says the month is on an older rule: ${helpOpensWith.afterTheSave}`);
         await edit().click(); await save().waitFor();
-        await assertRuleForm(converted, `${name}, Edit after the save`);
+        await assertRuleForm(saved, `${name}, Edit after the save`);
         await assertMethodNote(null, `${name}, Edit after the save`);
         assert.equal(await unsavedShown(), false, `${name}: Edit after the save counts as an unsaved change`);
         await cancelEdit();
-        movedMonths.push({ month: name, cancelAskedBeforeDiscarding: cancelAsked, tileWhileEditing, helpOpensWith });
+        movedMonths.push({ month: name, shape: shapeOf(stored), editPrefills: converted.min_upsell_pct === BLANK ? 'blank' : converted.min_upsell_pct, cancelAskedBeforeDiscarding: cancelAsked, tileWhileEditing, helpOpensWith });
     }
     /* Measured, not asserted: whether Cancel asked before it discarded the converted draft, what the tile showed
-       while that draft was open (13.4 words the tile for read mode only), and how the help block opened. */
-    report.observations.push({ what: 'A Super admin opens Edit on a month whose stored rule is on the old method', measured: movedMonths });
-    report.checks.push({ storedNewMethodRuleReadsItsMultipleAsSaved: 'pass', newMethodFormNeedsNoConversion: 'pass', changedMultipleIsSentInTheShapeOf13_3: 'pass', anotherChangeKeepsTheStoredMultiple: 'pass',
-        storedOldMethodRuleReadsAsReleasedUnderItsNote: oldMonths.map((item) => item.name), editConvertsTheDraftAndMarksItEdited: 'pass', cancelPutsTheStoredRuleBack: 'pass',
-        saveMovesTheMonthToTheNewMethod: 'pass', noNoteOnceOnTheNewMethod: 'pass' });
+       while that draft was open (14.6 words the tile for read mode only), and how the help block opened. */
+    report.observations.push({ what: 'A Super admin opens Edit on a month whose stored rule is in an older shape (saved as a multiple, or on the old method)', measured: movedMonths });
+    report.checks.push({ storedUpsellPctRuleReadsItsPctAsSaved: 'pass', upsellPctFormNeedsNoConversion: 'pass', changedUpsellPctIsSentInTheShapeOf14_1: 'pass', anotherChangeKeepsTheStoredUpsellPct: 'pass',
+        storedOlderShapeReadsAsItWasShownUnderItsNote: olderMonths.map((item) => item.name), editPrefills50ForTheOldMethodAndForAMultipleOf2: 'pass', editLeavesUpsellPctBlankForAnotherMultipleAndSaveIsRefusedOnTheField: 'pass',
+        editConvertsTheDraftAndMarksItEdited: 'pass', cancelPutsTheStoredRuleBack: 'pass', saveStoresTheMonthByUpsellPct: 'pass', noNoteOnceByUpsellPct: 'pass', helpOpensByNamingTheStoredShapeOnlyAsText: 'pass' });
 
     /* ── Spec 13.4, "Cancel leaves the stored rule as it was", where there is no reply to read the stored rule from.
        A Super admin presses Edit on a month whose rule is on the old method (the draft is converted, and an unsaved
@@ -1452,7 +1617,7 @@ try {
     assert.equal(noReply.control, null, 'the fake clock did not run the 5-minute collection');
     assert.deepEqual([noReply.status, noReply.reply], ['error', null], `the configuration was read after all: ${JSON.stringify(noReply).slice(0, 300)}`);
     await assertRuleForm(convertedRule(keptRule), 'no reply behind the draft: the kept draft, back on the page');
-    await assertMethodNote(MOVES_NOTE, 'no reply behind the draft: the kept draft, back on the page');
+    await assertMethodNote(STORES_NOTE, 'no reply behind the draft: the kept draft, back on the page');
     await discard();
     await assertRuleWords(keptRule, 'no reply behind the draft: after Cancel and Discard');
     await assertMethodNote(OLD_METHOD_NOTE, 'no reply behind the draft: after Cancel and Discard');
@@ -1461,7 +1626,7 @@ try {
     await clockPage.close(); clockPage = null; page = clockedOut;
     report.checks.push({ discardWithNoReplyPutsTheLoadedRuleBack: 'pass' });
 
-    /* ── The mock of the save, put to the test once (spec 13.3), the way the measuring code is checked against
+    /* ── The mock of the save, put to the test once (spec 14.5), the way the measuring code is checked against
        planted defects. Requests the correct page never sends are put to it directly, from the open page, with the
        rest of the config exactly as the page last sent it. Each must be answered as the API answers it, and a
        refused one must leave what is stored untouched. Here as a Super admin; as an Admin further down. ── */
@@ -1472,15 +1637,16 @@ try {
         const response = await fetch('/api/targets/incentive', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
         return { status: response.status, json: await response.json().catch(() => null) };
     }, { month, config: rule === ABSENT ? configWithout : { ...configWithout, kittyBill: rule } });
-    const expectRefusal = async (sent, rule, status, code, field) => {
+    const expectRefusal = async (sent, rule, status, code, field, words) => {
         const held = data; const reached = saves();
         const answered = await put(rule);
         assert.equal(answered.status, status, `the mock, ${sent}: answered ${answered.status} ${JSON.stringify(answered.json)}`);
         assert.equal(answered.json?.code, code, `the mock, ${sent}: the code`);
         if (field) assert.equal(answered.json?.details?.field, field, `the mock, ${sent}: the field it names`);
+        if (words) assert.equal(answered.json?.message, `Kitty on bill: ${words}`, `the mock, ${sent}: its words`);
         assert.equal(data, held, `the mock, ${sent}: a refused save was stored`);
         assert.equal(saves(), reached + 1, `the mock, ${sent}: the request did not reach the mock`);
-        report.mockAnswers.push({ role: sessionUser.role, sent, status, code, ...(field ? { field } : {}), stored: 'unchanged' });
+        report.mockAnswers.push({ role: sessionUser.role, sent, status, code, ...(field ? { field } : {}), ...(words ? { words } : {}), stored: 'unchanged' });
     };
     const expectStored = async (sent, rule, stored) => {
         const answered = await put(rule);
@@ -1489,29 +1655,55 @@ try {
         assert.deepEqual(answered.json?.kittyBill, stored, `the mock, ${sent}: what it returned`);
         report.mockAnswers.push({ role: sessionUser.role, sent, status: 200, stored });
     };
-    const onNew = upsellRule();
-    data = october({ kittyBill: onNew });
-    await expectRefusal('a method the API does not know', { ...onNew, method: 'discount_share' }, 400, 'INVALID_TARGET_INPUT', 'method');
-    for (const [said, bad] of [['0', 0], ['a negative number', -1], ['blank', ''], ['null', null], ['text', 'two']]) {
-        await expectRefusal(`a new-method rule whose min_multiple is ${said}`, { ...onNew, min_multiple: bad }, 400, 'INVALID_TARGET_INPUT', 'min_multiple');
+    /* A month by upsell % (shape C). The three refusals of the % (14.5), each naming the field in the API's words;
+       blank and null are refused as "not a number". */
+    const onPct = upsellRule();
+    data = october({ kittyBill: onPct });
+    await expectRefusal('a method the API does not know', { ...onPct, method: 'discount_share' }, 400, 'INVALID_TARGET_INPUT', 'method');
+    for (const [said, bad, words] of [['blank', '', 'minimum upsell % must be a number.'], ['null', null, 'minimum upsell % must be a number.'], ['text', 'fifty', 'minimum upsell % must be a number.'],
+        ['0', 0, 'minimum upsell % must be more than 0.'], ['a negative number', -1, 'minimum upsell % must be more than 0.'],
+        ['100', 100, 'minimum upsell % must be less than 100.'], ['150', 150, 'minimum upsell % must be less than 100.']]) {
+        await expectRefusal(`a rule by upsell % whose min_upsell_pct is ${said}`, { ...onPct, min_upsell_pct: bad }, 400, 'INVALID_TARGET_INPUT', 'min_upsell_pct', words);
     }
-    const { min_multiple: droppedMultiple, ...ruleWithoutMultiple } = onNew;
-    assert.equal(droppedMultiple, 2);
-    await expectRefusal('a new-method rule without min_multiple', ruleWithoutMultiple, 400, 'INVALID_TARGET_INPUT', 'min_multiple');
-    await expectRefusal('a rule without a method to a month on the new method', billRule(), 422, 'CONFIG_NOT_LOADED');
-    await expectRefusal('a rule without a method that names its base, to a month on the new method', billRule({ base: 'mrp_with_tax' }), 422, 'CONFIG_NOT_LOADED');
+    /* A page loaded before this release must not move a month back (14.5): it sends the rule with its method and
+       its multiple, and no min_upsell_pct. To a month that is by upsell % that is 422, as is a rule with no method
+       at all. The payload itself is read first: a multiple that is not above 0 is 400 even there. */
+    await expectRefusal('a rule by multiple (no min_upsell_pct) to a month by upsell %', multipleRule(), 422, 'CONFIG_NOT_LOADED');
+    await expectRefusal('a rule by multiple of 3 to a month by upsell %', multipleRule({ min_multiple: 3 }), 422, 'CONFIG_NOT_LOADED');
+    await expectRefusal('a rule by multiple of 0 to a month by upsell % (the payload is read first)', multipleRule({ min_multiple: 0 }), 400, 'INVALID_TARGET_INPUT', 'min_multiple');
+    await expectRefusal('a rule without a method to a month by upsell %', billRule(), 422, 'CONFIG_NOT_LOADED');
+    await expectRefusal('a rule without a method that names its base, to a month by upsell %', billRule({ base: 'mrp_with_tax' }), 422, 'CONFIG_NOT_LOADED');
     await expectRefusal('no kittyBill key while a rule is in force', ABSENT, 422, 'CONFIG_NOT_LOADED');
-    /* Accepted: a share and a base sent with a new-method rule are not stored (13.3). */
-    await expectStored('a new-method rule sent with a share and a base', { ...upsellRule({ min_multiple: 3 }), min_share_pct: 50, base: 'mrp_with_tax' }, upsellRule({ min_multiple: 3 }));
-    /* A month on the old method: a rule without a method is checked and stored as released; and a new-method rule
-       is how a Super admin moves the month, from either base. */
+    /* Accepted: a multiple, a share and a base sent with a rule by upsell % are not stored, and its % sent as text
+       is stored as the number (14.1: exactly the eight keys, in their order). */
+    await expectStored('a rule by upsell % sent with a multiple, a share and a base, its % as text', { ...upsellRule({ min_upsell_pct: '60' }), min_multiple: 2, min_share_pct: 50, base: 'mrp_with_tax' }, upsellRule({ min_upsell_pct: 60 }));
+    assert.deepEqual(Object.keys(data.kittyBill), UPSELL_KEYS, 'the mock: a rule by upsell % is not stored as the eight keys of spec 14.1, in their order');
+    /* A month saved as a multiple (shape B): a rule by multiple is checked and stored exactly as the release of
+       midday did, a rule without a method is a page from before that release (422), and a rule by upsell % is how
+       a Super admin stores the month as one. */
+    data = october({ kittyBill: multipleRule() });
+    for (const [said, bad] of [['0', 0], ['blank', '']]) await expectRefusal(`a rule by multiple whose min_multiple is ${said}`, multipleRule({ min_multiple: bad }), 400, 'INVALID_TARGET_INPUT', 'min_multiple');
+    const { min_multiple: droppedMultiple, ...ruleWithNeither } = multipleRule();
+    assert.equal(droppedMultiple, 2);
+    await expectRefusal('a rule by upsell with neither min_upsell_pct nor min_multiple', ruleWithNeither, 400, 'INVALID_TARGET_INPUT', 'min_multiple');
+    await expectRefusal('a rule without a method to a month saved as a multiple', billRule(), 422, 'CONFIG_NOT_LOADED');
+    await expectStored('a rule by multiple, sent with a share and a base, to a month saved as a multiple', { ...multipleRule({ min_multiple: 3 }), min_share_pct: 50, base: 'mrp_with_tax' }, multipleRule({ min_multiple: 3 }));
+    assert.deepEqual(Object.keys(data.kittyBill), MULTIPLE_KEYS, 'the mock: a rule by multiple is not stored as the eight keys of spec 13.3');
+    await expectStored('a rule by upsell % to a month saved as a multiple', upsellRule(), upsellRule());
+    /* A month on the old method: a rule without a method is checked and stored as released; a rule by multiple is
+       still taken there (no rule by upsell % is in effect); and a rule by upsell % is how a Super admin moves the
+       month, from either base. A month with no rule takes one too. */
     data = october({ kittyBill: billRule() });
     await expectRefusal('an old-method rule with a base the API does not know', billRule({ base: 'net_price' }), 400, 'INVALID_TARGET_INPUT', 'base');
     await expectStored('an old-method rule without a base to a month on the final sale price', billRule({ min_share_pct: 40 }), billRule({ min_share_pct: 40, base: 'final_price_with_tax' }));
+    await expectStored('a rule by multiple to a month on the old method', multipleRule(), multipleRule());
     data = october({ kittyBill: billRule({ base: 'mrp_with_tax' }) });
     await expectRefusal('an old-method rule without a base to a month on MRP', billRule(), 422, 'CONFIG_NOT_LOADED');
-    await expectStored('a new-method rule to a month on MRP', upsellRule(), upsellRule());
-    report.checks.push({ mockRefusesUnknownMethod: 400, mockRefusesMultipleNotAboveZero: 400, mockRefusesRuleWithoutMethodOnNewMethodMonth: 422, mockStoresNoShareOrBaseWithNewMethodRule: 'pass', mockKeepsReleasedAnswersForOldMethodRules: 'pass' });
+    await expectStored('a rule by upsell % to a month on MRP', upsellRule(), upsellRule());
+    data = october({ kittyBill: null });
+    await expectStored('a rule by upsell % to a month with no rule', upsellRule(), upsellRule());
+    report.checks.push({ mockRefusesUnknownMethod: 400, mockRefusesUpsellPctNotANumberOr0OrLessOr100OrMore: 400, mockRefusesRuleByMultipleOnUpsellPctMonth: 422, mockRefusesRuleWithoutMethodOnUpsellMonth: 422,
+        mockStoresTheEightKeysOf14_1: 'pass', mockKeepsReleasedAnswersForRulesByMultipleAndOldMethodRules: 'pass' });
 
     /* What is left of section 12 on this screen: the text of an old-method rule. One with no share (the API stores
        none; a row written by hand could hold one) still says which bill value the missing share would be a share
@@ -1525,30 +1717,33 @@ try {
        owner's screen (1920) and on a phone (360, where a caption may wrap). At 1440 and 1280 the tile is narrower,
        and what it does with this caption there is measured, not asserted: no rule of section 12 covers it, and on
        10-Oct-2026 it was cut off with "…" (113.2px in 108.9px), which is in the report's observations for the lead.
-       The caption of the new method is shorter; with a multiple of four characters ("Bill ≥ 2.25 × SLS") it is
-       measured the same way. With the owner's own 2 it is checked at every width by strip(), further down. */
-    for (const [what, rule, caption] of [['The "Kitty on bill" tile with a share of five characters on the final sale price (rule on the old method)', billRule({ min_share_pct: 33.33 }), '≥ 33.33% of final price'],
-        ['The "Kitty on bill" tile with a multiple of four characters (rule on the new method)', upsellRule({ min_multiple: 2.25 }), 'Bill ≥ 2.25 × SLS']]) {
+       The captions of the two shapes by upsell are shorter; with a multiple of four characters ("Bill ≥ 2.25 × SLS")
+       and with an upsell % of five ("Upsell ≥ 33.33%", never rounded to 33) they are measured the same way. With
+       the owner's own 50 the caption is checked at every width by strip(), further down. */
+    for (const [what, rule, caption, screenshot] of [
+        ['The "Kitty on bill" tile with a share of five characters on the final sale price (rule on the old method)', billRule({ min_share_pct: 33.33 }), '≥ 33.33% of final price', 'rso-incentive-tile-long-share-1440.png'],
+        ['The "Kitty on bill" tile with a multiple of four characters (rule saved as a multiple)', multipleRule({ min_multiple: 2.25 }), 'Bill ≥ 2.25 × SLS', 'rso-incentive-tile-long-multiple-1440.png'],
+        ['The "Kitty on bill" tile with an upsell % of five characters (rule by upsell %)', upsellRule({ min_upsell_pct: 33.33 }), 'Upsell ≥ 33.33%', 'rso-incentive-tile-long-upsell-1440.png']]) {
         data = october({ kittyBill: rule }); await page.goto(url); await edit().waitFor();
         assert.deepEqual(await tile('Kitty on bill'), ['On', caption]);
         const drawnAt = [];
         for (const width of [1440, 1280, 1920, 360]) { await page.setViewportSize({ width, height: 900 }); drawnAt.push({ viewport: width, ...(await billTileDrawn()) }); }
         await page.setViewportSize({ width: 1440, height: 900 });
         await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-        const screenshot = isUpsell(rule) ? 'rso-incentive-tile-long-multiple-1440.png' : 'rso-incentive-tile-long-share-1440.png';
         await page.locator('.tgs-summary').screenshot({ path: path.join(output, screenshot), animations: 'disabled' });
         report.observations.push({ what, screenshot, measured: drawnAt });
         for (const drawn of drawnAt.filter((item) => [1920, 360].includes(item.viewport))) {
             assert.equal(drawn.cutOff, false, `the "Kitty on bill" tile cuts "${drawn.caption}" off at ${drawn.viewport}px: ${JSON.stringify(drawn)}`);
         }
     }
-    report.checks.push({ oldMethodRuleWithoutShareNamesItsBase: 'pass', tileCaptionWholeAt1920And360: ['≥ 33.33% of final price', 'Bill ≥ 2.25 × SLS'] });
+    report.checks.push({ oldMethodRuleWithoutShareNamesItsBase: 'pass', tileCaptionWholeAt1920And360: ['≥ 33.33% of final price', 'Bill ≥ 2.25 × SLS', 'Upsell ≥ 33.33%'] });
 
     /* ── The same options on the owner's full October plan, measured (the owner reads these by eye): read mode,
-       edit mode, and edit mode with an error line under one field, at 360 / 390 / 768 / 1440. The plan's rule is on
-       the new method here, as it is once the Super admin has saved it after the release. The same month while its
-       rule is still on the old method, which is what the screen shows from the publish until that save, is measured
-       too: as text under its note, and in Edit (the draft converted) under the other note. ── */
+       edit mode, and edit mode with an error line under one field, at 360 / 390 / 768 / 1440. The plan's rule is by
+       upsell % here, as it is once the Super admin has saved it after the release of 10-Oct-2026 afternoon. The
+       same month while its rule is still in an older shape, which is what the screen shows from the publish until
+       that save, is measured too: saved as a multiple, as text under its note; and on the old method, as text under
+       its note and in Edit (the draft converted) under the note that says what saving stores. ── */
     for (const width of [360, 390, 768, 1440]) {
         data = october(); await page.setViewportSize({ width, height: 900 }); await page.goto(url); await edit().waitFor();
         await page.locator('#tgs-inc-bill-mix').waitFor();
@@ -1564,9 +1759,16 @@ try {
         if ([360, 1440].includes(width)) await checkAccessibility(page, `rso incentive October plan editing ${width}`, report.accessibility);
         if ([390, 1440].includes(width)) await shots(`rso-incentive-october-edit-${width}`);
         /* An error line under one field leaves its neighbours where they were. */
-        await multiple().fill(''); await save().click(); await ruleCardOf().locator('.ax-field-error', { hasText: 'Enter a number.' }).waitFor();
+        await upsellPct().fill(''); await save().click(); await ruleCardOf().locator('.ax-field-error', { hasText: 'Enter a number.' }).waitFor();
         await layout(`October plan, editing with an error ${width}`);
         await cancelEdit();
+        data = october({ kittyBill: multipleRule() }); await page.goto(url); await edit().waitFor();
+        await page.locator('#tgs-inc-bill-mix').waitFor();
+        await layout(`October plan with its rule saved as a multiple, read ${width}`);
+        await strip(`summary strip, rule saved as a multiple ${width}`);
+        await assertMethodNote(multipleNote(2), `October plan with its rule saved as a multiple, read ${width}`);
+        if ([360, 1440].includes(width)) await checkAccessibility(page, `rso incentive October plan, rule saved as a multiple, read-only ${width}`, report.accessibility);
+        if ([390, 1440].includes(width)) await shots(`rso-incentive-october-multiple-read-${width}`, { '-bill': '#tgx-inc-bill', '-summary': '.tgs-summary' }, { whole: false });
         data = october({ kittyBill: billRule() }); await page.goto(url); await edit().waitFor();
         await page.locator('#tgs-inc-bill-mix').waitFor();
         await layout(`October plan with its rule on the old method, read ${width}`);
@@ -1576,14 +1778,16 @@ try {
         if ([390, 1440].includes(width)) await shots(`rso-incentive-october-old-method-read-${width}`, { '-bill': '#tgx-inc-bill', '-summary': '.tgs-summary' }, { whole: false });
         await edit().click(); await save().waitFor();
         await layout(`October plan with its rule on the old method, editing ${width}`);
-        await assertMethodNote(MOVES_NOTE, `October plan with its rule on the old method, editing ${width}`);
+        await assertMethodNote(STORES_NOTE, `October plan with its rule on the old method, editing ${width}`);
         if ([360, 1440].includes(width)) await checkAccessibility(page, `rso incentive October plan, rule on the old method, editing ${width}`, report.accessibility);
         if ([390, 1440].includes(width)) await shots(`rso-incentive-october-old-method-edit-${width}`, { '-bill': '#tgx-inc-bill' }, { whole: false });
         await cancelEdit();
     }
     /* The summary strip alone at the rest of the width ladder (a resize of the read page, no reload): with the rule
-       still on the old method (the page as the loop left it), then with the rule on the new method. */
+       still on the old method (the page as the loop left it), then saved as a multiple, then by upsell %. */
     for (const width of [430, 1024, 1280, 1920]) { await page.setViewportSize({ width, height: 900 }); await strip(`summary strip, rule on the old method ${width}`); }
+    data = october({ kittyBill: multipleRule() }); await page.setViewportSize({ width: 1440, height: 900 }); await page.goto(url); await edit().waitFor();
+    for (const width of [430, 1024, 1280, 1920]) { await page.setViewportSize({ width, height: 900 }); await strip(`summary strip, rule saved as a multiple ${width}`); }
     data = october(); await page.setViewportSize({ width: 1440, height: 900 }); await page.goto(url); await edit().waitFor();
     for (const width of [430, 1024, 1280, 1920]) { await page.setViewportSize({ width, height: 900 }); await strip(`summary strip ${width}`); }
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -1598,16 +1802,24 @@ try {
     for (const named of [/#tgs-inc-bill-rule fields: controls on one row differ \(top spread 4px, height spread 0px\)/, /#tgs-inc-slab-diamond: the label "Slab picked by" takes \d+ line/, /"Which rate a bill gets": the table spans/]) {
         assert.match(planted, named, 'the layout probe missed a planted defect');
     }
-    report.checks.push({ octoberPlanLayout: 'measured', widths: [360, 390, 768, 1440], states: ['read', 'editing', 'editing with an error', 'rule on the old method, read', 'rule on the old method, editing'], probeNamesPlantedDefects: 'pass' });
+    report.checks.push({ octoberPlanLayout: 'measured', widths: [360, 390, 768, 1440], states: ['read', 'editing', 'editing with an error', 'rule saved as a multiple, read', 'rule on the old method, read', 'rule on the old method, editing'], probeNamesPlantedDefects: 'pass' });
 
-    /* ── Owner 10-Oct-2026 midday (spec section 13.4): the "Rule and amounts" card, six fields in Edit, which the
-       owner inspects. Measured field by field at 1920 (the owner's screen: three columns, two full rows of three),
+    /* ── Owner 10-Oct-2026 midday and afternoon (spec sections 13.4 and 14.6): the "Rule and amounts" card, six
+       fields in Edit, which the owner inspects. Its second field is now "Min upsell %", with the owner's formula as
+       its help line. Measured field by field at 1920 (the owner's screen: three columns, two full rows of three),
        1440, 1024, 768, 390 and 360, and at the other two widths of the ladder (1280, 430): in Edit; in Edit with an
-       error line under "Min bill ÷ SLS" (it takes the place of the help line); and as text, where the six values
-       must keep the grid the fields have at that width. Then the same card for a month whose rule is still on the
-       old method: its seven values as text under the note, as released, and the six fields once Edit has converted
-       the draft, under the other note. What counts as a defect is listed above ruleCard. ── */
+       error line under "Min upsell %" (it takes the place of the help line); and as text, where the six values must
+       keep the grid the fields have at that width. Then the same card for a month whose rule is in an older shape.
+       Saved as a multiple (of 2.5): its six values as text under its note, as the release of midday showed them,
+       and the six fields once Edit has converted the draft, "Min upsell %" BLANK there, under the note that says
+       what saving stores. On the old method: its seven values as text under the released note, and the six fields
+       once Edit has converted the draft. What counts as a defect is listed above ruleCard. The new field and its
+       help line are in every Edit measurement (asserted), and what the help line takes at each width is kept in the
+       report: it must be ONE line wherever the card has three columns, and at 1920 and 1440 whatever the card has
+       there. ── */
     const RULE_CARD_WIDTHS = [1920, 1440, 1280, 1024, 768, 430, 390, 360];
+    const blankPctMonth = multipleRule({ min_multiple: 2.5 });
+    report.ruleCardLayout.minUpsellPctHelpLine = [];
     for (const width of RULE_CARD_WIDTHS) {
         data = october(); await page.setViewportSize({ width, height: 900 }); await page.goto(url); await edit().waitFor();
         await page.locator('#tgs-inc-bill-mix').waitFor();
@@ -1619,13 +1831,23 @@ try {
         if (asText.columns !== editing.columns || !isDeepStrictEqual(asText.rows, editing.rows)) {
             ruleCardProblem(`Rule and amounts as text ${width}`, `the six values do not keep the grid of the fields: ${asText.columns} column(s) as text, ${editing.columns} in Edit`);
         }
-        if ([1920, 1440, 1024, 360].includes(width)) await shots('rso-incentive-rule-card', { [`-edit-${width}`]: '#tgs-inc-bill-rule' }, { whole: false });
+        /* The measurement just kept holds the new field: a number field, with its control and the owner's formula
+           as the line under it. */
+        const pctField = report.ruleCardLayout.measured.at(-1).fields.find((field) => field.name === PCT_LABEL);
+        assert.ok(pctField?.kind === 'number' && pctField.control?.height > 0 && pctField.note?.text === PCT_HELP && pctField.note.error === false && pctField.note.lines >= 1,
+            `Rule and amounts in Edit ${width}: "Min upsell %" and its help line were not measured: ${JSON.stringify(pctField)}`);
+        report.ruleCardLayout.minUpsellPctHelpLine.push({ viewport: width, columns: editing.columns, lines: pctField.note.lines, textWidth: pctField.note.textWidth, cellWidth: pctField.cell.width });
+        if ([1920, 1440].includes(width) && pctField.note.lines !== 1) {
+            ruleCardProblem(`Rule and amounts in Edit ${width}`, `"${PCT_LABEL}": the help line "${PCT_HELP}" takes ${pctField.note.lines} lines on the owner's screen (${pctField.note.textWidth}px of text in a ${pctField.cell.width}px cell, ${editing.columns} columns)`);
+        }
+        if ([1920, 1440, 1024, 768, 360].includes(width)) await shots('rso-incentive-rule-card', { [`-edit-${width}`]: '#tgs-inc-bill-rule' }, { whole: false });
         if (width === 1920) {
             await checkAccessibility(page, 'rso incentive October plan editing 1920', report.accessibility);
             /* The measuring code is itself checked once, as the other probes are: defects are put on the open page (a
-               stylesheet in the browser, never the product) and each one must be named. First "Min bill ÷ SLS" across
+               stylesheet in the browser, never the product) and each one must be named. First "Min upsell %" across
                the whole row; then its control 4px below its neighbours, a help line on two lines in this three-column
-               card, a label hidden, a control wider than its cell, and a closed select with too little room. */
+               card, a label hidden, a control wider than its cell, and a closed select with too little room; and
+               last the new help line itself, the owner's formula, on two lines. */
             const cell = (n) => `#tgs-inc-bill-rule .tgs-fields > :nth-child(${n})`;
             const plantedOn = async (content) => {
                 const sheet = await page.addStyleTag({ content });
@@ -1634,8 +1856,8 @@ try {
                 return named;
             };
             const across = await plantedOn(`${cell(2)} { grid-column: 1 / -1 }`);
-            for (const named of [/"Min bill ÷ SLS" is placed across the grid \(grid-column 1 \/ -1\)/,
-                /at 1920px the rows read \[Rule\] \[Min bill ÷ SLS\] \[Gold Plain bill ₹ \| Antique bill ₹ \| Diamond bill ₹\] \[Others items\]/]) {
+            for (const named of [/"Min upsell %" is placed across the grid \(grid-column 1 \/ -1\)/,
+                /at 1920px the rows read \[Rule\] \[Min upsell %\] \[Gold Plain bill ₹ \| Antique bill ₹ \| Diamond bill ₹\] \[Others items\]/]) {
                 assert.match(across, named, 'the "Rule and amounts" probe missed the field planted across its row');
             }
             const moved = await plantedOn(`${cell(2)} input { margin-top: 4px } ${cell(3)} > .ax-field-help { max-width: 4rem } ${cell(4)} > .ax-field-label { visibility: hidden } `
@@ -1644,11 +1866,27 @@ try {
                 /"Antique bill ₹": the field has no visible label/, /"Diamond bill ₹": the control runs past its cell/, /"Others items": the closed select cuts "Not counted" off/]) {
                 assert.match(moved, named, 'the "Rule and amounts" probe missed a planted defect');
             }
+            const twoLines = await plantedOn(`${cell(2)} > .ax-field-help { max-width: 6rem }`);
+            assert.match(twoLines, /"Min upsell %": the line "\(Invoice_Amt − SLS\) ÷ Invoice_Amt" takes \d+ lines where the card has three columns/, `the "Rule and amounts" probe missed the help line of "Min upsell %" planted on two lines: ${twoLines}`);
             assert.deepEqual((await ruleCard('after the planted defects', 'edit', { record: false })).problems, editing.problems, 'a planted defect was left on the page');
         }
-        /* An error line under "Min bill ÷ SLS" takes the place of its help line and leaves every control on its line. */
-        await multiple().fill(''); await save().click(); await ruleCardOf().locator('.ax-field-error', { hasText: 'Enter a number.' }).waitFor();
-        await ruleCard(`Rule and amounts in Edit ${width}, an error line under "Min bill ÷ SLS"`, 'edit', { help: { ...RULE_HELP, [MULTIPLE_LABEL]: 'Enter a number.' } });
+        /* An error line under "Min upsell %" takes the place of its help line and leaves every control on its line. */
+        await upsellPct().fill(''); await save().click(); await ruleCardOf().locator('.ax-field-error', { hasText: 'Enter a number.' }).waitFor();
+        await ruleCard(`Rule and amounts in Edit ${width}, an error line under "Min upsell %"`, 'edit', { help: { ...RULE_HELP, [PCT_LABEL]: 'Enter a number.' } });
+        await upsellPct().fill('100'); await save().click(); await ruleCardOf().locator('.ax-field-error', { hasText: 'Enter less than 100.' }).waitFor();
+        await ruleCard(`Rule and amounts in Edit ${width}, the longer error line under "Min upsell %"`, 'edit', { help: { ...RULE_HELP, [PCT_LABEL]: 'Enter less than 100.' } });
+        await cancelEdit();
+        data = october({ kittyBill: blankPctMonth }); await page.goto(url); await edit().waitFor();
+        await page.locator('#tgs-inc-bill-mix').waitFor();
+        assert.deepEqual(await readValues(ruleCardOf()), multipleText(blankPctMonth), `as text ${width}: the six values of a rule saved as a multiple`);
+        await ruleCard(`Rule and amounts as text ${width}, rule saved as a multiple`, 'text', { fields: MULTIPLE_RULE_FIELDS, ownerRows: MULTIPLE_OWNER_ROWS });
+        report.ruleCardLayout.notes.push({ state: `rule saved as a multiple, read ${width}`, ...(await assertMethodNote(multipleNote(2.5), `Rule and amounts as text ${width}, rule saved as a multiple`)) });
+        if (width === 1920) await shots('rso-incentive-rule-card', { '-multiple-read-1920': '#tgx-inc-bill' }, { whole: false });
+        await edit().click(); await save().waitFor();
+        assert.equal(await upsellPct().inputValue(), '', `Rule and amounts in Edit ${width}: Edit on a rule saved at a multiple of 2.5 put a figure into "Min upsell %"`);
+        await ruleCard(`Rule and amounts in Edit ${width}, converted from a multiple of 2.5 ("Min upsell %" blank)`, 'edit');
+        report.ruleCardLayout.notes.push({ state: `rule saved as a multiple, Edit ${width}`, ...(await assertMethodNote(STORES_NOTE, `Rule and amounts in Edit ${width}, converted from a multiple of 2.5`)) });
+        if ([1920, 360].includes(width)) await shots('rso-incentive-rule-card', { [`-multiple-edit-blank-${width}`]: '#tgx-inc-bill' }, { whole: false });
         await cancelEdit();
         data = october({ kittyBill: billRule() }); await page.goto(url); await edit().waitFor();
         await page.locator('#tgs-inc-bill-mix').waitFor();
@@ -1658,21 +1896,26 @@ try {
         if (width === 1920) await shots('rso-incentive-rule-card', { '-old-method-read-1920': '#tgx-inc-bill' }, { whole: false });
         await edit().click(); await save().waitFor();
         await ruleCard(`Rule and amounts in Edit ${width}, converted from the old method`, 'edit');
-        report.ruleCardLayout.notes.push({ state: `rule on the old method, Edit ${width}`, ...(await assertMethodNote(MOVES_NOTE, `Rule and amounts in Edit ${width}, converted from the old method`)) });
+        report.ruleCardLayout.notes.push({ state: `rule on the old method, Edit ${width}`, ...(await assertMethodNote(STORES_NOTE, `Rule and amounts in Edit ${width}, converted from the old method`)) });
         if (width === 1920) await shots('rso-incentive-rule-card', { '-old-method-edit-1920': '#tgx-inc-bill' }, { whole: false });
         await cancelEdit();
     }
-    report.checks.push({ ruleAndAmountsCard: 'measured', widths: RULE_CARD_WIDTHS, states: ['as text', 'in Edit', 'in Edit with an error line', 'rule on the old method as text', 'in Edit converted from the old method'],
-        sixFieldsInTwoRowsOfThreeAt1920: 'measured', helpLinesOnOneLineInThreeColumns: 'measured', oneColumnAt360: 'measured', ruleCardProbeNamesPlantedDefects: 'pass' });
+    assert.deepEqual(report.ruleCardLayout.minUpsellPctHelpLine.map((item) => item.viewport), RULE_CARD_WIDTHS, 'the help line of "Min upsell %" was not measured at every width');
+    report.checks.push({ ruleAndAmountsCard: 'measured', widths: RULE_CARD_WIDTHS,
+        states: ['as text', 'in Edit', 'in Edit with an error line', 'in Edit with the longer error line', 'rule saved as a multiple as text', 'in Edit converted from a multiple ("Min upsell %" blank)', 'rule on the old method as text', 'in Edit converted from the old method'],
+        sixFieldsInTwoRowsOfThreeAt1920: 'measured', helpLinesOnOneLineInThreeColumns: 'measured', minUpsellPctAndItsHelpLineMeasuredAtEveryWidth: 'pass', oneColumnAt360: 'measured',
+        ruleCardProbeNamesPlantedDefects: 'pass', ruleCardProbeNamesTheFormulaPlantedOnTwoLines: 'pass' });
 
     /* ── Owner 9-Oct-2026 (spec section 6): only a Super admin changes "Kitty on bill". For an admin the section
        stays text while the rest of the page is edited, a month with no rule says so (never "Off", no pre-fill),
        and his save returns the rule exactly as it was loaded: null stays null, a rule comes back untouched.
        The mock answers 403 to any other rule from an admin, as the API does.
-       Owner 10-Oct-2026 midday (spec 13.4): that holds for every stored shape. A rule on the old method (without a
-       base, on MRP) reads as released under the note of read mode, also while the admin edits the rest: his draft
-       is never converted, so nothing is marked edited and his save adds no method. A rule on the new method reads
-       its sentence, its six values and its tile caption, with no note, and comes back as loaded. ── */
+       Owner 10-Oct-2026 midday and afternoon (spec 13.4, 14.6): that holds for every stored shape. A rule on the
+       old method (without a base, on MRP) reads as released under the note of read mode, also while the admin
+       edits the rest: his draft is never converted, so nothing is marked edited and his save adds no method. A rule
+       saved as a multiple reads as the release of midday showed it, under the note that names its multiple, and
+       comes back with its multiple and no upsell %. A rule by upsell % reads its sentence, its six values and its
+       tile caption, with no note, and comes back as loaded. ── */
     const superPage = page; const superUser = sessionUser;
     sessionUser = { id: 999998, role: 'admin', account_type: 'admin', full_name: 'Synthetic Admin', branch_ids: [] };
     const adminContext = await browser.newContext();
@@ -1731,6 +1974,7 @@ try {
     assertReturnedAsLoaded(lastSave.config.kittyBill, loadedRule, 'an admin, a rule stored on the old method without a base');
     assert.equal('base' in lastSave.config.kittyBill, false, 'an admin\'s save added a base to a rule that was stored without one');
     assert.equal('method' in lastSave.config.kittyBill, false, 'an admin\'s save put a rule that is stored on the old method on the new one');
+    assert.equal('min_upsell_pct' in lastSave.config.kittyBill, false, 'an admin\'s save gave a rule that is stored on the old method an upsell %');
     assert.equal(data.kittyBill, loadedRule, 'an admin\'s save changed the stored rule');
     assert.equal(Number(data.slabs.diamond[0].rate), 0.3, 'the admin\'s own change was not saved');
     await assertRuleWords(loadedRule, 'admin, a rule on the old method, after his save');
@@ -1749,47 +1993,100 @@ try {
     assertReturnedAsLoaded(lastSave.config.kittyBill, ruleOnMrp, 'an admin, a rule stored on MRP');
     assert.equal(Number(data.settings.kitty_negative_deduct_pct), 13, 'the admin\'s own change was not saved');
     await assertRuleWords(ruleOnMrp, 'admin, a rule stored on MRP, after his save');
-    /* A rule stored on the new method: the sentence with the multiple, the six values and "Bill ≥ 2.5 × SLS", as text
-       while the admin edits the rest, with no note about a method; measured at 360 and 1440; returned as loaded. */
+    /* A rule saved as a multiple (shape B): the sentence with the multiple, the six values and "Bill ≥ 2.5 × SLS",
+       to the letter what the release of midday showed, as text while the admin edits the rest. Above the card is
+       the note that names the multiple, in read mode and while he edits (never the note of a Super admin's Edit:
+       nothing of his draft was converted), and the help block opens by saying it explains the upsell %. Measured
+       at 360 and 1440; returned as loaded, its multiple kept and no upsell % added. */
+    const storedMultiple = multipleRule({ min_multiple: 2.5, amount_gold_plain: 30, amount_antique: 60, amount_diamond: 120, mix: { ...BILL_MIX, 'diamond+antique': 'antique' }, others_as: 'gold_plain' });
     for (const width of [360, 1440]) {
-        data = october({ kittyBill: storedNew }); await page.setViewportSize({ width, height: 900 }); await page.goto(url); await edit().waitFor();
-        await assertRuleWords(storedNew, `admin ${width}, a rule on the new method, read`);
-        await assertMethodNote(null, `admin ${width}, a rule on the new method, read`);
+        data = october({ kittyBill: storedMultiple }); await page.setViewportSize({ width, height: 900 }); await page.goto(url); await edit().waitFor();
+        await assertRuleWords(storedMultiple, `admin ${width}, a rule saved as a multiple, read`);
+        await assertMethodNote(multipleNote(2.5), `admin ${width}, a rule saved as a multiple, read`);
+        assert.match(await helpText(), HELP_OPENS.B, `admin ${width}, a rule saved as a multiple, read: how the help opens`);
         await edit().click(); await save().waitFor();
-        assert.equal(await superOnly().isVisible(), true, `admin ${width}, a rule on the new method: the Super admin note`);
-        await assertRuleWords(storedNew, `admin ${width}, a rule on the new method, while editing`);
+        assert.equal(await superOnly().isVisible(), true, `admin ${width}, a rule saved as a multiple: the Super admin note`);
+        await assertRuleWords(storedMultiple, `admin ${width}, a rule saved as a multiple, while editing`);
+        assert.equal(await billSentence(), 'A bill earns a flat amount when its invoice amount is 2.5 times the SLS amount paid on it, or more.');
         assert.deepEqual(await readValues(ruleCardOf()),
             [['Rule', 'On'], ['Min bill ÷ SLS', '2.5'], ['Gold Plain bill ₹', '₹30'], ['Antique bill ₹', '₹60'], ['Diamond bill ₹', '₹120'], ['Others items', 'Count as Gold Plain']]);
-        await assertMethodNote(null, `admin ${width}, a rule on the new method, while editing`);
-        await layout(`admin, Kitty on bill on the new method as text while editing ${width}`);
-        await ruleCard(`admin, Rule and amounts on the new method as text while editing ${width}`, 'text');
+        assert.deepEqual(await tile('Kitty on bill'), ['On', 'Bill ≥ 2.5 × SLS']);
+        await assertMethodNote(multipleNote(2.5), `admin ${width}, a rule saved as a multiple, while editing`);
+        assert.match(await helpText(), HELP_OPENS.B, `admin ${width}, a rule saved as a multiple, while editing: how the help opens`);
+        assert.equal(await unsavedShown(), false, `admin ${width}: pressing Edit on a month whose rule is saved as a multiple counts as an unsaved change`);
+        for (const card of ['#tgs-inc-bill-rule', '#tgs-inc-bill-mix']) assert.equal(await editedMark(card), 0, `admin ${width}, a rule saved as a multiple: pressing Edit marks ${card} edited`);
+        await layout(`admin, Kitty on bill saved as a multiple as text while editing ${width}`);
+        await ruleCard(`admin, Rule and amounts saved as a multiple as text while editing ${width}`, 'text', { fields: MULTIPLE_RULE_FIELDS, ownerRows: MULTIPLE_OWNER_ROWS });
         await strip(`summary strip, admin, Bill ≥ 2.5 × SLS ${width}`);
-        await checkAccessibility(page, `rso incentive admin editing, rule on the new method ${width}`, report.accessibility);
-        if (width === 1440) await shots('rso-incentive-admin-editing-new-method-1440', { '-bill': '#tgx-inc-bill' }, { whole: false });
+        await checkAccessibility(page, `rso incentive admin editing, rule saved as a multiple ${width}`, report.accessibility);
+        if (width === 1440) await shots('rso-incentive-admin-editing-multiple-1440', { '-bill': '#tgx-inc-bill' }, { whole: false });
+    }
+    await page.locator('#inc-negative-cut').fill('15'); await save().click(); await edit().waitFor();
+    assertReturnedAsLoaded(lastSave.config.kittyBill, storedMultiple, 'an admin, a rule saved as a multiple');
+    assert.equal('min_upsell_pct' in lastSave.config.kittyBill, false, 'an admin\'s save gave a rule that is saved as a multiple an upsell %');
+    assert.equal(lastSave.config.kittyBill.min_multiple, 2.5, 'an admin\'s save changed the multiple of a rule that is saved as one');
+    assert.equal(data.kittyBill, storedMultiple, 'an admin\'s save changed the stored rule');
+    assert.equal(Number(data.settings.kitty_negative_deduct_pct), 15, 'the admin\'s own change was not saved');
+    await assertRuleWords(storedMultiple, 'admin, a rule saved as a multiple, after his save');
+    await assertMethodNote(multipleNote(2.5), 'admin, a rule saved as a multiple, after his save');
+    /* A rule stored by upsell % (shape C): the sentence with the %, the six values and "Upsell ≥ 62.5%", as text
+       while the admin edits the rest, with no note about how it is stored; measured at 360 and 1440; returned as
+       loaded. */
+    for (const width of [360, 1440]) {
+        data = october({ kittyBill: storedPct }); await page.setViewportSize({ width, height: 900 }); await page.goto(url); await edit().waitFor();
+        await assertRuleWords(storedPct, `admin ${width}, a rule by upsell %, read`);
+        await assertMethodNote(null, `admin ${width}, a rule by upsell %, read`);
+        await edit().click(); await save().waitFor();
+        assert.equal(await superOnly().isVisible(), true, `admin ${width}, a rule by upsell %: the Super admin note`);
+        await assertRuleWords(storedPct, `admin ${width}, a rule by upsell %, while editing`);
+        assert.equal(await billSentence(), 'A bill earns a flat amount when its upsell, (invoice amount − SLS paid) ÷ invoice amount, is 62.5% or more.');
+        assert.deepEqual(await readValues(ruleCardOf()),
+            [['Rule', 'On'], ['Min upsell %', '62.5%'], ['Gold Plain bill ₹', '₹30'], ['Antique bill ₹', '₹60'], ['Diamond bill ₹', '₹120'], ['Others items', 'Count as Gold Plain']]);
+        assert.deepEqual(await tile('Kitty on bill'), ['On', 'Upsell ≥ 62.5%']);
+        await assertMethodNote(null, `admin ${width}, a rule by upsell %, while editing`);
+        assert.match(await helpText(), HELP_OPENS.C, `admin ${width}, a rule by upsell %, while editing: how the help opens`);
+        assert.equal(await unsavedShown(), false, `admin ${width}: pressing Edit on a month whose rule is by upsell % counts as an unsaved change`);
+        await layout(`admin, Kitty on bill by upsell % as text while editing ${width}`);
+        await ruleCard(`admin, Rule and amounts by upsell % as text while editing ${width}`, 'text');
+        await strip(`summary strip, admin, Upsell ≥ 62.5% ${width}`);
+        await checkAccessibility(page, `rso incentive admin editing, rule by upsell % ${width}`, report.accessibility);
+        if (width === 1440) await shots('rso-incentive-admin-editing-upsell-pct-1440', { '-bill': '#tgx-inc-bill' }, { whole: false });
     }
     await page.locator('#inc-negative-cut').fill('16'); await save().click(); await edit().waitFor();
-    assertReturnedAsLoaded(lastSave.config.kittyBill, storedNew, 'an admin, a rule stored on the new method');
-    assert.equal(data.kittyBill, storedNew, 'an admin\'s save changed the stored rule');
+    assertReturnedAsLoaded(lastSave.config.kittyBill, storedPct, 'an admin, a rule stored by upsell %');
+    assert.equal(data.kittyBill, storedPct, 'an admin\'s save changed the stored rule');
     assert.equal(Number(data.settings.kitty_negative_deduct_pct), 16, 'the admin\'s own change was not saved');
-    await assertRuleWords(storedNew, 'admin, a rule on the new method, after his save');
-    /* The mock as an Admin (spec 13.3 and section 6): any rule other than the one in force is refused with 403 and
-       nothing is stored; a rule without a method to a month on the new method is told to load the configuration
-       (422) BEFORE it is told it changed a rule; and a payload the API cannot read is 400 for him too. */
-    data = october({ kittyBill: storedNew });
-    await expectRefusal('an Admin, a changed min_multiple', { ...storedNew, min_multiple: 3 }, 403, 'KITTY_BILL_SUPER_ADMIN_ONLY');
-    await expectRefusal('an Admin, the rule switched Off', { ...storedNew, enabled: false }, 403, 'KITTY_BILL_SUPER_ADMIN_ONLY');
+    await assertRuleWords(storedPct, 'admin, a rule by upsell %, after his save');
+    /* The mock as an Admin (spec 14.5 and section 6): any rule other than the one in force is refused with 403 and
+       nothing is stored; a rule from a page loaded before this release (by multiple, or with no method) sent to a
+       month by upsell % is told to load the configuration (422) BEFORE it is told it changed a rule; a payload the
+       API cannot read is 400 for him too; and the rule as it was loaded is taken, its % as text or as a number. */
+    data = october({ kittyBill: storedPct });
+    await expectRefusal('an Admin, a changed min_upsell_pct', { ...storedPct, min_upsell_pct: 60 }, 403, 'KITTY_BILL_SUPER_ADMIN_ONLY');
+    await expectRefusal('an Admin, the rule switched Off', { ...storedPct, enabled: false }, 403, 'KITTY_BILL_SUPER_ADMIN_ONLY');
     await expectRefusal('an Admin, the rule cleared', null, 403, 'KITTY_BILL_SUPER_ADMIN_ONLY');
-    await expectRefusal('an Admin, a rule without a method to a month on the new method', billRule(), 422, 'CONFIG_NOT_LOADED');
-    await expectRefusal('an Admin, a method the API does not know', { ...storedNew, method: 'discount_share' }, 400, 'INVALID_TARGET_INPUT', 'method');
-    await expectStored('an Admin, the rule on the new method as it was loaded', { ...storedNew, mix: { ...storedNew.mix } }, storedNew);
-    assert.equal(data.kittyBill, storedNew, 'the mock, an Admin: the stored rule was replaced by the one he sent');
+    await expectRefusal('an Admin, a rule without a method to a month by upsell %', billRule(), 422, 'CONFIG_NOT_LOADED');
+    await expectRefusal('an Admin, a rule by multiple to a month by upsell %', multipleRule(), 422, 'CONFIG_NOT_LOADED');
+    await expectRefusal('an Admin, a method the API does not know', { ...storedPct, method: 'discount_share' }, 400, 'INVALID_TARGET_INPUT', 'method');
+    await expectRefusal('an Admin, an upsell % of 100', { ...storedPct, min_upsell_pct: 100 }, 400, 'INVALID_TARGET_INPUT', 'min_upsell_pct', 'minimum upsell % must be less than 100.');
+    await expectStored('an Admin, the rule by upsell % as it was loaded, its % as text', { ...storedPct, min_upsell_pct: '62.5', mix: { ...storedPct.mix } }, storedPct);
+    assert.equal(data.kittyBill, storedPct, 'the mock, an Admin: the stored rule was replaced by the one he sent');
+    /* A rule by multiple never equals one by upsell %, not even 2 against 50, which pay the same bills (14.5). */
+    const heldMultiple = multipleRule();
+    data = october({ kittyBill: heldMultiple });
+    await expectRefusal('an Admin, a rule by upsell % of 50 to a month saved as a multiple of 2', upsellRule(), 403, 'KITTY_BILL_SUPER_ADMIN_ONLY');
+    await expectRefusal('an Admin, a changed min_multiple', multipleRule({ min_multiple: 3 }), 403, 'KITTY_BILL_SUPER_ADMIN_ONLY');
+    await expectStored('an Admin, the rule saved as a multiple as it was loaded', multipleRule(), heldMultiple);
+    assert.equal(data.kittyBill, heldMultiple, 'the mock, an Admin: the stored rule saved as a multiple was replaced by the one he sent');
     data = october({ kittyBill: loadedRule });
-    await expectRefusal('an Admin, a new-method rule to a month on the old method', convertedRule(loadedRule), 403, 'KITTY_BILL_SUPER_ADMIN_ONLY');
+    await expectRefusal('an Admin, a rule by upsell % to a month on the old method', convertedRule(loadedRule), 403, 'KITTY_BILL_SUPER_ADMIN_ONLY');
+    await expectRefusal('an Admin, a rule by multiple to a month on the old method', multipleRule(), 403, 'KITTY_BILL_SUPER_ADMIN_ONLY');
     await expectStored('an Admin, the rule on the old method as it was loaded', { ...loadedRule, mix: { ...loadedRule.mix } }, loadedRule);
     await adminContext.close(); page = superPage; sessionUser = superUser;
     report.checks.push({ adminSectionReadOnlyWhileEditing: 'pass', adminNoRuleReadsNotSetUp: 'pass', adminSaveSendsNull: 'pass', adminSaveReturnsRuleUntouched: 'pass', adminRestOfPageEditable: 'pass',
-        adminSeesEveryStoredShapeAsText: ['old method without a base', 'old method on MRP', 'new method'], adminSeesTheNoteOfReadModeOnly: 'pass', adminDraftIsNeverConverted: 'pass',
-        adminSaveKeepsRuleWithoutBase: 'pass', adminSaveKeepsRuleOnMrp: 'pass', adminSaveKeepsRuleOnTheNewMethod: 'pass', mockRefusesAdminsChangedRule: 403, mockAsksAdminToLoadBeforeItRefuses: 422 });
+        adminSeesEveryStoredShapeAsText: ['old method without a base', 'old method on MRP', 'saved as a multiple', 'by upsell %'], adminSeesTheNoteOfReadModeOnly: 'pass', adminDraftIsNeverConverted: 'pass',
+        adminSaveKeepsRuleWithoutBase: 'pass', adminSaveKeepsRuleOnMrp: 'pass', adminSaveKeepsRuleSavedAsAMultiple: 'pass', adminSaveKeepsRuleByUpsellPct: 'pass', mockRefusesAdminsChangedRule: 403,
+        mockAsksAdminToLoadBeforeItRefuses: 422, mockNeverTakesAMultipleOf2ForAnUpsellOf50: 403 });
 
     /* ── Owner 9-Oct-2026, Incentive (₹). A month without the options reads as before: the old Diamond line, and
        no word about showroom share or Kitty on bill anywhere. A month with them: a share-basis head reads from
@@ -2358,6 +2655,129 @@ try {
     report.checks.push({ payoutOnNewMethodSummaryLine: 'pass', payoutOnNewMethodBillRows: 'pass', payoutOnNewMethodOwnersBills: ['6851', '6887', '6894'], payoutOnNewMethodSplitWording: '₹25 split between 2 RSOs',
         payoutOnNewMethodCsvNote: 'pass', payoutOnNewMethodNoBill: 'pass', payoutOnNewMethodRowFits: [1440, 390], payoutOnNewMethodAxe: [1440, 390], payoutOnOldMethodKeepsReleasedWords: 'pass' });
 
+    /* ── Owner 10-Oct-2026 afternoon (spec sections 14.5 and 14.6), Incentive (₹): a month whose rule is by UPSELL %
+       (shape C). The engine names it on the "Kitty on bill" head of every RSO row with the same method and, where a
+       rule saved as a multiple has min_multiple, the month's min_upsell_pct; a listed bill carries its invoice
+       amount (bill_value), the SLS amount paid on it and its upsell % (upsell_pct, cut to 2 decimals) where the
+       times were, with no multiple, kitty_amount or share_pct. The page words such a head from the head: "… with an
+       upsell of 50% or more" under it, "bill ₹… · SLS ₹… (upsell …%) · …" on each bill row with the split as
+       before, and the owner's formula in the CSV note. The block above is a month still saved as a multiple
+       (shape B): its head and its words are those of the release of midday, pinned there to the letter, untouched.
+       RSO 177 has the owner's own three bills (Payment-Wise Collection, showroom CHK, 2-Oct-2026; spec table 14.7):
+       6851 (₹84,930 on an SLS of ₹40,000: 52.9%), 6887 (₹2,99,681 on ₹54,000: 81.98%) and 6894 (₹1,19,284 on
+       ₹16,000: 86.58%), one Gold Plain line each, ₹75 in all. 194 has no bill. Two made-up RSOs share a made-up
+       bill at exactly 50% (14.7: 50 qualifies), Gold Plain + Diamond, so Gold Plain by the owner's table: ₹25
+       between the two. One of them also has the owner's own example of the unique id (14.4, "chk me bhi bill number
+       6085 hoga to dlk me bhi"): bill number 6085 in CHK and bill number 6085 in DLK, two bills, each listed under
+       its own showroom with its own amounts, and each a row with a key of its own that carries both the showroom
+       and the bill number (14.6). ── */
+    const pctHead = (figures = {}) => ({ bills: 0, method: UPSELL, min_upsell_pct: 50, counts: { gold_plain: 0, antique: 0, diamond: 0 }, amounts: { gold_plain: 25, antique: 50, diamond: 100 },
+        pay: { gold_plain: 0, antique: 0, diamond: 0 }, total: 0, list: [], ...figures });
+    const ownerPctBills = [['6851', 84930, 40000, 52.9], ['6887', 299681, 54000, 81.98], ['6894', 119284, 16000, 86.58]]
+        .map(([invno, invoice, sls, upsell]) => listedBill(invno, 'CHK', 2, { bill_value: invoice, sls_amount: sls, upsell_pct: upsell, mix: 'gold_plain', paid_as: 'gold_plain', rate: 25, amount: 25 }));
+    const pctShared = listedBill('7024', 'CHK', 5, { bill_value: 200000, sls_amount: 100000, upsell_pct: 50, mix: 'gold_plain+diamond', paid_as: 'gold_plain', rate: 25, rsos: 2, amount: 12.5 });
+    const chk6085 = listedBill('6085', 'CHK', 6, { bill_value: 100000, sls_amount: 40000, upsell_pct: 60, mix: 'diamond', paid_as: 'diamond', rate: 100, amount: 100 });
+    const dlk6085 = listedBill('6085', 'DLK', 7, { bill_value: 90000, sls_amount: 30000, upsell_pct: 66.66, mix: 'gold_plain', paid_as: 'gold_plain', rate: 25, amount: 25 });
+    /* The showrooms of these rows, as GET /targets/branches lists them while this payout is served. */
+    const PCT_ROSTER = [...CHK_ROSTER, { id: 4, code: 'DLK', name: 'Synthetic DLK' }];
+    const pctPayout = () => ({
+        scheme: { status: 'draft' }, locked: false, finalized: false, grandTotal: 3925, computed_at: '2026-09-16T04:18:00.000Z',
+        rows: [
+            { ...payoutRow('177', 3, 'CHK', 3775), heads: {
+                diamond: shareHead({ share_pct: 10.4, share_actual: 1040000, share_total: 10000000, actual: 400000, slab_no: 3, slab_rate: 0.8, slab_pay: 3200, tag_bonus_pay: 500, total: 3700 }),
+                kitty_bill: pctHead({ bills: 3, counts: { gold_plain: 3, antique: 0, diamond: 0 }, pay: { gold_plain: 75, antique: 0, diamond: 0 }, total: 75, list: ownerPctBills }) } },
+            { ...payoutRow('194', 3, 'CHK', 0), heads: { kitty_bill: pctHead() } },
+            { ...payoutRow('QA-7', 3, 'CHK', 137.5), heads: {
+                kitty_bill: pctHead({ bills: 3, counts: { gold_plain: 2, antique: 0, diamond: 1 }, pay: { gold_plain: 37.5, antique: 0, diamond: 100 }, total: 137.5, list: [pctShared, chk6085, dlk6085] }) } },
+            { ...payoutRow('QA-8', 3, 'CHK', 12.5), heads: {
+                kitty_bill: pctHead({ bills: 1, counts: { gold_plain: 1, antique: 0, diamond: 0 }, pay: { gold_plain: 12.5, antique: 0, diamond: 0 }, total: 12.5, list: [pctShared] }) } },
+        ],
+    });
+    const PCT_SUMMARY = ['3 bills with an upsell of 50% or more', 'Gold Plain 3 bills ₹75'];
+    const PCT_NOTE = '# Kitty on bill,"A flat amount for each sale bill whose upsell, (invoice amount − SLS paid) ÷ invoice amount, is 50% or more (Payment-Wise Collection), shared equally between the RSOs who sold on the bill."';
+    const ownerPctLines = [
+        [`Bill 6851 · CHK · 2 ${monthShort}`, 'bill ₹84,930 · SLS ₹40,000 (upsell 52.9%) · Gold Plain → Gold Plain', '₹25'],
+        [`Bill 6887 · CHK · 2 ${monthShort}`, 'bill ₹2,99,681 · SLS ₹54,000 (upsell 81.98%) · Gold Plain → Gold Plain', '₹25'],
+        [`Bill 6894 · CHK · 2 ${monthShort}`, 'bill ₹1,19,284 · SLS ₹16,000 (upsell 86.58%) · Gold Plain → Gold Plain', '₹25'],
+    ];
+    const pctSharedLine = [`Bill 7024 · CHK · 5 ${monthShort}`, 'bill ₹2,00,000 · SLS ₹1,00,000 (upsell 50%) · Gold Plain + Diamond → Gold Plain · ₹25 split between 2 RSOs', '₹12.50'];
+    /* The key React holds for each listed bill row (14.6: a row's key stays unique per showroom + bill number). A key
+       is not in the DOM: it is read off the row's own element, where React keeps that element's fiber. */
+    const billRowKeys = (region) => headLine(region, 'Kitty on bill').locator('.tva-mini__periods .tva-mini__prow').evaluateAll((lines) => lines.map((line) => {
+        const fiber = Object.keys(line).find((name) => name.startsWith('__reactFiber$'));
+        return fiber ? line[fiber].key : null;
+    }));
+    const pctRowKeys = [];
+    roster = PCT_ROSTER;
+    for (const width of [1440, 390]) {
+        payout = pctPayout(); await page.setViewportSize({ width, height: 900 }); await page.goto(payoutUrl);
+        /* The mocked head and its bills are the shape of spec 14.5, key for key: nothing of the other shapes in them. */
+        const mockedHead = payout.rows[0].heads.kitty_bill;
+        assert.deepEqual(Object.keys(mockedHead), ['bills', 'method', 'min_upsell_pct', 'counts', 'amounts', 'pay', 'total', 'list'], 'the mocked head must be the head of spec 14.5');
+        assert.deepEqual(Object.keys(mockedHead.list[0]), ['invno', 'showroom', 'date', 'bill_value', 'sls_amount', 'upsell_pct', 'mix', 'paid_as', 'rate', 'amount'], 'a mocked bill must be the row of spec 14.5');
+        assert.deepEqual(Object.keys(pctShared), ['invno', 'showroom', 'date', 'bill_value', 'sls_amount', 'upsell_pct', 'mix', 'paid_as', 'rate', 'rsos', 'amount'], 'a mocked shared bill must be the row of spec 14.5');
+        const onPctHead = await openRow('177');
+        assert.equal(await subLine(onPctHead, 'Kitty on bill'), PCT_SUMMARY.join(' · '));
+        assert.equal((await headLine(onPctHead, 'Kitty on bill').locator('.tva-mini__amount').innerText()).trim(), '₹75');
+        assert.equal(await billList(onPctHead).getAttribute('aria-expanded'), 'false');
+        await billList(onPctHead).click(); await onPctHead.getByText(`Bill 6894 · CHK · 2 ${monthShort}`, { exact: true }).waitFor();
+        /* The owner's bills in the owner's formula: the invoice amount, the SLS amount, and the upsell % as the engine
+           sent it (cut, never rounded: 81.98, not 81.99; and 52.9, the number 52.90 as JSON carries it). */
+        assert.deepEqual(await billLines(onPctHead), ownerPctLines);
+        const measured = await rowFits(onPctHead, `payout by upsell % ${width}`);
+        await noOverflow(`payout by upsell % overflow ${width}`);
+        const parts = await summaryParts(onPctHead);
+        assert.deepEqual(parts.map((part) => part.text), PCT_SUMMARY);
+        assert.ok(parts.slice(1).every((part) => part.lines === 1), `payout by upsell % ${width}: a rate class of the summary is broken over two lines: ${JSON.stringify(parts)}`);
+        report.octoberLayout.measured.push({ state: `payout row by upsell % opened ${width}`, rows: [...measured.amounts, ...measured.heads].map((amount) => `"${amount.text}" ${amount.gap}px from the right end of its line${amount.cut ? ', CUT OFF' : ''}`), summary: parts });
+        await checkAccessibility(page, `payout by upsell % row opened ${width}`, report.accessibility);
+        await shots(`rso-incentive-payout-upsell-pct-${width}`, { '-row': '.tva-rso-card:has(#payout-E-177)' });
+        /* The same bill number in two showrooms is two rows of one list, each under its own showroom. */
+        const sharer = await openRow('QA-7');
+        assert.equal(await subLine(sharer, 'Kitty on bill'), '3 bills with an upsell of 50% or more · Diamond 1 bill ₹100 · Gold Plain 2 bills ₹37.50');
+        assert.equal((await headLine(sharer, 'Kitty on bill').locator('.tva-mini__amount').innerText()).trim(), '₹137.50');
+        await billList(sharer).click(); await sharer.getByText(`Bill 6085 · DLK · 7 ${monthShort}`, { exact: true }).waitFor();
+        assert.deepEqual(await billLines(sharer), [pctSharedLine,
+            [`Bill 6085 · CHK · 6 ${monthShort}`, 'bill ₹1,00,000 · SLS ₹40,000 (upsell 60%) · Diamond → Diamond', '₹100'],
+            [`Bill 6085 · DLK · 7 ${monthShort}`, 'bill ₹90,000 · SLS ₹30,000 (upsell 66.66%) · Gold Plain → Gold Plain', '₹25']]);
+        /* Each of those rows has a key of its own, and the key of a bill carries its showroom and its number: bill
+           6085 of CHK and bill 6085 of DLK are never one row to the page. */
+        const rowKeys = await billRowKeys(sharer);
+        assert.ok(rowKeys.length === 3 && rowKeys.every((key) => typeof key === 'string' && key !== ''), `payout by upsell % ${width}: the keys of the bill rows could not be read: ${JSON.stringify(rowKeys)}`);
+        assert.equal(new Set(rowKeys).size, rowKeys.length, `payout by upsell % ${width}: two bill rows share one key: ${JSON.stringify(rowKeys)}`);
+        for (const [index, [showroom, invno]] of [['CHK', '7024'], ['CHK', '6085'], ['DLK', '6085']].entries()) {
+            assert.ok(rowKeys[index].includes(showroom) && rowKeys[index].includes(invno), `payout by upsell % ${width}: the key of bill ${invno} of ${showroom} does not carry both: ${JSON.stringify(rowKeys[index])}`);
+        }
+        pctRowKeys.push({ viewport: width, keys: rowKeys });
+        await rowFits(sharer, `payout by upsell %, the row with bill 6085 of two showrooms ${width}`);
+        await shots(`rso-incentive-payout-upsell-pct-6085-${width}`, { '-row': '.tva-rso-card:has(#payout-E-QA-7)' }, { whole: false });
+        if (width !== 1440) continue;
+        /* The other rows of the month: an RSO with no bill says so; the shared bill reads the same on both its rows,
+           ₹12.50 each. Nothing on the page words a multiple or a Kitty share. */
+        assert.equal(await subLine(await openRow('194'), 'Kitty on bill'), 'no qualifying bill');
+        const otherSharer = await openRow('QA-8');
+        assert.equal(await subLine(otherSharer, 'Kitty on bill'), '1 bill with an upsell of 50% or more · Gold Plain 1 bill ₹12.50');
+        await billList(otherSharer).click();
+        assert.deepEqual(await billLines(otherSharer), [pctSharedLine]);
+        const pctPanel = (await page.locator('#payout-panel').innerText()).replace(/\s+/g, ' ');
+        assert.equal(/times the SLS amount|\d times\)|with Kitty at|or more of the bill|or more of the MRP|Kitty ₹/.test(pctPanel), false, 'a month by upsell % still words a multiple or a Kitty share');
+        assert.deepEqual(await headBars('#tgx-by-head'), [['Diamond', '₹3,700', '94.3%'], ['Kitty on bill', '₹225', '5.7%']]);
+        const pctDownload = page.waitForEvent('download');
+        await page.getByRole('button', { name: 'Download CSV', exact: true }).click();
+        const pctCsv = await csvText(pctDownload);
+        assert.ok(pctCsv.split('\n').includes(PCT_NOTE), `the file of a month by upsell % does not carry its note: ${pctCsv.split('\n').filter((line) => line.startsWith('# Kitty on bill')).join(' / ')}`);
+        assert.equal(/times the SLS amount|Kitty \(SLS \+ Draw discount\)|of the bill value|MRP with tax/.test(pctCsv), false, 'the file of a month by upsell % still words an older rule');
+        assert.ok(pctCsv.includes('\nEmp Code,Name,Showroom,Diamond (₹),Antique / PJWS (₹),Kitty (₹),Kitty on bill (₹),Collection (₹),Special (other) (₹),Incentive Total (₹)\n'), 'the columns of the file');
+        assert.deepEqual(pctCsv.split('\n').slice(-4), ['"=""177""",Synthetic 177,CHK,3700,0,0,75,0,0,3775', '"=""194""",Synthetic 194,CHK,0,0,0,0,0,0,0',
+            'QA-7,Synthetic QA-7,CHK,0,0,0,138,0,0,138', 'QA-8,Synthetic QA-8,CHK,0,0,0,13,0,0,13']);
+    }
+    assert.deepEqual(pctRowKeys.map((item) => item.viewport), [1440, 390], 'the keys of the bill rows were not read at both widths');
+    payout = null; roster = BRANCHES;
+    report.checks.push({ payoutByUpsellPctSummaryLine: PCT_SUMMARY.join(' · '), payoutByUpsellPctBillRows: 'pass', payoutByUpsellPctOwnersBills: ['6851 (upsell 52.9%)', '6887 (upsell 81.98%)', '6894 (upsell 86.58%)'],
+        payoutByUpsellPctSplitWording: '(upsell 50%) · … · ₹25 split between 2 RSOs', payoutByUpsellPctCsvNote: 'pass', payoutByUpsellPctNoBill: 'pass', payoutByUpsellPctRowFits: [1440, 390], payoutByUpsellPctAxe: [1440, 390],
+        payoutSameBillNumberInTwoShowroomsIsTwoRows: ['Bill 6085 · CHK', 'Bill 6085 · DLK'], payoutBillRowKeysCarryShowroomAndBillNumber: pctRowKeys[0].keys,
+        payoutSavedAsAMultipleKeepsTheWordsOfMidday: 'pass' });
+
     /* Phone layout (owner 24-Sep-2026): the incentive editor (read and edit)
        and the payout page on a touch phone at 360 / 390 / 430. */
     report.phoneLayout = [];
@@ -2382,8 +2802,9 @@ try {
             } },
             /* The October-2026 plan (owner 9-Oct-2026): the rule On with its table and both slabs picked by showroom
                share, read and while editing; and an opened payout row with its bill-wise list (two of its bills
-               shared with other RSOs), under the note of a month whose plan is not saved. The plan's rule is on the
-               new method (owner 10-Oct-2026 midday): its six values as text, and its six fields on a touch screen. */
+               shared with other RSOs), under the note of a month whose plan is not saved. The plan's rule is by
+               upsell % (owner 10-Oct-2026 afternoon): its six values as text, and its six fields, "Min upsell %"
+               with the formula under it, on a touch screen. */
             { label: 'October plan', open: async (phone) => {
                 mode = 'success'; data = october(); await phone.goto(url);
                 await phone.getByRole('button', { name: 'Edit', exact: true }).waitFor(); await phone.locator('#tgs-inc-bill-mix').waitFor();
@@ -2392,10 +2813,24 @@ try {
                 mode = 'success'; data = october(); await phone.goto(url);
                 await phone.getByRole('button', { name: 'Edit', exact: true }).click();
                 await phone.getByRole('button', { name: 'Save incentive', exact: true }).waitFor();
+                await phone.getByText(PCT_HELP, { exact: true }).waitFor();
             } },
-            /* The same plan while its rule is still on the old method, which is what a phone shows from the publish
-               until a Super admin's save: the released text under its note, and Edit (the draft converted) under the
-               other note. */
+            /* The same plan while its rule is still in an older shape, which is what a phone shows from the publish
+               until a Super admin's save. Saved as a multiple: the text of the release of midday under its note, and
+               Edit on a multiple other than 2 ("Min upsell %" blank) under the note that says what saving stores. On
+               the old method: the released text under its note, and Edit (the draft converted) under that same
+               note. */
+            { label: 'October plan saved as a multiple', open: async (phone) => {
+                mode = 'success'; data = october({ kittyBill: multipleRule() }); await phone.goto(url);
+                await phone.getByRole('button', { name: 'Edit', exact: true }).waitFor(); await phone.locator('#tgs-inc-bill-mix').waitFor();
+                await phone.getByText(multipleNote(2), { exact: true }).waitFor();
+            } },
+            { label: 'October plan saved as a multiple editing', open: async (phone) => {
+                mode = 'success'; data = october({ kittyBill: multipleRule({ min_multiple: 2.5 }) }); await phone.goto(url);
+                await phone.getByRole('button', { name: 'Edit', exact: true }).click();
+                await phone.getByRole('button', { name: 'Save incentive', exact: true }).waitFor();
+                await phone.getByText(STORES_NOTE, { exact: true }).waitFor();
+            } },
             { label: 'October plan on the old method', open: async (phone) => {
                 mode = 'success'; data = october({ kittyBill: billRule() }); await phone.goto(url);
                 await phone.getByRole('button', { name: 'Edit', exact: true }).waitFor(); await phone.locator('#tgs-inc-bill-mix').waitFor();
@@ -2405,7 +2840,7 @@ try {
                 mode = 'success'; data = october({ kittyBill: billRule() }); await phone.goto(url);
                 await phone.getByRole('button', { name: 'Edit', exact: true }).click();
                 await phone.getByRole('button', { name: 'Save incentive', exact: true }).waitFor();
-                await phone.getByText(MOVES_NOTE, { exact: true }).waitFor();
+                await phone.getByText(STORES_NOTE, { exact: true }).waitFor();
             } },
             { label: 'payout bill-wise list', open: async (phone) => {
                 payout = { ...octoberPayout(), plan_source: 'last_month' }; await phone.goto(payoutUrl);
@@ -2420,13 +2855,21 @@ try {
                 await opened.getByRole('button', { name: 'Bill-wise list', exact: true }).click();
                 await opened.getByText(`Bill 3005 · QA1 · 9 ${monthShort}`, { exact: true }).waitFor();
             } },
-            /* Owner 10-Oct-2026 midday: and for a month on the new method ("bill ₹… · SLS ₹… (… times)" on each bill),
-               the owner's three bills of RSO 177. Last, because it is served with a showroom roster of its own. */
+            /* Owner 10-Oct-2026 midday: and for a month saved as a multiple ("bill ₹… · SLS ₹… (… times)" on each
+               bill), the owner's three bills of RSO 177. Served with a showroom roster of its own, as is the last. */
             { label: 'payout bill-wise list on the new method', open: async (phone) => {
                 roster = CHK_ROSTER; payout = upsellPayout(); await phone.goto(payoutUrl);
                 const opened = await openRow('177', phone);
                 await opened.getByRole('button', { name: 'Bill-wise list', exact: true }).click();
                 await opened.getByText(`Bill 6894 · CHK · 2 ${monthShort}`, { exact: true }).waitFor();
+            } },
+            /* Owner 10-Oct-2026 afternoon: and for a month by upsell % ("bill ₹… · SLS ₹… (upsell …%)" on each bill),
+               the row that holds bill 6085 of CHK and bill 6085 of DLK. Last, with its own roster. */
+            { label: 'payout bill-wise list by upsell %', open: async (phone) => {
+                roster = PCT_ROSTER; payout = pctPayout(); await phone.goto(payoutUrl);
+                const opened = await openRow('QA-7', phone);
+                await opened.getByRole('button', { name: 'Bill-wise list', exact: true }).click();
+                await opened.getByText(`Bill 6085 · DLK · 7 ${monthShort}`, { exact: true }).waitFor();
             } },
         ],
     });

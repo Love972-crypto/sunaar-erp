@@ -22,9 +22,11 @@
    9-Oct-2026: slab by showroom share, Kitty on bill and its equal split
    between the RSOs of a bill, a month whose own plan is not saved), those
    of 1d and 2b (owner 10-Oct-2026: "Bill value from", the bill's MRP with
-   tax or its final sale price with tax), and those of 9a and 9b (owner
+   tax or its final sale price with tax), those of 9a and 9b (owner
    10-Oct-2026 midday: Kitty on bill by upsell, the bill's invoice amount
-   against the SLS amount paid on it). */
+   against the SLS amount paid on it), and those of 10a and 10b (owner
+   10-Oct-2026 afternoon: the same rule as an upsell %, and a bill as one
+   showroom code + bill number). */
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -2620,7 +2622,7 @@ test('ENGINE: by upsell every RSO of the month carries the new head - of the own
     /* A bill whose sale lines add up to nothing or less sold nothing, whoever its return lines name: it is left out on
        the sum of ALL its lines, which is the bill value the discount-share reader leaves it out on. That sum is taken
        once and tested once, against 0, and measures nothing else: the bill is tested and shown on its invoice amount. */
-    assert.match(sql, /SELECT branch_id, code_key, invno, SUM\(amt\) AS sale_value,/);
+    assert.match(sql, /SELECT showroom, invno, MAX\(branch_id\) AS branch_id, SUM\(amt\) AS sale_value,/);
     assert.match(sql, /WHERE s\.sellers IS NOT NULL AND s\.sale_value > 0\s+AND i\.sls_amount > 0/);
     assert.equal(sql.split('sale_value').length, 3, 'summed once, tested once');
     /* The discount-share reader is not sent, and an admin's own list of RSOs is the whole roster. */
@@ -3078,4 +3080,559 @@ test('PG: a month saved on the discount share stays on it, statement and all, wh
     assert.deepEqual(await storedBillRule(month), upsellRule());
     const still = await recording(() => withEngines(() => computeIncentive({ month, user: admin })));
     assert.deepEqual(still.result.rows[0].heads.kitty_bill, moved.head);
+});
+
+/* ═════ 10. Owner 10-Oct-2026 afternoon: the rule in the owner's formula, and a bill is one showroom code + bill number ═════
+   "muje upsell pr dena h ab yaha (Invoice_Amt-SLS)/Invoice_Amt: if Value Get
+   >=50% usko dena h 25,50,100 wala samjhe ab ye final h", and then:
+   "(Invoice_Amt − SLS) ÷ Invoice_Amt ≥ 50% → ₹25 / ₹50 / ₹100. aap ye lgao or
+   haa bill number or showroom code ko mila k ek unique id bnana fir
+   calculation krna kyoki chk me bhi bill number 6085 hoga to dlk me bhi".
+   Two things change, and only these two.
+   The rule is entered, stored, tested and shown as an upsell %: (invoice
+   amount − SLS amount) ÷ invoice amount, at the month's `min_upsell_pct` or
+   more. At the owner's 50 that is the test a multiple of 2 makes, so the same
+   six of the owner's ten rows qualify. A rule saved by the release of that
+   midday holds `min_multiple` and no `min_upsell_pct`: it stays a rule by
+   multiple, tested, paid and shown as section 9 has it, until a Super admin
+   saves the rule again.
+   And a bill is one showroom CODE + bill number, on its payment rows and on
+   its sale lines alike, for a rule by upsell % and for one by multiple: the
+   showroom of a row is the code of the branch its _branch_id names, and the
+   row's own code where that names none.
+   10a needs no database and 10b runs on the scripted pool, so both always
+   run; 10c is the real statement on real rows. */
+const PCT_RULE = Object.freeze({
+    enabled: true, method: 'sls_upsell', min_upsell_pct: 50, amount_gold_plain: 25, amount_antique: 50, amount_diamond: 100,
+    mix: OCT_BILL_RULE.mix, others_as: 'ignore',
+});
+const pctRule = (over = {}) => ({ ...PCT_RULE, mix: { ...PCT_RULE.mix }, ...over });
+const PCT_RULE_KEYS = ['enabled', 'method', 'min_upsell_pct', 'amount_gold_plain', 'amount_antique', 'amount_diamond', 'mix', 'others_as'];
+const PCT_HEAD_KEYS = ['bills', 'method', 'min_upsell_pct', 'counts', 'amounts', 'pay', 'total', 'list'];
+const PCT_ROW_KEYS = ['invno', 'showroom', 'date', 'bill_value', 'sls_amount', 'upsell_pct', 'mix', 'paid_as', 'rate', 'amount'];
+/* The head of an RSO with no part in any bill, under the rule above. */
+const NO_PCT_BILL = { bills: 0, method: 'sls_upsell', min_upsell_pct: 50, counts: { gold_plain: 0, antique: 0, diamond: 0 }, amounts: BILL_AMOUNTS,
+    pay: { gold_plain: 0, antique: 0, diamond: 0 }, total: 0, list: [] };
+/* The two fixed texts by which the statement of a rule by upsell % differs from that of a rule by multiple: the test
+   a bill is put to, and the figure its row shows. */
+const PCT_TEST = '(i.invoice_amount - i.sls_amount) * 100 >= i.invoice_amount * $5::numeric';
+const MULTIPLE_TEST = 'i.invoice_amount >= i.sls_amount * $5::numeric';
+const PCT_SHOWN = 'TRUNC((i.invoice_amount - i.sls_amount) * 100 / NULLIF(i.invoice_amount, 0), 2)::float AS upsell_pct';
+const MULTIPLE_SHOWN = 'TRUNC(i.invoice_amount / NULLIF(i.sls_amount, 0), 2)::float AS multiple';
+
+/* ── 10a. The rule and the head, as plain values ── */
+
+test('a rule by upsell that holds a minimum upsell % is a rule by upsell % - stored with its eight keys in the contract\'s order and with no multiple, share or base; a % that is not a number, not above 0 or not below 100 is refused naming the field; a rule that holds both figures is one by upsell %; a rule by upsell without the key is still one by multiple, checked and stored as released', () => {
+    const lists = { settings: {}, slabs: {}, tagBonuses: [], gates: [], specialTags: [] };
+    const read = (kittyBill) => validateRsoIncentivePayload({ ...lists, kittyBill });
+    const refusedOn = (field, message, extra = {}) => (error) => {
+        assert.deepEqual([error.status, error.code, error.details, error.message], [400, 'INVALID_TARGET_INPUT', { list: 'kittyBill', ...extra, field }, message]);
+        return true;
+    };
+    /* As the page sends it since 10-Oct-2026 afternoon. */
+    const sent = read(pctRule());
+    assert.deepEqual(sent.kittyBill, pctRule());
+    assert.deepEqual(Object.keys(sent.kittyBill), PCT_RULE_KEYS, 'the eight keys of the contract, in its order');
+    /* Numbers as typed text, on only when literally true, keys the server does not know. A multiple, a share and a base
+       that come with it are not asked for and not stored, whatever they hold. */
+    const typed = read(pctRule({ enabled: 'true', min_upsell_pct: ' 33.33 ', amount_diamond: '100', min_multiple: '', min_share_pct: '', base: 'mrp', note: 'x',
+        mix: { ...PCT_RULE.mix, 'diamond+others': 'diamond' } }));
+    assert.deepEqual(typed.kittyBill, pctRule({ enabled: false, min_upsell_pct: 33.33 }));
+    assert.deepEqual(Object.keys(typed.kittyBill), PCT_RULE_KEYS);
+    assert.deepEqual(read(typed.kittyBill).kittyBill, typed.kittyBill, 'a stored rule passes the same check unchanged');
+    /* A rule that holds both figures (no release stores one) is a rule by upsell %: the multiple is dropped, valid or not. */
+    for (const multiple of [2, 3, '2', 0, 'x', null]) {
+        const both = read(pctRule({ min_multiple: multiple, min_share_pct: 50, base: 'mrp_with_tax' }));
+        assert.deepEqual(both.kittyBill, pctRule(), String(multiple));
+        assert.deepEqual(Object.keys(both.kittyBill), PCT_RULE_KEYS, String(multiple));
+    }
+    /* Switched off, the rule keeps its method and its % like its amounts. */
+    assert.deepEqual(read(pctRule({ enabled: false, min_upsell_pct: 60 })).kittyBill, pctRule({ enabled: false, min_upsell_pct: 60 }));
+
+    /* The %: a number, the blank and the null refused like every other figure of the rule. */
+    for (const pct of ['', '  ', null, 'half', '50%', true, Number.NaN, {}]) {
+        assert.throws(() => read(pctRule({ min_upsell_pct: pct })), refusedOn('min_upsell_pct', 'Kitty on bill: minimum upsell % must be a number.'), String(pct));
+    }
+    /* Above 0. */
+    for (const pct of [0, '0', -5, '-0.01']) {
+        assert.throws(() => read(pctRule({ min_upsell_pct: pct })), refusedOn('min_upsell_pct', 'Kitty on bill: minimum upsell % must be more than 0.'), String(pct));
+    }
+    /* Below 100: an upsell of 100% cannot happen on a bill that has an SLS amount. */
+    for (const pct of [100, '100', 100.01, 150, 999999]) {
+        assert.throws(() => read(pctRule({ min_upsell_pct: pct })), refusedOn('min_upsell_pct', 'Kitty on bill: minimum upsell % must be less than 100.'), String(pct));
+    }
+    /* Its numeric limit is the one the multiple and the share have. */
+    assert.throws(() => read(pctRule({ min_upsell_pct: 1e6 })), refusedOn('min_upsell_pct', 'Kitty on bill: minimum upsell % is too large.'));
+    assert.deepEqual([0.01, 33.33, 33.34, 99.99, '99.99999999'].map((pct) => read(pctRule({ min_upsell_pct: pct })).kittyBill.min_upsell_pct), [0.01, 33.33, 33.34, 99.99, 99.99999999],
+        'any number above 0 and below 100 is the Super admin\'s to choose, and it is stored as typed: nothing is worked out of it');
+    /* The key is there, so the rule is one by upsell %: a blank or a null in it is refused on the %, with a valid
+       multiple beside it too. It is never read as a rule by multiple. */
+    for (const pct of ['', null]) {
+        assert.throws(() => read(pctRule({ min_upsell_pct: pct, min_multiple: 2 })), refusedOn('min_upsell_pct', 'Kitty on bill: minimum upsell % must be a number.'), String(pct));
+        assert.throws(() => read(upsellRule({ min_upsell_pct: pct })), refusedOn('min_upsell_pct', 'Kitty on bill: minimum upsell % must be a number.'), String(pct));
+    }
+    /* The method is checked first, as released. */
+    for (const method of ['SLS_UPSELL', 'upsell', '', null, 0]) {
+        assert.throws(() => read(pctRule({ method })), refusedOn('method', 'Kitty on bill: the method must be sls_upsell.'), JSON.stringify(method));
+        assert.throws(() => read(pctRule({ method, min_upsell_pct: '' })), refusedOn('method', 'Kitty on bill: the method must be sls_upsell.'), JSON.stringify(method));
+    }
+    /* The amounts, the table and the Others choice are checked as on every other rule. */
+    assert.throws(() => read(pctRule({ amount_diamond: '' })), refusedOn('amount_diamond', 'Kitty on bill: Diamond bill amount must be a number.'));
+    assert.throws(() => read(pctRule({ amount_antique: -1 })), refusedOn('amount_antique', 'Kitty on bill: Antique bill amount cannot be negative.'));
+    assert.throws(() => read(pctRule({ mix: null })), refusedOn('mix', 'Kitty on bill: the table of which rate a bill gets is missing.'));
+    const { 'diamond+antique': _pair, ...sixMixes } = PCT_RULE.mix;
+    assert.throws(() => read(pctRule({ mix: sixMixes })), refusedOn('mix', 'Kitty on bill: choose the rate for a Diamond + Antique bill.', { mix: 'diamond+antique' }));
+    assert.throws(() => read(pctRule({ others_as: 'count' })), refusedOn('others_as', 'Kitty on bill: Others items must be ignore or gold_plain.'));
+
+    /* Without the key (a page loaded before that afternoon's release) the rule is one by multiple, checked and
+       stored exactly as the release of that midday did: its multiple is asked for, and its eight keys are that release's. */
+    for (const released of [read(upsellRule()), read(upsellRule({ min_upsell_pct: undefined }))]) {
+        assert.deepEqual(released.kittyBill, upsellRule());
+        assert.deepEqual(Object.keys(released.kittyBill), UPSELL_RULE_KEYS);
+    }
+    const { min_multiple: _multiple, ...noMultiple } = upsellRule();
+    assert.throws(() => read(noMultiple), refusedOn('min_multiple', 'Kitty on bill: minimum bill ÷ SLS must be a number.'));
+    /* Without a method the % is a key the server does not know: a discount-share rule, checked and stored as before. */
+    const discount = read({ ...OCT_BILL_RULE, min_upsell_pct: 50 });
+    assert.deepEqual(discount.kittyBill, { ...OCT_BILL_RULE, mix: { ...OCT_BILL_RULE.mix }, base: 'final_price_with_tax' });
+    assert.deepEqual(Object.keys(discount.kittyBill), BILL_RULE_KEYS);
+    assert.deepEqual(read({ ...ON_MRP, min_upsell_pct: '' }).kittyBill, { ...ON_MRP, mix: { ...ON_MRP.mix } });
+});
+
+test('the Kitty on bill head of a month by upsell % is the contract\'s head, key for key - the minimum upsell % where a rule by multiple has its multiple, and on each row the bill\'s upsell % where that one says how many times over the bill is; it has none of the keys of a multiple or of the discount share, an RSO with no bill carries it too, and the head of a month still on a multiple is the released head whatever its bills carry', () => {
+    const bill = (invno, amount, sls, pct, list = ['gold_plain'], extra = {}) => ({ invno, branch_id: 1, code: 'CHK', date: '2026-10-02',
+        bill_value: amount, sls_amount: sls, upsell_pct: pct, present: itemsOf(list), sellers: ['E:177'], rsos: 1, ...extra });
+    /* RSO 177's three bills of the owner's ten rows, as the payout contract prints them. */
+    const head = kittyBillHead([bill('6894', 119284, 16000, 86.58), bill('6851', 84930, 40000, 52.9), bill('6887', 299681, 54000, 81.98)], PCT_RULE);
+    assert.deepEqual(head, {
+        bills: 3, method: 'sls_upsell', min_upsell_pct: 50,
+        counts: { gold_plain: 3, antique: 0, diamond: 0 }, amounts: { gold_plain: 25, antique: 50, diamond: 100 },
+        pay: { gold_plain: 75, antique: 0, diamond: 0 }, total: 75,
+        list: [
+            { invno: '6851', showroom: 'CHK', date: '2026-10-02', bill_value: 84930, sls_amount: 40000, upsell_pct: 52.9, mix: 'gold_plain', paid_as: 'gold_plain', rate: 25, amount: 25 },
+            { invno: '6887', showroom: 'CHK', date: '2026-10-02', bill_value: 299681, sls_amount: 54000, upsell_pct: 81.98, mix: 'gold_plain', paid_as: 'gold_plain', rate: 25, amount: 25 },
+            { invno: '6894', showroom: 'CHK', date: '2026-10-02', bill_value: 119284, sls_amount: 16000, upsell_pct: 86.58, mix: 'gold_plain', paid_as: 'gold_plain', rate: 25, amount: 25 },
+        ],
+    });
+    assert.deepEqual(Object.keys(head), PCT_HEAD_KEYS, 'in the contract\'s order');
+    for (const row of head.list) assert.deepEqual(Object.keys(row), PCT_ROW_KEYS, row.invno);
+    /* Nothing of a multiple or of the discount share is on it. */
+    for (const key of ['min_multiple', 'min_share_pct', 'base']) assert.equal(key in head, false, key);
+    for (const key of ['multiple', 'kitty_amount', 'share_pct', 'shared']) assert.equal(head.list.some((row) => key in row), false, key);
+
+    /* No qualifying bill is a head that says so, on the month's % and rates. */
+    assert.deepEqual(kittyBillHead([], PCT_RULE), NO_PCT_BILL);
+    assert.deepEqual(Object.keys(kittyBillHead([], PCT_RULE)), PCT_HEAD_KEYS);
+    /* The % is the month's own number, read as a number however it is stored. */
+    assert.deepEqual([kittyBillHead([], { ...PCT_RULE, min_upsell_pct: 60 }).min_upsell_pct, kittyBillHead([], { ...PCT_RULE, min_upsell_pct: '33.33' }).min_upsell_pct], [60, 33.33]);
+    /* A rule that holds both figures is one by upsell %, and so is its head. */
+    assert.deepEqual(kittyBillHead([], { ...PCT_RULE, min_multiple: 2 }), NO_PCT_BILL);
+
+    /* A month still on a multiple has the head the midday release gave it, and a month on the discount share its own,
+       key for key, although a bill here carries every figure there is. */
+    const every = { ...bill('6851', 84930, 40000, 52.9), multiple: 2.12, kitty_amount: 60000, share_pct: 70.64 };
+    assert.deepEqual(kittyBillHead([every], UPSELL_RULE), { ...NO_UPSELL_BILL, bills: 1, counts: { gold_plain: 1, antique: 0, diamond: 0 }, pay: { gold_plain: 25, antique: 0, diamond: 0 }, total: 25,
+        list: [{ invno: '6851', showroom: 'CHK', date: '2026-10-02', bill_value: 84930, sls_amount: 40000, multiple: 2.12, mix: 'gold_plain', paid_as: 'gold_plain', rate: 25, amount: 25 }] });
+    assert.deepEqual(Object.keys(kittyBillHead([every], UPSELL_RULE)), UPSELL_HEAD_KEYS);
+    assert.deepEqual(Object.keys(kittyBillHead([every], UPSELL_RULE).list[0]), UPSELL_ROW_KEYS);
+    assert.deepEqual(kittyBillHead([every], OCT_BILL_RULE).list[0],
+        { invno: '6851', showroom: 'CHK', date: '2026-10-02', bill_value: 84930, kitty_amount: 60000, share_pct: 70.64, mix: 'gold_plain', paid_as: 'gold_plain', rate: 25, amount: 25 });
+    assert.deepEqual(Object.keys(kittyBillHead([every], OCT_BILL_RULE)), BILL_HEAD_KEYS);
+    assert.deepEqual(kittyBillHead([every], PCT_RULE).list[0],
+        { invno: '6851', showroom: 'CHK', date: '2026-10-02', bill_value: 84930, sls_amount: 40000, upsell_pct: 52.9, mix: 'gold_plain', paid_as: 'gold_plain', rate: 25, amount: 25 });
+
+    /* Which rate, the split and the rounding are the ones every rule has. Two RSOs on a Gold Plain bill: 12.50 each,
+       the row saying between how many, right before the part. A Gold Plain + Diamond bill is paid as Gold Plain, a
+       Diamond bill 100. */
+    const mixed = kittyBillHead([bill('7001', 100000, 10000, 90, ['gold_plain'], { rsos: 2 }), bill('7002', 100000, 10000, 90, ['gold_plain', 'diamond']),
+        bill('7003', 100000, 10000, 90, ['diamond'])], PCT_RULE);
+    assert.deepEqual(mixed.list.map((row) => [row.invno, row.mix, row.paid_as, row.rate, row.rsos, row.amount]), [
+        ['7001', 'gold_plain', 'gold_plain', 25, 2, 12.5], ['7002', 'gold_plain+diamond', 'gold_plain', 25, undefined, 25], ['7003', 'diamond', 'diamond', 100, undefined, 100]]);
+    assert.deepEqual(Object.keys(mixed.list[0]), ['invno', 'showroom', 'date', 'bill_value', 'sls_amount', 'upsell_pct', 'mix', 'paid_as', 'rate', 'rsos', 'amount']);
+    assert.deepEqual([mixed.bills, mixed.counts, mixed.pay, mixed.total], [3, { gold_plain: 2, antique: 0, diamond: 1 }, { gold_plain: 37.5, antique: 0, diamond: 100 }, 137.5]);
+    /* 103 bills: all 103 are counted and paid, 100 are listed, and only then does the head say how many are not. */
+    const many = kittyBillHead(Array.from({ length: 103 }, (_, index) => bill(String(8000 + index), 100000, 10000, 90, ['diamond'])), PCT_RULE);
+    assert.deepEqual([many.bills, many.counts.diamond, many.pay.diamond, many.total, many.list.length, many.list_more], [103, 103, 10300, 10300, 100, 3]);
+    assert.deepEqual(Object.keys(many), [...PCT_HEAD_KEYS, 'list_more']);
+});
+
+/* ── 10b. The same through computeIncentive, on the scripted pool ── */
+
+/** One bill as the statement by upsell % answers it: its invoice amount, the SLS amount paid on it and its upsell %
+ *  (cut to 2 decimals), the items on it and the emp codes who sold on it. */
+const pctRow = (invno, amount, sls, pct, items = ['gold_plain'], extra = {}) => ({ branch_id: 1, code: 'CHK', invno, bill_date: '2026-10-02',
+    bill_value: amount, sls_amount: sls, upsell_pct: pct,
+    has_gold_plain: items.includes('gold_plain'), has_diamond: items.includes('diamond'), has_antique: items.includes('antique'), has_others: items.includes('others'),
+    sellers: ['E:177'], ...extra });
+/* What the statement answers of the owner's ten rows at 50%: the six that qualify, each with the owner's own figure.
+   6874, 6875 and 6881 are an upsell of 0% and 6895 one of 0.43%: not rows. */
+const OWNER_PCT_BILLS = [
+    pctRow('6851', 84930, 40000, 52.9), pctRow('6877', 385451, 32000, 91.69, ['gold_plain'], { sellers: ['E:164'] }),
+    pctRow('6887', 299681, 54000, 81.98), pctRow('6892', 115179, 48000, 58.32, ['gold_plain'], { sellers: ['E:175'] }),
+    pctRow('6894', 119284, 16000, 86.58), pctRow('6911', 82489, 40000, 51.5, ['gold_plain'], { sellers: ['E:158'] }),
+];
+/** A bill row of the head for one of the owner's bills: Gold Plain, sold by one RSO in showroom 1 on the 2nd. */
+const pctListed = (invno, amount, sls, pct) => ({ invno, showroom: 'S1', date: '2026-10-02', bill_value: amount, sls_amount: sls, upsell_pct: pct,
+    mix: 'gold_plain', paid_as: 'gold_plain', rate: 25, amount: 25 });
+
+test('ENGINE: by upsell % every RSO of the month carries the head of the contract - of the owner\'s ten rows 177 has three bills and 75, 164, 175 and 158 one bill and 25 each, 194 and 159 a head with no bill - read with ONE statement whose test is (invoice - SLS) x 100 >= invoice x the %, the % bound as a parameter as it is stored; the statement of a month by multiple differs from it by the test and the figure shown and by nothing else, and both make a bill of one showroom code + bill number', async () => {
+    const run = await scriptedUpsellRun(upsellFixture(PCT_RULE, OWNER_PCT_BILLS));
+    const { payout, by, reads, others } = run;
+    assert.deepEqual([...by.keys()].sort(), ['E:158', 'E:159', 'E:164', 'E:175', 'E:177', 'E:194']);
+    /* 177: bills 6851 (52.90%), 6887 (81.98%) and 6894 (86.58%), each a Gold Plain bill: 3 x 25. The contract's own head. */
+    assert.deepEqual(by.get('E:177').heads.kitty_bill, { ...NO_PCT_BILL, bills: 3, counts: { gold_plain: 3, antique: 0, diamond: 0 }, pay: { gold_plain: 75, antique: 0, diamond: 0 }, total: 75,
+        list: [pctListed('6851', 84930, 40000, 52.9), pctListed('6887', 299681, 54000, 81.98), pctListed('6894', 119284, 16000, 86.58)] });
+    for (const [code, listed] of [[164, pctListed('6877', 385451, 32000, 91.69)], [175, pctListed('6892', 115179, 48000, 58.32)], [158, pctListed('6911', 82489, 40000, 51.5)]]) {
+        assert.deepEqual(by.get(`E:${code}`).heads.kitty_bill, { ...NO_PCT_BILL, bills: 1, counts: { gold_plain: 1, antique: 0, diamond: 0 },
+            pay: { gold_plain: 25, antique: 0, diamond: 0 }, total: 25, list: [listed] }, `E:${code}`);
+    }
+    /* 194's two bills and 159's one are an upsell of 0% and of 0.43%: no bill, and the head says so. */
+    for (const code of [194, 159]) assert.deepEqual(by.get(`E:${code}`).heads.kitty_bill, NO_PCT_BILL, `E:${code}`);
+    for (const row of payout.rows) {
+        assert.deepEqual(Object.keys(row.heads), ['kitty_bill'], row.rso_key);
+        assert.deepEqual(Object.keys(row.heads.kitty_bill), PCT_HEAD_KEYS, `${row.rso_key}: the contract's keys, in its order`);
+        for (const key of ['min_multiple', 'min_share_pct', 'base']) assert.equal(key in row.heads.kitty_bill, false, `${row.rso_key}: ${key}`);
+        for (const bill of row.heads.kitty_bill.list) assert.deepEqual(Object.keys(bill), PCT_ROW_KEYS, `${row.rso_key}: bill ${bill.invno}`);
+    }
+    /* A head like any other: in the base incentive that the scorecard then scales. The same six bills as by a multiple of 2. */
+    assert.deepEqual([177, 164, 175, 158, 194, 159].map((code) => by.get(`E:${code}`).base_incentive), [75, 25, 25, 25, 0, 0]);
+    assert.equal(payout.base_grand_total, 150);
+
+    /* One statement over the payment rows and the sale lines. Its test is the owner's formula with the division
+       multiplied out, on the sums of the payment rows, against the % as a parameter; a bill with no SLS amount is
+       still out, and so is one with no invoice amount. */
+    assert.equal(reads.length, 1, 'one statement');
+    const [{ sql, params }] = reads;
+    assert.match(sql, /FROM payments\.collections/);
+    assert.match(sql, /FROM sales\.transactions/);
+    assert.match(sql, /WHERE s\.sellers IS NOT NULL AND s\.sale_value > 0\s+AND i\.sls_amount > 0 AND i\.invoice_amount > 0\s+AND \(i\.invoice_amount - i\.sls_amount\) \* 100 >= i\.invoice_amount \* \$5::numeric$/);
+    assert.deepEqual(params, ['2026-10-01', 'gold-plain', 'diamond-jewellery', 'pjws', 50]);
+    /* What a row shows is cut in SQL, never rounded, and never worked out here. */
+    assert.ok(sql.includes(`${PCT_SHOWN},`));
+    assert.equal(sql.split('$5').length, 2, 'the % stands in the statement once, in the test');
+    /* Nothing the rule holds is placed into the statement, and a sale line is read as the midday release read it. */
+    assert.equal(/sls_upsell|min_upsell_pct|min_multiple|multiple/.test(sql), false);
+    assert.equal(sql.split(FINAL_LINE_VALUE).length, 2, 'what a sale line counts for stands in it once');
+    assert.equal(/slsdisc|drawdisc|mrpwithtax/i.test(sql), false);
+    assert.equal(others.some((text) => /slsdisc/.test(text)), false, 'the discount-share reader is not sent');
+    assert.equal(salaryReads(run), 1);
+
+    /* Another month's % reaches the same statement as its parameter, as it is stored: nothing is subtracted from 100
+       or divided here, where a double would move the boundary. 33.33 and 33.34 are the two sides of 1,50,000 on 1,00,000. */
+    for (const [stored, bound] of [[60, 60], ['33.33', 33.33], [33.34, 33.34], [99.99, 99.99], [0.01, 0.01]]) {
+        const other = await scriptedUpsellRun(upsellFixture(pctRule({ min_upsell_pct: stored }), OWNER_PCT_BILLS));
+        assert.deepEqual([other.reads.length, other.reads[0].sql === sql, other.reads[0].params], [1, true, ['2026-10-01', 'gold-plain', 'diamond-jewellery', 'pjws', bound]], String(stored));
+        assert.equal(other.by.get('E:177').heads.kitty_bill.min_upsell_pct, bound);
+    }
+    /* A rule that holds both figures is read by upsell %, on its %: the multiple beside it takes no part. */
+    const both = await scriptedUpsellRun(upsellFixture(pctRule({ min_multiple: 3 }), OWNER_PCT_BILLS));
+    assert.deepEqual([both.reads.length, both.reads[0].sql === sql, both.reads[0].params[4]], [1, true, 50]);
+    assert.deepEqual(both.by.get('E:177').heads.kitty_bill, by.get('E:177').heads.kitty_bill);
+
+    /* A month still on a multiple: the same statement but for the two fixed texts, with the multiple as its parameter. */
+    const byMultiple = await scriptedUpsellRun(upsellFixture(UPSELL_RULE));
+    const released = byMultiple.reads[0];
+    assert.equal(released.sql, sql.replace(PCT_TEST, () => MULTIPLE_TEST).replace(PCT_SHOWN, () => MULTIPLE_SHOWN));
+    assert.notEqual(released.sql, sql);
+    assert.deepEqual(released.params, ['2026-10-01', 'gold-plain', 'diamond-jewellery', 'pjws', 2]);
+    assert.equal(/upsell_pct/.test(released.sql), false);
+    assert.deepEqual(Object.keys(byMultiple.by.get('E:177').heads.kitty_bill), UPSELL_HEAD_KEYS);
+
+    /* The unique id of a bill, for both: the showroom is the code of the row's branch, else the row's own code,
+       trimmed and upper-cased, read through a HISTORICAL join on each side; each side is grouped by showroom + bill
+       number, a row with no showroom takes no part, and the two sides meet where both parts are equal. */
+    for (const text of [sql, released.sql]) {
+        assert.ok(text.includes('SELECT UPPER(BTRIM(COALESCE(b.code, p.code))) AS showroom, p.branch_id, p.invno,'), 'the showroom of a payment row');
+        assert.ok(text.includes('SELECT UPPER(BTRIM(COALESCE(b.code, l.code))) AS showroom, l.branch_id, l.invno,'), 'the showroom of a sale line');
+        assert.deepEqual(text.match(/-- HISTORICAL:[^\n]*\n\s*LEFT JOIN core\.branches b ON b\.id = [pl]\.branch_id/g).map((join) => join.slice(-11)), ['p.branch_id', 'l.branch_id']);
+        assert.equal(text.split('core.branches').length, 3, 'two joins, each marked');
+        assert.equal(/is_active/i.test(text), false, 'a HISTORICAL join does not filter');
+        assert.match(text, /SELECT showroom, invno, MAX\(branch_id\) AS branch_id, MIN\(invoice_date\) AS first_day,/);
+        assert.match(text, /FROM paid\s+WHERE showroom <> ''\s+GROUP BY showroom, invno\s/);
+        assert.match(text, /FROM line\s+WHERE showroom <> ''\s+GROUP BY showroom, invno, emp\s/);
+        assert.match(text, /FROM seller\s+GROUP BY showroom, invno\s/);
+        assert.match(text, /JOIN sold s ON s\.showroom = i\.showroom AND s\.invno = i\.invno\s+WHERE/);
+        assert.equal(/IS NOT DISTINCT FROM|code_key/.test(text), false, 'nothing of the branch-id key is left');
+        /* The bill's code is the showroom, and its branch id the one its payment rows carry, else its sale lines. */
+        assert.match(text, /SELECT COALESCE\(i\.branch_id, s\.branch_id\) AS branch_id, i\.showroom AS code, i\.invno,/);
+    }
+});
+
+test('ENGINE: by upsell % a read that fails, a payments table that is not there, a bill read without its sellers or a saved rule a save would refuse stops the payout and names the source - a refused rule sends no statement and is never paid on a multiple or on the discount share instead; a rule that is off reads nothing', async () => {
+    const refused = (error) => {
+        assert.deepEqual([error.status, error.code], [409, 'INCENTIVE_UNAVAILABLE']);
+        assert.deepEqual(error.details.failed_sources.map((source) => [source.source, source.label]), [['kitty_bill_upsell', 'Kitty on bill (payment-wise collection and sale lines)']]);
+        assert.match(error.message, /Could not read: Kitty on bill \(payment-wise collection and sale lines\)\./);
+        assert.match(error.message, /nothing was saved/i);
+        return true;
+    };
+    /* OWNER_DECISIONS batch 19: a failed read is never a ₹0. */
+    await assert.rejects(scriptedUpsellRun(upsellFixture(PCT_RULE, Object.assign(new Error('Connection terminated unexpectedly'), { code: '57P01' }))), refused);
+    /* The payment rows are not an optional source, and neither is the branch table the showroom codes come from. */
+    await assert.rejects(scriptedUpsellRun(upsellFixture(PCT_RULE, Object.assign(new Error('relation "payments.collections" does not exist'), { code: '42P01' }))), refused);
+    await assert.rejects(scriptedUpsellRun(upsellFixture(PCT_RULE, Object.assign(new Error('relation "core.branches" does not exist'), { code: '42P01' }))), refused);
+    await assert.rejects(scriptedUpsellRun(upsellFixture(PCT_RULE, Object.assign(new Error('column "sls" does not exist'), { code: '42703' }))), refused);
+    await assert.rejects(scriptedUpsellRun(upsellFixture(PCT_RULE, [pctRow('6851', 84930, 40000, 52.9, ['gold_plain'], { sellers: null })])), refused);
+
+    /* A stored rule that could not have come through a save is not paid on a guess. A % a save would refuse stops
+       the payout although a multiple a save would take stands beside it: the rule is one by upsell %, and is never
+       read by its multiple. Nothing of it is placed into a statement; none is sent. */
+    for (const over of [{ min_upsell_pct: 0 }, { min_upsell_pct: -5 }, { min_upsell_pct: 100 }, { min_upsell_pct: 150 }, { min_upsell_pct: '' }, { min_upsell_pct: null },
+        { min_upsell_pct: 'half' }, { min_upsell_pct: '50; DROP TABLE payments.collections' },
+        { min_upsell_pct: null, min_multiple: 2 }, { min_upsell_pct: '', min_multiple: 2 }, { min_upsell_pct: 100, min_multiple: 2 }, { min_upsell_pct: 0, min_share_pct: 50, base: 'final_price_with_tax' },
+        { method: 'upsell' }, { method: null }, { amount_diamond: '' }, { others_as: 'count' }, { mix: null }]) {
+        const reads = [], others = [];
+        await assert.rejects(scriptedUpsellRun(upsellFixture(pctRule(over), OWNER_PCT_BILLS), reads, others), refused, JSON.stringify(over));
+        assert.deepEqual(reads, [], `${JSON.stringify(over)}: no statement over the payment rows was sent`);
+        assert.equal(others.some((text) => /slsdisc/.test(text)), false, `${JSON.stringify(over)}: nor the discount-share statement`);
+    }
+
+    /* Switched off: no head and no read. */
+    const off = await scriptedUpsellRun(upsellFixture(pctRule({ enabled: false }), OWNER_PCT_BILLS));
+    assert.deepEqual([off.reads, Object.keys(off.by.get('E:177').heads), off.by.get('E:177').base_incentive, salaryReads(off)], [[], [], 0, 1]);
+    assert.equal(off.others.some((text) => /slsdisc|payments\./.test(text)), false);
+});
+
+test('ENGINE: a month whose own plan is not saved is worked out on last month\'s rule, whatever shape it was saved in - by upsell % it sends the statement by upsell % with last month\'s % and has the head of the contract; on a multiple it sends the statement by multiple and has the released head', async () => {
+    const lastMonth = (kittyBill) => ({ kittyBill, settings: { kitty_periods_count: 1 },
+        slabs: [{ head_slug: 'collection', tier: 1, threshold_pct: '90.00000000', rate: '1000.00000000', rate_type: 'flat', basis: 'own_target' }] });
+    /* October holds only the settings row the RSO targets import writes. */
+    const october = (previous, upsellBills) => ({ month: '2026-10', settings: { kitty_periods_count: 1 }, previous, salaries: [salaryRow(177, 1)], upsellBills });
+
+    const inherited = await scriptedUpsellRun(october(lastMonth(pctRule({ min_upsell_pct: 60 })), [pctRow('6887', 299681, 54000, 81.98)]));
+    assert.equal(inherited.payout.plan_source, 'last_month');
+    assert.deepEqual([inherited.reads.length, inherited.reads[0].params[4], inherited.reads[0].sql.includes(PCT_TEST), inherited.others.some((text) => /slsdisc/.test(text))], [1, 60, true, false]);
+    assert.deepEqual(inherited.by.get('E:177').heads.kitty_bill, { ...NO_PCT_BILL, min_upsell_pct: 60, bills: 1, counts: { gold_plain: 1, antique: 0, diamond: 0 }, pay: { gold_plain: 25, antique: 0, diamond: 0 }, total: 25,
+        list: [pctListed('6887', 299681, 54000, 81.98)] });
+    assert.deepEqual(Object.keys(inherited.by.get('E:177').heads.kitty_bill), PCT_HEAD_KEYS);
+
+    /* Last month's rule was saved by the midday release, on a multiple of 3: the month is read and shown as that release did. */
+    const onMultiple = await scriptedUpsellRun(october(lastMonth(upsellRule({ min_multiple: 3 })), [upsellRow('6887', 299681, 54000, 5.54)]));
+    assert.equal(onMultiple.payout.plan_source, 'last_month');
+    assert.deepEqual([onMultiple.reads.length, onMultiple.reads[0].params[4], onMultiple.reads[0].sql.includes(MULTIPLE_TEST), onMultiple.reads[0].sql.includes(PCT_TEST)], [1, 3, true, false]);
+    assert.deepEqual(onMultiple.by.get('E:177').heads.kitty_bill, { ...NO_UPSELL_BILL, min_multiple: 3, bills: 1, counts: { gold_plain: 1, antique: 0, diamond: 0 }, pay: { gold_plain: 25, antique: 0, diamond: 0 }, total: 25,
+        list: [upsellListed('6887', 299681, 54000, 5.54)] });
+    assert.deepEqual(Object.keys(onMultiple.by.get('E:177').heads.kitty_bill), UPSELL_HEAD_KEYS);
+});
+
+/* ── 10c. The same on real rows: payment rows AND sale lines, through the real statement ── */
+
+/* Showrooms CHK and DLK, the owner's own two. CHK is the showroom section 9c made; each is made here only if it is not there. */
+const ownerShowrooms = () => pool.query(`INSERT INTO core.branches(id,code,name,is_active,active_since) VALUES
+    (31,'CHK','Synthetic CHK',TRUE,'2000-01-01'), (32,'DLK','Synthetic DLK',TRUE,'2000-01-01') ON CONFLICT DO NOTHING`);
+
+test('PG: Kitty on bill by upsell % - the owner\'s ten rows of showroom CHK through the real statement: six have an upsell of 50% or more and read the owner\'s own figures, cut and never rounded; 177 is paid three bills and 75, 164, 175 and 158 one bill and 25 each, 194 and 159 nothing; at 60% only 6877, 6887 and 6894 remain; scaled by the scorecard, and the finalized snapshot keeps the head', { skip }, async () => {
+    const month = '2011-10';
+    await paymentsReady();
+    await ownerShowrooms();
+    const codes = [177, 194, 164, 175, 159, 158];
+    await ok(saveRso, { body: { month, rows: codes.map((code) => ({ emp_code: String(code), rso_name: `Synthetic RSO ${code}`, branch_id: 31, salary: 10000, heads: [] })) } });
+    const saved = await ok(saveIncentive, { user: superAdmin, body: { month, config: billPlan(pctRule()) } });
+    assert.deepEqual(saved.kittyBill, pctRule(), 'GET returns the rule as stored');
+    const stored = await storedBillRule(month);
+    assert.deepEqual(stored, pctRule());
+    assert.deepEqual(Object.keys(stored).sort(), [...PCT_RULE_KEYS].sort(), 'no multiple, no share and no base is stored');
+    assert.deepEqual(Object.keys(saved.settings).sort(), Object.keys(SETTINGS).sort(), 'the rule is not inside the Kitty settings');
+    /* The scorecard reads fine, scores nothing and pays 90% to everyone. */
+    await neutralScoring(month);
+    await pool.query(`INSERT INTO targets.score_payout_slabs (scheme_id, staff_class, tier, up_to_pct, payout_pct)
+        SELECT id, 'rso', 1, NULL, 90 FROM targets.schemes WHERE period_month = $1::date`, [`${month}-01`]);
+    /* Each bill: its Payment-Wise Collection row, and one Gold Plain sale line sold by the RSO named. */
+    for (const [invno, rso, amount, sls] of OWNER_ROWS) {
+        await paymentRow(month, { invno, amount, sls, branch: 31, code: 'CHK', rso: `SYNTH-${rso}` });
+        await billLine(month, { invno, category: 'gold-plain', amount, day: '02', branch: 31, code: 'CHK', rso: `SYNTH-${rso}` });
+    }
+
+    const listed = (invno, amount, sls, pct) => ({ invno, showroom: 'CHK', date: `${month}-02`, bill_value: amount, sls_amount: sls, upsell_pct: pct,
+        mix: 'gold_plain', paid_as: 'gold_plain', rate: 25, amount: 25 });
+    const one = (bill) => ({ ...NO_PCT_BILL, bills: 1, counts: { gold_plain: 1, antique: 0, diamond: 0 }, pay: { gold_plain: 25, antique: 0, diamond: 0 }, total: 25, list: [bill] });
+    const { result: payout, statements } = await recording(() => withEngines(() => computeIncentive({ month, user: admin })));
+    const by = new Map(payout.rows.map((r) => [r.rso_key, r]));
+    assert.deepEqual([...by.keys()].sort(), codes.map((code) => `E:${code}`).sort());
+    /* 177: an upsell of 44,930 on 84,930 (52.90%), of 2,45,681 on 2,99,681 (81.98%) and of 1,03,284 on 1,19,284 (86.58%). Not 0 on 62,254. */
+    assert.deepEqual(by.get('E:177').heads.kitty_bill, { ...NO_PCT_BILL, bills: 3, counts: { gold_plain: 3, antique: 0, diamond: 0 }, pay: { gold_plain: 75, antique: 0, diamond: 0 }, total: 75,
+        list: [listed('6851', 84930, 40000, 52.9), listed('6887', 299681, 54000, 81.98), listed('6894', 119284, 16000, 86.58)] });
+    assert.deepEqual(Object.keys(by.get('E:177').heads.kitty_bill), PCT_HEAD_KEYS);
+    for (const row of by.get('E:177').heads.kitty_bill.list) assert.deepEqual(Object.keys(row), PCT_ROW_KEYS, row.invno);
+    /* 91.6980…% reads 91.69: cut, never rounded up. */
+    assert.deepEqual(by.get('E:164').heads.kitty_bill, one(listed('6877', 385451, 32000, 91.69)));
+    assert.deepEqual(by.get('E:175').heads.kitty_bill, one(listed('6892', 115179, 48000, 58.32)));
+    assert.deepEqual(by.get('E:158').heads.kitty_bill, one(listed('6911', 82489, 40000, 51.5)));
+    /* 194 (0% twice) and 159 (522 on 1,20,522: 0.43%): a head with no bill. */
+    assert.deepEqual(by.get('E:194').heads.kitty_bill, NO_PCT_BILL);
+    assert.deepEqual(by.get('E:159').heads.kitty_bill, NO_PCT_BILL);
+    /* A head like any other: in the base incentive, then scaled by the scorecard's 90%. */
+    assert.deepEqual(codes.map((code) => [by.get(`E:${code}`).base_incentive, by.get(`E:${code}`).payout_pct, by.get(`E:${code}`).total]),
+        [[75, 90, 67.5], [0, 90, 0], [25, 90, 22.5], [25, 90, 22.5], [0, 90, 0], [25, 90, 22.5]]);
+    assert.equal(payout.grandTotal, 135);
+    for (const row of payout.rows) headsReconcile(row, row.rso_key);
+    assert.equal(statements.filter((sql) => PAYMENT_READ.test(sql)).length, 1, 'one statement over the payment rows and the sale lines');
+    assert.equal(statements.some((sql) => /slsdisc/.test(sql)), false, 'the discount-share statement is not sent');
+
+    /* The % is the month's own number: at 60 only 6877 (91.69), 6887 (81.98) and 6894 (86.58) remain. */
+    const atSixty = await upsellUnder(month, pctRule({ min_upsell_pct: 60 }));
+    assert.deepEqual(codes.map((code) => [atSixty.head(code).bills, atSixty.head(code).min_upsell_pct, atSixty.head(code).list.map((row) => row.invno)]),
+        [[2, 60, ['6887', '6894']], [0, 60, []], [1, 60, ['6877']], [0, 60, []], [0, 60, []], [0, 60, []]]);
+    assert.equal(atSixty.payout.grandTotal, 67.5);
+    /* Bill 6892 is an upsell of 58.3257…%, shown cut to 58.32 and never rounded up to 58.33. At 58.33 it is not
+       paid; at 58.32 it is. */
+    assert.deepEqual((await upsellUnder(month, pctRule({ min_upsell_pct: 58.33 }))).head(175).list, []);
+    assert.deepEqual((await upsellUnder(month, pctRule({ min_upsell_pct: 58.32 }))).head(175).list.map((row) => [row.invno, row.upsell_pct]), [['6892', 58.32]]);
+    /* Switched off, the rule stays stored and nothing is read or paid. */
+    const off = await upsellUnder(month, pctRule({ enabled: false }));
+    assert.deepEqual([off.head(177), off.paymentReads, off.discountReads, (await storedBillRule(month)).enabled], [undefined, [], [], false]);
+
+    /* Back at 50, the month-end snapshot stores each head whole: the saved payout shows the same bills. */
+    const live = await upsellUnder(month, pctRule());
+    assert.deepEqual(live.payout.rows.map((r) => [r.rso_key, r.heads]).sort(), payout.rows.map((r) => [r.rso_key, r.heads]).sort());
+    const run = await withEngines(() => finalizeIncentive({ month, user: admin, reason: 'Synthetic finalize', sourceRef: 'test' }));
+    assert.deepEqual([run.finalized, run.count, run.grandTotal], [true, 6, 135]);
+    const snapshot = await loadIncentivePayout({ month, user: admin });
+    assert.equal(snapshot.finalized, true);
+    for (const row of snapshot.rows) assert.deepEqual(row.heads, by.get(row.rso_key).heads, `${row.rso_key}: the snapshot keeps the head`);
+});
+
+test('PG: by upsell % the test is made on the sums of a bill\'s payment rows, exactly - 50% is in and a paisa short is out, 33.3333…% is in at 33.33 and out at 33.34, no SLS never qualifies, a missing invoice amount leaves the bill out - and a bill is one showroom code + bill number on both sides: 6085 of CHK and 6085 of DLK are two bills, a payment row that was not resolved to a branch meets the sale lines of its showroom that were and the other way round, rows resolved and not resolved add up to one bill, and rows with no showroom never meet; a month still on a multiple of 2 pays the same bills', { skip }, async () => {
+    const month = '2011-12';
+    await paymentsReady();
+    await ownerShowrooms();
+    /* 301 and 302 are RSOs. 195 has a saved RSO salary row too, and is a Floor Manager today: paid by role, not an RSO of the month. */
+    await pool.query(`INSERT INTO hr.employees (emp_code, full_name, email, password_hash, role, branch_id) VALUES
+        ('195','Synthetic FM P','fm195@example.invalid','x','floor_manager',1) ON CONFLICT DO NOTHING`);
+    await ok(saveRso, { body: { month, rows: [[301, 1], [302, 2], [195, 1]].map(([code, branch_id]) => ({ emp_code: String(code), rso_name: `Synthetic RSO ${code}`, branch_id, salary: 10000, heads: [] })) } });
+    await neutralScoring(month);
+    const pay = (invno, amount, sls, extra = {}) => paymentRow(month, { invno, amount, sls, ...extra });
+    const line = (invno, category, amount, extra = {}) => billLine(month, { invno, category, amount, day: '02', ...extra });
+    const CHK = { branch: 31, code: 'CHK' }, DLK = { branch: 32, code: 'DLK' }, UNRESOLVED_CHK = { branch: null, code: 'CHK' };
+
+    /* P01: 1,00,000 on an SLS of 50,000 is an upsell of exactly 50%: in. The same bill number in the next month is
+       another bill: with that month's payment row added P01 would read 9.09%, and with its sale line it would be 302's too. */
+    await pay('P01', 100000, 50000); await line('P01', 'gold-plain', 100000);
+    await paymentRow('2012-01', { invno: 'P01', amount: 10000, sls: 50000 });
+    await billLine('2012-01', { invno: 'P01', category: 'diamond-jewellery', amount: 10000, day: '02', rso: 'SYNTH-302' });
+    /* P02: one paisa short, 49.99999…%: out. P03: 1,50,000 on 1,00,000 is 33.3333…%: out. */
+    await pay('P02', 99999.99, 50000); await line('P02', 'gold-plain', 99999.99);
+    await pay('P03', 150000, 100000); await line('P03', 'gold-plain', 150000);
+    /* P04, P05: no SLS on the bill, as 0 and as a blank: never, though by the formula alone each would read 100%.
+       P18: nor a negative SLS. P06: an SLS above the invoice amount, an upsell below 0. */
+    await pay('P04', 500000, 0); await line('P04', 'gold-plain', 500000);
+    await pay('P05', 500000, null); await line('P05', 'gold-plain', 500000);
+    await pay('P18', 100000, -20000); await line('P18', 'gold-plain', 100000);
+    await pay('P06', 30000, 40000); await line('P06', 'gold-plain', 30000);
+    /* P07: two payment rows, 1,00,000 with an SLS of 40,000 and then -30,000: 70,000 on 40,000 is 42.85%: out.
+       P08: the second row is -10,000: 90,000 on 40,000 is 55.55%: in, dated the earlier of its rows. */
+    await pay('P07', 100000, 40000); await pay('P07', -30000, null, { day: '09' }); await line('P07', 'gold-plain', 70000);
+    await pay('P08', 100000, 40000, { day: '04' }); await pay('P08', -10000, null, { day: '09' }); await line('P08', 'gold-plain', 90000, { day: '04' });
+    /* P09: one of its payment rows has no invoice amount. A missing figure is not 0: the bill is left out (read as 0 it would be 90%). */
+    await pay('P09', 100000, 10000); await pay('P09', null, 0, { day: '03' }); await line('P09', 'gold-plain', 100000);
+    /* P10: the owner's draw bill of the morning of 10-Oct-2026, 10,336 on an SLS of 10,000: 3.25%: out. */
+    await pay('P10', 10336, 10000); await line('P10', 'gold-plain', 10336);
+    /* P11: no sale line in the month (its line is dated the month before): nobody. P12: sold by nobody with an emp
+       code: nobody. P13: its piece came back in the month under no name, so its sale lines add up to nothing: nobody. */
+    await pay('P11', 100000, 10000); await billLine('2011-11', { invno: 'P11', category: 'gold-plain', amount: 100000, day: '30' });
+    await pay('P12', 100000, 10000); await line('P12', 'gold-plain', 100000, { rso: 'WALK IN' });
+    await pay('P13', 100000, 10000); await line('P13', 'gold-plain', 100000, { tag: 'P13-1' }); await line('P13', 'gold-plain', -100000, { rso: '', tag: 'P13-1', qty: -1, day: '09' });
+    /* P14: two RSOs on the bill, 12.50 each. P15: the Floor Manager and one RSO, the RSO gets the whole 25. */
+    await pay('P14', 100000, 10000); await line('P14', 'gold-plain', 60000, { tag: 'S-1' }); await line('P14', 'gold-plain', 40000, { rso: 'SYNTH-302', tag: 'S-2' });
+    await pay('P15', 100000, 10000); await line('P15', 'gold-plain', 60000, { rso: 'SYNTH-195', tag: 'F-1' }); await line('P15', 'gold-plain', 40000, { tag: 'F-2' });
+    /* P16: Gold Plain + Diamond is paid as Gold Plain. P17: Diamond only, 100. */
+    await pay('P16', 100000, 10000); await line('P16', 'gold-plain', 60000); await line('P16', 'diamond-jewellery', 40000);
+    await pay('P17', 100000, 10000); await line('P17', 'diamond-jewellery', 100000);
+
+    /* The owner's own example. Bill 6085 of CHK: 1,00,000 on 40,000 is 60%: in, sold by 301. Bill 6085 of DLK:
+       40,000 on 40,000 is 0%: out, sold by 302. Pooled on the number alone they would read 1,40,000 on 80,000
+       (42.85%) and CHK's bill would not be paid; with the sale lines crossed, 302 would be paid for 301's bill. */
+    await pay('6085', 100000, 40000, CHK); await line('6085', 'gold-plain', 100000, CHK);
+    await pay('6085', 40000, 40000, DLK); await line('6085', 'gold-plain', 40000, { ...DLK, rso: 'SYNTH-302' });
+    /* Q1: the payment row was not resolved to a branch and carries the code CHK; the sale line was resolved. One bill.
+       Q2: the other way round. Under the key of the midday release (the branch id, else the code) neither pair met. */
+    await pay('Q1', 100000, 40000, UNRESOLVED_CHK); await line('Q1', 'gold-plain', 100000, CHK);
+    await pay('Q2', 100000, 40000, CHK); await line('Q2', 'gold-plain', 100000, UNRESOLVED_CHK);
+    /* Q3: two payment rows of one showroom and bill number, one resolved and one not: 60,000 with an SLS of 40,000,
+       and 40,000 with none. One bill of 1,00,000 on 40,000, 60%: in. As two bills they read 33.33% and no SLS at all. */
+    await pay('Q3', 60000, 40000, CHK); await pay('Q3', 40000, null, { ...UNRESOLVED_CHK, day: '03' }); await line('Q3', 'gold-plain', 100000, CHK);
+    /* Q4: the payment row is CHK's by its branch although its own code text is another (a showroom whose code was
+       corrected): its showroom is the branch's code, so it meets sale lines that carry that code and no branch. */
+    await pay('Q4', 100000, 40000, { branch: 31, code: 'CHQ' }); await line('Q4', 'gold-plain', 100000, UNRESOLVED_CHK);
+    /* Q5: the code in another case and with spaces, on a row with no branch: showroom CHK. */
+    await pay('Q5', 100000, 40000, { branch: null, code: ' chk ' }); await line('Q5', 'gold-plain', 100000, CHK);
+    /* Q6: rows with no showroom at all, no branch and a blank code on both sides, never meet on the bill number alone. */
+    await pay('Q6', 100000, 40000, { branch: null, code: '  ' }); await line('Q6', 'gold-plain', 100000, { branch: null, code: '' });
+    /* Q7: the sale line carries a branch id that no branch has: its showroom is its own code. */
+    await pay('Q7', 100000, 40000, CHK); await line('Q7', 'gold-plain', 100000, { branch: 999, code: 'chk' });
+    /* Q8: paid in CHK and sold, under the same number, in DLK: two showrooms, so no bill has both sides. Nobody. */
+    await pay('Q8', 100000, 40000, CHK); await line('Q8', 'gold-plain', 100000, DLK);
+    /* Q9: as Q4, on the sale side. The sale line is CHK's by its branch although its own code text is another; the
+       payment row carries the code CHK and no branch. One bill. */
+    await pay('Q9', 100000, 40000, UNRESOLVED_CHK); await line('Q9', 'gold-plain', 100000, { branch: 31, code: 'CHQ' });
+
+    const keyed = (head) => Object.fromEntries(head.list.map((row) => [`${row.invno}@${row.showroom}`, row]));
+    const IN_A = ['P01@A', 'P08@A', 'P14@A', 'P15@A', 'P16@A', 'P17@A'], IN_CHK = ['6085@CHK', 'Q1@CHK', 'Q2@CHK', 'Q3@CHK', 'Q4@CHK', 'Q5@CHK', 'Q7@CHK', 'Q9@CHK'];
+
+    /* First as the midday release saved a month: by a multiple of 2. The same fourteen bills are 301's, with how many
+       times over on each row, and the unique id is the same one: 6085 of CHK alone, Q1 to Q5, Q7 and Q9 met, Q6 and Q8 not. */
+    const onMultiple = await upsellUnder(month, upsellRule());
+    assert.deepEqual(Object.keys(onMultiple.head(301)), UPSELL_HEAD_KEYS);
+    assert.deepEqual(Object.fromEntries(Object.entries(keyed(onMultiple.head(301))).map(([key, row]) => [key, [row.bill_value, row.sls_amount, row.multiple, row.amount, 'upsell_pct' in row]])), {
+        'P01@A': [100000, 50000, 2, 25, false], 'P08@A': [90000, 40000, 2.25, 25, false], 'P14@A': [100000, 10000, 10, 12.5, false], 'P15@A': [100000, 10000, 10, 25, false],
+        'P16@A': [100000, 10000, 10, 25, false], 'P17@A': [100000, 10000, 10, 100, false],
+        ...Object.fromEntries(IN_CHK.map((key) => [key, [100000, 40000, 2.5, 25, false]])),
+    });
+    assert.deepEqual([onMultiple.head(301).bills, onMultiple.head(301).counts, onMultiple.head(301).pay, onMultiple.head(301).total],
+        [14, { gold_plain: 13, antique: 0, diamond: 1 }, { gold_plain: 312.5, antique: 0, diamond: 100 }, 412.5]);
+    assert.deepEqual([Object.keys(keyed(onMultiple.head(302))), onMultiple.head(302).total], [['P14@A'], 12.5]);
+
+    /* The Super admin saves the rule again, as an upsell % of 50. */
+    const run = await upsellUnder(month, pctRule());
+    assert.deepEqual(await storedBillRule(month), pctRule());
+    assert.deepEqual(run.payout.rows.map((r) => r.rso_key).sort(), ['E:301', 'E:302']);
+    assert.deepEqual(run.payout.not_rso.map((r) => [r.rso_key, r.role]), [['E:195', 'floor_manager']]);
+    const paid = (invno, showroom, amount, sls, pct, mix, paidAs, rate, extra = {}) => ({ invno, showroom, date: `${month}-02`, bill_value: amount, sls_amount: sls, upsell_pct: pct,
+        mix, paid_as: paidAs, rate, amount: rate, ...extra });
+    const inChk = (invno) => paid(invno, 'CHK', 100000, 40000, 60, 'gold_plain', 'gold_plain', 25);
+    const head = run.head(301);
+    assert.deepEqual(Object.keys(head), PCT_HEAD_KEYS);
+    assert.deepEqual(keyed(head), {
+        'P01@A': paid('P01', 'A', 100000, 50000, 50, 'gold_plain', 'gold_plain', 25),
+        'P08@A': paid('P08', 'A', 90000, 40000, 55.55, 'gold_plain', 'gold_plain', 25, { date: `${month}-04` }),
+        'P14@A': paid('P14', 'A', 100000, 10000, 90, 'gold_plain', 'gold_plain', 25, { rsos: 2, amount: 12.5 }),
+        'P15@A': paid('P15', 'A', 100000, 10000, 90, 'gold_plain', 'gold_plain', 25),
+        'P16@A': paid('P16', 'A', 100000, 10000, 90, 'gold_plain+diamond', 'gold_plain', 25),
+        'P17@A': paid('P17', 'A', 100000, 10000, 90, 'diamond', 'diamond', 100),
+        /* Each of these is ONE bill of showroom CHK, shown under the branch's own code. */
+        '6085@CHK': inChk('6085'), 'Q1@CHK': inChk('Q1'), 'Q2@CHK': inChk('Q2'), 'Q3@CHK': inChk('Q3'), 'Q4@CHK': inChk('Q4'), 'Q5@CHK': inChk('Q5'), 'Q7@CHK': inChk('Q7'),
+        'Q9@CHK': inChk('Q9'),
+    });
+    /* 301: Gold Plain 12 x 25 and half of P14 = 312.50; Diamond P17 = 100: 412.50. The same bills as on the multiple of 2. */
+    assert.deepEqual([head.bills, head.min_upsell_pct, head.counts, head.pay, head.total, head.list.length],
+        [14, 50, { gold_plain: 13, antique: 0, diamond: 1 }, { gold_plain: 312.5, antique: 0, diamond: 100 }, 412.5, 14]);
+    assert.deepEqual(Object.keys(keyed(head)).sort(), [...IN_A, ...IN_CHK].sort());
+    /* 302: the other half of P14, and nothing else: not DLK's 6085 (0%), not next month's P01, not Q8. */
+    assert.deepEqual(run.head(302), { ...NO_PCT_BILL, bills: 1, counts: { gold_plain: 1, antique: 0, diamond: 0 }, pay: { gold_plain: 12.5, antique: 0, diamond: 0 }, total: 12.5,
+        list: [paid('P14', 'A', 100000, 10000, 90, 'gold_plain', 'gold_plain', 25, { rsos: 2, amount: 12.5 })] });
+    assert.deepEqual([run.row(301).base_incentive, run.row(301).total, run.row(302).base_incentive, run.row(302).total, run.payout.grandTotal], [412.5, 412.5, 12.5, 12.5, 425]);
+    headsReconcile(run.row(301), 'E:301'); headsReconcile(run.row(302), 'E:302');
+    assert.deepEqual([run.paymentReads.length, run.discountReads.length], [1, 0], 'one statement, and the sale lines are not read for their discounts');
+
+    /* A rule that holds both figures (no release stores one) is read by upsell %, on its %: not a bill moves. */
+    await pool.query(`UPDATE targets.incentive_settings t SET kitty_bill = t.kitty_bill || '{"min_multiple": 9}'::jsonb
+        FROM targets.schemes m WHERE m.id = t.scheme_id AND m.period_month = $1::date`, [`${month}-01`]);
+    const both = await withEngines(() => computeIncentive({ month, user: admin }));
+    assert.deepEqual(both.rows.map((r) => [r.rso_key, r.heads]).sort(), run.payout.rows.map((r) => [r.rso_key, r.heads]).sort());
+
+    /* The compare is exact, never a double. At 49.99, P02 is in and reads 49.99, cut from 49.99999…%. */
+    const under = (await upsellUnder(month, pctRule({ min_upsell_pct: 49.99 }))).head(301);
+    assert.deepEqual([under.bills, keyed(under)['P02@A']], [15, paid('P02', 'A', 99999.99, 50000, 49.99, 'gold_plain', 'gold_plain', 25)]);
+    /* At 33.33, P03 (33.3333…%) is in and reads 33.33, with P07 (42.85%); at 33.34 P03 is out and P07 stays. */
+    const third = (await upsellUnder(month, pctRule({ min_upsell_pct: 33.33 }))).head(301);
+    assert.deepEqual([third.bills, keyed(third)['P03@A'], keyed(third)['P07@A']],
+        [17, paid('P03', 'A', 150000, 100000, 33.33, 'gold_plain', 'gold_plain', 25), paid('P07', 'A', 70000, 40000, 42.85, 'gold_plain', 'gold_plain', 25)]);
+    const overThird = (await upsellUnder(month, pctRule({ min_upsell_pct: 33.34 }))).head(301);
+    assert.deepEqual([overThird.bills, 'P03@A' in keyed(overThird), keyed(overThird)['P07@A'].upsell_pct], [16, false, 42.85]);
+    /* At 3.25 the draw bill is in and reads 3.25. However low the %, a bill with no SLS amount, or with more SLS than
+       invoice, is never in, DLK's 6085 (0%) is not 302's, and the rows that are no bill stay none. */
+    const lowest = await upsellUnder(month, pctRule({ min_upsell_pct: 0.01 }));
+    assert.deepEqual(keyed(lowest.head(301))['P10@A'], paid('P10', 'A', 10336, 10000, 3.25, 'gold_plain', 'gold_plain', 25));
+    assert.deepEqual(Object.keys(keyed(lowest.head(301))).sort(), [...IN_A, ...IN_CHK, 'P02@A', 'P03@A', 'P07@A', 'P10@A'].sort());
+    assert.deepEqual(Object.keys(keyed(lowest.head(302))), ['P14@A']);
 });

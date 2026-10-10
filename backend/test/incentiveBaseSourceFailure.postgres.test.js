@@ -573,6 +573,103 @@ test('PG: Kitty on bill by upsell - its read of the payment rows and the sale li
     assert.deepEqual(without.rows.map((r) => [r.rso_key, r.base_incentive, r.heads]), BASE_BASELINE[JUNE].rso.rows.map((r) => [r.rso_key, r.base_incentive, r.heads]));
 });
 
+/* Owner 10-Oct-2026 afternoon: the rule in the owner's own formula. A bill
+   qualifies when its upsell %, (invoice amount − SLS amount) ÷ invoice amount,
+   is the month's minimum or more, and the rule is stored as that
+   (`min_upsell_pct` where the midday release stored `min_multiple`). It is
+   read by the same source, kitty_bill_upsell, from the same two tables: a
+   failed read refuses the payout exactly as it does on a multiple. October
+   is saved by upsell % from the start. It reads June's rows for every other
+   source, so every head June has must come out unchanged. */
+const OCTOBER = '2001-10';
+/* One bill as the read by upsell % answers it: its invoice amount, the SLS amount paid on it, its upsell %, the items
+   on it and the emp codes who sold on it. */
+const pctBillRow = (sellers, invno, amount, sls, pct, items, extra = {}) => ({ branch_id: 1, code: 'A', invno, bill_date: '2001-10-04',
+    bill_value: amount, sls_amount: sls, upsell_pct: pct,
+    has_gold_plain: items.includes('gold_plain'), has_diamond: items.includes('diamond'), has_antique: items.includes('antique'), has_others: false,
+    sellers: sellers.map((code) => `E:${code}`), ...extra });
+DATA[OCTOBER] = {
+    ...DATA[JUNE],
+    /* The sale lines hold August's three bills for the discount share: they must never be read here. */
+    kitty_bills: DATA[AUGUST].kitty_bills.map((bill) => ({ ...bill, bill_date: '2001-10-04' })),
+    /* 701 was sold by 101 alone, the owner's first row: an upsell of 44,930 on 84,930. 702 by 101 and 102 together,
+       exactly 50%. 703 by 102 with an emp code that is not an RSO of the month. */
+    kitty_bill_upsell: [
+        pctBillRow([101], '701', 84930, 40000, 52.9, ['gold_plain']),
+        pctBillRow([101, 102], '702', 100000, 50000, 50, ['diamond']),
+        pctBillRow([102, 999], '703', 120000, 20000, 83.33, ['gold_plain', 'antique'], { branch_id: 2, code: 'B' }),
+    ],
+};
+
+test('PG: Kitty on bill by upsell % - read through the same source as a rule by multiple: read fine, the head of the contract is added and no other head moves; a failed read, or a missing payments table, refuses the payout, names the source and blocks finalize; the discount-share read is never issued', { skip }, async () => {
+    const month = OCTOBER;
+    const byUpsellPct = { enabled: true, method: 'sls_upsell', min_upsell_pct: 50, amount_gold_plain: 25, amount_antique: 50, amount_diamond: 100,
+        mix: { gold_plain: 'gold_plain', diamond: 'diamond', antique: 'antique', 'gold_plain+diamond': 'gold_plain', 'diamond+antique': 'diamond',
+            'gold_plain+antique': 'antique', 'gold_plain+diamond+antique': 'antique' },
+        others_as: 'ignore' };
+    /* The same targets and config as June (see the before hook). */
+    assert.equal((await call(saveStore, { body: { month, rows: [
+        { branch_id: 1, head_slug: 'sale', method: 'absolute', param: 100000 },
+        { branch_id: 1, head_slug: 'kitty', method: 'absolute', param: 50000 },
+        { branch_id: 2, head_slug: 'sale', method: 'absolute', param: 100000 },
+        { branch_id: 2, head_slug: 'kitty', method: 'absolute', param: 40000 },
+    ] } })).status, 200);
+    const heads = (kitty) => [
+        { head_slug: 'diamond', method: 'salary_multiple', multiple: 3 },
+        { head_slug: 'antique', method: 'absolute', param: 30000 },
+        { head_slug: 'kitty', method: 'absolute', param: kitty },
+        { head_slug: 'collection', method: 'absolute', param: 100000 },
+    ];
+    assert.equal((await call(saveRso, { body: { month, rows: [
+        { emp_code: '101', rso_name: 'Synthetic RSO A', branch_id: 1, salary: 20000, heads: heads(50000) },
+        { emp_code: '102', rso_name: 'Synthetic RSO B', branch_id: 2, salary: 20000, heads: heads(60000) },
+        { emp_code: '103', rso_name: 'Synthetic RSO C', branch_id: 1, salary: 15000, heads: heads(20000) },
+    ] } })).status, 200);
+    /* Only a Super admin may set the bill rule (owner 9-Oct-2026); every other request here is the admin's. */
+    const saved = await call(saveIncentive, { user: { ...admin, role: 'super_admin' },
+        body: { month, config: { ...RSO_CONFIG(1), slabBasis: { diamond: 'own_target', antique: 'own_target' }, kittyBill: byUpsellPct } } });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    assert.deepEqual(saved.body.kittyBill, byUpsellPct);
+
+    /* The payment rows are read with the sale lines, and the discount-share read is never issued: making IT fail changes nothing. */
+    const payout = await run(() => computeIncentive({ month, user: admin }), { kitty_bills: 'fail' });
+    const june = new Map(BASE_BASELINE[JUNE].rso.rows.map((r) => [r.rso_key, r]));
+    const billHead = (over) => ({ bills: 0, method: 'sls_upsell', min_upsell_pct: 50, counts: { gold_plain: 0, antique: 0, diamond: 0 }, amounts: { gold_plain: 25, antique: 50, diamond: 100 },
+        pay: { gold_plain: 0, antique: 0, diamond: 0 }, total: 0, list: [], ...over });
+    /* 702 is shared between 101 and 102: 50 each of its 100. 703 is 102's alone: the other seller is not an RSO of the month. */
+    const shared = { invno: '702', showroom: 'A', date: '2001-10-04', bill_value: 100000, sls_amount: 50000, upsell_pct: 50, mix: 'diamond', paid_as: 'diamond', rate: 100, rsos: 2, amount: 50 };
+    const expected = {
+        'E:101': billHead({ bills: 2, counts: { gold_plain: 1, antique: 0, diamond: 1 }, pay: { gold_plain: 25, antique: 0, diamond: 50 }, total: 75, list: [
+            { invno: '701', showroom: 'A', date: '2001-10-04', bill_value: 84930, sls_amount: 40000, upsell_pct: 52.9, mix: 'gold_plain', paid_as: 'gold_plain', rate: 25, amount: 25 },
+            shared,
+        ] }),
+        'E:102': billHead({ bills: 2, counts: { gold_plain: 0, antique: 1, diamond: 1 }, pay: { gold_plain: 0, antique: 50, diamond: 50 }, total: 100, list: [
+            shared,
+            { invno: '703', showroom: 'B', date: '2001-10-04', bill_value: 120000, sls_amount: 20000, upsell_pct: 83.33, mix: 'gold_plain+antique', paid_as: 'antique', rate: 50, amount: 50 },
+        ] }),
+        'E:103': billHead({}),
+    };
+    assert.deepEqual(payout.rows.map((r) => r.rso_key).sort(), ['E:101', 'E:102', 'E:103']);
+    for (const row of payout.rows) {
+        const { kitty_bill: bill, ...others } = row.heads;
+        assert.deepEqual(others, june.get(row.rso_key).heads, `${row.rso_key}: every other head is June's, to the rupee`);
+        assert.deepEqual(bill, expected[row.rso_key], `${row.rso_key}: the Kitty on bill head`);
+        assert.deepEqual(Object.keys(bill), ['bills', 'method', 'min_upsell_pct', 'counts', 'amounts', 'pay', 'total', 'list'], `${row.rso_key}: no multiple, no share and no base on the head`);
+        /* A head like any other: in the base incentive, which the scorecard then scales (a negative base is kept in full). */
+        const base = june.get(row.rso_key).base_incentive + bill.total;
+        assert.equal(row.base_incentive, base, `${row.rso_key}: base incentive`);
+        assert.equal(row.total, base < 0 ? base : Math.round(base * row.payout_pct) / 100, `${row.rso_key}: scored total`);
+    }
+
+    /* 'absent' reaches the database, which has no payments schema here: the payment rows are not an optional source. */
+    for (const mode of ['fail', 'js', 'absent']) {
+        await assert.rejects(() => run(() => computeIncentive({ month, user: admin }), { kitty_bill_upsell: mode }), refusedNaming('kitty_bill_upsell'),
+            `${mode}: a failed read of the payment rows is NOT paid as no bills`);
+        await assert.rejects(() => run(() => finalizeIncentive({ month, user: admin }), { kitty_bill_upsell: mode }), refusedNaming('kitty_bill_upsell'), `${mode}: finalize refuses`);
+        await nothingFinalized();
+    }
+});
+
 test('PG: once every read succeeds, both finalizes save exactly the pre-change figures', { skip }, async () => {
     await nothingFinalized();
     const rso = await run(() => finalizeIncentive({ month: JUNE, user: admin }));

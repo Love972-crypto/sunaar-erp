@@ -144,7 +144,16 @@ const ShowroomsWorked = ({ row }) => {
    it, or more, both from the Payment-Wise Collection data (head method
    'sls_upsell'; each bill carries its invoice amount, the SLS amount and how
    many times).
-   A month whose rule was saved before that is still paid on the old method,
+   Owner 10-Oct-2026, afternoon: the same rule is now saved in the owner's
+   own formula, "(Invoice_Amt − SLS) ÷ Invoice_Amt ≥ 50%". Such a month's
+   head carries the month's "Min upsell %" beside the same method
+   (min_upsell_pct) and each bill its upsell % where the times were, and the
+   card reads "an upsell of 50% or more" and "(upsell 52.9%)". A month saved
+   as a number of times keeps the midday words until a Super admin saves the
+   rule again. A bill is one showroom + bill number (owner: "chk me bhi bill
+   number 6085 hoga to dlk me bhi"), so a listed bill is named by both and
+   its row key holds both.
+   A month whose rule was saved before midday is still paid on the old method,
    until a Super admin saves the rule again: Kitty (SLS + Draw discount) at
    the month's set share or more of the bill's value. Its head has no method
    and reads exactly as it did; it names the value the share is measured

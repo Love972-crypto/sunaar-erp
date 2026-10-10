@@ -248,17 +248,24 @@ the Kitty on bill share is measured against became a choice saved with the
 month's rule ("Bill value from" under "Kitty on bill" below; the text says
 "third round"). A fourth round followed at midday on 10-Oct-2026: which bill
 earns the Kitty on bill amount was redefined ("Kitty on bill by upsell"
-below; the text says "fourth round"). Status when this block was last changed
-(10-Oct-2026, afternoon): the rules of the two 9-Oct rounds were published by
-the owner on the evening of 9-Oct-2026 (commit `86e945a`). The third round
-was committed and pushed by the owner at about midday on 10-Oct-2026 (commit
-`5c6769d`); its local checks are recorded in the implementation log (entry of
-10 October 2026). The fourth round is implemented and not published; its
-local checks are the lead's to record in the implementation log (entry of 10
-October 2026, afternoon). Nothing here was checked on real data by a query:
-the only real figures seen are two printed invoices and one row of the sales
-report (batch 27, third round) and ten rows of the Payment-Wise Collection
-report (fourth round), all sent by the owner.
+below; the text says "fourth round"). A fifth round followed that afternoon:
+the same upsell rule is now entered, stored, tested and shown as an upsell %,
+and a bill is one showroom code + bill number ("Kitty on bill by upsell %:
+the rules as they are now" below; the text says "fifth round"). Status when
+this block was last changed (10-Oct-2026, late afternoon): the rules of the
+two 9-Oct rounds were published by the owner on the evening of 9-Oct-2026
+(commit `86e945a`). The third round was committed and pushed by the owner at
+about midday on 10-Oct-2026 (commit `5c6769d`); its local checks are recorded
+in the implementation log (entry of 10 October 2026). The fourth round was
+committed by the owner as `faca49e` and pushed at about 15:00 IST the same
+day; its local checks are in the implementation log (entry of 10 October
+2026, afternoon). The fifth round is implemented and not published. It was
+tested locally on synthetic rows only, and its results are the lead's to
+record in the implementation log (entry of 10 October 2026, late afternoon).
+Nothing here was checked on real data by a query: the only real figures seen
+are two printed invoices and one row of the sales report (batch 27, third
+round) and ten rows of the Payment-Wise Collection report (fourth round), all
+sent by the owner. The fifth round saw no new real figure.
 
 *The plan's ladders (values typed for October 2026):*
 - **Kitty** (slab on gross achievement %, paid on net, as before):
@@ -288,6 +295,11 @@ report (fourth round), all sent by the owner.
     bill by upsell" below). "50% of the bill value" and "Bill value from"
     stay only for a rule saved before that, until a Super admin saves it
     again. The three amounts and the equal sharing are unchanged.
+  - **Fifth round (owner 10-Oct-2026 afternoon):** the same rule in the
+    owner's formula. A rule saved on the form of this round pays when the
+    bill's upsell, (Invoice_Amt − SLS) ÷ Invoice_Amt, is 50% or more. At 50%
+    those are the bills that "at least 2 times" pays. A bill is one showroom
+    code + bill number ("Kitty on bill by upsell %" below).
 - **The flat Kitty collection incentive stops from October 2026** (owner,
   second round). It is not in the plan. Nothing in the code decides this: its
   two slab rows (90%→1000 · 100%→1500) are removed when the October plan is
@@ -352,6 +364,13 @@ means no such head and no extra read.
   - The bullets that follow, down to "A failed read is never ₹0", describe
     the **discount share**. Three of them hold on both methods as they stand:
     "Which amount", "Who gets it" with its rounding, and "Split bills".
+  - **Fifth round (owner 10-Oct-2026 afternoon):** a rule by upsell now has
+    two stored forms, so a stored rule is one of **three shapes**: the
+    discount share, by upsell as a multiple (`min_multiple`, saved by the
+    fourth-round release) and by upsell % (`min_upsell_pct`, saved from the
+    fifth round on). "The three stored shapes" under "Kitty on bill by upsell
+    %" below says how each is told and read. The form now offers only the
+    upsell %. What this bullet says of a rule without `method` stands.
 - **A bill** = every sale line in `sales.transactions` with the same showroom
   and `invno`, with `sale_date` in the month. The showroom is `_branch_id`, or
   the trimmed upper-case `code` where a line has no branch. Lines with a blank
@@ -597,7 +616,16 @@ least the month's "Min bill ÷ SLS" times the **SLS amount paid on it**; the
 owner's value is 2. It goes the opposite way to the discount share above and
 looks at a different amount: the SLS *payment* in the Payment-Wise Collection
 data, not the SLS and Draw *discount* columns of the sale lines. What a
-qualifying bill earns, and who gets it, did not change.
+qualifying bill earns, and who gets it, did not change. (Fifth round, owner
+10-Oct-2026 afternoon: this block is the rule as the fourth round stored it,
+by a multiple. It still describes a month whose rule is saved that way, with
+one exception: the showroom key of "A bill on the payment side" and "The join
+to the sale lines" was replaced for every rule by upsell. A rule saved from
+the fifth round on is by upsell %; its test, its head, its words and the
+form are in the next block, "Kitty on bill by upsell %: the rules as they are
+now". Everything this block says about where the amounts come from, the sums
+over the payment rows, the NULL rule, the sale side, a bill without sale
+lines, returns, the reads and a failed read holds for both.)
 - **The rule on this method.** The stored rule names `method: "sls_upsell"`
   and holds `min_multiple`, a number above 0, where a discount-share rule
   holds `min_share_pct` and `base`. Its other keys are the same: `enabled`,
@@ -620,7 +648,10 @@ qualifying bill earns, and who gets it, did not change.
   bill number whose `invoice_date` is in the month. The showroom is
   `_branch_id`, or the trimmed upper-case `code` where a row has no branch,
   the same fallback the sale lines use. The bill number is
-  `BTRIM(invoice_no)`; rows with a blank one take no part.
+  `BTRIM(invoice_no)`; rows with a blank one take no part. (Fifth round:
+  the showroom part is replaced. The showroom is now the showroom's CODE on
+  both sides: "The unique id of a bill" in the next block. The bill number
+  is unchanged.)
 - **The sums over the payment rows.** A bill can have more than one payment
   row. Invoice amount = `SUM(invoice_amt)`. SLS amount =
   `SUM(COALESCE(sls, 0))`. A return row counts as the data gives it. The
@@ -653,7 +684,10 @@ qualifying bill earns, and who gets it, did not change.
   - The showroom key must be the same on both sides. A payment row with no
     `_branch_id` meets only sale lines that have none either, under the same
     code. A bill whose two sides resolved differently does not meet
-    (builder's reading, batch 27 B25; no test pins that mixed case).
+    (builder's reading, batch 27 B25; no test pins that mixed case). (Fifth
+    round: replaced by the owner's instruction, batch 27 D25. Such a bill now
+    meets, and a PostgreSQL test asserts both directions: "The unique id of a
+    bill" in the next block.)
   - The same bill number in another showroom, or in the next month, is a
     separate bill.
 - **A bill without sale lines.** A bill that qualifies on its payment rows
@@ -798,6 +832,272 @@ qualifying bill earns, and who gets it, did not change.
     invoice: invoice amount ₹10,336, SLS paid ₹10,000 → 1.03 → no. On the
     discount share it qualified.
 
+**Kitty on bill by upsell %: the rules as they are now (owner 10-Oct-2026
+afternoon, fifth round of batch 27):** the owner restated the upsell rule as
+a formula, "(Invoice_Amt − SLS) ÷ Invoice_Amt ≥ 50% → ₹25 / ₹50 / ₹100", and
+added one instruction: "bill number or showroom code ko mila k ek unique id
+bnana fir calculation krna kyoki chk me bhi bill number 6085 hoga to dlk me
+bhi". Two things changed, and only these two. (a) The rule is entered,
+stored, tested and shown as an **upsell %**: (invoice amount − SLS amount) ÷
+invoice amount × 100, at the month's "Min upsell %" or more; the owner's
+value is 50. (b) **A bill is one showroom CODE + bill number**, on the
+payment rows and on the sale lines, and the two sides meet on that pair.
+Who is paid, the equal split, the rounding, the rate table, the list of 100,
+the source `kitty_bill_upsell`, "Super admin only", the saved-plan rule and
+the discount share did not change. No new table, column or migration.
+- **At 50% it pays the bills a multiple of 2 pays.** For an invoice amount
+  above 0, (I − S) ÷ I ≥ 50% holds exactly when I ≥ 2 × S. Nobody's pay moves
+  because of (a). It is the owner's formula in the owner's units: the owner
+  did not recognise the rule in "Min bill ÷ SLS = 2" and "2.12 times".
+- **The three stored shapes.** `targets.incentive_settings.kitty_bill` holds
+  a rule in one of three shapes, told by its keys:
+
+  | Shape | How it is told | Where it came from | How it is read |
+  |---|---|---|---|
+  | **A**, discount share | no `method` | saved before the fourth round | exactly as before: Kitty (SLS + Draw discount) at `min_share_pct` or more of the bill value named by `base` ("Kitty on bill" above) |
+  | **B**, upsell by multiple | `method: "sls_upsell"` and NO `min_upsell_pct` (it holds `min_multiple`) | saved by the fourth-round release `faca49e` | its test, its head and its words exactly as that release has them ("Kitty on bill by upsell" above); only the unique id below is new for it |
+  | **C**, upsell by % | `method: "sls_upsell"` and `min_upsell_pct` present | saved from the fifth round on | this block |
+
+  - A stored rule stays the shape it was saved in until a Super admin saves
+    the rule again. Nothing is migrated, so a release moves no saved month.
+  - Shape C is exactly `enabled`, `method`, `min_upsell_pct`,
+    `amount_gold_plain`, `amount_antique`, `amount_diamond`, `mix` and
+    `others_as`, in that order. It carries no `min_multiple`, no
+    `min_share_pct` and no `base`.
+  - The key decides, not its value: a rule that holds `min_upsell_pct` is
+    shape C. A rule that holds both `min_upsell_pct` and `min_multiple` (no
+    release stores one) is read as shape C, and its multiple is ignored.
+  - The form of Set RSO Incentive offers only shape C. Last month's rule
+    travels to the next month whole, whatever its shape.
+- **The test of shape C,** made in SQL on exact (NUMERIC) values:
+  `sls_amount > 0 AND invoice_amount > 0 AND (invoice_amount - sls_amount) * 100 >= invoice_amount * min_upsell_pct`.
+  - `invoice_amount` and `sls_amount` are the bill's sums over its payment
+    rows, as in the block above: `SUM(invoice_amt)`, with the bill left out
+    when any of its rows has no invoice amount, and `SUM(COALESCE(sls, 0))`.
+  - `min_upsell_pct` reaches the statement as a bound parameter cast to
+    numeric. It is never placed as text, and nothing is worked out of it in
+    JavaScript (no "100 − the %"), because a double would move the boundary.
+    The test multiplies and never divides, so a bill exactly on the % is in.
+  - Exactly 50%: ₹1,00,000 on an SLS of ₹50,000 qualifies. One paisa short,
+    ₹99,999.99 on ₹50,000, does not; it shows 49.99. ₹1,50,000 on an SLS of
+    ₹1,00,000 is 33.3333…%: it qualifies at "Min upsell %" 33.33 and not at
+    33.34.
+  - A bill with more SLS than its invoice amount (₹30,000 on an SLS of
+    ₹40,000) does not qualify.
+  - What a list row shows is
+    `TRUNC((invoice_amount - sls_amount) * 100 / invoice_amount, 2)`: cut to
+    2 decimals and never rounded, so 49.99999 never reads as 50 and
+    91.6980… reads 91.69.
+  - Two more things must hold on the sale side before the bill is returned,
+    as in the block above: it has a seller, and its sale value is above 0.
+- **A bill with no SLS amount is not counted.** `sls_amount > 0` stays in
+  the test. By the formula alone such a bill would read 100%; the rule is
+  for bills that have an SLS amount. The owner was told this as a fact on
+  10-Oct-2026 and did not object.
+- **Shape B stays as released.** A month whose stored rule is shape B is
+  paid by `invoice_amount >= sls_amount * min_multiple`, its head carries
+  `min_multiple` and its rows `multiple`, and every screen words it as the
+  fourth-round release does. Only the unique id below is new for it: one
+  reader (`kittyUpsellBills`) serves B and C.
+- **The unique id of a bill** (the upsell reader, shapes B and C):
+  - **The showroom of a row** is
+    `UPPER(BTRIM(COALESCE(b.code, <row>.code)))`, where `b` is the
+    `core.branches` row of the row's `_branch_id` (a LEFT JOIN on the id).
+    A row that resolved to a showroom carries that showroom's code; a row
+    that did not, or whose id names no showroom, carries its own code.
+  - **A bill** is that showroom + `BTRIM(<bill number>)` (`invoice_no` of a
+    payment row, `invno` of a sale line), in the month. The payment side is
+    grouped by the pair, the sale side is grouped by the pair, and the two
+    meet where BOTH parts are equal.
+  - **Three things change against the released key** (`_branch_id`, else
+    the code):
+    1. A payment row WITHOUT `_branch_id` and sale lines WITH it, or the
+       other way round, of the same showroom and bill number are now ONE
+       bill. Under the released key they did not meet, and the bill paid
+       nobody.
+    2. Rows of one showroom and bill number, some resolved and some not,
+       are ONE bill and their amounts add up: ₹60,000 with SLS ₹40,000 and
+       ₹40,000 with no SLS make ₹1,00,000 on ₹40,000, 60%. Under the
+       released key they were two bills.
+    3. A row with neither a resolved showroom nor a code has no showroom:
+       it belongs to no bill, and two such rows no longer meet on the bill
+       number alone.
+  - **Unchanged:** the same bill number in two showrooms is two bills, and
+    the same number in the next month is another bill. Bill 6085 of CHK
+    (₹1,00,000, SLS ₹40,000, 60%) qualifies and pays its own seller; bill
+    6085 of DLK (₹40,000, SLS ₹40,000, 0%) does not. Pooled on the number
+    alone the two would read ₹1,40,000 on ₹80,000, 42.85%, and CHK's bill
+    would not be paid.
+  - A code written in another case or with spaces (` chk `) on a row that
+    did not resolve is showroom CHK. A row that resolved to a showroom whose
+    code in `core.branches` differs from the code written on the row (a
+    showroom whose code was corrected) carries the code of `core.branches`.
+  - Per bill returned: `code` is the showroom of the unique id, `invno` the
+    trimmed bill number, and `branch_id` the branch id its rows carry (its
+    payment rows first, else its sale lines; null when none does). The pages
+    show the branch's own code for it, as before.
+  - **It applies to a month on shape B from the release on, without a
+    save.** Such a month's rule, head and words do not move; which rows make
+    one bill does, wherever a row had not resolved. Where every row carries
+    its showroom's `_branch_id`, the result is the released one, as long as
+    no two showrooms have codes that differ only in letter case or outer
+    spaces (`core.branches.code` is unique as it is written).
+  - The discount-share reader (`kittyBills`, shape A) was not touched: the
+    same statement and the same result as the released code.
+- **The save (`PUT /api/targets/incentive`),** checked before anything is
+  written (400 `INVALID_TARGET_INPUT`, naming the field):
+  - with `method` and `min_upsell_pct` present the rule is shape C.
+    `min_upsell_pct` must be a number ("minimum upsell % must be a number.";
+    blank and null are refused), more than 0 ("... must be more than 0.")
+    and less than 100 ("... must be less than 100."). The amounts, `mix` and
+    `others_as` are checked as before. `min_multiple`, `min_share_pct` and
+    `base` are neither asked for nor stored;
+  - with `method` and NO `min_upsell_pct` the rule is shape B, checked and
+    stored exactly as the fourth-round release does (a page loaded before
+    this release sends that);
+  - without `method` it is shape A, exactly as before.
+  - **A page loaded before this release must not move a month back.** A rule
+    sent WITH `method` but WITHOUT `min_upsell_pct`, while the month's
+    effective rule (its own, else last month's when that fallback applies)
+    holds `min_upsell_pct`, is refused with 422 `CONFIG_NOT_LOADED` ("Load
+    the saved configuration before saving."), for every role, before the 403
+    and with nothing written. The two earlier guards stay: a rule without
+    `method` against an effective rule by upsell of either shape, and a rule
+    without `base` against an effective rule on MRP.
+  - `GET` returns the rule as it is stored, in its shape.
+- **In the payout:** the head `kitty_bill` of a month on shape C carries
+  `bills`, then `method: "sls_upsell"` and `min_upsell_pct`, then `counts`,
+  `amounts`, `pay`, `total`, `list` and, only above 100 bills, `list_more`.
+  A list row carries `invno`, `showroom`, `date`, `bill_value` (the invoice
+  amount), `sls_amount`, `upsell_pct`, `mix`, `paid_as`, `rate`, `rsos`
+  (only when more than 1) and `amount`. The head has no `min_multiple`, no
+  `min_share_pct` and no `base`, and its rows have no `multiple`, no
+  `kitty_amount` and no `share_pct`. The head of a month on shape B is
+  exactly the fourth-round head, and the heads of shape A exactly the heads
+  they were.
+- **On Incentive (₹):** the pages word the head from the head. With
+  `method: "sls_upsell"` AND `min_upsell_pct` the line reads "3 bills with
+  an upsell of 50% or more · Gold Plain 3 bills ₹75", and a row of the
+  Bill-wise list reads "bill ₹84,930 · SLS ₹40,000 (upsell 52.9%) · Gold
+  Plain → Gold Plain"; a shared bill adds "· ₹25 split between 2 RSOs", as
+  before. The % is printed as the engine sent it and is never rounded on the
+  page, so 52.90 reads 52.9. The CSV's note reads "A flat amount for each
+  sale bill whose upsell, (invoice amount − SLS paid) ÷ invoice amount, is
+  50% or more (Payment-Wise Collection), shared equally between the RSOs who
+  sold on the bill." A figure that was not sent is a word ("the set upsell
+  %"), never a number made up on the page. A head with `method` and no
+  `min_upsell_pct` (shape B), and every head without `method` (shape A),
+  reads exactly as before. A page left open from before the release words a
+  shape-C month with the fourth-round words ("... at the set multiple of the
+  SLS amount or more") until it is reloaded; the rupees on it are right.
+- **On Set RSO Incentive:** the edit form of the card "Rule and amounts" has
+  six fields: Rule, **"Min upsell %"** (a number field; help line
+  "(Invoice_Amt − SLS) ÷ Invoice_Amt"), Gold Plain bill ₹, Antique bill ₹,
+  Diamond bill ₹ and Others items. "Min bill ÷ SLS" is not in the form any
+  more. The page refuses a blank value ("Enter a number."), 0 or less
+  ("Enter more than 0.") and 100 or more ("Enter less than 100.") on the
+  field, before anything is sent.
+  - **Pressing Edit turns a Super admin's draft into a shape-C rule.** On or
+    Off, the three amounts, the mix table and "Others items" are always
+    kept. "Min upsell %" is the stored value for a stored shape C; **50**
+    for a stored shape A; for a stored shape B **50 when its `min_multiple`
+    is exactly 2, and BLANK for any other multiple**, which the Super admin
+    then types (nothing is converted by arithmetic); and the pre-fill's 50
+    for a month with no rule. Where the stored rule is A or B the section
+    counts as edited from that moment, Save stores shape C, and Cancel
+    leaves the stored rule as it was. A Super admin's save always sends
+    shape C, so any save of theirs moves such a month, also one made for
+    another section of the page.
+  - **Read mode shows what is STORED, never the draft.** Shape C reads "A
+    bill earns a flat amount when its upsell, (invoice amount − SLS paid) ÷
+    invoice amount, is 50% or more.", with "Min upsell %" as saved and a %
+    sign, and the summary tile reads "Upsell ≥ 50%" under On. Shape B reads
+    exactly what the fourth-round release shows for it (its sentence, "Min
+    bill ÷ SLS", the tile "Bill ≥ 2 × SLS"), under ONE new note: "This
+    month's rule is saved as a multiple of the SLS amount (bill ≥ 2 × SLS).
+    A Super admin stores it as an upsell % by opening Edit and saving."
+    Shape A reads exactly as before, under its note ("This month's rule is
+    still on the old method (Kitty discount as a share of the bill). A Super
+    admin moves it to the new method by opening Edit and saving.").
+  - While a Super admin edits a month whose stored rule is A or B, the note
+    reads: "Saving stores this month's rule as an upsell %: (Invoice_Amt −
+    SLS) ÷ Invoice_Amt must be at least "Min upsell %"."
+  - An Admin sees the section as text, and the draft keeps the rule exactly
+    as it was loaded, in its shape. An Admin's save leaves it unchanged.
+  - The pre-fill of a month with no rule at all (Super admin only) is shape
+    C: the rule Off, "Min upsell %" 50, ₹25 / ₹50 / ₹100, the October table
+    and Others not counted. It replaces the "Min bill ÷ SLS" 2 pre-fill of
+    the fourth round. An untouched pre-fill is still saved as "no rule", and
+    the payout never reads it.
+  - The help "How Kitty on bill works" is rewritten for the upsell %: "A
+    bill is one showroom + bill number, so the same number in two showrooms
+    is two bills."; both amounts come from the Payment-Wise Collection
+    report; the upsell % is (Invoice_Amt − SLS) ÷ Invoice_Amt; "At 50: SLS
+    ₹40,000 on a bill of ₹84,930 is an upsell of ₹44,930, 52.90%, and
+    qualifies; SLS ₹54,321 on a bill of ₹54,321 is 0% and does not. A bill
+    with no SLS amount is not counted."; the rate comes from the sale lines
+    of the same showroom and bill number. While the stored rule is A or B
+    and the section is shown as text, its first line says that it explains
+    the rule the form offers and that the month is still on its stored one;
+    for shape B: "This explains the rule as an upsell %. This month's rule
+    is still saved as a multiple of the SLS amount (see the note above)."
+- **The owner's ten rows** (showroom CHK, 2-Oct-2026; the rows of the block
+  above) in the owner's formula, at "Min upsell %" 50. The last three
+  columns are worked out here.
+
+  | Invoice_No | Rso_name in the report | Invoice_Amt | SLS | Upsell (Invoice − SLS) | Upsell % | Result |
+  |---|---|---|---|---|---|---|
+  | 6851 | RENU VERMA-177 | 84,930 | 40,000 | 44,930 | 52.90 | qualifies |
+  | 6874 | KABITA ROY-194 | 54,321 | 54,321 | 0 | 0 | no |
+  | 6875 | KABITA ROY-194 | 47,554 | 47,554 | 0 | 0 | no |
+  | 6877 | MONIKA MEHTA-164 | 3,85,451 | 32,000 | 3,53,451 | 91.69 | qualifies |
+  | 6881 | RENU VERMA-177 | 62,254 | 62,254 | 0 | 0 | no |
+  | 6887 | RENU VERMA-177 | 2,99,681 | 54,000 | 2,45,681 | 81.98 | qualifies |
+  | 6892 | ASHOK KUMAR-175 | 1,15,179 | 48,000 | 67,179 | 58.32 | qualifies |
+  | 6894 | RENU VERMA-177 | 1,19,284 | 16,000 | 1,03,284 | 86.58 | qualifies |
+  | 6895 | RAHUL-159 | 1,20,522 | 1,20,000 | 522 | 0.43 | no |
+  | 6911 | POONAM-158 | 82,489 | 40,000 | 42,489 | 51.50 | qualifies |
+
+  The same six qualify as at "Min bill ÷ SLS" 2. Taken the way the tests
+  take them, with one Gold Plain line sold by the RSO the report names,
+  each earns ₹25: RSO 177 has three bills and ₹75; RSOs 164, 175 and 158
+  have one bill and ₹25 each; RSOs 194 and 159 have a head with no bill.
+  With "Min upsell %" at 60 only 6877, 6887 and 6894 qualify. The sale
+  lines of these bills were not seen.
+- **More worked rows** (made-up figures, the acceptance examples of this
+  round; "Min upsell %" 50, the October amounts and table):
+  - Two payment rows on one bill, ₹1,00,000 with SLS ₹40,000 and −₹30,000
+    with no SLS: ₹70,000 on ₹40,000, 42.85% → no. With −₹10,000 in the place
+    of −₹30,000: ₹90,000 on ₹40,000, 55.55% → qualifies.
+  - No SLS on any row of the bill (0 or blank) → never, whatever the
+    invoice amount.
+  - A row whose `invoice_amt` is NULL → the bill is left out.
+  - A qualifying bill with no sale line in the month, with sale lines but
+    no emp code, or whose sale lines add up to 0 or less → nobody.
+  - Two RSOs on the bill's sale lines → ₹12.50 each (`rsos: 2`); a Floor
+    Manager and one RSO → the RSO gets the full ₹25.
+  - A Gold Plain line and a Diamond line → Gold Plain + Diamond in the
+    October table → ₹25; a Diamond-only bill → ₹100.
+  - The owner's draw bill of the third round: invoice amount ₹10,336, SLS
+    paid ₹10,000 → 3.25% → no.
+  - Sale lines with no `_branch_id` and no code, and a payment row with no
+    `_branch_id` and a blank code, same bill number → they never meet.
+  - A month stored on shape B at multiple 2: the ten rows give the same six
+    bills, with `multiple` on the rows, and the unique-id rows behave the
+    same way.
+- **Bill 6802 of CHK.** The round began with the owner asking why this bill
+  was not in the list. The cause is NOT known: the live data was not read,
+  and the bill's report rows were not seen. Nothing in this block is a known
+  fix for that bill.
+- **Tested, and not tested.** The fifth round is built and was tested
+  locally on synthetic rows, the owner's ten rows typed in as invented bills
+  among them. NOTHING of it is verified on production data: no stored
+  payment row or sale line was read, so it is not known whether any real row
+  is unresolved, which is the only case where the unique id changes which
+  rows make one bill. The results of the local checks are the lead's to
+  record in the implementation log (entry of 10 October 2026, late
+  afternoon).
+
 **Kitty on bill is Super admin only (owner 9-Oct-2026):** only a user whose
 role is exactly `super_admin` may create, change, switch on or off, or clear
 the rule. An `admin` keeps every other right on Set RSO Incentive and sees
@@ -823,6 +1123,19 @@ this section as text.
   upsell is refused earlier, as a page that was not loaded (422, see "Saved
   per month" below), whoever sends it. Last month's rule travels to the next
   month whole, with its method.
+- The rule's `min_upsell_pct` (fifth round) is part of the rule too. Two
+  rules are the same only when they are the same SHAPE and agree on that
+  shape's figures: for shape C that is `enabled`, `min_upsell_pct` (as
+  numbers: 50 and "50" are one), the three amounts, the mix and `others_as`.
+  A rule by upsell % never equals a rule by multiple, not even 50% against a
+  multiple of 2, which pay the same bills. So an admin's save that returns
+  the rule as it was loaded keeps the stored rule exactly, in every shape,
+  and an admin's save that carries an upsell % while the month's effective
+  rule is a multiple or a discount share, or another %, is refused (403). A
+  rule sent with `method` and without `min_upsell_pct` while the effective
+  rule is by upsell % is refused earlier, as a page that was not loaded
+  (422, see "Saved per month" below), whoever sends it. Last month's rule
+  travels to the next month whole, in its shape.
 - No role was renamed or added.
 
 **Reading the month's plan is for Super admin and Admin only (owner
@@ -838,7 +1151,9 @@ login included.
   each head, and on the Kitty on bill head the month's minimum share and its
   three amounts. (Fourth round: in a month by upsell the head carries the
   month's minimum multiple in the place of the share, and each listed bill
-  its invoice amount and the SLS amount paid on it.)
+  its invoice amount and the SLS amount paid on it. Fifth round: in a month
+  saved as an upsell % the head carries the month's minimum upsell % there,
+  and each listed bill its upsell % as well.)
 - Not asked and not changed: the Showroom Manager / Floor Manager / Other
   Staff plan (`GET /api/targets/staff-incentive`) and the scorecard
   (`GET /api/targets/scoring`) still answer every login that may view targets.
@@ -891,6 +1206,23 @@ login included.
   accident. A Super admin's rule by upsell moves a month off the discount
   share from either base. The rule is stored whole in the audited state, so
   a change of method, or of the multiple alone, is in the audit record.
+- **Fifth round, the rule's `min_upsell_pct`:** no new column, no new table
+  and no migration; nothing under `backend/db` changed. `min_upsell_pct` is
+  inside `kitty_bill`, and `core.branches`, which gives a row its showroom
+  code, is an existing table. The save checks the rule before anything is
+  written (400 `INVALID_TARGET_INPUT`, naming the field): with `method` and
+  `min_upsell_pct` the % must be a number above 0 and below 100, and
+  `min_multiple`, `min_share_pct` and `base` are neither asked for nor
+  stored. With `method` and no `min_upsell_pct` the rule is one by multiple,
+  checked and stored exactly as the fourth-round release does. A page loaded
+  before this release does not know the % and sends the rule with its
+  multiple. While the month's effective rule (its own, else last month's
+  when that fallback applies) is by upsell %, that save is refused with 422
+  `CONFIG_NOT_LOADED`, for every role, before the 403 and with nothing
+  written, so a month is never put back on a multiple by accident. Where no
+  rule by upsell % is in effect it is taken as before. The rule is stored
+  whole in the audited state, so a change of shape, or of the % alone, is in
+  the audit record. Nothing was added for it.
 
 **A month's plan is "saved" only when it has rows of its own, and Finalize
 needs a saved plan (owner 9-Oct-2026, second round, "Dono kar do"):**

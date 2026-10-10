@@ -180,6 +180,24 @@ const NO_UPSELL_BILLS = { bills: 0, method: 'sls_upsell', min_multiple: 2, count
    its % were. */
 const asUpsell = ({ bills, min_share_pct: _share, base: _base, list, ...rest }) => ({ bills, method: 'sls_upsell', min_multiple: 2, ...rest,
     list: list.map(({ kitty_amount: _kitty, share_pct: _pct, ...bill }) => ({ ...bill, sls_amount: bill.bill_value / 4, multiple: 4 })) });
+/* Owner 10-Oct-2026, afternoon: the rule in the owner's own formula, "(Invoice_Amt − SLS) ÷ Invoice_Amt ≥ 50%". A bill's
+   upsell % is (invoice amount − SLS paid) ÷ invoice amount, and it earns its amount at the month's "Min upsell %" or more.
+   The engine names the same method on the head and sends the month's number as min_upsell_pct (the owner's value: 50),
+   and on each bill upsell_pct (cut to 2 decimals there, never rounded) where a bill had multiple; such a head has no
+   min_multiple and its bills no multiple. A month saved by the midday release (UPSELL_BILLS above) is not moved: its head
+   keeps min_multiple, and its words, until a Super admin saves the rule again. The bills are the owner's rows again: 6851 is
+   an upsell of 52.9%, 6887 of 81.98% and 6894 of 86.58%. */
+const upsellPctBill = (invno, billValue, slsAmount, upsellPct, rest = {}) => ({ invno, showroom: 'CHK', date: '2026-10-02', bill_value: billValue, sls_amount: slsAmount, upsell_pct: upsellPct,
+    mix: 'gold_plain', paid_as: 'gold_plain', rate: 25, amount: 25, ...rest });
+const UPSELL_PCT_BILLS = { bills: 3, method: 'sls_upsell', min_upsell_pct: 50, counts: { gold_plain: 3, antique: 0, diamond: 0 }, amounts: BILLS.amounts,
+    pay: { gold_plain: 75, antique: 0, diamond: 0 }, total: 75,
+    list: [upsellPctBill('6851', 84930, 40000, 52.9), upsellPctBill('6887', 299681, 54000, 81.98), upsellPctBill('6894', 119284, 16000, 86.58)] };
+const NO_UPSELL_PCT_BILLS = { bills: 0, method: 'sls_upsell', min_upsell_pct: 50, counts: NO_BILLS.counts, amounts: BILLS.amounts, pay: NO_BILLS.pay, total: 0, list: [] };
+/* A released head's own bills, classes and rupees as a month saved by upsell % sends them: the method's name and the
+   month's number on the head, and on each bill the SLS amount (a quarter of the bill, as in asUpsell: 4 times is an upsell
+   of 75%) where the Kitty amount and its % were. */
+const asUpsellPct = ({ bills, min_share_pct: _share, base: _base, list, ...rest }) => ({ bills, method: 'sls_upsell', min_upsell_pct: 50, ...rest,
+    list: list.map(({ kitty_amount: _kitty, share_pct: _pct, ...bill }) => ({ ...bill, sls_amount: bill.bill_value / 4, upsell_pct: 75 })) });
 
 test('heads the engine sent before October 2026 read exactly as they did: own target, gates, Kitty, collection, staff', () => {
     const lines = [
@@ -456,6 +474,131 @@ test('owner 10-Oct-2026, midday: a Kitty on bill head on the new method reads "N
             + 'Bill 6887 · CHK · 2 Oct bill ₹2,99,681 · rule figures not reported · Gold Plain → Gold Plain ₹25 '
             + 'Bill 6894 · CHK · 2 Oct bill ₹1,19,284 · rule figures not reported · Gold Plain → Gold Plain ₹25', `method ${JSON.stringify(method)}`);
         assert.doesNotMatch(`${textOf(card(unknown))} ${billListText(cardOpened(unknown))}`, /with Kitty|Kitty ₹|Kitty not|SLS|times|%|MRP|₹0(?![\d,.])|NaN|undefined/);
+    }
+});
+
+test('owner 10-Oct-2026, afternoon: a Kitty on bill head by upsell % reads "an upsell of N% or more" and names each bill\'s invoice amount, SLS amount and upsell %; the card is otherwise the released card', () => {
+    const card = (h) => renderHead({ headKey: 'kitty_bill', label: 'Kitty on bill', h, rowOpen: true });
+    const cardOpened = (h) => renderBillsOpened({ label: 'Kitty on bill', rowOpen: true, h });
+    const held = (text) => text.replaceAll(' ', String.fromCharCode(160));
+
+    /* Several bills: RSO 177's three, ₹25 each. */
+    const closed = card(UPSELL_PCT_BILLS);
+    assert.equal(textOf(closed), 'Kitty on bill ₹75 3 bills with an upsell of 50% or more · Gold Plain 3 bills ₹75 Bill-wise list');
+    assert.ok(closed.includes('<span class="tva-mini__amount ax-list-meta">₹75</span>'), closed);
+    /* A class, its bills and its amount stay on one line (no-break spaces); the words that say what qualified wrap like any others. */
+    assert.ok(closed.includes(`<div class="tva-mini__sub">3 bills with an upsell of 50% or more · ${held('Gold Plain 3 bills ₹75')}</div>`), closed);
+    /* One bill: the owner's RSOs 164, 175 and 158 have one each. */
+    const one = { ...UPSELL_PCT_BILLS, bills: 1, counts: { gold_plain: 1, antique: 0, diamond: 0 }, pay: { gold_plain: 25, antique: 0, diamond: 0 }, total: 25, list: [UPSELL_PCT_BILLS.list[0]] };
+    assert.equal(textOf(card(one)), 'Kitty on bill ₹25 1 bill with an upsell of 50% or more · Gold Plain 1 bill ₹25 Bill-wise list');
+    /* The month's own number, as the engine sent it: a rule saved at 60%, and one saved at 33.33%. */
+    assert.equal(textOf(card({ ...one, min_upsell_pct: 60 })), 'Kitty on bill ₹25 1 bill with an upsell of 60% or more · Gold Plain 1 bill ₹25 Bill-wise list');
+    assert.equal(textOf(card({ ...one, min_upsell_pct: 33.33 })), 'Kitty on bill ₹25 1 bill with an upsell of 33.33% or more · Gold Plain 1 bill ₹25 Bill-wise list');
+    /* A head by upsell % whose number was not sent says so in words: never a number made up on the page. */
+    const noNumber = textOf(card({ ...one, min_upsell_pct: null }));
+    assert.equal(noNumber, 'Kitty on bill ₹25 1 bill with an upsell of the set upsell % or more · Gold Plain 1 bill ₹25 Bill-wise list');
+    assert.doesNotMatch(noNumber, /\d%|times/);
+
+    /* Opened: each bill names its invoice amount, the SLS amount paid on it and its upsell %. The owner's row 6851:
+       Invoice_Amt 84,930, SLS 40,000, an upsell of 44,930, so 52.9%; one Gold Plain piece, ₹25. */
+    const opened = cardOpened(UPSELL_PCT_BILLS);
+    assert.equal(opened.match(/<div class="tva-mini__prow">/g).length, 3, 'one row per listed bill');
+    assert.equal(billListText(opened),
+        'Bill 6851 · CHK · 2 Oct bill ₹84,930 · SLS ₹40,000 (upsell 52.9%) · Gold Plain → Gold Plain ₹25 '
+        + 'Bill 6887 · CHK · 2 Oct bill ₹2,99,681 · SLS ₹54,000 (upsell 81.98%) · Gold Plain → Gold Plain ₹25 '
+        + 'Bill 6894 · CHK · 2 Oct bill ₹1,19,284 · SLS ₹16,000 (upsell 86.58%) · Gold Plain → Gold Plain ₹25');
+    assert.ok(opened.includes('<div class="tva-mini__prow"><span class="tva-mini__pmid"><span class="tva-mini__pwin" style="display:block">Bill 6851 · CHK · 2 Oct</span> '
+        + 'bill ₹84,930 · SLS ₹40,000 (upsell 52.9%) · Gold Plain → Gold Plain</span><span class="ax-list-meta">₹25</span></div>'));
+    /* Sold by two RSOs: ₹12.50 each, the split worded as on every head; the amount beside it is this RSO's own part. */
+    const shared = { ...one, pay: { gold_plain: 12.5, antique: 0, diamond: 0 }, total: 12.5, list: [{ ...UPSELL_PCT_BILLS.list[0], rsos: 2, amount: 12.5 }] };
+    assert.equal(textOf(card(shared)), 'Kitty on bill ₹12.50 1 bill with an upsell of 50% or more · Gold Plain 1 bill ₹12.50 Bill-wise list');
+    const sharedOpened = cardOpened(shared);
+    assert.equal(billListText(sharedOpened), 'Bill 6851 · CHK · 2 Oct bill ₹84,930 · SLS ₹40,000 (upsell 52.9%) · Gold Plain → Gold Plain · ₹25 split between 2 RSOs ₹12.50');
+    assert.ok(sharedOpened.includes('<div class="tva-mini__prow"><span class="tva-mini__pmid"><span class="tva-mini__pwin" style="display:block">Bill 6851 · CHK · 2 Oct</span> '
+        + 'bill ₹84,930 · SLS ₹40,000 (upsell 52.9%) · Gold Plain → Gold Plain · ₹25 split between 2 RSOs</span><span class="ax-list-meta">₹12.50</span></div>'));
+    /* The rate class comes from the bill's sale lines (the bill numbers here are made up): a Gold Plain and a Diamond
+       line take the owner's table (Gold Plain, ₹25), and a Diamond-only bill is ₹100. */
+    const classes = { ...UPSELL_PCT_BILLS, bills: 2, counts: { gold_plain: 1, antique: 0, diamond: 1 }, pay: { gold_plain: 25, antique: 0, diamond: 100 }, total: 125,
+        list: [upsellPctBill('7001', 385451, 32000, 91.69, { mix: 'gold_plain+diamond' }), upsellPctBill('7002', 100000, 50000, 50, { mix: 'diamond', paid_as: 'diamond', rate: 100, amount: 100 })] };
+    assert.equal(textOf(card(classes)), 'Kitty on bill ₹125 2 bills with an upsell of 50% or more · Diamond 1 bill ₹100 · Gold Plain 1 bill ₹25 Bill-wise list');
+    /* Exactly half is "50%": the % is printed as the engine sent it, never rounded here. */
+    assert.equal(billListText(cardOpened(classes)),
+        'Bill 7001 · CHK · 2 Oct bill ₹3,85,451 · SLS ₹32,000 (upsell 91.69%) · Gold Plain + Diamond → Gold Plain ₹25 '
+        + 'Bill 7002 · CHK · 2 Oct bill ₹1,00,000 · SLS ₹50,000 (upsell 50%) · Diamond → Diamond ₹100');
+    /* A % that was not sent is left out with its parenthesis, never worked out here; an amount that was not sent is a
+       word beside its name: never ₹0. */
+    assert.equal(billListText(cardOpened({ ...one, list: [{ ...UPSELL_PCT_BILLS.list[0], upsell_pct: undefined }] })),
+        'Bill 6851 · CHK · 2 Oct bill ₹84,930 · SLS ₹40,000 · Gold Plain → Gold Plain ₹25');
+    const thin = billListText(cardOpened({ ...one, list: [{ ...UPSELL_PCT_BILLS.list[0], bill_value: undefined, sls_amount: undefined, upsell_pct: undefined }] }));
+    assert.equal(thin, 'Bill 6851 · CHK · 2 Oct bill not reported · SLS not reported · Gold Plain → Gold Plain ₹25');
+    assert.doesNotMatch(thin, /₹0(?![\d,.])|NaN|undefined|%/);
+    /* Owner: "chk me bhi bill number 6085 hoga to dlk me bhi". 6085 of CHK and 6085 of DLK are two bills, each with its
+       own amounts. An RSO who sold on both (the figures are made up) has two rows, each named by number and showroom. */
+    const twinsOpened = cardOpened({ ...UPSELL_PCT_BILLS, bills: 2, counts: { gold_plain: 2, antique: 0, diamond: 0 }, pay: { gold_plain: 50, antique: 0, diamond: 0 }, total: 50,
+        list: [upsellPctBill('6085', 100000, 40000, 60), upsellPctBill('6085', 90000, 40000, 55.55, { showroom: 'DLK' })] });
+    assert.equal(twinsOpened.match(/<div class="tva-mini__prow">/g).length, 2, 'one row per bill, not per bill number');
+    assert.equal(billListText(twinsOpened),
+        'Bill 6085 · CHK · 2 Oct bill ₹1,00,000 · SLS ₹40,000 (upsell 60%) · Gold Plain → Gold Plain ₹25 '
+        + 'Bill 6085 · DLK · 2 Oct bill ₹90,000 · SLS ₹40,000 (upsell 55.55%) · Gold Plain → Gold Plain ₹25');
+
+    /* The rule is on and nothing qualified (the owner's RSOs 194 and 159): the same real ₹0, in the same words and the
+       same markup as on every Kitty on bill head, with nothing to open. */
+    const none = card(NO_UPSELL_PCT_BILLS);
+    assert.equal(textOf(none), 'Kitty on bill ₹0 no qualifying bill');
+    assert.doesNotMatch(none, /<button/);
+    assert.equal(none, card(NO_UPSELL_BILLS));
+    assert.equal(none, card(NO_BILLS));
+
+    /* The card itself is the released card. With a released head's own bills, classes and rupees by upsell %, the words
+       that say what qualified are the whole difference: closed, the lead of the summary line; opened, that and each
+       bill's "SLS ₹… (upsell …%)" where "Kitty ₹… (…%)" was. */
+    const released = card(BILLS);
+    const releasedOpened = cardOpened(BILLS);
+    const sameRupees = asUpsellPct(BILLS);
+    assert.equal(card(sameRupees), released.replace('with Kitty at 50% or more of the bill · ', 'with an upsell of 50% or more · '));
+    assert.notEqual(card(sameRupees), released);
+    assert.equal(cardOpened(sameRupees), releasedOpened.replace('with Kitty at 50% or more of the bill · ', 'with an upsell of 50% or more · ')
+        .replace(' · Kitty ₹61,000 (61%)', ' · SLS ₹25,000 (upsell 75%)').replace(' · Kitty ₹40,000 (50%)', ' · SLS ₹20,000 (upsell 75%)').replace(' · Kitty ₹50,000 (50%)', ' · SLS ₹25,000 (upsell 75%)'));
+    assert.equal(billListText(cardOpened(sameRupees)),
+        'Bill 1016 · QA1 · 3 Oct bill ₹1,00,000 · SLS ₹25,000 (upsell 75%) · Gold Plain + Diamond + Antique → Antique ₹50 '
+        + 'Bill 1017 · QA1 · 4 Oct bill ₹80,000 · SLS ₹20,000 (upsell 75%) · Diamond → Diamond ₹100 '
+        + 'Bill 1024 · QA2 · 11 Oct bill ₹1,00,000 · SLS ₹25,000 (upsell 75%) · Gold Plain + Diamond → Gold Plain · ₹25 split between 2 RSOs ₹12.50');
+    /* It is also the card of the same month saved as a number of times (a quarter of the bill is 4 times, and an upsell
+       of 75%), but for the lead and each bill's parenthesis. */
+    const sameTimes = asUpsell(BILLS);
+    assert.equal(card(sameRupees), card(sameTimes).replace('at 2 times the SLS amount or more · ', 'with an upsell of 50% or more · '));
+    assert.equal(cardOpened(sameTimes).split(' (4 times) · ').length, 4, 'three bills, each with its number of times');
+    assert.equal(cardOpened(sameRupees), cardOpened(sameTimes).replace('at 2 times the SLS amount or more · ', 'with an upsell of 50% or more · ').replaceAll(' (4 times) · ', ' (upsell 75%) · '));
+    /* Nothing of the other forms is said on a card by upsell %: no number of times, no Kitty share and no price. */
+    for (const drawn of [closed, opened, sharedOpened, twinsOpened, card(sameRupees), cardOpened(sameRupees)]) assert.doesNotMatch(textOf(drawn), /with Kitty|Kitty ₹|times|MRP|of the bill/);
+    /* And nothing of an upsell % on the card of a month saved as a number of times, or on a released card on either base. */
+    assert.doesNotMatch([card(UPSELL_BILLS), cardOpened(UPSELL_BILLS), card(sameTimes), cardOpened(sameTimes), released, releasedOpened, card(MRP_BILLS), cardOpened(MRP_BILLS)].map(textOf).join(' '), /upsell/);
+
+    /* Only the method's exact name WITH min_upsell_pct is this form. A head saved as a number of times draws the card
+       the midday release draws, also when the key is there but holds undefined ("not sent") and when its bills carry a
+       % as well. */
+    assert.equal(card({ ...UPSELL_BILLS, min_upsell_pct: undefined }), card(UPSELL_BILLS));
+    assert.equal(cardOpened({ ...UPSELL_BILLS, min_upsell_pct: undefined, list: UPSELL_BILLS.list.map((bill) => ({ ...bill, upsell_pct: 52.9 })) }), cardOpened(UPSELL_BILLS));
+    /* The key decides, as it does for the engine: beside a min_multiple, and with bills that carry a number of times too. */
+    assert.equal(card({ ...UPSELL_PCT_BILLS, min_multiple: 2 }), closed);
+    assert.equal(cardOpened({ ...UPSELL_PCT_BILLS, min_multiple: 2, list: UPSELL_PCT_BILLS.list.map((bill) => ({ ...bill, multiple: 2.12 })) }), opened);
+    /* A head with no method is a released head on the old method, on either base, whatever else it holds. */
+    assert.equal(card({ ...BILLS, min_upsell_pct: 50 }), released);
+    assert.equal(cardOpened({ ...BILLS, min_upsell_pct: 50 }), releasedOpened);
+    assert.equal(card({ ...MRP_BILLS, min_upsell_pct: 50 }), card(MRP_BILLS));
+    assert.equal(cardOpened({ ...MRP_BILLS, min_upsell_pct: 50 }), cardOpened(MRP_BILLS));
+    for (const method of ['next_rule', 'SLS_UPSELL', ' sls_upsell', '', null, 1, true, ['sls_upsell']]) {
+        assert.equal(card({ ...BILLS, method, min_upsell_pct: 50 }), released, `closed, method ${JSON.stringify(method)}`);
+        assert.equal(cardOpened({ ...BILLS, method, min_upsell_pct: 50 }), releasedOpened, `opened, method ${JSON.stringify(method)}`);
+        /* A method this page does not know is not made the upsell method by min_upsell_pct: the card says the rule was
+           not reported, as it did, and makes no sentence about an upsell, the SLS amount or Kitty, and no ₹0. */
+        const unknown = { ...UPSELL_PCT_BILLS, method };
+        assert.equal(textOf(card(unknown)), 'Kitty on bill ₹75 3 bills, rule not reported · Gold Plain 3 bills ₹75 Bill-wise list', `method ${JSON.stringify(method)}`);
+        assert.equal(billListText(cardOpened(unknown)),
+            'Bill 6851 · CHK · 2 Oct bill ₹84,930 · rule figures not reported · Gold Plain → Gold Plain ₹25 '
+            + 'Bill 6887 · CHK · 2 Oct bill ₹2,99,681 · rule figures not reported · Gold Plain → Gold Plain ₹25 '
+            + 'Bill 6894 · CHK · 2 Oct bill ₹1,19,284 · rule figures not reported · Gold Plain → Gold Plain ₹25', `method ${JSON.stringify(method)}`);
+        assert.doesNotMatch(`${textOf(card(unknown))} ${billListText(cardOpened(unknown))}`, /upsell|with Kitty|Kitty ₹|Kitty not|SLS|times|%|MRP|₹0(?![\d,.])|NaN|undefined/);
     }
 });
 
@@ -764,6 +907,92 @@ test('owner 10-Oct-2026, midday, the page drawn: a month on the new method says 
     assert.match(textOf(nextPage), /Kitty on bill ₹75 3 bills, rule not reported · Gold Plain 3 bills ₹75 Bill-wise list/);
     assert.doesNotMatch(nextPage, /with Kitty|SLS amount|times the|or more/);
     assert.deepEqual(notesOf(fileOf(next)), ['# Kitty on bill,A flat amount for each qualifying sale bill (rule not reported).']);
+});
+
+test('owner 10-Oct-2026, afternoon, the page drawn: a month saved by upsell % says so on every card and in its file; a month saved as a number of times, or still on the old method, is the released page', async () => {
+    const fileOf = (page) => { page.press('Download CSV'); return page.state.downloads.at(-1).csv.split('\n'); };
+    const notesOf = (lines) => lines.filter((line) => line.startsWith('# Kitty on bill,'));
+    const releasedNote = '# Kitty on bill,"A flat amount for each sale bill on which Kitty (SLS + Draw discount) is 50% or more of the bill value, shared equally between the RSOs who sold on the bill."';
+    const timesNote = '# Kitty on bill,"A flat amount for each sale bill whose invoice amount is 2 times the SLS amount paid on it or more (Payment-Wise Collection), shared equally between the RSOs who sold on the bill."';
+    const pctNote = (pct) => `# Kitty on bill,"A flat amount for each sale bill whose upsell, (invoice amount − SLS paid) ÷ invoice amount, is ${pct} or more (Payment-Wise Collection), shared equally between the RSOs who sold on the bill."`;
+    const steady = (lines) => lines.filter((line) => !/^# (Generated at|Kitty on bill),/.test(line));
+    const october = (first, second) => openPayoutPage({ role: 'admin', payout: pagePayout([{ ...ROW_ONE, heads: { ...ROW_ONE.heads, kitty_bill: first } }, { ...ROW_TWO, heads: { kitty_bill: second } }]) });
+
+    /* October three ways, with the same bills and the same rupees. Its rule still on the old method: no `method` on any head. */
+    const releasedMonth = await october(BILLS, OTHER_HALF);
+    const releasedPage = releasedMonth.draw();
+    const releasedFile = fileOf(releasedMonth);
+    /* Saved by the midday release and not saved again since: the method and `min_multiple` on every RSO's head. */
+    const timesMonth = await october(asUpsell(BILLS), asUpsell(OTHER_HALF));
+    const timesPage = timesMonth.draw();
+    const timesFile = fileOf(timesMonth);
+    /* Saved by upsell %: the method and `min_upsell_pct` on every RSO's head. */
+    const pctMonth = await october(asUpsellPct(BILLS), asUpsellPct(OTHER_HALF));
+    const pctPage = pctMonth.draw();
+    const pctFile = fileOf(pctMonth);
+
+    /* Both RSOs' cards say what a bill qualified on, in the owner's terms. */
+    assert.match(textOf(pctPage), /Kitty on bill ₹162\.50 3 bills with an upsell of 50% or more · Diamond 1 bill ₹100 · Antique 1 bill ₹50 · Gold Plain 1 bill ₹12\.50 Bill-wise list/);
+    assert.match(textOf(pctPage), /Kitty on bill ₹12\.50 1 bill with an upsell of 50% or more · Gold Plain 1 bill ₹12\.50 Bill-wise list/);
+    /* Those words are the whole difference from either other page: every rupee, bar and total and the hint under the list are the same. */
+    assert.equal(timesPage.split('at 2 times the SLS amount or more · ').length, 3, 'the page of a month saved as a number of times draws two Kitty on bill cards');
+    assert.equal(pctPage, timesPage.replaceAll('at 2 times the SLS amount or more · ', 'with an upsell of 50% or more · '));
+    assert.equal(pctPage, releasedPage.replaceAll('with Kitty at 50% or more of the bill · ', 'with an upsell of 50% or more · '));
+    assert.doesNotMatch(pctPage, /with Kitty|or more of the|times the SLS/);
+    /* A month that was not saved again is the page as released: the midday words on the one, the old method's on the
+       other, and no word of an upsell % on either. */
+    assert.equal(timesPage, releasedPage.replaceAll('with Kitty at 50% or more of the bill · ', 'at 2 times the SLS amount or more · '));
+    assert.doesNotMatch(`${timesPage} ${releasedPage}`, /upsell/);
+    assert.deepEqual(barsOf(pctPage, 'tgx-by-head'), [['Diamond', '₹3,700', '95.5%', 'var(--brand)'], ['Kitty on bill', '₹175', '4.5%', 'var(--ink-muted)']]);
+    assert.deepEqual(barsOf(pctPage, 'tgx-shroom-QA1'), [['Diamond', '₹3,700', '95.8%', 'var(--brand)'], ['Kitty on bill', '₹162.50', '4.2%', 'var(--ink-muted)']]);
+    assert.deepEqual(barsOf(pctPage, 'tgx-shroom-QA2'), [['Kitty on bill', '₹12.50', '100%', 'var(--ink-muted)']]);
+
+    /* The file says it in its report block, in one sentence that gives the owner's formula in words and names the
+       report both amounts are read from; the other two months' files keep the released sentences. */
+    assert.deepEqual(notesOf(pctFile), [pctNote('50%')]);
+    assert.deepEqual(notesOf(timesFile), [timesNote]);
+    assert.deepEqual(notesOf(releasedFile), [releasedNote]);
+    assert.ok(pctFile.indexOf(pctNote('50%')) < pctFile.indexOf('# Rows,2'), 'the note sits inside the report block');
+    /* Nothing else in the file follows the form the rule is saved in: the same columns, the same rows, the same other notes. */
+    assert.deepEqual(steady(pctFile), steady(timesFile));
+    assert.deepEqual(steady(pctFile), steady(releasedFile));
+    assert.ok(steady(pctFile).includes('Emp Code,Name,Showroom,Diamond (₹),Antique / PJWS (₹),Kitty (₹),Kitty on bill (₹),Collection (₹),Special (other) (₹),Incentive Total (₹)'), pctFile.join('\n'));
+
+    /* Three RSOs of the owner's ten rows of 2-Oct-2026, as an admin sees them: RSO 177 with three bills (₹75), RSO 164
+       with one (₹25), and RSO 194, whose two bills were paid in full by SLS (an upsell of 0%), with none. */
+    const one = { ...UPSELL_PCT_BILLS, bills: 1, counts: { gold_plain: 1, antique: 0, diamond: 0 }, pay: { gold_plain: 25, antique: 0, diamond: 0 }, total: 25, list: [upsellPctBill('6877', 385451, 32000, 91.69)] };
+    const owner = await openPayoutPage({ role: 'admin', payout: pagePayout([
+        pageRow('177', 1, 75, { kitty_bill: UPSELL_PCT_BILLS }), pageRow('164', 1, 25, { kitty_bill: one }), pageRow('194', 1, 0, { kitty_bill: NO_UPSELL_PCT_BILLS })]) });
+    const ownerPage = owner.draw();
+    assert.match(textOf(ownerPage), /Kitty on bill ₹75 3 bills with an upsell of 50% or more · Gold Plain 3 bills ₹75 Bill-wise list/);
+    assert.match(textOf(ownerPage), /Kitty on bill ₹25 1 bill with an upsell of 50% or more · Gold Plain 1 bill ₹25 Bill-wise list/);
+    assert.match(textOf(ownerPage), /Kitty on bill ₹0 no qualifying bill/);
+    assert.deepEqual(barsOf(ownerPage, 'tgx-by-head'), [['Kitty on bill', '₹100', '100%', 'var(--ink-muted)']]);
+    const ownerFile = fileOf(owner);
+    assert.deepEqual(notesOf(ownerFile), [pctNote('50%')]);
+    const ownerHeader = ownerFile.indexOf('Emp Code,Name,Showroom,Diamond (₹),Antique / PJWS (₹),Kitty (₹),Kitty on bill (₹),Collection (₹),Special (other) (₹),Incentive Total (₹)');
+    assert.deepEqual(ownerFile.slice(ownerHeader + 1, ownerHeader + 4), [
+        '"=""177""",Synthetic 177,QA1,0,0,0,75,0,0,75',
+        '"=""164""",Synthetic 164,QA1,0,0,0,25,0,0,25',
+        '"=""194""",Synthetic 194,QA1,0,0,0,0,0,0,0',
+    ]);
+
+    /* An RSO's own page (the server sends only their row) says it too, on the card and in the file. The file of an RSO
+       with no qualifying bill does as well: the head still carries the method and the month's number, here 60. */
+    const own = await openPayoutPage({ role: 'user', payout: pagePayout([{ ...ROW_TWO, heads: { kitty_bill: asUpsellPct(OTHER_HALF) } }]) });
+    assert.match(textOf(own.draw()), /Kitty on bill ₹12\.50 1 bill with an upsell of 50% or more · Gold Plain 1 bill ₹12\.50 Bill-wise list/);
+    assert.deepEqual(notesOf(fileOf(own)), [pctNote('50%')]);
+    const ownNone = await openPayoutPage({ role: 'user', payout: pagePayout([pageRow('194', 1, 0, { kitty_bill: { ...NO_UPSELL_PCT_BILLS, min_upsell_pct: 60 } })]) });
+    assert.match(textOf(ownNone.draw()), /Kitty on bill ₹0 no qualifying bill/);
+    assert.deepEqual(notesOf(fileOf(ownNone)), [pctNote('60%')]);
+
+    /* A month by upsell % whose number was not sent: the card and the file say so in words. No number is made up on the
+       page (50 is only what the form is pre-filled with), and the rupees are the engine's own. */
+    const noNumber = await openPayoutPage({ role: 'admin', payout: pagePayout([pageRow('177', 1, 75, { kitty_bill: { ...UPSELL_PCT_BILLS, min_upsell_pct: null } })]) });
+    const noNumberPage = noNumber.draw();
+    assert.match(textOf(noNumberPage), /Kitty on bill ₹75 3 bills with an upsell of the set upsell % or more · Gold Plain 3 bills ₹75 Bill-wise list/);
+    assert.doesNotMatch(noNumberPage, /upsell of \d|times the SLS/);
+    assert.deepEqual(notesOf(fileOf(noNumber)), [pctNote('the set upsell %')]);
 });
 
 test('owner 9-Oct-2026, the page drawn: the "plan is not saved" notice is on the RSO tab only, above the list and in its file; a refused Finalize shows the server\'s words', async () => {

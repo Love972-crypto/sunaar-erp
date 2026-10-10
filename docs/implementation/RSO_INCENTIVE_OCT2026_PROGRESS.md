@@ -1,10 +1,43 @@
 # RSO incentive ka naya plan (October 2026): kaam kahan tak pahuncha
 
-**Aakhri update:** 10-Oct-2026, 14:48 IST
+**Aakhri update:** 10-Oct-2026, 17:45 IST
 
-**Haalat: TAYAAR.** Chautha daur poora ho gaya: code, saari jaanch aur documents. Ab aap `docs/deploy/PUBLISH_STEPS_2026-10-10b.md` ke steps se publish kar sakte hain. AI ne koi commit, push ya publish nahi kiya hai.
+**Haalat: TAYAAR.** Panchwa daur poora ho gaya: code, saari jaanch aur documents. Ab aap `docs/deploy/PUBLISH_STEPS_2026-10-10c.md` ke steps se publish kar sakte hain. AI ne koi commit, push ya publish nahi kiya hai.
 
-**Time:** 14:48 par poora hua (4:30 kaha tha).
+**Time:** 17:45 par poora hua (6:45 kaha tha).
+
+## Panchwa daur (10-Oct, 3:20 baje): rule aapke formula me, aur bill ki pehchan = showroom code + bill number
+
+Aapne kaha: "muje upsell pr dena h ab yaha (Invoice_Amt-SLS)/Invoice_Amt: if Value Get >=50% usko dena h 25,50,100 wala samjhe ab ye final h" aur "bill number or showroom code ko mila k ek unique id bnana fir calculation krna kyoki chk me bhi bill number 6085 hoga to dlk me bhi".
+
+**Kya bana:**
+
+1. **Rule aapke formula me.** Upsell % = (Invoice_Amt − SLS) ÷ Invoice_Amt. Ye 50% ya zyada ho to ₹25 / ₹50 / ₹100. Screen par "Min bill ÷ SLS = 2" ki jagah ek khana **"Min upsell %" = 50** hai, aur har bill ke saamne "(upsell 52.9%)" jaisa likha aata hai.
+2. **Bill ki pehchan = showroom code + bill number.** CHK ka 6085 aur DLK ka 6085 do alag bill hain. Payment report aur tag-wise sales, dono isi pehchan se milte hain.
+
+**Paisa nahi badalta:** 50% upsell aur "bill, SLS ka double" ek hi baat hai. Aapki 10 line par wahi 6 bill aate hain (6851, 6877, 6887, 6892, 6894, 6911).
+
+**Jis bill par SLS hai hi nahi, wo isme nahi gina jata** (pehle jaisa).
+
+**Ek baat publish hote hi lagti hai, bina Save ke:** agar October abhi "Bill ≥ 2 × SLS" par Save hai, to bill ki nayi pehchan publish ke saath hi lag jati hai. Jis bill ki kisi line par app showroom nahi pehchan paya tha, wo line ab apne showroom ke usi number wale bill se mil jati hai; isse koi bill list me aa sakta hai ya hat sakta hai. Asli data me aisi line hain ya nahi, ye dekha nahi gaya.
+
+**Publish ke baad aapko ye karna hai (Super admin):** Set RSO Incentive → October 2026 → Edit → "Min upsell %" me 50 dekh lena → Rule **On** → "Which rate a bill gets" ki teen line dekh lena → **Save incentive**. Is Save tak October ka rule waisa hi rehta hai jaisa abhi Save hai.
+
+**Bill 6802 (CHK) kyo nahi dikha, ye abhi pata nahi hai.** AI asli database nahi dekh paya (tool ki safety setting ne roka). Is daur ko us bill ka pakka ilaaj mat samajhiye. Publish aur Save ke baad bhi na dikhe to us bill ki do report line bhej dijiye (Payment-Wise Collection aur Tag Wise Sales Details), ya chat me di hui sirf-padhne-wali jaanch ki command chala kar uska output bhej dijiye.
+
+### Aakhri jaanch ke nateeje (laptop par, nakli data par; 17:19 se 17:40)
+
+| Jaanch | Nateeja |
+|---|---|
+| Server ke test | 1,634 paas, 0 fail. 307 test chale hi nahi (unhe laptop par test database chahiye); unme se is kaam wali 4 file alag tareeke se chalayi: wahi 5 purani kami, koi nayi nahi |
+| Web ke test | 965 me 965 paas |
+| Build | Theek |
+| Browser ke test | 7 me 7 screen paas |
+| Purane mahino ka hisaab purane code se | 16 me 16 barabar (1,439 check) |
+| Naye niyam | 5,482 check paas, 0 fail. Aapki 10 line isme hain, aur ek hi number wale do showroom ke bill bhi |
+| Do alag review | Koi badi galti nahi mili. Ek jagah sirf comment ke shabd theek kiye gaye |
+
+**Asli data par kuch nahi chala.** Asli data me se sirf aapki bheji report ki 10 line dekhi gayi hain.
 
 ## Chautha daur (10-Oct dopahar): "Kitty on bill" ab SLS ke upsell par
 

@@ -757,6 +757,133 @@ test('PG: RSO incentive - a rule by upsell is stored and returned whole, with no
     ]);
 });
 
+/* Owner 10-Oct-2026 afternoon ("muje upsell pr dena h ab yaha
+   (Invoice_Amt-SLS)/Invoice_Amt: if Value Get >=50% usko dena h 25,50,100
+   wala samjhe ab ye final h"): the rule is said in the owner's own formula.
+   It is stored as an upsell %, `method: 'sls_upsell'` with `min_upsell_pct`,
+   and with no multiple, share or base. A rule saved by the release of that
+   midday holds `min_multiple` and no `min_upsell_pct`: it stays a rule by
+   multiple, nothing is migrated, and everything above holds for it
+   unchanged. Being part of the rule, the % is stored and returned with it,
+   audited, a Super admin's alone and carried into next month. And as with
+   the base and the method: a page loaded before the release sends the rule
+   with its multiple and no %, and such a save must never put a month that is
+   by upsell % back on a multiple. */
+const PCT_RULE_KEYS = ['enabled', 'method', 'min_upsell_pct', 'amount_gold_plain', 'amount_antique', 'amount_diamond', 'mix', 'others_as'];
+const pctRule = (over = {}) => ({ enabled: true, method: UPSELL, min_upsell_pct: 50, amount_gold_plain: 25, amount_antique: 50, amount_diamond: 100,
+    mix: { ...BILL_RULE.mix }, others_as: 'ignore', ...over });
+
+test('PG: RSO incentive - a rule by upsell % is stored and returned whole, with no multiple, share or base, and audited; a rule by multiple, or one without a method, is refused where the month, or the month it copies, is by upsell %; only a Super admin sets or changes it and an admin\'s save keeps it; a Super admin stores a month saved on a multiple or on the discount share as an upsell %, and no page from before moves it back', { skip }, async () => {
+    const month = '2003-04', next = '2003-05';
+    const storedRule = async (of) => (await snapshot(`SELECT t.kitty_bill FROM targets.incentive_settings t JOIN targets.schemes sc ON sc.id = t.scheme_id
+        WHERE sc.period_month = $1::date`, [`${of}-01`]))[0]?.kitty_bill ?? null;
+    const plan = (kittyBill) => ({
+        settings: { kitty_basis: 'gross', kitty_from_instalment: 6, premature_on_net: true, kitty_negative_deduct_pct: 10, kitty_periods_count: 1, kitty_negative_basis: 'fixed_pct' },
+        slabs: { kitty: [{ threshold_pct: 0, rate: 3, rate_type: 'pct' }] }, tagBonuses: [], gates: [], specialTags: [],
+        slabBasis: { diamond: 'own_target', antique: 'own_target' }, kittyBill,
+    });
+    /* Saved as the admin unless a Super admin is named. */
+    const save = (kittyBill, of = month, user = admin) => call(saveIncentive, { user, body: { month: of, config: plan(kittyBill) } });
+    const shown = async (of) => (await call(getIncentive, { query: { month: of } })).body;
+    /* The rule as a page loaded before the release sends it: by multiple (the page of the midday of 10-Oct-2026), or
+       without a method (the pages before that). */
+    const OLD_PAGES = [upsellRule(), upsellRule({ min_multiple: 3 }), billRule({ base: MRP }), billRule()];
+
+    /* An admin cannot create the rule; a Super admin can. Numbers arrive as typed; a multiple, a share and a base the form no longer has are not stored. */
+    const refusedCreate = await save(pctRule());
+    assert.deepEqual([refusedCreate.status, refusedCreate.body], [403, SUPER_ADMIN_ONLY]);
+    assert.equal(await storedRule(month), null);
+    const created = await save(pctRule({ min_upsell_pct: ' 50 ', amount_diamond: '100', min_multiple: 2, min_share_pct: 50, base: MRP, note: 'x' }), month, superAdmin);
+    assert.equal(created.status, 200, JSON.stringify(created.body));
+    assert.deepEqual(created.body.kittyBill, pctRule());
+    const kept = await storedRule(month);
+    assert.deepEqual(kept, pctRule());
+    assert.deepEqual(Object.keys(kept).sort(), [...PCT_RULE_KEYS].sort(), 'no multiple, no share and no base');
+    assert.deepEqual((await shown(month)).kittyBill, pctRule(), 'GET returns the rule as stored');
+
+    /* An admin's page sends it back as shown: saved with the rest of the page, the rule kept. Any change to it is refused whole. */
+    assert.equal((await save(pctRule())).status, 200);
+    assert.deepEqual(await storedRule(month), kept);
+    for (const changed of [pctRule({ min_upsell_pct: 60 }), pctRule({ min_upsell_pct: 49.99 }), pctRule({ enabled: false }), pctRule({ amount_diamond: 500 }), null]) {
+        const reply = await save(changed);
+        assert.deepEqual([reply.status, reply.body], [403, SUPER_ADMIN_ONLY], JSON.stringify(changed));
+    }
+    assert.deepEqual(await storedRule(month), kept);
+
+    /* A page loaded before the release: the rule by multiple, as it was or switched off, or with no method at all.
+       Refused for a Super admin and an admin alike, inside the transaction, rolled back, nothing written. */
+    const recorder = recordStatements();
+    try {
+        for (const user of [superAdmin, admin]) {
+            for (const sent of [...OLD_PAGES, upsellRule({ enabled: false })]) {
+                const reply = await save(sent, month, user);
+                assert.deepEqual([reply.status, reply.body], [422, NOT_LOADED], `${user.role}: ${JSON.stringify(sent)}`);
+            }
+        }
+        assert.deepEqual(recorder.statements.filter((sql) => /^\s*(DELETE|INSERT|UPDATE)\b/i.test(sql)), []);
+        assert.equal(recorder.statements.filter((sql) => sql === 'ROLLBACK').length, 10);
+        assert.equal(recorder.statements.includes('COMMIT'), false);
+    } finally { recorder.restore(); }
+    assert.deepEqual(await storedRule(month), kept);
+
+    /* A Super admin changes the %: stored whole, returned as stored. */
+    const raised = await save(pctRule({ min_upsell_pct: 60 }), month, superAdmin);
+    assert.equal(raised.status, 200, JSON.stringify(raised.body));
+    assert.deepEqual([raised.body.kittyBill, await storedRule(month)], [pctRule({ min_upsell_pct: 60 }), pctRule({ min_upsell_pct: 60 })]);
+
+    /* Next month has nothing saved and shows this month's rule, its % included. */
+    const copied = await shown(next);
+    assert.deepEqual([copied.source, copied.kittyBill], ['last_month', pctRule({ min_upsell_pct: 60 })]);
+    /* A page from before the release cannot undo it on the month's first save, whoever sends it... */
+    for (const user of [superAdmin, admin]) for (const sent of OLD_PAGES) assert.deepEqual((await save(sent, next, user)).body, NOT_LOADED, `${user.role}: ${JSON.stringify(sent)}`);
+    assert.equal(await storedRule(next), null);
+    /* ...an admin cannot change it... */
+    assert.deepEqual((await save(pctRule({ min_upsell_pct: 50 }), next)).body, SUPER_ADMIN_ONLY);
+    assert.equal(await storedRule(next), null);
+    /* ...and with the rule as it was shown, the admin's first save carries it into the month unchanged. */
+    const carried = await save(copied.kittyBill, next);
+    assert.equal(carried.status, 200, JSON.stringify(carried.body));
+    assert.deepEqual([carried.body.source, carried.body.kittyBill, await storedRule(next)], ['saved', pctRule({ min_upsell_pct: 60 }), pctRule({ min_upsell_pct: 60 })]);
+
+    /* Storing a month's rule as an upsell %, from each shape a month was saved in: a multiple of 2 (as the midday
+       release saved one), another multiple, the discount share. An admin cannot, not even a multiple of 2 as 50%,
+       which pay the same bills; a Super admin's save is taken, and what is stored is the new rule whole. After
+       that no page from before moves the month back. */
+    for (const [of, saved] of [['2003-07', upsellRule()], ['2003-09', upsellRule({ min_multiple: 3 })], ['2003-11', billRule({ base: MRP })]]) {
+        assert.equal((await save(saved, of, superAdmin)).status, 200);
+        assert.deepEqual(await storedRule(of), saved);
+        assert.deepEqual((await save(pctRule(), of)).body, SUPER_ADMIN_ONLY, `${of}: an admin cannot store the month's rule as an upsell %`);
+        assert.deepEqual(await storedRule(of), saved);
+        const moved = await save(pctRule(), of, superAdmin);
+        assert.equal(moved.status, 200, `${of}: ${JSON.stringify(moved.body)}`);
+        assert.deepEqual([moved.body.kittyBill, await storedRule(of)], [pctRule(), pctRule()], of);
+        for (const user of [superAdmin, admin]) assert.deepEqual((await save(saved, of, user)).body, NOT_LOADED, `${of}: ${user.role}`);
+        assert.deepEqual(await storedRule(of), pctRule());
+    }
+    /* Clearing the rule is a choice that is made: a Super admin's null is taken. With no rule in effect a page of
+       the midday is harmless again, and what it sends is a rule by multiple, stored as that release stored it. */
+    assert.equal((await save(null, '2003-11', superAdmin)).status, 200);
+    assert.equal(await storedRule('2003-11'), null);
+    assert.equal((await save(upsellRule(), '2003-11', superAdmin)).status, 200);
+    assert.deepEqual(await storedRule('2003-11'), upsellRule());
+
+    /* The % is an edit on the month's history, with both states: created, then raised to 60. The saves that sent the
+       rule back unchanged, and the refused ones, are not on it. */
+    const trail = await snapshot(`SELECT e.before_state, e.after_state FROM audit.entity_change_events e JOIN targets.schemes sc ON sc.id = e.entity_id
+        WHERE e.entity_type = 'incentive_config' AND sc.period_month = $1::date ORDER BY e.id`, [`${month}-01`]);
+    assert.deepEqual(trail.map((event) => [event.before_state.settings?.kitty_bill ?? null, event.after_state.settings.kitty_bill]), [
+        [null, pctRule()],
+        [pctRule(), pctRule({ min_upsell_pct: 60 })],
+    ]);
+    /* And so is storing a multiple as an upsell %: the old rule whole before, the new rule whole after. */
+    const movedTrail = await snapshot(`SELECT e.before_state, e.after_state FROM audit.entity_change_events e JOIN targets.schemes sc ON sc.id = e.entity_id
+        WHERE e.entity_type = 'incentive_config' AND sc.period_month = '2003-07-01'::date ORDER BY e.id`);
+    assert.deepEqual(movedTrail.map((event) => [event.before_state.settings?.kitty_bill ?? null, event.after_state.settings.kitty_bill]), [
+        [null, upsellRule()],
+        [upsellRule(), pctRule()],
+    ]);
+});
+
 /* ───────────────────────── stubbed database ───────────────────────── */
 
 test('config saves that do not carry the loaded configuration are 422 before any database call', async () => {
@@ -1871,15 +1998,19 @@ test('RSO incentive: a method that is not the one there is, or a minimum multipl
             assert.deepEqual(Object.keys(JSON.parse(db.storedRule())), UPSELL_RULE_KEYS, `${label}: the eight keys of the contract, in its order`);
         } finally { db.restore(); }
     }
-    /* A complete payload whose rule names its method needs no look at last month, with or without a plan of its own
-       in the month: there is nothing in it that a page could have failed to load. */
+    /* A complete payload whose rule is by multiple. A month with a plan of its own takes no look at last month for
+       it. A month with nothing stored does since 10-Oct-2026 afternoon (it did not before): a rule by multiple is
+       what a page loaded before that release sends, and only last month's plan says whether the month is on a rule
+       by upsell %, which a save that never saw it must not undo. With none in effect the save is taken as it was. */
     for (const state of [{ current: withRule(null), previous: lastMonthWithRule(billRule({ base: MRP })) }, { previous: lastMonthWithRule(billRule({ base: MRP })) }, { previous: lastMonthWithRule(upsellRule({ min_multiple: 5 })) }]) {
         const db = incentiveDb(state);
         try {
             const reply = await saveSeptember(withBillRule(upsellRule()), superAdmin);
             assert.equal(reply.status, 200, JSON.stringify(reply.body));
             assert.deepEqual(JSON.parse(db.storedRule()), upsellRule());
-            assert.equal(db.client().some((c) => c.params[0] === 29 || c.params[0] === '2001-08-01'), false);
+            const lastMonth = db.client().filter((c) => c.params[0] === 29 || c.params[0] === '2001-08-01');
+            if (state.current) assert.deepEqual(lastMonth, [], 'a month with a plan of its own needs no look at last month');
+            else assert.deepEqual([lastMonth.length, lastMonth.some((c) => /FOR UPDATE/.test(c.sql))], [6, false], 'last month\'s header and its five lists, without locking another month');
             assert.equal(db.client().at(-1).sql, 'COMMIT');
         } finally { db.restore(); }
     }
@@ -2098,6 +2229,313 @@ test('RSO incentive: last month\'s rule by upsell travels whole with last month\
             const reply = await saveSeptember(withBillRule(copied.kittyBill));
             assert.equal(reply.status, 200, JSON.stringify(reply.body));
             assert.deepEqual(JSON.parse(db.storedRule()), lastRule);
+            const lastMonthReads = db.client().filter((c) => c.params[0] === 29);
+            assert.equal(lastMonthReads.length, 5, 'last month\'s five lists were read on the transaction\'s connection');
+            assert.ok(db.client().findIndex((c) => c.params[0] === 29) < db.client().findIndex((c) => /^\s*DELETE/.test(c.sql)), 'before anything is deleted');
+            assert.equal(db.client().at(-1).sql, 'COMMIT');
+        } finally { db.restore(); }
+    }
+});
+
+/* ── Owner 10-Oct-2026 afternoon: Kitty on bill by upsell %, the rule in the owner's own formula (see the PG test above) ── */
+
+test('RSO incentive: a minimum upsell % that is not a number, not above 0 or not below 100 is refused naming the field, before any database call; what a Super admin\'s save writes for a rule by upsell % is the complete rule in the contract\'s key order, with no multiple, share or base, and such a payload needs no look at last month (scripted database)', async () => {
+    const base = { settings: {}, slabs: { diamond: [] }, tagBonuses: [], gates: [], specialTags: [] };
+    const calls = await withoutDatabase(async () => {
+        const expect400 = async (kittyBill, user, field, message) => {
+            const reply = await call(saveIncentive, { user, body: { month: '2001-08', config: { ...base, kittyBill } } });
+            assert.deepEqual([reply.status, reply.body], [400, { list: 'kittyBill', field, code: 'INVALID_TARGET_INPUT', message }], `${JSON.stringify(kittyBill)}, ${user.role}`);
+        };
+        for (const user of [superAdmin, admin]) {
+            /* The %: blank and null are refused like every other figure of the rule. */
+            for (const min_upsell_pct of ['', '  ', null, 'half', '50%', true, Number.NaN, {}]) {
+                await expect400(pctRule({ min_upsell_pct }), user, 'min_upsell_pct', 'Kitty on bill: minimum upsell % must be a number.');
+            }
+            for (const min_upsell_pct of [0, '0', -5]) await expect400(pctRule({ min_upsell_pct }), user, 'min_upsell_pct', 'Kitty on bill: minimum upsell % must be more than 0.');
+            /* An upsell of 100% cannot happen on a bill that has an SLS amount. */
+            for (const min_upsell_pct of [100, '100', 100.01, 150]) await expect400(pctRule({ min_upsell_pct }), user, 'min_upsell_pct', 'Kitty on bill: minimum upsell % must be less than 100.');
+            await expect400(pctRule({ min_upsell_pct: 1e6 }), user, 'min_upsell_pct', 'Kitty on bill: minimum upsell % is too large.');
+            /* Switched off, the rule is still stored whole, so it is checked the same. */
+            await expect400(pctRule({ enabled: false, min_upsell_pct: '' }), user, 'min_upsell_pct', 'Kitty on bill: minimum upsell % must be a number.');
+            await expect400(pctRule({ enabled: false, min_upsell_pct: 100 }), user, 'min_upsell_pct', 'Kitty on bill: minimum upsell % must be less than 100.');
+            /* The key is there, so the rule is one by upsell %: a blank in it is refused on the %, with a valid
+               multiple beside it too, and the rule is never read as one by multiple. */
+            await expect400(pctRule({ min_upsell_pct: null, min_multiple: 2 }), user, 'min_upsell_pct', 'Kitty on bill: minimum upsell % must be a number.');
+            await expect400(upsellRule({ min_upsell_pct: '' }), user, 'min_upsell_pct', 'Kitty on bill: minimum upsell % must be a number.');
+            /* The method is still checked first, and the amounts, the table and the Others choice as on every rule. */
+            await expect400(pctRule({ method: 'upsell', min_upsell_pct: '' }), user, 'method', 'Kitty on bill: the method must be sls_upsell.');
+            await expect400(pctRule({ amount_antique: '' }), user, 'amount_antique', 'Kitty on bill: Antique bill amount must be a number.');
+            await expect400(pctRule({ amount_gold_plain: -1 }), user, 'amount_gold_plain', 'Kitty on bill: Gold Plain bill amount cannot be negative.');
+            await expect400(pctRule({ mix: 'gold_plain' }), user, 'mix', 'Kitty on bill: the table of which rate a bill gets is missing.');
+            await expect400(pctRule({ others_as: 'count' }), user, 'others_as', 'Kitty on bill: Others items must be ignore or gold_plain.');
+        }
+    });
+    assert.equal(calls, 0);
+
+    /* What is written. `sent` is the rule as a page sends it; the month has a plan and no rule yet. */
+    for (const [label, sent, written] of [
+        ['as the page sends it', pctRule(), pctRule()],
+        ['numbers as typed, with a multiple, a share and a base left over from the old forms',
+            pctRule({ min_upsell_pct: ' 33.33 ', amount_gold_plain: '30', min_multiple: 2, min_share_pct: 50, base: MRP, note: 'x', mix: { ...BILL_RULE.mix, extra: 'diamond' } }),
+            pctRule({ min_upsell_pct: 33.33, amount_gold_plain: 30 })],
+        ['a multiple, a share and a base that would be refused on their own rules', pctRule({ min_multiple: '', min_share_pct: '', base: 'MRP' }), pctRule()],
+        ['a rule that is off; on only when literally true', pctRule({ enabled: 'yes', min_upsell_pct: 60 }), pctRule({ enabled: false, min_upsell_pct: 60 })],
+    ]) {
+        const db = incentiveDb({ current: withRule(null) });
+        try {
+            const reply = await saveSeptember(withBillRule(sent), superAdmin);
+            assert.equal(reply.status, 200, `${label}: ${JSON.stringify(reply.body)}`);
+            assert.deepEqual(JSON.parse(db.storedRule()), written, label);
+            assert.deepEqual(Object.keys(JSON.parse(db.storedRule())), PCT_RULE_KEYS, `${label}: the eight keys of the contract, in its order`);
+        } finally { db.restore(); }
+    }
+    /* A complete payload whose rule is by upsell % needs no look at last month, with or without a plan of its own in
+       the month: there is nothing in it that a page could have failed to load. */
+    for (const state of [{ current: withRule(null), previous: lastMonthWithRule(pctRule({ min_upsell_pct: 60 })) }, { previous: lastMonthWithRule(pctRule({ min_upsell_pct: 60 })) },
+        { previous: lastMonthWithRule(upsellRule({ min_multiple: 5 })) }, { previous: lastMonthWithRule(billRule({ base: MRP })) }]) {
+        const db = incentiveDb(state);
+        try {
+            const reply = await saveSeptember(withBillRule(pctRule()), superAdmin);
+            assert.equal(reply.status, 200, JSON.stringify(reply.body));
+            assert.deepEqual(JSON.parse(db.storedRule()), pctRule());
+            assert.equal(db.client().some((c) => c.params[0] === 29 || c.params[0] === '2001-08-01'), false);
+            assert.equal(db.client().at(-1).sql, 'COMMIT');
+        } finally { db.restore(); }
+    }
+});
+
+test('RSO incentive: a rule by multiple - a page loaded before 10-Oct-2026 afternoon - is refused (422) inside the transaction wherever the month\'s effective rule is by upsell %, for a Super admin and an admin alike and before the 403, and so, as before, is a rule without a method; where no rule by upsell % is in effect a rule by multiple is taken as it was (scripted database)', async () => {
+    const byPct = pctRule();
+    /* Refused. Effective = the month's own rule when the month has a plan, else last month's. */
+    for (const [label, state, sent] of [
+        ['the month\'s own rule is by upsell %, the page sends the multiple of 2 that pays the same bills', { current: withRule(byPct) }, upsellRule()],
+        ['its own rule is by upsell %, the page sends another multiple', { current: withRule(byPct) }, upsellRule({ min_multiple: 3 })],
+        ['its own rule is by upsell % and switched off', { current: withRule(pctRule({ enabled: false })) }, upsellRule({ enabled: false })],
+        ['its own rule is by upsell %, and the payload changes an amount too', { current: withRule(byPct) }, upsellRule({ amount_diamond: 500 })],
+        ['its own rule is by upsell %, whatever last month is on', { current: withRule(byPct), previous: lastMonthWithRule(upsellRule()) }, upsellRule()],
+        ['its own rule holds both figures, which is a rule by upsell %', { current: withRule({ ...byPct, min_multiple: 2 }) }, upsellRule()],
+        /* A % that is there but could not have come from a save still makes the rule one by upsell %. */
+        ['its own rule is by upsell % with a % of null', { current: withRule(pctRule({ min_upsell_pct: null })) }, upsellRule()],
+        ['nothing stored for the month, last month by upsell %', { previous: lastMonthWithRule(byPct) }, upsellRule()],
+        ['nothing stored for the month, last month by upsell % and switched off', { previous: lastMonthWithRule(pctRule({ enabled: false })) }, upsellRule()],
+        /* The RSO targets import leaves a settings row; a rule on that row is not the month's plan (owner 9-Oct-2026). */
+        ['only a settings row in the month, last month by upsell %',
+            { current: { settings: { ...SETTINGS_ROW, kitty_periods_count: 3, kitty_bill: upsellRule() } }, previous: lastMonthWithRule(byPct) }, upsellRule()],
+        /* The pages from before the midday release send no method: refused as they were, an effective rule by upsell being of either shape. */
+        ['its own rule is by upsell %, the page names MRP', { current: withRule(byPct) }, billRule({ base: MRP })],
+        ['its own rule is by upsell %, the page names no base', { current: withRule(byPct) }, billRule()],
+        ['nothing stored for the month, last month by upsell %, the page names the final sale price', { previous: lastMonthWithRule(byPct) }, billRule({ base: FINAL_PRICE })],
+    ]) {
+        for (const user of [superAdmin, admin]) {
+            const db = incentiveDb(state);
+            try {
+                const reply = await saveSeptember(withBillRule(sent), user);
+                assert.deepEqual([reply.status, reply.body], [422, NOT_LOADED], `${label} (${user.role})`);
+                const tx = db.client().map((c) => c.sql);
+                assert.equal(tx[0], 'BEGIN', label);
+                assert.equal(tx.at(-1), 'ROLLBACK', `${label}: rolled back`);
+                assert.equal(tx.includes('COMMIT'), false, label);
+                assert.equal(tx.filter((sql) => /FOR UPDATE/.test(sql)).length, 5, `${label}: decided on the locked before-state`);
+                assert.deepEqual(db.writes(), [], `${label}: nothing deleted or written`);
+                assert.deepEqual(db.calls.filter((c) => c.via === 'release').map((c) => c.params), [[undefined]], `${label}: the connection goes back to the pool`);
+            } finally { db.restore(); }
+        }
+    }
+
+    /* Taken. No rule by upsell % is in effect, so a rule by multiple undoes none: it is the rule the midday release
+       stored, and a Super admin's save writes it as that release did. A rule on a month's settings row alone, or on
+       last month's, is not in effect (owner 9-Oct-2026): GET showed none. */
+    for (const [label, state] of [
+        ['the month has a plan and no rule, last month by upsell %', { current: withRule(null), previous: lastMonthWithRule(byPct) }],
+        ['the month has a rule by multiple of its own, last month by upsell %', { current: withRule(upsellRule({ min_multiple: 3 })), previous: lastMonthWithRule(byPct) }],
+        ['the month has a discount-share rule of its own, last month by upsell %', { current: withRule(billRule({ base: MRP })), previous: lastMonthWithRule(byPct) }],
+        ['nothing stored anywhere', {}],
+        ['nothing stored for the month, last month on a multiple', { previous: lastMonthWithRule(upsellRule({ min_multiple: 3 })) }],
+        ['nothing stored for the month, last month on the discount share', { previous: lastMonthWithRule(billRule({ base: MRP })) }],
+        ['only a settings row, holding a rule by upsell %, and no plan last month', { current: { settings: { ...SETTINGS_ROW, kitty_bill: byPct } }, previous: { settings: { ...SETTINGS_ROW, kitty_bill: byPct } } }],
+    ]) {
+        const db = incentiveDb(state);
+        try {
+            const reply = await saveSeptember(withBillRule(upsellRule()), superAdmin);
+            assert.equal(reply.status, 200, `${label}: ${JSON.stringify(reply.body)}`);
+            assert.deepEqual(JSON.parse(db.storedRule()), upsellRule(), label);
+            assert.deepEqual(Object.keys(JSON.parse(db.storedRule())), UPSELL_RULE_KEYS, `${label}: the eight keys of the midday release, in its order`);
+            assert.equal(db.client().at(-1).sql, 'COMMIT', label);
+            if (state.current?.slabs) assert.equal(db.client().some((c) => c.params[0] === 29), false, `${label}: a month with its own plan never looks at last month`);
+        } finally { db.restore(); }
+    }
+
+    /* No rule at all is not "a rule sent without its upsell %": a null has none to leave out, on any page. On a month
+       whose effective rule is by upsell % a Super admin's null still clears the rule, and an admin's null is still the
+       change only a Super admin may make (403), never a page to load again (422). */
+    for (const [label, state] of [
+        ['the month\'s own rule is by upsell %', { current: withRule(byPct) }],
+        ['nothing stored for the month, last month by upsell %', { previous: lastMonthWithRule(byPct) }],
+    ]) {
+        let db = incentiveDb(state);
+        try {
+            const reply = await saveSeptember(withBillRule(null), superAdmin);
+            assert.equal(reply.status, 200, `${label}: ${JSON.stringify(reply.body)}`);
+            assert.equal(db.storedRule(), null, `${label}: the rule is cleared`);
+            assert.equal(db.client().at(-1).sql, 'COMMIT', label);
+        } finally { db.restore(); }
+        db = incentiveDb(state);
+        try {
+            const reply = await saveSeptember(withBillRule(null));
+            assert.deepEqual([reply.status, reply.body], [403, SUPER_ADMIN_ONLY], label);
+            assert.equal(db.client().at(-1).sql, 'ROLLBACK', `${label}: rolled back`);
+            assert.deepEqual(db.writes(), [], `${label}: nothing deleted or written`);
+        } finally { db.restore(); }
+        /* And the payload that does not carry the rule at all is refused as it always was. */
+        db = incentiveDb(state);
+        try {
+            const reply = await saveSeptember({ ...OLD_PAYLOAD, slabBasis: BASIS_OWN }, superAdmin);
+            assert.deepEqual([reply.status, reply.body], [422, NOT_LOADED], label);
+            assert.deepEqual(db.writes(), [], `${label}: nothing deleted or written`);
+        } finally { db.restore(); }
+    }
+
+    /* A stored method that is not the one there is cannot have come from a save. It is no rule by upsell, whatever
+       else it holds, so a page from before is not sent away to reload: a Super admin's save puts the rule right, an
+       admin's is refused (403). */
+    for (const [user, status] of [[superAdmin, 200], [admin, 403]]) {
+        const db = incentiveDb({ current: withRule(pctRule({ method: 'upsell' })) });
+        try {
+            const reply = await saveSeptember(withBillRule(upsellRule()), user);
+            assert.equal(reply.status, status, `${user.role}: ${JSON.stringify(reply.body)}`);
+            if (status === 200) assert.deepEqual(JSON.parse(db.storedRule()), upsellRule());
+            else assert.deepEqual([reply.body, db.writes()], [SUPER_ADMIN_ONLY, []]);
+        } finally { db.restore(); }
+    }
+});
+
+test('RSO incentive: the minimum upsell % is part of the rule, so only a Super admin sets or changes it - an admin\'s save that would is refused (403) with nothing written, storing a month\'s multiple as an upsell % included, for a rule by upsell % never equals one by multiple; one that sends the rule back as it was shown keeps the stored rule exactly, on every shape (scripted database)', async () => {
+    const byPct = pctRule();
+    /* Refused: what an admin sends is not the rule the month is on. */
+    for (const [label, state, sent] of [
+        ['the % raised', { current: withRule(byPct) }, pctRule({ min_upsell_pct: 60 })],
+        ['the % lowered, as typed text', { current: withRule(byPct) }, pctRule({ min_upsell_pct: '49.99' })],
+        ['switched off', { current: withRule(byPct) }, pctRule({ enabled: false })],
+        ['switched on', { current: withRule(pctRule({ enabled: false })) }, pctRule()],
+        ['an amount changed', { current: withRule(byPct) }, pctRule({ amount_diamond: 500 })],
+        ['one mix mapped elsewhere', { current: withRule(byPct) }, pctRule({ mix: { ...BILL_RULE.mix, 'gold_plain+diamond': 'diamond' } })],
+        ['Others items counted', { current: withRule(byPct) }, pctRule({ others_as: 'gold_plain' })],
+        ['cleared', { current: withRule(byPct) }, null],
+        ['created where the month has none', { current: withRule(null) }, pctRule()],
+        ['created in a month with nothing stored and no last month', {}, pctRule()],
+        /* A rule by upsell % never equals one by multiple: not even 50% against a multiple of 2, which pay the same bills. */
+        ['a multiple of 2 stored as 50%', { current: withRule(upsellRule()) }, pctRule()],
+        ['a multiple of 3 stored as an upsell %', { current: withRule(upsellRule({ min_multiple: 3 })) }, pctRule({ min_upsell_pct: 66.67 })],
+        ['a rule on a multiple that is off, stored as an upsell %', { current: withRule(upsellRule({ enabled: false })) }, pctRule({ enabled: false })],
+        ['a multiple whose number is the % sent', { current: withRule(upsellRule({ min_multiple: 50 })) }, pctRule()],
+        /* Moving a month off the discount share is changing its rule, whichever base it is on. */
+        ['a rule on MRP, moved to upsell %', { current: withRule(billRule({ base: MRP })) }, pctRule()],
+        ['a rule from before the base option, moved to upsell %', { current: withRule(billRule()) }, pctRule()],
+        ['last month\'s multiple stored as an upsell % on the first save of the month', { previous: lastMonthWithRule(upsellRule()) }, pctRule()],
+        ['last month\'s % changed on the first save of the month', { previous: lastMonthWithRule(pctRule({ min_upsell_pct: 60 })) }, pctRule()],
+        ['last month\'s rule by upsell % cleared on the first save of the month', { previous: lastMonthWithRule(byPct) }, null],
+        /* A stored % that is not a number, or a stored method that is not the one there is, equals nothing an admin can send. */
+        ['a stored % that is blank', { current: withRule(pctRule({ min_upsell_pct: '' })) }, pctRule()],
+        ['a stored % of null', { current: withRule(pctRule({ min_upsell_pct: null })) }, pctRule()],
+        ['a stored % that is not a number', { current: withRule(pctRule({ min_upsell_pct: 'half' })) }, pctRule()],
+        ['a stored method that is not a method', { current: withRule(pctRule({ method: 'upsell' })) }, pctRule()],
+        /* A stored rule that holds both figures is one by upsell %, compared on its %: its multiple does not make it equal. */
+        ['a stored rule that holds both figures, on another %', { current: withRule({ ...pctRule({ min_upsell_pct: 60 }), min_multiple: 2 }) }, pctRule()],
+    ]) {
+        const db = incentiveDb(state);
+        try {
+            const reply = await saveSeptember(withBillRule(sent));
+            assert.deepEqual([reply.status, reply.body], [403, SUPER_ADMIN_ONLY], label);
+            const tx = db.client().map((c) => c.sql);
+            assert.equal(tx[0], 'BEGIN', label);
+            assert.equal(tx.at(-1), 'ROLLBACK', `${label}: rolled back`);
+            assert.equal(tx.includes('COMMIT'), false, label);
+            assert.equal(tx.filter((sql) => /FOR UPDATE/.test(sql)).length, 5, `${label}: decided on the locked before-state`);
+            assert.deepEqual(db.writes(), [], `${label}: nothing deleted or written`);
+            assert.deepEqual(db.calls.filter((c) => c.via === 'release').map((c) => c.params), [[undefined]], `${label}: the connection goes back to the pool`);
+        } finally { db.restore(); }
+    }
+
+    /* Kept: the admin's page sends the rule back as GET showed it, whatever shape it was saved in. What is written is
+       the stored rule itself, not the payload's copy of it: the page of an admin never stores a rule as an upsell %. */
+    for (const [label, stored, sent] of [
+        ['a rule by upsell % that is on', byPct, pctRule()],
+        ['sent back as typed text, with keys the server does not know', byPct, pctRule({ min_upsell_pct: ' 50.0 ', amount_gold_plain: '25', amount_diamond: '1e2', note: 'x', mix: { ...BILL_RULE.mix, extra: 'diamond' } })],
+        ['sent back with a multiple, a share and a base left over', byPct, pctRule({ min_multiple: 2, min_share_pct: 50, base: MRP })],
+        ['a rule by upsell % that is off, on another %', pctRule({ enabled: false, min_upsell_pct: 33.33, others_as: 'gold_plain' }), pctRule({ enabled: false, min_upsell_pct: '33.33', others_as: 'gold_plain' })],
+        ['stored with its numbers as text', { ...pctRule(), min_upsell_pct: '50', amount_diamond: '100.00' }, pctRule()],
+        ['stored holding both figures, sent back as it was shown', { ...pctRule(), min_multiple: 3 }, { ...pctRule(), min_multiple: 3 }],
+        ['a rule by multiple, sent back as it is', upsellRule({ min_multiple: 3 }), upsellRule({ min_multiple: 3 })],
+        ['a discount-share rule on MRP, sent back as it is', billRule({ base: MRP }), billRule({ base: MRP })],
+        ['a discount-share rule from before the base option, sent back naming the final sale price', billRule(), billRule({ base: FINAL_PRICE })],
+    ]) {
+        const db = incentiveDb({ current: withRule(stored), previous: lastMonthWithRule(pctRule({ min_upsell_pct: 99, amount_diamond: 999 })) });
+        try {
+            /* The admin moves Diamond to showroom share in the same save: that part is theirs. */
+            const reply = await saveSeptember({ ...OLD_PAYLOAD, slabBasis: { diamond: 'showroom_share', antique: 'own_target' }, kittyBill: sent });
+            assert.equal(reply.status, 200, `${label}: ${JSON.stringify(reply.body)}`);
+            const written = JSON.parse(db.storedRule());
+            assert.deepEqual(written, stored, `${label}: the rule is kept`);
+            assert.deepEqual(Object.keys(written), Object.keys(stored), `${label}: no key is added or dropped`);
+            assert.deepEqual(db.slabInserts().map((row) => row[2]), ['showroom_share', 'showroom_share', 'own_target', 'own_target'], label);
+            assert.equal(db.client().at(-1).sql, 'COMMIT', label);
+            assert.equal(db.calls.some((c) => c.params[0] === 29 || c.params[0] === '2001-08-01'), false, `${label}: a month with its own plan never looks at last month`);
+        } finally { db.restore(); }
+    }
+
+    /* A Super admin sets it, changes it and stores a month's rule as an upsell %, from every shape a rule was stored
+       in. What is written is the rule that was sent, whole: nothing of the old rule's multiple, share or base stays behind. */
+    for (const [label, stored, sent] of [
+        ['the % raised', byPct, pctRule({ min_upsell_pct: 60 })],
+        ['switched off', byPct, pctRule({ enabled: false })],
+        ['from a multiple of 2, as the midday release saved October 2026', upsellRule(), pctRule()],
+        ['from a multiple of 3, the % typed', upsellRule({ min_multiple: 3 }), pctRule({ min_upsell_pct: 66.67 })],
+        ['from the discount share on MRP', billRule({ base: MRP }), pctRule()],
+        ['from a rule saved before the base option', billRule(), pctRule()],
+        ['a stored rule that holds both figures', { ...pctRule(), min_multiple: 3 }, pctRule()],
+        /* A stored % that is not a number is put right by a Super admin's save, never by an admin's. */
+        ['a stored % that is not a number', pctRule({ min_upsell_pct: 'half' }), pctRule()],
+    ]) {
+        const db = incentiveDb({ current: withRule(stored) });
+        try {
+            const reply = await saveSeptember(withBillRule(sent), superAdmin);
+            assert.equal(reply.status, 200, `${label}: ${JSON.stringify(reply.body)}`);
+            assert.deepEqual(JSON.parse(db.storedRule()), sent, label);
+            assert.deepEqual(Object.keys(JSON.parse(db.storedRule())), PCT_RULE_KEYS, label);
+            assert.equal(db.client().at(-1).sql, 'COMMIT', label);
+        } finally { db.restore(); }
+    }
+});
+
+test('RSO incentive: last month\'s rule by upsell % travels whole with last month\'s plan - GET shows it for a month with nothing saved or with only a settings row, an admin\'s first save carries it into the month unchanged, and GET returns a rule as it is stored, whichever of the three shapes it was saved in (scripted database)', async () => {
+    const lastRule = pctRule({ min_upsell_pct: 33.33, amount_gold_plain: 30, others_as: 'gold_plain' });
+    const lastMonth = { slabs: [slabRow('diamond', 1, 'own_target'), slabRow('kitty', 1, 'own_target')], settings: { ...SETTINGS_ROW, kitty_bill: lastRule } };
+    /* What the RSO targets import leaves in the month: a settings row. A rule on it is not the month's plan. */
+    const importedRow = { settings: { ...SETTINGS_ROW, kitty_periods_count: 3, kitty_bill: upsellRule() } };
+
+    const copied = await readSeptember({ previous: lastMonth });
+    assert.deepEqual([copied.source, copied.kittyBill], ['last_month', lastRule]);
+    assert.deepEqual(Object.keys(copied.kittyBill), PCT_RULE_KEYS);
+    const followed = await readSeptember({ current: importedRow, previous: lastMonth });
+    assert.deepEqual([followed.source, followed.kittyBill], ['last_month', lastRule], 'last month\'s rule, not the one on the month\'s own settings row');
+    /* GET returns a rule as it is stored: a rule by upsell % with its eight keys, one by multiple with its own, a
+       discount-share rule with its own, and no key is made up or dropped for any of them. */
+    for (const stored of [pctRule(), pctRule({ enabled: false, min_upsell_pct: 60 }), { ...pctRule(), min_multiple: 2 }, upsellRule(), upsellRule({ min_multiple: 3 }), billRule(), billRule({ base: MRP })]) {
+        const saved = await readSeptember({ current: withRule(stored), previous: lastMonth });
+        assert.deepEqual([saved.source, saved.kittyBill, Object.keys(saved.kittyBill)], ['saved', stored, Object.keys(stored)]);
+    }
+    /* Last month with only a settings row is no plan: nothing is copied forward from it, the rule by upsell % included. */
+    const template = await readSeptember({ previous: { settings: { ...SETTINGS_ROW, kitty_bill: lastRule } } });
+    assert.deepEqual([template.source, template.kittyBill], ['default', null]);
+
+    /* The admin's page sends back what GET showed, and last month's rule is written into the month whole. */
+    for (const current of [{}, importedRow]) {
+        const db = incentiveDb({ current, previous: lastMonth });
+        try {
+            const reply = await saveSeptember(withBillRule(copied.kittyBill));
+            assert.equal(reply.status, 200, JSON.stringify(reply.body));
+            assert.deepEqual(JSON.parse(db.storedRule()), lastRule);
+            assert.deepEqual(Object.keys(JSON.parse(db.storedRule())), PCT_RULE_KEYS);
             const lastMonthReads = db.client().filter((c) => c.params[0] === 29);
             assert.equal(lastMonthReads.length, 5, 'last month\'s five lists were read on the transaction\'s connection');
             assert.ok(db.client().findIndex((c) => c.params[0] === 29) < db.client().findIndex((c) => /^\s*DELETE/.test(c.sql)), 'before anything is deleted');

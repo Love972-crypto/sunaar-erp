@@ -6,7 +6,7 @@
 > (the reserved placeholder at [targets-schema.sql:339](../backend/db/targets-schema.sql)).
 > Builds on the existing `targets.schemes` monthly container (draft → lock,
 > copy-last-month) and the existing **RSO incentive engine** `computeIncentive`
-> ([targets.service.js:4634](../backend/src/services/targets.service.js)).
+> ([targets.service.js:4779](../backend/src/services/targets.service.js)).
 
 ---
 
@@ -301,9 +301,9 @@ Permissions (same as targets): **SET** admin/super_admin · **VIEW** payout role
 | Need | Reuse from |
 |------|-----------|
 | Monthly container, draft/lock, copy | `targets.schemes`, `copyScheme`, `setLock` |
-| Config get/save pattern | `getIncentiveConfig` / `saveIncentiveConfig` ([service:1427/1809](../backend/src/services/targets.service.js)) |
+| Config get/save pattern | `getIncentiveConfig` / `saveIncentiveConfig` ([service:1480/1902](../backend/src/services/targets.service.js)) |
 | On-demand table create | `ensureIncentive` pattern ([service:1177](../backend/src/services/targets.service.js)) |
-| RSO incentive base ₹ | `computeIncentive` ([service:4634](../backend/src/services/targets.service.js)) |
+| RSO incentive base ₹ | `computeIncentive` ([service:4779](../backend/src/services/targets.service.js)) |
 | Achievement helpers | `storeAchievement` / `rsoAchievement` / `collectionAchievement` / `kittyAchievement` |
 | Config-editor UI | `SetRsoIncentive.jsx` |
 | Excel template/import | `buildRsoTemplate` / `importRsoTemplate` + `multer` route |
