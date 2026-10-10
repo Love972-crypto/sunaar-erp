@@ -16,7 +16,7 @@ import { getApiErrorMessage } from '../../utils/errorText.js';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
 import { ConfirmWithReasonDialog } from '../../components/ui/ConfirmWithReasonDialog.jsx';
 import { downloadCsv } from '../../utils/csv.js';
-import { KITTY_BILL_BASES, KITTY_BILL_CLASSES, KITTY_BILL_MIXES, SLAB_BASIS_HEADS, kittyBillBase, seedRsoIncentive, incentiveFingerprint, reviewRsoIncentive, rsoIncentivePayload, specialTagReportCsv } from './rsoIncentiveModel.js';
+import { KITTY_BILL_CLASSES, KITTY_BILL_MIXES, SLAB_BASIS_HEADS, isKittyBillUpsell, kittyBillBase, kittyBillUpsellDraft, seedRsoIncentive, incentiveFingerprint, reviewRsoIncentive, rsoIncentivePayload, specialTagReportCsv } from './rsoIncentiveModel.js';
 import { LEAVE_WHILE_SAVING, isBlankValue, reasonRefusal, slabLaddersForSave, slabsByThreshold, reviewDialogMessage, reviewDialogTitle, useLeaveGuard, useReasonPrompt } from './targetEditorModel.js';
 import { EditedBadge, MonthStatus, ReadValue, SummaryStrip, TargetCard, plainNumber, rupees } from './TargetCards.jsx';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
@@ -88,10 +88,16 @@ const basisHint = (slug, basis) => basis === 'showroom_share' ?
 `Showroom's ${BASIS_HEAD[slug]} sale ÷ showroom's total sale. Paid on the RSO's own ${BASIS_HEAD[slug]} sale.` :
 `RSO's own ${BASIS_HEAD[slug]} sale ÷ the RSO's own ${BASIS_HEAD[slug]} target.`;
 
-/* Kitty on bill (owner 9-Oct-2026): a flat ₹ for each sale bill whose Kitty
-   (SLS + Draw discount) is a set share of the bill value. One of three rates,
-   picked by the main categories on the bill. Owner 10-Oct-2026: the rule also
-   says which bill value that is (BILL_BASE below). */
+/* Kitty on bill (owner 9-Oct-2026): a flat ₹ for each qualifying sale bill, at
+   one of three rates picked by the main categories on the bill.
+   Owner 10-Oct-2026 midday (spec section 13): which bill qualifies is
+   redefined. New method: the bill's invoice amount is a set multiple of the
+   SLS amount paid on it, or more, both from the Payment-Wise Collection data.
+   Old method, the one every rule saved before that is on until a Super admin
+   saves it again: the Kitty discount (SLS + Draw discount) is a set share of
+   the bill, or more (BILL_BASE says of which bill value). The form offers
+   only the new method; a rule that is still on the old one is shown, as
+   text, exactly as it always was. */
 const BILL_RATE_LABEL = { gold_plain: 'Gold Plain', antique: 'Antique', diamond: 'Diamond' };
 const BILL_MIX_LABEL = {
   gold_plain: 'Gold Plain only',
@@ -107,22 +113,30 @@ const BILL_RULE = [
 const BILL_OTHERS = [
 { v: 'ignore', label: 'Not counted' },
 { v: 'gold_plain', label: 'Count as Gold Plain' }];
-/* "Bill value from" (owner 10-Oct-2026, saved with the rule): which value of
-   the bill the Min Kitty share % is a share of. The final sale price is what
-   is left after the discount, so against it a discount of one third of the
-   MRP already passes 50%; against the MRP the discount must really be half.
-   The labels are short on purpose: with the report's column name in them
-   the closed select cut the longer one with "…" on a phone. The two column
-   names are given once, in the help under the section. `of` ends the rule
-   sentence, `tile` ends the summary tile's caption and `value` names the
-   bill value in the help. */
+/* The new method's one figure: how many times the SLS amount paid on a bill
+   its invoice amount must be, at least. One label names it as a field, as
+   text and in the note a Super admin reads while moving a month to it. */
+const BILL_MULTIPLE_LABEL = 'Min bill ÷ SLS';
+const BILL_MULTIPLE_HELP = 'Invoice amount ÷ SLS paid';
+/* Old method only, and only as text since 10-Oct-2026 midday: "Bill value
+   from" (owner 10-Oct-2026 morning, saved with the rule) is which value of
+   the bill its Min Kitty share % is a share of, the MRP with tax or the final
+   sale price with tax. `of` ends the rule sentence and `tile` ends the
+   summary tile's caption. */
 const BILL_BASE = {
-  mrp_with_tax: { label: 'MRP with tax', of: "the bill's MRP (with tax)", tile: 'MRP', value: "the bill's MRP with tax" },
-  final_price_with_tax: { label: 'Final price with tax', of: "the bill's final sale price (with tax)", tile: 'final price', value: "the bill's final sale price with tax" } };
-const BILL_BASE_HELP = 'MRP: before discounts. Final: after.';
-/* The help while no rule is on screen: it has no base to name, so it names both. */
-const BILL_VALUE_EITHER = "the bill's MRP with tax or its final sale price with tax";
-/* A blank ₹ or % of this section reads as a word, never ₹0. */
+  mrp_with_tax: { label: 'MRP with tax', of: "the bill's MRP (with tax)", tile: 'MRP' },
+  final_price_with_tax: { label: 'Final price with tax', of: "the bill's final sale price (with tax)", tile: 'final price' } };
+/* The note above the cards while the month's stored rule is on the old
+   method (spec 13.4): what whoever reads the section is told, and what a
+   Super admin is told once Edit has turned the draft into a new-method rule. */
+const BILL_OLD_METHOD_NOTE = "This month's rule is still on the old method (Kitty discount as a share of the bill). A Super admin moves it to the new method by opening Edit and saving.";
+const BILL_MOVES_NOTE = `Saving moves this month's rule to the new method: the bill must be at least "${BILL_MULTIPLE_LABEL}" times the SLS amount paid on it.`;
+/* The first line of "How Kitty on bill works" while the first of those two
+   notes is shown (the stored rule on the old method, the section as text).
+   The block explains the new method, the only one the form offers; read as
+   plain fact there it would describe a rule that month is not paid on. */
+const BILL_HELP_OLD_METHOD = "This explains the new method. This month's rule is still on the old one (see the note above).";
+/* A blank ₹, % or multiple of this section reads as a word, never ₹0. */
 const NOT_SET = 'Not set';
 
 
@@ -209,10 +223,33 @@ function RsoIncentiveEditor({ month, actorKey, onMonthChange }) {
     return () => cancelAnimationFrame(frame);
   }, [errors, specialPage, focusRequest]);
 
+  /* Owner 10-Oct-2026 midday (spec 13.4): the screen offers only the new
+     Kitty on bill method, so pressing Edit turns a Super admin's draft into a
+     rule on it (kittyBillUpsellDraft). A month whose stored rule is on the
+     old method keeps its switch, amounts, rate table and Others choice and
+     gets the multiple 2: an unsaved change from that moment, which it is,
+     because saving changes the rule. Only the draft moves. The baseline
+     stays the stored rule, so Cancel puts it back (discard, below) and a
+     change made elsewhere while editing is still seen. A rule already on the
+     new method, and the pre-fill, come out as they went in. Anyone else's
+     draft keeps the rule exactly as the API sent it. */
+  const startEditing = () => {
+    if (canEditBill) setCfg((current) => current && { ...current, kittyBill: kittyBillUpsellDraft(current.kittyBill) });
+    setEditing(true);
+  };
+  /* Read mode shows what is stored, never the draft (spec 13.4). What is
+     stored is the API's reply, and the page can hold none: a draft is kept
+     for the whole session, the config query only for five minutes after the
+     page was left, so the page can reopen on a kept draft while the config is
+     fetched again, or after that fetch failed. Then the baseline goes back,
+     the config this draft was started from. Since 10-Oct-2026 midday a Super
+     admin's draft differs from it as soon as Edit is pressed on an old-method
+     month, and a discard that kept the draft read that month, as text, on
+     the new method it was never saved on. */
   const discard = () => {
     setEditing(false);setErrors({});setFailure('');
     queryClient.setQueryData(draftKey, null);
-    if (cfgQ.data) {const value = seedRsoIncentive(cfgQ.data, billAccess);setCfg(value);setBaseline(value);}
+    if (cfgQ.data) {const value = seedRsoIncentive(cfgQ.data, billAccess);setCfg(value);setBaseline(value);} else setCfg(baseline);
   };
   /* Nothing unsaved: navigation always goes ahead, and other actions wait for
      the running operation. Unsaved changes: ask first, or, while they are
@@ -406,17 +443,38 @@ function RsoIncentiveEditor({ month, actorKey, onMonthChange }) {
      The pre-fill of a month with no rule was never saved: in read mode it is
      the Off sentence and nothing else. */
   const billShown = Boolean(bill) && (billOn || billLoaded);
+  /* Owner 10-Oct-2026 midday (spec section 13): the method the rule on screen
+     is on. A Super admin's form is always on the new method (startEditing).
+     As text the rule is the stored one, on the method it was saved on: the
+     new method reads its multiple, the old one its share and what that share
+     is a share of, exactly as it always read. */
+  const billUpsell = isKittyBillUpsell(bill);
+  const billMultiple = bill ? plainNumber(bill.min_multiple, null) : null;
   const billShare = bill ? plainNumber(bill.min_share_pct, null) : null;
-  /* What that share is a share of (owner 10-Oct-2026). A rule saved before
-     the choice existed carries no base and is on the final sale price, the
-     way every such rule has been paid (kittyBillBase). The help names the
-     base only of a rule that is on screen. */
+  /* What an old-method share is a share of (owner 10-Oct-2026 morning). A
+     rule saved before that choice existed carries no base and is on the
+     final sale price, the way every such rule has been paid (kittyBillBase). */
   const billBaseKey = kittyBillBase(bill);
   const billBase = BILL_BASE[billBaseKey];
-  const billValueWords = billEditing || billShown ? billBase.value : BILL_VALUE_EITHER;
+  const billNewSentence = billMultiple == null ?
+  'A bill earns a flat amount when its invoice amount reaches the minimum multiple of the SLS amount paid on it; that multiple is not set.' :
+  `A bill earns a flat amount when its invoice amount is ${billMultiple} times the SLS amount paid on it, or more.`;
+  const billOldSentence = billShare == null ?
+  `A bill earns a flat amount when Kitty (SLS + Draw discount) reaches the minimum share of ${billBase.of}; that share is not set.` :
+  `A bill earns a flat amount when Kitty (SLS + Draw discount) is ${billShare}% or more of ${billBase.of}.`;
+  const billSentence = !billOn ? 'Off — no per-bill Kitty incentive this month.' : billUpsell ? billNewSentence : billOldSentence;
+  /* Under the summary tile's "On": the rule in a few words, on its method. */
+  const billNewCaption = billMultiple == null ? 'Multiple not set' : `Bill ≥ ${billMultiple} × SLS`;
+  const billOldCaption = billShare == null ? 'Min share not set' : `≥ ${billShare}% of ${billBase.tile}`;
+  const billTileCaption = !billOn ? undefined : billUpsell ? billNewCaption : billOldCaption;
   const billAmount = (rate, empty = NOT_SET) => rupees(bill?.[`amount_${rate}`], empty);
   const billPaidAs = (rate) => typeof rate === 'string' && rate ? `${BILL_RATE_LABEL[rate] || rate} · ${billAmount(rate, 'amount not set')}` : NOT_SET;
   const savedBill = baseline?.kittyBill;
+  /* The month's STORED rule is on the old method: the note above the cards
+     says so, and says what saving does once a Super admin's Edit has turned
+     the draft into a new-method rule. The baseline is the rule as loaded;
+     the draft may already have moved. */
+  const billStoredOld = baseline?.kittyBillLoaded === true && !isKittyBillUpsell(savedBill);
   const billRuleEdited = Boolean(billEditing && incentiveFingerprint({ ...bill, mix: null }) !== incentiveFingerprint({ ...savedBill, mix: null }));
   const billMixEdited = Boolean(billEditing && incentiveFingerprint(bill.mix) !== incentiveFingerprint(savedBill?.mix));
   const gateSentence = (row) => {
@@ -435,7 +493,7 @@ function RsoIncentiveEditor({ month, actorKey, onMonthChange }) {
         title="Set RSO Incentive"
         subtitle="Monthly slabs per head, tag bonuses, gates, Kitty on bill and special tag rates."
         primary={isAdmin && !editing ?
-        <span ref={editingRef}><Button label="Edit" onClick={() => setEditing(true)} disabled={!cfg || busy} /></span> :
+        <span ref={editingRef}><Button label="Edit" onClick={startEditing} disabled={!cfg || busy} /></span> :
         null}
         secondary={
         <>
@@ -470,9 +528,10 @@ function RsoIncentiveEditor({ month, actorKey, onMonthChange }) {
           { key: 'bonus', label: 'Tag bonuses', value: String(cfg.tagBonuses.length) },
           { key: 'gates', label: 'Gates', value: String(cfg.gates.length) },
           /* No rule at all is "Not set", never "Off": Off is a rule that was switched off.
-             The caption says what the share is a share of: "of MRP" or "of final price". */
+             The caption is the rule on its method: "Bill ≥ 2 × SLS" on the new one; on the old
+             one its share and what that is a share of ("of MRP" or "of final price"). */
           bill ?
-          { key: 'bill', label: 'Kitty on bill', value: billOn ? 'On' : 'Off', caption: billOn ? billShare == null ? 'Min share not set' : `≥ ${billShare}% of ${billBase.tile}` : undefined } :
+          { key: 'bill', label: 'Kitty on bill', value: billOn ? 'On' : 'Off', caption: billTileCaption } :
           { key: 'bill', label: 'Kitty on bill', value: null, missing: NOT_SET },
           { key: 'special', label: 'Special tags', value: String(cfg.specialTags.length) }]
           } /> :
@@ -700,20 +759,23 @@ function RsoIncentiveEditor({ month, actorKey, onMonthChange }) {
               {/* Kitty on bill (owner 9-Oct-2026): a flat ₹ per qualifying sale bill.
                   Two cards: the rule with its amounts, and which rate a bill gets.
                   Only a Super admin changes it: for anyone else both cards stay as
-                  text while the rest of the page is edited, under one note, and a
-                  month with no rule says so instead of "Off" (on a plain card: the
+                  text while the rest of the page is edited, under a note that says
+                  so, and a month with no rule says so instead of "Off" (on a plain card: the
                   sunken look is for a rule that was switched off). As text, a rule
                   the API sent shows its amounts and table whether it is On or Off;
                   the screen's pre-fill for a month with no rule was never saved, so
                   in read mode it is the Off sentence and nothing else.
-                  Owner 10-Oct-2026: "Bill value from" says what the min share is a
-                  share of, the bill's MRP with tax or its final sale price with tax.
-                  As a field and as text it is one ordinary cell of the card's grid,
-                  right after "Min Kitty share %", built like the card's other
-                  selects: its two option labels are short enough for one cell. The
-                  rule sentence, the tile caption and the help follow the choice. */}
+                  Owner 10-Oct-2026 midday (spec 13.4): the form is the new method
+                  only, six fields, "Min bill ÷ SLS" where "Min Kitty share %" and
+                  "Bill value from" were. As text the section shows what is STORED.
+                  A rule on the new method reads its sentence and its six values. A
+                  rule still on the old method reads exactly as it always did (its
+                  sentence, "Min Kitty share %", "Bill value from"), under a note
+                  that says so; once a Super admin's Edit has turned the draft into
+                  a new-method rule, that note says what saving does. */}
               <Section id="tgx-inc-bill" title="Kitty on bill" sub="Flat ₹ per qualifying sale bill">
                 {canEditBill ? null : <p className="tgs-note">Only a Super admin can change this section.</p>}
+                {billStoredOld ? <p className="tgs-note">{billEditing ? BILL_MOVES_NOTE : BILL_OLD_METHOD_NOTE}</p> : null}
                 {/* tgs-readonly gives the text table its read spacing here while the page itself is in edit mode. */}
                 <div className={`tgs-grid tgs-grid--wide${editing && !billEditing ? ' tgs-readonly' : ''}`}>
                   <TargetCard
@@ -727,8 +789,7 @@ function RsoIncentiveEditor({ month, actorKey, onMonthChange }) {
                     {billEditing ?
                   <div className="tgs-fields">
                         {selectField('Rule', billOn ? 'on' : 'off', BILL_RULE.map((item) => ({ value: item.v, label: item.label })), (value) => setBill({ enabled: value === 'on' }))}
-                        {numberField('inc-bill-share', 'Min Kitty share %', bill.min_share_pct, (value) => setBill({ min_share_pct: value }), { min: 0, placeholder: NOT_SET, help: 'SLS + Draw discount ÷ bill value' })}
-                        {selectField('Bill value from', billBaseKey, KITTY_BILL_BASES.map((value) => ({ value, label: BILL_BASE[value].label })), (value) => setBill({ base: value }), ro, false, { help: BILL_BASE_HELP })}
+                        {numberField('inc-bill-multiple', BILL_MULTIPLE_LABEL, bill.min_multiple, (value) => setBill({ min_multiple: value }), { min: 0, placeholder: NOT_SET, help: BILL_MULTIPLE_HELP })}
                         {numberField('inc-bill-amount-gold_plain', 'Gold Plain bill ₹', bill.amount_gold_plain, (value) => setBill({ amount_gold_plain: value }), { min: 0, placeholder: NOT_SET, help: 'Also any other bill' })}
                         {numberField('inc-bill-amount-antique', 'Antique bill ₹', bill.amount_antique, (value) => setBill({ amount_antique: value }), { min: 0, placeholder: NOT_SET })}
                         {numberField('inc-bill-amount-diamond', 'Diamond bill ₹', bill.amount_diamond, (value) => setBill({ amount_diamond: value }), { min: 0, placeholder: NOT_SET })}
@@ -737,16 +798,20 @@ function RsoIncentiveEditor({ month, actorKey, onMonthChange }) {
                   !bill ?
                   <p className="tgs-sentence">Not set up. A Super admin sets this rule.</p> :
                   <>
-                        <p className="tgs-sentence">{!billOn ? 'Off — no per-bill Kitty incentive this month.' : billShare == null ?
-                      `A bill earns a flat amount when Kitty (SLS + Draw discount) reaches the minimum share of ${billBase.of}; that share is not set.` :
-                      `A bill earns a flat amount when Kitty (SLS + Draw discount) is ${billShare}% or more of ${billBase.of}.`}</p>
+                        <p className="tgs-sentence">{billSentence}</p>
                         {billShown ?
                     <div className="tgs-fields">
                           <ReadValue label="Rule">{billOn ? 'On' : 'Off'}</ReadValue>
-                          <ReadValue label="Min Kitty share %" missing={billShare == null}>
-                            <span id="inc-bill-share">{billShare == null ? NOT_SET : `${billShare}%`}</span>
-                          </ReadValue>
-                          <ReadValue label="Bill value from">{billBase.label}</ReadValue>
+                          {billUpsell ?
+                      <ReadValue label={BILL_MULTIPLE_LABEL} missing={billMultiple == null}>
+                              <span id="inc-bill-multiple">{billMultiple == null ? NOT_SET : billMultiple}</span>
+                            </ReadValue> :
+                      <>
+                              <ReadValue label="Min Kitty share %" missing={billShare == null}>
+                                <span id="inc-bill-share">{billShare == null ? NOT_SET : `${billShare}%`}</span>
+                              </ReadValue>
+                              <ReadValue label="Bill value from">{billBase.label}</ReadValue>
+                            </>}
                           {KITTY_BILL_CLASSES.map((rate) =>
                       <ReadValue key={rate} label={`${BILL_RATE_LABEL[rate]} bill ₹`} missing={plainNumber(bill[`amount_${rate}`], null) == null}>
                               <span id={`inc-bill-amount-${rate}`}>{billAmount(rate)}</span>
@@ -789,20 +854,28 @@ function RsoIncentiveEditor({ month, actorKey, onMonthChange }) {
                     </TargetCard> :
                 null}
                 </div>
+                {/* Rewritten for the new method (owner 10-Oct-2026 midday). The example is two of the ten
+                    rows the owner sent from the Payment-Wise Collection report (CHK, 2-Oct-2026): invoices
+                    6851 and 6874. A line of text here must break between two words: a break next to a
+                    tag would join the words on either side of it.
+                    Two lines a reviewer asked for the same day. While the month's stored rule is still on
+                    the old method and the section reads as text, the block first says that it explains
+                    the new one (BILL_HELP_OLD_METHOD). And it says where the RSOs of a bill come from:
+                    its sale lines (spec 13.2), never the report's own Rso_name column, which can name
+                    one RSO on a bill that two sold on. */}
                 <details className="rso-incentive-help"><summary>How Kitty on bill works</summary><p className="tgs-note">
-                  A <strong>bill</strong> is all the lines of one invoice. <strong>Bill value</strong> = {billValueWords} (see <strong>Bill value from</strong>); <strong>Kitty amount</strong> = SLS discount + Draw
-                  discount. The bill qualifies when the Kitty amount is at or above the <strong>Min Kitty share %</strong> of the bill value: at 50%, a
-                  ₹1,00,000 bill needs ₹50,000 of Kitty, so ₹61,000 qualifies and ₹6,000 does not.
+                  {billStoredOld && !billEditing ? <>{BILL_HELP_OLD_METHOD}<br /></> : null}
+                  A <strong>bill</strong> is one invoice number of one showroom. Its <strong>SLS amount</strong> and its <strong>invoice amount</strong> come from the Payment-Wise Collection
+                  report (its columns SLS and Invoice_Amt). The bill qualifies when its invoice amount is at least <strong>{BILL_MULTIPLE_LABEL}</strong> times the SLS amount paid on it.
+                  At 2: SLS ₹40,000 on a bill of ₹84,930 qualifies (2.12 times), SLS ₹54,321 on a bill of ₹54,321 does not (1 time). A bill with no SLS paid on it never qualifies.
                   <br />
-                  <strong>Bill value from</strong> changes which bills qualify: the final sale price is what is left after the discount, so the same discount is a bigger share of it.
-                  MRP with tax is the report column MRPWITHTAX; the final sale price with tax is FINALSALEPRICEWITHTAX.
-                  One draw bill, at 50%: MRP ₹80,336, final sale price ₹10,336, Draw discount ₹70,000. On MRP the Kitty share is 87% and the bill needs ₹40,168 of Kitty.
-                  On the final sale price it is 677% and the bill needs only ₹5,168, and there a discount of one third of the MRP already passes 50%.
-                  A ₹3,150 SLS discount on an ₹80,061 bill qualifies on neither.
+                  The rate (Gold Plain, Diamond or Antique) comes from the sale lines of the same bill number and the table “Which rate a bill gets”.
+                  The RSOs who sold on the bill come from those sale lines too, not from the report's Rso_name column.
+                  A bill with SLS whose sale lines are not found pays nobody.
                   <br />
                   A qualifying bill earns <strong>one</strong> amount (see “Which rate a bill gets”). It is shared equally between the RSOs who sold on that bill:
                   when two RSOs sold on a bill that earns ₹25, each gets ₹12.50. People on the bill who are not RSOs are not counted.
-                  Returned pieces reduce the bill. Like every other head, the amount is scaled by the scorecard payout %.
+                  Like every other head, the amount is scaled by the scorecard payout %.
                 </p></details>
               </Section>
 

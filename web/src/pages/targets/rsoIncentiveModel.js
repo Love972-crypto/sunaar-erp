@@ -7,7 +7,7 @@ const SLAB_KEYS = ['kitty', 'diamond', 'antique', 'collection'];
    flat keys amount_gold_plain / amount_antique / amount_diamond: "diamond"
    and "antique" also name a slab ladder and a slab basis. */
 const NUMBER_FIELDS = new Set(['threshold_pct', 'rate', 'tag_threshold', 'bonus_pct', 'min_tier', 'slabs_down', 'kitty_negative_deduct_pct', 'kitty_periods_count',
-    'min_share_pct', 'amount_gold_plain', 'amount_antique', 'amount_diamond']);
+    'min_share_pct', 'min_multiple', 'amount_gold_plain', 'amount_antique', 'amount_diamond']);
 
 /* Owner rules, 9-Oct-2026 (both saved per month, never a code constant):
    a Diamond or Antique slab is picked either by the RSO's own achievement
@@ -18,31 +18,51 @@ export const SLAB_BASIS_HEADS = ['diamond', 'antique'];
 /* The three rates, and the seven item mixes, in the order the screen lists them. */
 export const KITTY_BILL_CLASSES = ['gold_plain', 'antique', 'diamond'];
 export const KITTY_BILL_MIXES = ['gold_plain', 'diamond', 'antique', 'gold_plain+diamond', 'diamond+antique', 'gold_plain+antique', 'gold_plain+diamond+antique'];
-const KITTY_BILL_NUMBERS = ['min_share_pct', 'amount_gold_plain', 'amount_antique', 'amount_diamond'];
-/* Owner 10-Oct-2026 ("Bill value from", saved with the rule): what the rule's
-   minimum share is a share of. The bill's MRP with tax is its price before
-   discounts; its final sale price with tax is what is left after them, so a
-   draw bill of ₹70,000 off an MRP of ₹80,336 reads 87% of the MRP and 677%
-   of the final price. The two values the API stores, in the order the screen
-   lists them. */
+const KITTY_BILL_AMOUNTS = KITTY_BILL_CLASSES.map((rate) => `amount_${rate}`);
+
+/* Owner 10-Oct-2026 midday (spec section 13): which bill qualifies is
+   redefined. It was the Kitty DISCOUNT of the bill's sale lines (SLS + Draw
+   discount) at a set share of the bill or more. It is now the bill's INVOICE
+   AMOUNT at a set multiple of the SLS amount PAID on it or more, both from
+   the Payment-Wise Collection data ("50000 ka sls h to 100000 ya usse jyada
+   ka bill amount hona chaiye"). A rule on the new method says so in `method`
+   and carries `min_multiple`; a rule saved before that has no `method` and is
+   on the old method, with its `min_share_pct` and `base`. Nothing moves a
+   saved month by itself: an old-method rule is read, shown and returned as it
+   is until a Super admin saves it again, and this screen saves only the new
+   method. */
+export const KITTY_BILL_UPSELL = 'sls_upsell';
+
+/** Whether a rule is on the new method. Anything else a rule holds there
+ *  (nothing at all, for every rule saved before 10-Oct-2026 midday) is the
+ *  old method: the API stores no other value. */
+export const isKittyBillUpsell = (rule) => rule?.method === KITTY_BILL_UPSELL;
+
+/* The old method's "Bill value from" (owner 10-Oct-2026 morning, saved with
+   the rule): what its minimum share is a share of. The bill's MRP with tax is
+   its price before discounts; its final sale price with tax is what is left
+   after them, so a draw bill of ₹70,000 off an MRP of ₹80,336 reads 87% of
+   the MRP and 677% of the final price. The two values the API stores for an
+   old-method rule. */
 export const KITTY_BILL_BASES = ['mrp_with_tax', 'final_price_with_tax'];
 
-/** The base a rule is on. A rule saved before the choice existed has no
- *  `base`, and every one of those was paid on the final sale price: reading
- *  it any other way would move a saved month. A value that is neither of the
- *  two (the API stores no such value) reads the same way. */
+/** The base an old-method rule is on. A rule saved before the choice existed
+ *  has no `base`, and every one of those was paid on the final sale price:
+ *  reading it any other way would move a saved month. A value that is neither
+ *  of the two (the API stores no such value) reads the same way. */
 export const kittyBillBase = (rule) => (rule?.base === 'mrp_with_tax' ? 'mrp_with_tax' : 'final_price_with_tax');
 
 /** What a Super admin's screen shows while a month has no "Kitty on bill" rule
  *  saved (the API sends null): the owner's October 2026 values with the rule
- *  OFF, so the Super admin only switches it on. It is on the MRP with tax,
- *  the owner's choice of 10-Oct-2026 for a rule that is yet to be made; a
- *  rule that is already saved keeps the base it has (kittyBillBase). A screen
+ *  OFF, so the Super admin only switches it on. It is on the new method, the
+ *  bill at 2 times the SLS amount paid on it or more (owner 10-Oct-2026
+ *  midday), in the key order the API stores a new-method rule in. A screen
  *  pre-fill only: the payout engine reads the saved rule and never sees
  *  these. */
 export const defaultKittyBill = () => ({
     enabled: false,
-    min_share_pct: 50,
+    method: KITTY_BILL_UPSELL,
+    min_multiple: 2,
     amount_gold_plain: 25,
     amount_antique: 50,
     amount_diamond: 100,
@@ -56,7 +76,6 @@ export const defaultKittyBill = () => ({
         'gold_plain+diamond+antique': 'antique',
     },
     others_as: 'ignore',
-    base: 'mrp_with_tax',
 });
 
 const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -74,19 +93,52 @@ const numberOrAsTyped = (value) => {
 const seedSlabBasis = (value) => Object.fromEntries(SLAB_BASIS_HEADS
     .map((head) => [head, value?.[head] === 'showroom_share' ? 'showroom_share' : 'own_target']));
 
-/* The complete rule in one key order (the fingerprint compares text). A saved
-   amount that is missing stays blank rather than taking the pre-fill, and a
-   saved rule without a base is on the final sale price, never on the
-   pre-fill's MRP (kittyBillBase). */
-const seedKittyBill = (value) => {
+/* The parts of a rule both methods share, read the same way for either: the
+   three amounts (a saved amount that is missing stays blank rather than
+   taking the pre-fill), the seven mixes (a rate the screen does not know
+   falls back to the pre-fill's) and the Others choice. */
+const billAmounts = (value) => Object.fromEntries(KITTY_BILL_AMOUNTS.map((key) => [key, numberOrAsTyped(value[key])]));
+const billMix = (value, preset) => Object.fromEntries(KITTY_BILL_MIXES
+    .map((key) => [key, KITTY_BILL_CLASSES.includes(value.mix?.[key]) ? value.mix[key] : preset.mix[key]]));
+const billOthers = (value) => (value.others_as === 'gold_plain' ? 'gold_plain' : 'ignore');
+
+/** A rule as a complete rule on the new method, in the key order the API
+ *  stores one in (the fingerprint compares text), and with nothing of the old
+ *  method left in it: no `min_share_pct`, no `base`.
+ *  A rule that is already on the new method keeps everything it says, its
+ *  multiple as typed. A rule on the old method is CONVERTED (owner 10-Oct-2026
+ *  midday, spec 13.4): On or Off, its three amounts, its rate table and its
+ *  Others choice are kept, what is the owner's own, and its multiple is the
+ *  pre-fill's 2. Not a rule at all: the pre-fill.
+ *  This is what a Super admin's draft becomes when Edit is pressed, and the
+ *  one reading of a Super admin's rule the payload and the validation share,
+ *  so what is checked is what is sent. */
+export const kittyBillUpsellDraft = (rule) => {
     const preset = defaultKittyBill();
-    if (!isPlainObject(value)) return preset;
+    if (!isPlainObject(rule)) return preset;
+    return {
+        enabled: rule.enabled === true,
+        method: KITTY_BILL_UPSELL,
+        min_multiple: isKittyBillUpsell(rule) ? numberOrAsTyped(rule.min_multiple) : preset.min_multiple,
+        ...billAmounts(rule),
+        mix: billMix(rule, preset),
+        others_as: billOthers(rule),
+    };
+};
+
+/* The rule a Super admin's page loads, as it is stored: on the method it was
+   saved on, complete and in one key order. A rule on the old method stays on
+   it here (read mode shows what is stored, and the page's unsaved-change
+   check compares the draft with it); its base is the one it names, and none
+   means the final sale price (kittyBillBase). */
+const seedKittyBill = (value) => {
+    if (!isPlainObject(value) || isKittyBillUpsell(value)) return kittyBillUpsellDraft(value);
     return {
         enabled: value.enabled === true,
-        ...Object.fromEntries(KITTY_BILL_NUMBERS.map((key) => [key, numberOrAsTyped(value[key])])),
-        mix: Object.fromEntries(KITTY_BILL_MIXES
-            .map((key) => [key, KITTY_BILL_CLASSES.includes(value.mix?.[key]) ? value.mix[key] : preset.mix[key]])),
-        others_as: value.others_as === 'gold_plain' ? 'gold_plain' : 'ignore',
+        min_share_pct: numberOrAsTyped(value.min_share_pct),
+        ...billAmounts(value),
+        mix: billMix(value, defaultKittyBill()),
+        others_as: billOthers(value),
         base: kittyBillBase(value),
     };
 };
@@ -98,8 +150,10 @@ const seedKittyBill = (value) => {
    (null stays null: no pre-fill), the save returns it untouched and its
    figures are not checked, because that viewer cannot correct them. The API
    refuses (403) any save of theirs that would alter the rule. The rule's
-   base (10-Oct-2026) is part of the rule: no `base` is added to a rule that
-   was stored without one, and the screen reads it with kittyBillBase. */
+   method (10-Oct-2026) is part of the rule: that viewer's rule is never
+   converted, no `method` and no `base` is added to a rule that was stored
+   without one, and the screen reads them with isKittyBillUpsell and
+   kittyBillBase. */
 
 /* The rule for a viewer who may not change it: what the API sent, as a copy,
    so the draft never shares an object with the cached reply. */
@@ -137,26 +191,31 @@ export const incentiveFingerprint = (config) => JSON.stringify(config, (key, val
 /** The config PUT /targets/incentive receives: the draft as typed, with the
  *  two per-month choices in the shape the API stores. slabBasis carries both
  *  heads. The Kitty-on-bill rule of a viewer who may change it (billEditable)
- *  goes with its four figures as numbers and always with its base (owner
- *  10-Oct-2026): the API takes a rule sent without `base` for one on the
- *  final sale price, and refuses it where that would move a month off MRP.
+ *  always goes as a rule on the new method (owner 10-Oct-2026 midday, spec
+ *  13.3): `method`, its multiple and its three amounts as numbers, the rate
+ *  table and the Others choice, and neither `min_share_pct` nor `base`. The
+ *  API takes a rule sent without `method` for one on the old method, and
+ *  refuses it where that would move a month back. A draft that is still on
+ *  the old method is converted on the way (kittyBillUpsellDraft); the page
+ *  converts it when Edit is pressed, so the Super admin sees what is sent.
  *  While the month had no rule, a draft that is Off and still holds only the
  *  screen's pre-fill goes as null, so saving any other change leaves a month
  *  that never had the rule exactly as it was ("never configured") instead of
  *  writing the pre-fill into it. A month that did have a rule always gets
  *  the complete rule back: switching it Off stores it Off, it does not clear
  *  it. From any other viewer the rule goes back exactly as the API sent it
- *  (spec section 6): a rule stored without `base` returns without it, so the
- *  API finds the rule it holds. A draft that never held one of the two keys
- *  does not send it: the API reads a missing key as "unchanged" and refuses
- *  the save where that would drop a saved choice, which a default sent from
- *  here would silently overwrite. */
+ *  (spec section 6), on the method it is stored on: a rule stored without
+ *  `method` or without `base` returns without it, so the API finds the rule
+ *  it holds. A draft that never held one of the two keys does not send it:
+ *  the API reads a missing key as "unchanged" and refuses the save where that
+ *  would drop a saved choice, which a default sent from here would silently
+ *  overwrite. */
 export const rsoIncentivePayload = (config, { billEditable = false } = {}) => {
     const { kittyBillLoaded, ...payload } = config;
     if (config.slabBasis !== undefined) payload.slabBasis = seedSlabBasis(config.slabBasis);
     if (billEditable && config.kittyBill !== undefined) {
-        const bill = seedKittyBill(config.kittyBill);
-        const untouched = !kittyBillLoaded && !bill.enabled && JSON.stringify(bill) === JSON.stringify(seedKittyBill(defaultKittyBill()));
+        const bill = kittyBillUpsellDraft(config.kittyBill);
+        const untouched = !kittyBillLoaded && !bill.enabled && JSON.stringify(bill) === JSON.stringify(kittyBillUpsellDraft(defaultKittyBill()));
         payload.kittyBill = untouched ? null : bill;
     }
     return payload;
@@ -190,12 +249,16 @@ export const validateRsoIncentive = (config, { billEditable = false } = {}) => {
     });
     /* Kitty on bill, in the page's order (after Gates). Checked whether the
        rule is On or Off: the API stores the whole rule and refuses a blank
-       figure either way, and a share of 0 would pay every bill with any Kitty.
+       figure either way, and a multiple of 0 would pay every bill that has
+       any SLS on it. What is checked is the rule the save sends, the one on
+       the new method (kittyBillUpsellDraft): the share of an old-method rule
+       is not sent and has no field any more, so it can stop nothing.
        Only for a viewer who may change the rule: anyone else has no field to
        correct, so a figure of theirs must never stop the rest of their save. */
     if (billEditable && config.kittyBill) {
-        number('inc-bill-share', config.kittyBill.min_share_pct, { above: 0 });
-        for (const rate of KITTY_BILL_CLASSES) number(`inc-bill-amount-${rate}`, config.kittyBill[`amount_${rate}`], { min: 0 });
+        const bill = kittyBillUpsellDraft(config.kittyBill);
+        number('inc-bill-multiple', bill.min_multiple, { above: 0 });
+        for (const rate of KITTY_BILL_CLASSES) number(`inc-bill-amount-${rate}`, bill[`amount_${rate}`], { min: 0 });
     }
     config.specialTags.forEach((row, index) => {
         if (!String(row.tag_id ?? '').trim()) errors[`inc-special-${index}-tag`] = 'Enter a tag ID.';

@@ -4,6 +4,8 @@ Plain-language notes for the owner and staff about what changes on screen. Nothi
 
 **Note of 10-Oct-2026.** The paragraph above was written before the publishes. Since then the owner has published the sections that follow, down to and including "RSO incentive: the October 2026 plan", which went out on the evening of 9-Oct-2026. The AI published nothing. The last part of these notes, dated 10-Oct-2026, is not published yet.
 
+**Note of 10-Oct-2026, afternoon.** These notes now end with two parts dated 10-Oct-2026. The owner committed the first of them, "10-Oct-2026: Kitty on bill, a choice of what the 50% is measured on", as `5c6769d` and pushed it at about midday. The last part, "10-Oct-2026 (second publish): Kitty on bill by upsell", is not published yet. It changes which bill earns the Kitty on bill amount, so the lines above it that describe the 50% rule carry a note pointing to it.
+
 ## Scheme Calling is simpler (owner request, 2-Oct-2026)
 
 Staff said the Scheme Calling screen was too complex for calling. It now shows only what a caller needs.
@@ -95,7 +97,7 @@ Sources: `web/src/pages/stock/categoryNormModel.js`, `StockCategoryNorms.jsx`. O
 
 ## RSO incentive: the October 2026 plan (owner request, 9-Oct-2026)
 
-The owner sent the RSO incentive plan for October. Two things in it could not be calculated by the app, and they are now built: the Diamond / Antique slab picked by the showroom's share, and a flat amount for Kitty on a bill. The same afternoon the owner answered more questions, and those answers are built too: a bill sold by several RSOs is shared between them; a month whose plan is not saved keeps last month's plan and cannot be finalized until it is saved; only the Super admin and the Admin can read the plan; and two older display faults are fixed. This section is not published yet. It was tested on a laptop with invented data only, not on real data. [10-Oct-2026: the owner published this section on the evening of 9-Oct-2026. One thing in it changed the next morning: see "10-Oct-2026: Kitty on bill, a choice of what the 50% is measured on" at the end of these notes.]
+The owner sent the RSO incentive plan for October. Two things in it could not be calculated by the app, and they are now built: the Diamond / Antique slab picked by the showroom's share, and a flat amount for Kitty on a bill. The same afternoon the owner answered more questions, and those answers are built too: a bill sold by several RSOs is shared between them; a month whose plan is not saved keeps last month's plan and cannot be finalized until it is saved; only the Super admin and the Admin can read the plan; and two older display faults are fixed. This section is not published yet. It was tested on a laptop with invented data only, not on real data. [10-Oct-2026: the owner published this section on the evening of 9-Oct-2026. One thing in it changed the next morning: see "10-Oct-2026: Kitty on bill, a choice of what the 50% is measured on" at the end of these notes.] [10-Oct-2026, afternoon: at midday the owner changed which bill earns the Kitty on bill amount: see "10-Oct-2026 (second publish): Kitty on bill by upsell", the last part of these notes.]
 
 **What changes for an RSO's pay**
 
@@ -104,10 +106,10 @@ The October plan does not start by itself. It starts when the Super admin saves 
 - **Diamond and Antique: the showroom's share picks the slab.** The slab is decided by the showroom's Diamond sale ÷ the showroom's total sale (the same for Antique). The % of the slab is still paid on the RSO's own Diamond / Antique sale. In such a month the RSO's own Diamond / Antique target does not decide the slab.
 - Example: a showroom sells ₹1,00,00,000 in the month and ₹10,40,000 of it is Diamond. Its Diamond share is 10.4%. On the October ladder that is the 10% slab, 0.80%. An RSO of that showroom with ₹4,00,000 of own Diamond sale earns ₹3,200 on it, plus the tag extra. If the showroom's total sale is below 80% of its sale target, the slab drops one step, as before: 0.40%, which is ₹1,600.
 - An RSO who sold in two or more showrooms is measured on those showrooms together.
-- **Kitty on bill: a flat amount for a bill.** When the Kitty on a sale bill (SLS discount + Draw discount) is 50% of the bill value or more, the bill earns one flat amount: ₹25, or ₹50 for an Antique bill, or ₹100 for a Diamond bill. A ₹1,00,000 bill needs ₹50,000 of Kitty: with ₹61,000 it earns the amount, with ₹6,000 it does not. [10-Oct-2026: what "the bill value" is, is now a choice for the month: MRP with tax or final price with tax. See the 10-Oct part.]
+- **Kitty on bill: a flat amount for a bill.** When the Kitty on a sale bill (SLS discount + Draw discount) is 50% of the bill value or more, the bill earns one flat amount: ₹25, or ₹50 for an Antique bill, or ₹100 for a Diamond bill. A ₹1,00,000 bill needs ₹50,000 of Kitty: with ₹61,000 it earns the amount, with ₹6,000 it does not. [10-Oct-2026: what "the bill value" is, is now a choice for the month: MRP with tax or final price with tax. See the 10-Oct part.] [10-Oct-2026, second publish: this rule was changed. From the Super admin's next save of the month's rule, a bill earns the amount when its invoice amount is at least 2 times the SLS amount paid on it. See the last part of these notes.]
 - **A bill with mixed items earns one amount**, by the table on the screen: Gold Plain + Diamond = ₹25; Diamond + Antique = ₹100; Gold Plain + Antique = ₹50; all three = ₹50. Others items are not counted. A bill of Others items alone earns ₹25.
 - **One bill is shared equally between its RSOs.** When two RSOs sold on the same bill, each gets half: a ₹25 bill gives ₹12.50 each. Five RSOs on a ₹25 bill get ₹5 each. People on the bill who are not RSOs, a Floor Manager for example, are not counted: a ₹100 bill sold by one Floor Manager and two RSOs gives ₹50 to each RSO. A bill on which no RSO sold pays nobody. An RSO counts when they are on that month's RSO payout, that is, a row is saved for them on Set RSO Targets for the month and they are not on record under another role.
-- **Returns reduce the bill.** A piece returned in the same month takes its value and its Kitty out of the bill. A bill returned in full earns nothing.
+- **Returns reduce the bill.** A piece returned in the same month takes its value and its Kitty out of the bill. A bill returned in full earns nothing. [10-Oct-2026, second publish: this describes the 50% rule. On the new rule a bill returned in full in the same month still earns nothing. A bill returned in part is judged on its invoice amount as the payment report gives it; how that report shows a return has not been looked at on real data. See the last part.]
 - **The scorecard applies.** These amounts are part of the incentive, so the scorecard payout % applies to them like the rest.
 - **The tag extra** (Diamond 0.50%, Antique 0.25%) is paid on tag numbers up to 70000, tag 70000 included, and on every slab, the lowest one too. This is the owner's decision; both values are typed on the screen.
 - **The flat Collection incentive (₹1,000 at 90%, ₹1,500 at 100%) stops from October 2026.** This is the owner's decision. It stops when its two slabs are removed on Set RSO Incentive and the October plan is saved; an RSO's row then has no Collection line. Each RSO's Collection target stays, because the Kitty slab still moves down or up with it.
@@ -127,20 +129,20 @@ The October plan does not start by itself. It starts when the Super admin saves 
 **What the Super admin and the Admin see on Set RSO Incentive**
 
 - **"Slab picked by"** on the Diamond and Antique cards: "RSO's own target %" (as before) or "Showroom share %". With "Showroom share %" the slab column is headed "≥ Showroom share %".
-- **A new section, "Kitty on bill":** Rule (On / Off), Min Kitty share %, Gold Plain bill ₹, Antique bill ₹, Diamond bill ₹, Others items, and the table "Which rate a bill gets". Its help, "How Kitty on bill works", explains that the amount is shared equally between the RSOs who sold on the bill. [10-Oct-2026: one more field, "Bill value from", right after "Min Kitty share %".]
+- **A new section, "Kitty on bill":** Rule (On / Off), Min Kitty share %, Gold Plain bill ₹, Antique bill ₹, Diamond bill ₹, Others items, and the table "Which rate a bill gets". Its help, "How Kitty on bill works", explains that the amount is shared equally between the RSOs who sold on the bill. [10-Oct-2026: one more field, "Bill value from", right after "Min Kitty share %".] [10-Oct-2026, second publish: the form now has one field, "Min bill ÷ SLS", in the place of "Min Kitty share %" and "Bill value from".]
 - **Only a Super admin can change the Kitty on bill section.** While no rule is saved for the month, a Super admin who presses Edit finds the October values already filled in and the rule Off. The Super admin checks them, switches the rule On and saves.
 - **An Admin sees that section as text**, with the line "Only a Super admin can change this section." An Admin can change everything else on the page as before, and an Admin's save leaves the Kitty on bill rule as it is. Where no rule exists the section says "Not set up. A Super admin sets this rule."
 - **"Tag-value bonus" is now "Tag-number bonus"**, and "Tag value below ₹" is now "Tag number up to". The bonus has been worked out on the tag number since 28-Jun-2026, and the number typed counts too (with 70000, tag 70000 earns it). The calculation is the same.
-- One more tile on top, "Kitty on bill": On (with "≥ 50% of bill"), Off, or Not set. [10-Oct-2026: the line under On now names the value: "≥ 50% of MRP" or "≥ 50% of final price".]
+- One more tile on top, "Kitty on bill": On (with "≥ 50% of bill"), Off, or Not set. [10-Oct-2026: the line under On now names the value: "≥ 50% of MRP" or "≥ 50% of final price".] [10-Oct-2026, second publish: for a rule saved on the new rule the line under On reads "Bill ≥ 2 × SLS".]
 - **A month whose plan is not saved** shows the badge "From last month" (or "Template") until it is saved.
 
 **What the Incentive (₹) page shows**
 
 - **Diamond and Antique, in a month on showroom share:** the line reads, for example, "showroom share 10.4% (Diamond ₹10,40,000 of total sale ₹1,00,00,000) · own sale ₹4,00,000", then the slab and tag bonus as before. If the showroom has no sale it says "showroom share not available (no showroom sale)".
-- **A new line, "Kitty on bill":** for example "3 bills with Kitty at 50% or more of the bill · Diamond 1 bill ₹100 · Antique 1 bill ₹50 · Gold Plain 1 bill ₹12.50". The rupees are what this RSO earned for each kind of bill, after any sharing. With no such bill it says "no qualifying bill". [10-Oct-2026: in a month set to "MRP with tax" the line reads "... or more of the MRP".]
-- **"Bill-wise list"** under that line opens every bill: bill number, showroom and date, the bill value, the Kitty and its %, the items on it, what it was paid as, and the RSO's own amount. A bill shared with other RSOs says so, for example "₹25 split between 2 RSOs", and shows ₹12.50. The first 100 bills are listed; the rest are counted.
+- **A new line, "Kitty on bill":** for example "3 bills with Kitty at 50% or more of the bill · Diamond 1 bill ₹100 · Antique 1 bill ₹50 · Gold Plain 1 bill ₹12.50". The rupees are what this RSO earned for each kind of bill, after any sharing. With no such bill it says "no qualifying bill". [10-Oct-2026: in a month set to "MRP with tax" the line reads "... or more of the MRP".] [10-Oct-2026, second publish: in a month on the new rule the line reads, for example, "3 bills at 2 times the SLS amount or more · Gold Plain 3 bills ₹75".]
+- **"Bill-wise list"** under that line opens every bill: bill number, showroom and date, the bill value, the Kitty and its %, the items on it, what it was paid as, and the RSO's own amount. A bill shared with other RSOs says so, for example "₹25 split between 2 RSOs", and shows ₹12.50. The first 100 bills are listed; the rest are counted. [10-Oct-2026, second publish: in a month on the new rule a bill shows its invoice amount, the SLS amount paid on it and how many times the one is of the other, for example "bill ₹84,930 · SLS ₹40,000 (2.12 times)", in the place of the bill value, the Kitty and its %.]
 - **Paise are shown for Kitty on bill** where there are any (₹12.50, not ₹13): on its own line, in "Incentive by head" and in a showroom's split. A person's total, a showroom's total and the grand total are in whole rupees, as before.
-- **A manager sees the Bill-wise list of the RSOs of their showroom**, and it includes those RSOs' bills from other showrooms: bill number, showroom, date, bill value and Kitty amount, with no customer name or mobile. The owner chose to leave this as it is.
+- **A manager sees the Bill-wise list of the RSOs of their showroom**, and it includes those RSOs' bills from other showrooms: bill number, showroom, date, bill value and Kitty amount, with no customer name or mobile. The owner chose to leave this as it is. [10-Oct-2026, second publish: in a month on the new rule, the invoice amount and the SLS amount in the place of the bill value and the Kitty amount.]
 - **Download CSV**, in a month whose Kitty on bill rule is on, has a "Kitty on bill (₹)" column, and its notes explain the showroom share and Kitty on bill when the month uses them. For a month whose plan is not saved, the file carries the same line as the page. Every amount in the file is in whole rupees, as before, so ₹12.50 reads 13 there.
 
 **What does NOT change**
@@ -157,11 +159,11 @@ The October plan does not start by itself. It starts when the Super admin saves 
 - **Do not type the new ladder numbers (9 / 10 / 11 / 12 and 27 / 28.5 / 30 / 33) before the new version is published.** The old version reads them as % of the RSO's own target.
 - **Remove both slabs of the "Kitty Collection (flat ₹)" card** when the October plan is entered, because that incentive stops from October.
 - **Every month: save that month's plan on Set RSO Incentive.** Until it is saved the month runs on last month's plan, the page says so, and Finalize is refused.
-- **Before October is finalized, check 8 to 10 bills of the "Bill-wise list" against the sales report:** the bill value, SLS discount + Draw discount, and who sold on the bill. This is the first check of Kitty on bill on real data.
+- **Before October is finalized, check 8 to 10 bills of the "Bill-wise list" against the sales report:** the bill value, SLS discount + Draw discount, and who sold on the bill. This is the first check of Kitty on bill on real data. [10-Oct-2026, second publish: for a month on the new rule the check is against the Payment-Wise Collection report (Invoice_Amt and SLS) and, for the items on the bill and who sold on it, the sales report. The owner's ten rows of 2-Oct-2026 are the first such check; see the last part.]
 
 **Not checked yet**
 
-- Whether the SLS discount and Draw discount columns are filled in the real sales data. If they are empty, every RSO will read "no qualifying bill".
+- Whether the SLS discount and Draw discount columns are filled in the real sales data. If they are empty, every RSO will read "no qualifying bill". [10-Oct-2026, second publish: the new rule does not read these two columns.]
 - How often a real bill has more than one RSO on its lines, and how the sales data names them. The equal sharing was tested on invented bills only.
 - How long the extra read of the month's sale lines takes on real data.
 - The phone app. If staff use the separately installed Android app, it keeps the older screens until a new app is built.
@@ -172,11 +174,11 @@ Sources: `backend/src/services/targets.service.js` (the two saved choices, the s
 
 ## 10-Oct-2026: Kitty on bill, a choice of what the 50% is measured on
 
-The morning after the October plan was published, the owner looked at two real bills and asked for a choice on the screen: should the Kitty on a bill be 50% of the bill's **MRP with tax** (the price before discounts), or 50% of its **final sale price with tax** (what is left after the discounts)? The choice is built. It is not published yet.
+The morning after the October plan was published, the owner looked at two real bills and asked for a choice on the screen: should the Kitty on a bill be 50% of the bill's **MRP with tax** (the price before discounts), or 50% of its **final sale price with tax** (what is left after the discounts)? The choice is built. It is not published yet. [10-Oct-2026, afternoon: the owner committed and pushed this part at about midday (commit `5c6769d`). The same day the owner changed the rule itself; see the next part. Once that second publish is done, the form no longer offers "Min Kitty share %" or "Bill value from". What this part describes then holds only for a rule that was saved with them, for as long as it is not saved again.]
 
 **Where this stands**
 
-- **Implemented:** yes, on 10-Oct-2026, on the laptop. It has not been sent to the server.
+- **Implemented:** yes, on 10-Oct-2026, on the laptop. It has not been sent to the server. [Afternoon: committed and pushed by the owner at about midday, commit `5c6769d`.]
 - **Tested locally:** on the laptop, with invented bills. The results of the final check are in the implementation log (entry of 10-Oct-2026).
 - **Verified in production:** no. Nothing of this was checked on the live system. The only real figures seen are the two printed bills and the one line of the sales report that the owner sent.
 
@@ -218,7 +220,7 @@ The morning after the October plan was published, the owner looked at two real b
 
 **To do after this is published**
 
-- If October is to be measured on MRP: a Super admin opens Set RSO Incentive for October 2026, presses Edit, sets "Bill value from" to "MRP with tax" and saves. Until then October's saved rule stays on the final sale price.
+- If October is to be measured on MRP: a Super admin opens Set RSO Incentive for October 2026, presses Edit, sets "Bill value from" to "MRP with tax" and saves. Until then October's saved rule stays on the final sale price. [10-Oct-2026, second publish: once the next part is published the form has no "Bill value from", so this step can no longer be done. The step to do then is in the next part.]
 - The rule was Off on the owner's screen on the morning of 10-Oct-2026. No bill is paid while it is Off.
 - The steps are in `docs/deploy/PUBLISH_STEPS_2026-10-10.md`.
 
@@ -231,3 +233,69 @@ The morning after the October plan was published, the owner looked at two real b
 - The phone app, as before. An Android app installed earlier keeps the older screens until a new app is built; its Set RSO Incentive is such an old page.
 
 Sources: `backend/src/services/targets.service.js` (the two bill values, the check of the saved choice, the refusal of an old page, what the payout carries), `web/src/pages/targets/SetRsoIncentive.jsx` and `rsoIncentiveModel.js` (the field and its words), `web/src/pages/targets/targetEditorModel.js` (the Incentive page words and the CSV note). The rules in full: `docs/target-vs-achievement.md` §5c. Owner decisions: `OWNER_DECISIONS_2026-09-14.md`, batch 27, third round.
+
+## 10-Oct-2026 (second publish): Kitty on bill by upsell
+
+At midday on 10-Oct-2026, about an hour after the part above was pushed, the owner showed ten real bills from the Payment-Wise Collection report and changed which bill earns the Kitty on bill amount. The new rule is built. It is not published yet.
+
+**Where this stands**
+
+- **Implemented:** yes, on 10-Oct-2026, on the laptop. It has not been committed or sent to the server.
+- **Tested locally:** on the laptop, with invented bills and with the owner's ten rows typed in as test bills. The results of the final check are the lead's to record in the implementation log (entry of 10 October 2026, afternoon).
+- **Verified in production:** no. Nothing of this was checked on the live system. The only real figures seen are the ten report rows, which the owner sent as a picture. The payment rows and the sale lines stored in the app were not read.
+
+**The new rule**
+
+- A sale bill earns its flat amount when its **invoice amount is at least 2 times the SLS amount paid on it**. The owner's words: "50000 ka sls h to 100000 ya usse jyada ka bill amount hona chaiye".
+- Both amounts come from the **Payment-Wise Collection** report: its columns Invoice_Amt and SLS, for the showroom and the invoice number.
+- Three of the owner's ten rows (showroom CHK, 2-Oct-2026):
+
+  | Invoice | Invoice amount | SLS paid | Twice the SLS | Result |
+  |---|---|---|---|---|
+  | 6851 | ₹84,930 | ₹40,000 | ₹80,000 | earns the amount (2.12 times) |
+  | 6874 | ₹54,321 | ₹54,321 | ₹1,08,642 | earns nothing (1 time) |
+  | 6877 | ₹3,85,451 | ₹32,000 | ₹64,000 | earns the amount (12.04 times) |
+
+  Of the ten, six earn the amount (6851, 6877, 6887, 6892, 6894 and 6911) and four do not (6874, 6875, 6881 and 6895).
+- **How much, and for whom, is as before.** ₹25, or ₹50 for an Antique bill, or ₹100 for a Diamond bill, by the table "Which rate a bill gets". The items on the bill and the RSOs who sold on it are read from the sale lines of the same invoice number. One bill is shared equally between its RSOs, and the scorecard applies.
+- **It goes the opposite way to the rule published on 9-Oct-2026.** That rule looked at the scheme DISCOUNT on the bill (SLS discount + Draw discount) and paid when it was 50% of the bill or more. The new rule looks at the SLS money PAID on the bill and pays when the bill is at least double it. The owner's draw bill of this morning (bill ₹10,336, of which ₹10,000 was paid by SLS) qualified on the old rule and does not qualify on the new one.
+- A bill with no SLS paid on it never earns the amount. A bill with SLS whose sale lines are not found in the month pays nobody and is not shown anywhere.
+
+**Nothing changes by itself when this is published**
+
+- **A rule that is already saved stays on the old rule**, with its "Min Kitty share %" and "Bill value from", exactly as it is paid today. October 2026 is such a month. Its section then shows the note: "This month's rule is still on the old method (Kitty discount as a share of the bill). A Super admin moves it to the new method by opening Edit and saving."
+- **The database is not changed.** No new table, no new column, nothing to migrate. The app already stores the Payment-Wise Collection data.
+
+**What the Super admin does after the publish**
+
+1. Refresh the page. Open Set Targets → Set RSO Incentive and choose October 2026.
+2. Press **Edit**. In the section "Kitty on bill" the form now has "Min bill ÷ SLS" where "Min Kitty share %" and "Bill value from" were. Check that it shows **2**.
+3. Set **Rule** to **On**, if bills are to be paid. A rule that is Off pays no bill.
+4. Look at the table "Which rate a bill gets" and set its rows as wanted.
+5. Press **Save incentive**. Until this save October stays on the old rule.
+
+Pressing Edit already shows "Unsaved changes" on such a month, before anything is typed: the form has moved the rule to the new one, and saving stores it. Cancel leaves the saved rule as it was. Any save by a Super admin moves the month, also a save made for another part of the page. An Admin's save does not move it.
+
+The steps in full are in `docs/deploy/PUBLISH_STEPS_2026-10-10b.md`.
+
+**What the screens show after that save**
+
+- **Set RSO Incentive:** the rule's sentence reads "A bill earns a flat amount when its invoice amount is 2 times the SLS amount paid on it, or more." The tile on top reads "Bill ≥ 2 × SLS" under On. The note about the old method is gone.
+- **Incentive (₹):** the Kitty on bill line reads, for example, "3 bills at 2 times the SLS amount or more · Gold Plain 3 bills ₹75". In the "Bill-wise list" a bill reads "bill ₹84,930 · SLS ₹40,000 (2.12 times) · Gold Plain → Gold Plain", with ₹25 beside it.
+- **An Admin** sees the section as text, as before.
+
+**A page left open from before the publish**
+
+- **Set RSO Incentive:** once a month is saved on the new rule, a save from such an old page is refused with "Load the saved configuration before saving." Nothing is saved. Refresh the page and save again.
+- **Incentive (₹):** an old page shows a month on the new rule with the old words until it is refreshed. The rupees on it are right.
+
+**Decided while building and not asked of the owner** (batch 27, fourth round, has the list): a saved rule stays on the old rule until a Super admin saves it again; the "2" is a field on the screen; a bill's amounts are added up over all its payment rows, and a bill with a missing invoice amount is left out; the items and the RSOs of a bill always come from its sale lines.
+
+**Not checked yet**
+
+- Anything on the live system. The ten report rows are all that was seen of real data, as a picture.
+- Whether the payment row and the sale lines of every bill are stored in the app, for every showroom and day, and whether the invoice number is written the same way in both.
+- The items and the RSOs of the ten bills. They are read from the sale lines, not from the payment report.
+- The phone app, as before.
+
+Sources: `backend/src/services/targets.service.js` (the read of the payment rows with the sale lines, the check of the saved rule, the refusal of an old page, what the payout carries), `web/src/pages/targets/SetRsoIncentive.jsx` and `rsoIncentiveModel.js` (the form, the two notes and what Edit does), `web/src/pages/targets/targetEditorModel.js` (the Incentive page words and the CSV note). The rules in full: `docs/target-vs-achievement.md` §5c, "Kitty on bill by upsell". Owner decisions: `OWNER_DECISIONS_2026-09-14.md`, batch 27, fourth round.

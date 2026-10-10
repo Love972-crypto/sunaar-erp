@@ -246,13 +246,19 @@ saved plan, and that Finalize needs one (the sub-block before "Tag bonus
 wording" below). A third round followed on the morning of 10-Oct-2026: what
 the Kitty on bill share is measured against became a choice saved with the
 month's rule ("Bill value from" under "Kitty on bill" below; the text says
-"third round"). Status when this block was last changed (10-Oct-2026): the
-rules of the two 9-Oct rounds were published by the owner on the evening of
-9-Oct-2026 (commit `86e945a`). The third round is implemented and not
-published; its local checks are recorded in the implementation log (entry of
-10-Oct-2026). Nothing here was checked on real data by a query: the only
-real figures seen are two printed invoices and one row of the sales report
-that the owner sent (batch 27, third round).
+"third round"). A fourth round followed at midday on 10-Oct-2026: which bill
+earns the Kitty on bill amount was redefined ("Kitty on bill by upsell"
+below; the text says "fourth round"). Status when this block was last changed
+(10-Oct-2026, afternoon): the rules of the two 9-Oct rounds were published by
+the owner on the evening of 9-Oct-2026 (commit `86e945a`). The third round
+was committed and pushed by the owner at about midday on 10-Oct-2026 (commit
+`5c6769d`); its local checks are recorded in the implementation log (entry of
+10 October 2026). The fourth round is implemented and not published; its
+local checks are the lead's to record in the implementation log (entry of 10
+October 2026, afternoon). Nothing here was checked on real data by a query:
+the only real figures seen are two printed invoices and one row of the sales
+report (batch 27, third round) and ten rows of the Payment-Wise Collection
+report (fourth round), all sent by the owner.
 
 *The plan's ladders (values typed for October 2026):*
 - **Kitty** (slab on gross achievement %, paid on net, as before):
@@ -276,6 +282,12 @@ that the owner sent (batch 27, third round).
   sold on it (owner, second round); what the bill value is measured on is
   the month's "Bill value from", MRP with tax or final sale price with tax
   (owner, third round)
+  - **Fourth round (owner 10-Oct-2026 midday):** which bill qualifies was
+    redefined. A rule saved on the form of this round pays when the bill's
+    invoice amount is at least 2 times the SLS amount paid on it ("Kitty on
+    bill by upsell" below). "50% of the bill value" and "Bill value from"
+    stay only for a rule saved before that, until a Super admin saves it
+    again. The three amounts and the equal sharing are unchanged.
 - **The flat Kitty collection incentive stops from October 2026** (owner,
   second round). It is not in the plan. Nothing in the code decides this: its
   two slab rows (90%→1000 · 100%→1500) are removed when the October plan is
@@ -323,6 +335,23 @@ that the owner sent (batch 27, third round).
 **Kitty on bill:** the month's rule is stored whole in
 `targets.incentive_settings.kitty_bill`. No rule saved, or a rule that is Off,
 means no such head and no extra read.
+- **Two methods (owner 10-Oct-2026 midday, fourth round of batch 27):** which
+  bill qualifies was redefined, and the stored rule says which method it is
+  on.
+  - A rule that names `method: "sls_upsell"` is **by upsell**: the bill's
+    invoice amount is at least the rule's `min_multiple` times the SLS amount
+    paid on it, both read from the Payment-Wise Collection data. It is
+    described under "Kitty on bill by upsell" below, and it is the only
+    method the form of Set RSO Incentive offers now.
+  - A rule stored **without** `method` is on the **discount share**, the
+    method released on 9 and 10-Oct-2026: Kitty (SLS discount + Draw
+    discount) at the rule's share of the bill value or more. Every rule
+    saved before the fourth round is such a rule. It is read, checked,
+    compared, paid and shown exactly as before until a Super admin saves the
+    rule again. Nothing is migrated, so a release moves no saved month.
+  - The bullets that follow, down to "A failed read is never ₹0", describe
+    the **discount share**. Three of them hold on both methods as they stand:
+    "Which amount", "Who gets it" with its rounding, and "Split bills".
 - **A bill** = every sale line in `sales.transactions` with the same showroom
   and `invno`, with `sale_date` in the month. The showroom is `_branch_id`, or
   the trimmed upper-case `code` where a line has no branch. Lines with a blank
@@ -336,7 +365,10 @@ means no such head and no extra read.
 - **"Bill value from" (owner 10-Oct-2026, third round of batch 27):** what
   the month's "Min Kitty share %" is a share of is saved with the rule, as its
   key `base`. Like the rest of the rule it is per month and a Super admin's
-  alone.
+  alone. (Fourth round: the edit form no longer offers this field or "Min
+  Kitty share %". This bullet stands for a rule that is stored on the
+  discount share. Its "Pre-fill" line is replaced: see "On Set RSO Incentive"
+  under "Kitty on bill by upsell".)
   - `mrp_with_tax` — the bill's **MRP with tax**: the price before discounts
     (the sales report's column MRPWITHTAX, `sales.transactions.mrpwithtax`).
     On the screen: "MRP with tax".
@@ -391,12 +423,17 @@ means no such head and no extra read.
 - **The bill qualifies** when Kitty amount > 0, bill value > 0, and
   Kitty amount × 100 ≥ bill value × the month's "Min Kitty share %". The
   comparison is made in SQL on exact (NUMERIC) values, so a bill at exactly
-  the share qualifies: ₹12,345.67 of ₹24,691.34 at 50%.
+  the share qualifies: ₹12,345.67 of ₹24,691.34 at 50%. (Discount share
+  only. By upsell, fourth round, the test is on the bill's invoice amount and
+  the SLS amount paid on it: see "The test" under "Kitty on bill by upsell".)
 - **Owner's example at 50%:** a ₹1,00,000 bill with Gold Plain ₹20,000,
   Diamond ₹40,000 and Antique ₹40,000. SLS ₹1,000 + Draw ₹5,000 = ₹6,000 → no.
   SLS ₹1,000 + Draw ₹60,000 = ₹61,000 → yes. (Given on the final sale price.
   On "MRP with tax", third round, the same bill is measured against its MRP,
-  which is higher by the discount, so it needs more Kitty to qualify.)
+  which is higher by the discount, so it needs more Kitty to qualify.) (It
+  is the owner's example of 9-Oct-2026, for the discount share. The owner's
+  example of the fourth round, an SLS of 50,000 on a bill of 1,00,000 or
+  more, is under "Kitty on bill by upsell".)
 - **The two choices on the same bills (third round).** Rule On, 50%, ₹25 /
   ₹50 / ₹100, the October table, one RSO. Each line is given as MRP with tax
   / final sale price with tax, then its discounts. The first two are the two
@@ -478,6 +515,8 @@ means no such head and no extra read.
 - **Returns:** a piece returned in the same month takes its value and its
   Kitty back out of the bill; a bill returned in full earns nothing. A return
   in a later month does not take back an amount of an earlier month.
+  (Discount share. By upsell, fourth round: "Returns" under "Kitty on bill by
+  upsell".)
 - **Split bills** are not detected (owner: ignore).
 - **In the payout:** a head `kitty_bill` ("Kitty on bill") on every RSO row of
   a month whose rule is On; with no bill it reads "no qualifying bill". It is
@@ -498,7 +537,11 @@ means no such head and no extra read.
     each with `rate` (the bill's full amount), `rsos` (how many RSOs share it,
     present only when more than 1) and `amount` (this RSO's part);
     `list_more` counts the bills not listed, and the head still pays every
-    one of them.
+    one of them;
+  - a month **by upsell** (fourth round) has the same head with `method` and
+    `min_multiple` in the place of `min_share_pct` and `base`, and other
+    figures on its list rows: see "In the payout" under "Kitty on bill by
+    upsell".
 - **On Incentive (₹):** the head's line reads, for example, "3 bills with
   Kitty at 50% or more of the bill · Diamond 1 bill ₹100 · Antique 1 bill ₹50
   · Gold Plain 1 bill ₹12.50": the RSO's own rupees for each rate, never
@@ -506,7 +549,11 @@ means no such head and no extra read.
   2 RSOs" and its amount is the RSO's part. The head keeps its paise on its
   own line, in "Incentive by head" and in a showroom's split. A person's
   total, a showroom's total, the grand total and every amount in the CSV are
-  in whole rupees, as before, so a part of ₹12.50 reads 13 in the file.
+  in whole rupees, as before, so a part of ₹12.50 reads 13 in the file. (The
+  example line is a month on the discount share. By upsell, fourth round, the
+  line and the rows read differently: "On Incentive (₹)" under "Kitty on bill
+  by upsell". The split wording, the paise and the whole rupees of the totals
+  and the CSV are the same.)
 - **Words on MRP (third round):** the pages word the head from the head. With
   `base: "mrp_with_tax"` the line reads "3 bills with Kitty at 50% or more of
   the MRP · ...", a row of the Bill-wise list reads "MRP ₹80,336 · Kitty
@@ -525,13 +572,231 @@ means no such head and no extra read.
   of the bill's MRP (with tax)." or "... of the bill's final sale price (with
   tax)."; the summary tile reads "≥ 50% of MRP" or "≥ 50% of final price".
   The help "How Kitty on bill works" names the two report columns once and
-  works the owner's draw bill on both choices.
+  works the owner's draw bill on both choices. (Fourth round: this was the
+  form released on the morning of 10-Oct-2026. The edit form now has "Min
+  bill ÷ SLS" in the place of both fields, and the help is rewritten. A rule
+  that is stored on the discount share still shows these two values, its
+  sentence and its tile caption, as text: see "On Set RSO Incentive" under
+  "Kitty on bill by upsell".)
 - **Reads:** with the rule On the payout makes one more read, of the month's
   sale lines. For a viewer who sees one showroom only, it also reads the
   month's whole RSO roster. With no rule, or the rule Off, neither is read.
+  (Discount share. By upsell, fourth round, the one read takes the month's
+  payment rows and its sale lines together: "Reads" under "Kitty on bill by
+  upsell".)
 - **A failed read is never ₹0** (batch 19): the sale lines are a required
   source (`kitty_bills`, "Kitty on bill (sale lines)"). If they cannot be
-  read, the payout is refused with 409 `INCENTIVE_UNAVAILABLE`.
+  read, the payout is refused with 409 `INCENTIVE_UNAVAILABLE`. (Discount
+  share. By upsell, fourth round, the source is `kitty_bill_upsell`.)
+
+**Kitty on bill by upsell (owner 10-Oct-2026 midday, fourth round of batch
+27):** the owner redefined which bill earns the flat amount: "agar 50000 sls
+value h or invoice amount 100000 ya usse jayda h to hum usko 25,50,100 wala
+incenitve denge". A sale bill qualifies when its **invoice amount** is at
+least the month's "Min bill ÷ SLS" times the **SLS amount paid on it**; the
+owner's value is 2. It goes the opposite way to the discount share above and
+looks at a different amount: the SLS *payment* in the Payment-Wise Collection
+data, not the SLS and Draw *discount* columns of the sale lines. What a
+qualifying bill earns, and who gets it, did not change.
+- **The rule on this method.** The stored rule names `method: "sls_upsell"`
+  and holds `min_multiple`, a number above 0, where a discount-share rule
+  holds `min_share_pct` and `base`. Its other keys are the same: `enabled`,
+  `amount_gold_plain`, `amount_antique`, `amount_diamond`, `mix` and
+  `others_as`. It has no `min_share_pct` and no `base`. On the screen
+  `min_multiple` is "Min bill ÷ SLS".
+- **A rule stored without `method` stays on the discount share** until a
+  Super admin saves the rule again. Every rule saved before the fourth round
+  is such a rule. Nothing is migrated, and no release moves a saved month.
+  A Super admin's form on Set RSO Incentive offers only the upsell method,
+  so a Super admin's save is what moves a month ("On Set RSO Incentive"
+  below). An Admin's save never moves it.
+- **Where each amount comes from.** Both come from `payments.collections`,
+  the rows the payments sync stores from the Payment-Wise Collection
+  procedure (the report of that name on the Reports page reads the same
+  procedure). The invoice amount is its column Invoice_Amt (`invoice_amt`).
+  The SLS amount is its column SLS (`sls`): what was paid on the bill by SLS.
+  Neither is read from the sale lines.
+- **A bill on the payment side** = the payment rows of one showroom and one
+  bill number whose `invoice_date` is in the month. The showroom is
+  `_branch_id`, or the trimmed upper-case `code` where a row has no branch,
+  the same fallback the sale lines use. The bill number is
+  `BTRIM(invoice_no)`; rows with a blank one take no part.
+- **The sums over the payment rows.** A bill can have more than one payment
+  row. Invoice amount = `SUM(invoice_amt)`. SLS amount =
+  `SUM(COALESCE(sls, 0))`. A return row counts as the data gives it. The
+  bill's date is the earliest `invoice_date` of its rows.
+- **A missing invoice amount (the NULL rule).** A bill with ANY payment row
+  whose `invoice_amt` is NULL is left out whole. A missing figure is never
+  read as 0. A blank `sls` on a row is 0: nothing was paid by SLS on that
+  row.
+- **The test,** made in SQL on exact (NUMERIC) values: SLS amount > 0, and
+  invoice amount > 0, and invoice amount ≥ SLS amount × `min_multiple`. A
+  bill with no SLS on it never qualifies, whatever its amount. A bill at
+  exactly the multiple qualifies (₹1,00,000 on an SLS of ₹50,000 at 2); one
+  paisa short does not (₹99,999.99). The multiple reaches the statement as a
+  bound parameter; no text of the rule is placed into SQL. Two more things
+  must hold on the sale side before the bill is returned, both below: it has
+  a seller, and its sale value is above 0.
+- **The join to the sale lines.** The payment rows say WHETHER a bill
+  qualifies; its sale lines say what was sold on it and by whom. The sale
+  side is the lines of `sales.transactions` with `sale_date` in the month and
+  a non-blank `invno`, grouped by the same showroom key and `BTRIM(invno)`,
+  and read the way the discount-share reader reads them on the final sale
+  price. Line value =
+  `CASE WHEN qty < 0 THEN -ABS(COALESCE(finalsalepricewithtax, 0)) ELSE COALESCE(finalsalepricewithtax, 0) END`.
+  A main category is on the bill when its line values add up to more than 0,
+  and a seller is an emp code whose line values add up to more than 0. The
+  bill's sale value is the sum of all its line values. The two sides are
+  joined on the showroom key and the bill number. `mrpwithtax`, `slsdisc` and
+  `drawdisc` are not read on this method, and neither is the payment report's
+  Rso_name.
+  - The showroom key must be the same on both sides. A payment row with no
+    `_branch_id` meets only sale lines that have none either, under the same
+    code. A bill whose two sides resolved differently does not meet
+    (builder's reading, batch 27 B25; no test pins that mixed case).
+  - The same bill number in another showroom, or in the next month, is a
+    separate bill.
+- **A bill without sale lines.** A bill that qualifies on its payment rows
+  but has no sale line in the month, or whose lines carry no emp code with a
+  value above 0, has no category and no RSO. The read does not return it: it
+  pays nobody, stands in no list, and nothing counts such bills.
+- **A bill on which nothing was sold.** A bill whose sale value is 0 or less
+  is left out the same way: every piece on it came back in the month. The
+  discount share has always left such a bill out (on the final sale price
+  its bill value is this same sum, and it must be above 0). The condition was
+  kept here on the review of this round and was not asked of the owner by
+  itself. Without it a piece that came back on a line under another name
+  than its seller's, or under none, would leave the seller on a bill with no
+  category, paid at the Gold Plain rate.
+- **After the read nothing differs from the discount share.** "Which
+  amount" (the mix table, "Others items"), "Who gets it" (the equal split
+  between the bill's RSOs on the month's whole roster, the rounding) and
+  "Split bills" above apply as they stand. The head is on every RSO row of a
+  month whose rule is On, and the scorecard payout % scales it.
+- **Returns.** On the payment side a return counts only as a payment row of
+  the same bill number gives it (the sums above). On the sale side a return
+  line (`qty < 0`) counts negative. So a category or a seller whose pieces on
+  the bill all came back is not on it, and a bill returned in full in the
+  month has a sale value of 0 and pays nobody, whoever the return line names.
+  A bill only PART of which came back is still tested and shown on its
+  invoice amount, as its payment rows give it: the sale lines do not reduce
+  that amount. How a return shows in the real payment rows has not been seen
+  (batch 27, fourth round, still open).
+- **In the payout:** the head `kitty_bill` of a month by upsell carries
+  `bills`, then `method: "sls_upsell"` and `min_multiple` where the
+  discount-share head carries `min_share_pct` (and `base`), then `counts`,
+  `amounts`, `pay`, `total`, `list` and, only above 100 bills, `list_more`,
+  each as described above. A list row carries `invno`, `showroom`, `date`,
+  `bill_value` (here the invoice amount), `sls_amount`, `multiple`, `mix`,
+  `paid_as`, `rate`, `rsos` (only when more than 1) and `amount`. `multiple`
+  is invoice amount ÷ SLS amount cut to 2 decimals and never rounded:
+  ₹1,15,179 on ₹48,000 reads 2.39. The head has no `min_share_pct` and no
+  `base`, and its rows have no `kitty_amount` and no `share_pct`. The head of
+  a month on the discount share is exactly the head it was.
+- **On Incentive (₹):** the pages word the head from the head. With
+  `method: "sls_upsell"` the line reads "3 bills at 2 times the SLS amount or
+  more · Gold Plain 3 bills ₹75", and a row of the Bill-wise list reads "bill
+  ₹84,930 · SLS ₹40,000 (2.12 times) · Gold Plain → Gold Plain"; a shared
+  bill adds "· ₹25 split between 2 RSOs", as before. The CSV's note reads "A
+  flat amount for each sale bill whose invoice amount is 2 times the SLS
+  amount paid on it or more (Payment-Wise Collection), shared equally between
+  the RSOs who sold on the bill." A head without `method` keeps the words it
+  had, with `base` or without it. A page left open from before the release
+  words an upsell month with the old words until it is reloaded; the rupees
+  on it are right.
+- **On Set RSO Incentive:** the edit form of the card "Rule and amounts" has
+  six fields: Rule, "Min bill ÷ SLS" (help line "Invoice amount ÷ SLS paid"),
+  Gold Plain bill ₹, Antique bill ₹, Diamond bill ₹ and Others items. "Min
+  Kitty share %" and "Bill value from" are not in the form any more.
+  - Read mode shows what is STORED. A rule by upsell reads "A bill earns a
+    flat amount when its invoice amount is 2 times the SLS amount paid on it,
+    or more.", and the summary tile reads "Bill ≥ 2 × SLS" under On. A rule
+    still on the discount share reads exactly as before (its sentence, "Min
+    Kitty share %", "Bill value from", its tile caption), under the note
+    "This month's rule is still on the old method (Kitty discount as a share
+    of the bill). A Super admin moves it to the new method by opening Edit
+    and saving."
+  - When a Super admin presses Edit on such a month, the draft becomes a rule
+    by upsell: On or Off, the three amounts, the mix table and "Others items"
+    are kept, and "Min bill ÷ SLS" is 2. The section counts as edited from
+    that moment, and the note reads "Saving moves this month's rule to the
+    new method: the bill must be at least "Min bill ÷ SLS" times the SLS
+    amount paid on it." Save stores the new method; Cancel leaves the stored
+    rule as it was. A Super admin's save always sends a rule by upsell, so
+    any save of theirs moves such a month, also one made for another section
+    of the page.
+  - An Admin sees the section as text, and the draft keeps the rule exactly
+    as it was loaded, on either method. An Admin's save leaves it unchanged.
+  - The pre-fill of a month with no rule at all (Super admin only) is the
+    upsell method: the rule Off, "Min bill ÷ SLS" 2, ₹25 / ₹50 / ₹100, the
+    October table and Others not counted. It replaces the "MRP with tax"
+    pre-fill of the third round. An untouched pre-fill is still saved as "no
+    rule", and the payout never reads it.
+  - The help "How Kitty on bill works" is rewritten for the upsell method,
+    with two of the owner's rows as its example, and says that the RSOs of a
+    bill come from its sale lines, "not from the report's Rso_name column".
+    It explains the upsell method in every month. For a month whose stored
+    rule is still on the discount share it says so in its first line while
+    the section is shown as text: "This explains the new method. This month's
+    rule is still on the old one (see the note above)."
+- **Reads:** with the rule On and by upsell the payout makes ONE read that
+  takes the month's payment rows and its sale lines together; for a viewer
+  who sees one showroom only, it also reads the month's whole RSO roster, as
+  before. It does not send the discount-share statement. A month on the
+  discount share sends the statements it sent before and reads nothing from
+  the payment rows. With no rule, or the rule Off, neither is read.
+- **A failed read is never ₹0** (batch 19): the read is a required source of
+  its own, `kitty_bill_upsell`, "Kitty on bill (payment-wise collection and
+  sale lines)". If it fails, a missing `payments.collections` included, the
+  payout is refused with 409 `INCENTIVE_UNAVAILABLE` and the message names
+  the source. A stored rule whose `method` is anything but `sls_upsell`
+  cannot come from a save; the payout refuses the same way rather than pay
+  on a guess.
+- **How recent the payment rows are is not checked.** The payout reads what
+  the payments sync has stored. A bill whose payment row is not stored yet is
+  simply absent, and nothing on the page says so.
+- **The owner's ten rows** (showroom CHK, 2-Oct-2026, from the Payment-Wise
+  Collection report; the only real figures seen for this method), at "Min
+  bill ÷ SLS" 2. "Twice the SLS" and "Bill ÷ SLS" are worked out here; the
+  rest is as the report showed it.
+
+  | Invoice_No | Rso_name in the report | Invoice_Amt | SLS | Twice the SLS | Bill ÷ SLS | Result |
+  |---|---|---|---|---|---|---|
+  | 6851 | RENU VERMA-177 | 84,930 | 40,000 | 80,000 | 2.12 | qualifies |
+  | 6874 | KABITA ROY-194 | 54,321 | 54,321 | 1,08,642 | 1.00 | no |
+  | 6875 | KABITA ROY-194 | 47,554 | 47,554 | 95,108 | 1.00 | no |
+  | 6877 | MONIKA MEHTA-164 | 3,85,451 | 32,000 | 64,000 | 12.04 | qualifies |
+  | 6881 | RENU VERMA-177 | 62,254 | 62,254 | 1,24,508 | 1.00 | no |
+  | 6887 | RENU VERMA-177 | 2,99,681 | 54,000 | 1,08,000 | 5.54 | qualifies |
+  | 6892 | ASHOK KUMAR-175 | 1,15,179 | 48,000 | 96,000 | 2.39 | qualifies |
+  | 6894 | RENU VERMA-177 | 1,19,284 | 16,000 | 32,000 | 7.45 | qualifies |
+  | 6895 | RAHUL-159 | 1,20,522 | 1,20,000 | 2,40,000 | 1.00 | no |
+  | 6911 | POONAM-158 | 82,489 | 40,000 | 80,000 | 2.06 | qualifies |
+
+  Six of the ten qualify. What each of them earns, and for whom, is read
+  from its sale lines, which were not seen. Taken the way the tests take
+  them, with one Gold Plain line sold by the RSO the report names, each
+  earns ₹25: RSO 177 has three bills and ₹75; RSOs 164, 175 and 158 have one
+  bill and ₹25 each; RSOs 194 and 159 have a head with no bill. With "Min
+  bill ÷ SLS" at 3 only 6877, 6887 and 6894 qualify.
+- **More worked rows** (made-up figures, the acceptance examples of this
+  round; "Min bill ÷ SLS" 2, the October amounts and table):
+  - Two payment rows on one bill, ₹1,00,000 with SLS ₹40,000 and −₹30,000
+    with no SLS: ₹70,000 on ₹40,000, 1.75 → no. With −₹10,000 in the place
+    of −₹30,000: ₹90,000 on ₹40,000, 2.25 → qualifies.
+  - No SLS on any row of the bill (0 or blank) → never.
+  - A row whose `invoice_amt` is NULL → the bill is left out.
+  - No sale line in the month, or sale lines with no emp code → nobody.
+  - Every piece of the bill returned in the month, so that its sale lines add
+    up to 0, whichever name the return line carries → nobody. A bill returned
+    in part → still tested on its invoice amount as the payment rows give it.
+  - Two RSOs on the bill's sale lines → ₹12.50 each (`rsos: 2`); a Floor
+    Manager and one RSO → the RSO gets the full ₹25.
+  - A Gold Plain line and a Diamond line → Gold Plain + Diamond in the
+    October table → ₹25; a Diamond-only bill → ₹100.
+  - The owner's draw bill of the third round, by the figures printed on its
+    invoice: invoice amount ₹10,336, SLS paid ₹10,000 → 1.03 → no. On the
+    discount share it qualified.
 
 **Kitty on bill is Super admin only (owner 9-Oct-2026):** only a user whose
 role is exactly `super_admin` may create, change, switch on or off, or clear
@@ -548,6 +813,16 @@ this section as text.
   that returns the rule as it was loaded keeps the stored rule exactly,
   whether or not it has the key; nothing is added to it. Last month's rule
   travels to the next month with its base.
+- The rule's `method` and `min_multiple` (fourth round) are part of the rule
+  too. An admin's save that returns the rule as it was loaded keeps the
+  stored rule exactly, on either method. Two rules are the same only when
+  they are on the same method and agree on that method's figures. So an
+  admin's save that carries a rule by upsell while the month's effective
+  rule is on the discount share, or one with another `min_multiple`, is
+  refused (403). A rule sent without `method` while the effective rule is by
+  upsell is refused earlier, as a page that was not loaded (422, see "Saved
+  per month" below), whoever sends it. Last month's rule travels to the next
+  month whole, with its method.
 - No role was renamed or added.
 
 **Reading the month's plan is for Super admin and Admin only (owner
@@ -561,7 +836,9 @@ login included.
   `GET /api/targets/incentive-payout`: its own row, or its showroom's rows. A
   payout row still carries what explains the pay on it: the slab % paid on
   each head, and on the Kitty on bill head the month's minimum share and its
-  three amounts.
+  three amounts. (Fourth round: in a month by upsell the head carries the
+  month's minimum multiple in the place of the share, and each listed bill
+  its invoice amount and the SLS amount paid on it.)
 - Not asked and not changed: the Showroom Manager / Floor Manager / Other
   Staff plan (`GET /api/targets/staff-incentive`) and the scorecard
   (`GET /api/targets/scoring`) still answer every login that may view targets.
@@ -595,6 +872,25 @@ login included.
   never put back on the final sale price by accident. While the effective
   rule is on the final sale price, or has no key, it is accepted. A change of
   `base` is in the audit record like any other change of the rule.
+- **Fourth round, the rule's `method`:** no new column, no new table and no
+  migration. `method` and `min_multiple` are inside `kitty_bill`, and
+  `payments.collections` is an existing table
+  (`backend/db/payments-schema.sql`) that the payments sync already fills.
+  The save checks the rule before anything is written (400
+  `INVALID_TARGET_INPUT`, naming the field): a
+  `method` that is sent must be exactly `sls_upsell`; with it `min_multiple`
+  must be a number above 0, the three amounts, `mix` and `others_as` are
+  checked as before, and `min_share_pct` and `base` are neither asked for
+  nor stored. A rule sent WITHOUT `method` is a discount-share rule, checked
+  and stored exactly as before. `GET` returns the rule as it is stored. A
+  page loaded before this release does not know the method and sends the
+  rule without it. While the month's effective rule (its own, else last
+  month's when that fallback applies) is by upsell, that save is refused
+  with 422 `CONFIG_NOT_LOADED`, for every role, before the 403 and with
+  nothing written, so a month is never put back on the discount share by
+  accident. A Super admin's rule by upsell moves a month off the discount
+  share from either base. The rule is stored whole in the audited state, so
+  a change of method, or of the multiple alone, is in the audit record.
 
 **A month's plan is "saved" only when it has rows of its own, and Finalize
 needs a saved plan (owner 9-Oct-2026, second round, "Dono kar do"):**

@@ -1,10 +1,54 @@
 # RSO incentive ka naya plan (October 2026): kaam kahan tak pahuncha
 
-**Aakhri update:** 10-Oct-2026, 11:06 IST
+**Aakhri update:** 10-Oct-2026, 14:48 IST
 
-**Haalat: TAYAAR.** Teesra daur poora ho gaya: code, saari jaanch aur documents. Ab aap `docs/deploy/PUBLISH_STEPS_2026-10-10.md` ke steps se publish kar sakte hain. AI ne koi commit, push ya publish nahi kiya hai.
+**Haalat: TAYAAR.** Chautha daur poora ho gaya: code, saari jaanch aur documents. Ab aap `docs/deploy/PUBLISH_STEPS_2026-10-10b.md` ke steps se publish kar sakte hain. AI ne koi commit, push ya publish nahi kiya hai.
 
-**Time:** 11:06 par poora hua (11:30 kaha tha). Beech me 9:00 se 9:22 tak internet gaya tha.
+**Time:** 14:48 par poora hua (4:30 kaha tha).
+
+## Chautha daur (10-Oct dopahar): "Kitty on bill" ab SLS ke upsell par
+
+Aapne Payment-Wise Collection ki report dikha kar kaha: "EK ISSUE MILA H HAME. SLS KO LEKE HAME CHNAGE KRNA HOGA" aur "50000 ka sls h to 100000 ya usse jyada ka bill amount hona chaiye".
+
+**Naya niyam:** bill ka amount (Invoice_Amt), us bill par SLS se bhare gaye paise ke **double ya usse zyada** ho, tab ₹25 / ₹50 / ₹100. Dono rakam Payment-Wise Collection se. Category (Gold Plain / Diamond / Antique) aur RSO tag-wise sales se, usi invoice number se. Ek bill par kai RSO hon to barabar batwara: wahi.
+
+| Invoice | Bill amount | SLS | Milega? |
+|---|---|---|---|
+| 6851 | 84,930 | 40,000 | Haan |
+| 6874 | 54,321 | 54,321 | Nahi |
+| 6877 | 3,85,451 | 32,000 | Haan |
+| 6895 | 1,20,522 | 1,20,000 | Nahi |
+| 6911 | 82,489 | 40,000 | Haan |
+
+- Ye kal wale tareeke ka ulta hai (kal: discount bill ka 50% ya zyada). Subah wala draw bill ab nahi ginega.
+- Screen par "Min Kitty share %" aur "Bill value from" ki jagah ek khana: **"Min bill ÷ SLS" = 2**.
+- Publish ke baad ek baar Edit → Save karna hoga, tab October naye tareeke par aayega.
+
+**Publish ke baad aapko ye karna hai (Super admin):** Set RSO Incentive → October 2026 → Edit → "Min bill ÷ SLS" me 2 dekh lena → Rule **On** → "Which rate a bill gets" ki teen line dekh lena → **Save incentive**. Is Save tak October purane tareeke par hi chalta hai.
+
+### Aakhri jaanch ke nateeje (laptop par, nakli data par; 14:35 se 14:45)
+
+| Jaanch | Nateeja |
+|---|---|
+| Server ke test | 1,624 paas, 0 fail. 303 test chale hi nahi (unhe laptop par test database chahiye); unme se is kaam wali 4 file alag tareeke se chalayi: wahi 5 purani kami, koi nayi nahi |
+| Web ke test | 955 me 955 paas |
+| Build | Theek |
+| Browser ke test | 7 me 7 screen paas |
+| Purane mahino ka hisaab purane code se | 16 me 16 barabar (1,276 check) |
+| Naye niyam | 4,683 check paas, 0 fail. Aapki 10 line isme hain |
+
+**Asli data par kuch nahi chala.** Asli data me se sirf aapki bheji report ki 10 line dekhi gayi hain.
+
+### Do baatein jo jaise hain waise rakhi hain (sirf jaankari)
+
+- Jo bill usi mahine me **poora wapas** ho jaye, us par paisa nahi banta. Par jis bill ka **ek hissa** wapas ho, wo apne poore bill amount par hi dekha jata hai (Payment-Wise Collection me wapsi se bill amount nahi ghat-ta).
+- Jis bill par SLS hai par uski sales wali line app me nahi mili, us par kisi ko paisa nahi milta aur wo kisi list me nahi dikhta.
+
+---
+
+## Teesra daur (10-Oct subah): publish ho chuka hai
+
+Ye daur 11:06 par poora hua tha aur aapne ise publish kar diya hai (commit `5c6769d`).
 
 ## Teesra daur (10-Oct): "Kitty on bill" me option: MRPWITHTAX ya FINALSALEPRICEWITHTAX
 

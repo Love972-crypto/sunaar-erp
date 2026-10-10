@@ -30,7 +30,8 @@
    Super admin and as an admin: every name of the threshold follows "Slab
    picked by", a month with no rule opens switched Off and pre-filled, the PUT
    body carries both slabBasis heads and the complete rule with numbers as
-   numbers, a blank share blocks the save, and an admin's save returns the rule
+   numbers, a blank figure the rule needs (its share then, its multiple since
+   10-Oct-2026 midday) blocks the save, and an admin's save returns the rule
    exactly as it was loaded (null stays null). The mock refuses what the API
    refuses: 422 for a dropped key, 403 for an admin's changed rule. The payout
    shows the showroom-share line, the bill-wise list, and Kitty on bill in the
@@ -56,30 +57,53 @@
    head" and in a showroom's split, on the RSO tab and on a staff tab, paints
    a fill of its own colour: the reader of that paint is itself checked
    against a tone that names no token, which is what was released.
-   Owner 10-Oct-2026 (spec section 12): the "Kitty on bill" rule says what
-   its minimum share is a share of, the bill's MRP with tax or its final sale
-   price with tax ("Bill value from", saved with the rule, a Super admin's
-   alone). A rule stored without the choice reads "Final price with tax" with
-   the final-price sentence and tile caption; the select lists "MRP with tax"
-   and then "Final price with tax"; choosing the other one changes the words,
-   and the PUT body carries it; a rule stored on MRP opens on the MRP words; a
-   month with no rule is pre-filled on MRP; an admin sees the choice as text
-   and returns the rule exactly as it was loaded, with or without the key.
-   The mock refuses what the API refuses there too (422 for a rule sent
-   without the choice to a month on MRP, 400 for a choice it does not know).
-   The "Rule and amounts" card, seven fields now, is measured field by field
-   at 1920 / 1440 / 768 / 390 / 360 and at the rest of the ladder (1280 /
-   1024 / 430), in Edit and as text: one top and one height per row, a
-   visible one-line label on every field, each help line under its own
-   control, the new field in one cell and never across the row, neither
-   option cut off in the closed select, nothing past the card, one column at
-   360, and at 1920 the rows [Rule | Min Kitty share % | Bill value from]
-   [Gold Plain | Antique | Diamond] [Others items]. That measuring code is
-   checked against four planted defects as well. What the summary tile does
-   with its longer caption is measured too, and kept in the report. On
-   Incentive (₹) a month on MRP says so in the summary line, on each bill row
-   ("MRP ₹80,336 · Kitty ₹70,000 (87.13%) · …", the owner's draw bill) and in
-   the CSV note, while every payout without the key keeps the released words.
+   Owner 10-Oct-2026 morning (spec section 12): the rule said what its
+   minimum share is a share of, the bill's MRP with tax or its final sale
+   price with tax ("Bill value from"). Since midday of that day this is the
+   OLD method: the form no longer offers it, and it is on the screen only as
+   the text of a rule that is still stored on it. That text stays pinned
+   here: a rule stored without the choice reads "Final price with tax" with
+   the final-price sentence and tile caption, one stored on MRP reads on MRP,
+   a rule with no share says which bill value the missing share is of, and
+   the tile's longest caption is measured. On Incentive (₹) a month on MRP
+   says so in the summary line, on each bill row ("MRP ₹80,336 · Kitty
+   ₹70,000 (87.13%) · …", the owner's draw bill) and in the CSV note, while
+   every payout without the key keeps the released words.
+   Owner 10-Oct-2026 midday (spec section 13): the rule is redefined. A bill
+   earns its flat amount when its INVOICE AMOUNT is at least "Min bill ÷ SLS"
+   times the SLS amount PAID on it, both from the Payment-Wise Collection
+   data. The form is the new method only, six fields: Rule, "Min bill ÷ SLS"
+   (where "Min Kitty share %" and "Bill value from" were), the three amounts
+   and Others items. As a Super admin: a month with no rule is pre-filled on
+   the new method with 2 and Off, and a save that leaves the section alone
+   sends null; a month stored on the new method reads its sentence, its
+   multiple as saved and "Bill ≥ n × SLS" on the tile, and a changed multiple
+   is sent as a rule of exactly the eight keys of 13.3; a month stored on the
+   old method (no base, on MRP, switched Off) reads as released under one
+   note, Edit turns the draft into a new-method rule (its switch, amounts,
+   rate table and Others choice kept, the multiple 2) under the other note
+   and marked edited, Cancel puts the stored rule back (also when the kept
+   draft comes back after six idle minutes with no configuration reply behind
+   it), and Save sends the new-method rule with neither min_share_pct nor
+   base, after which the section reads on the new method with no note. As an
+   Admin every stored shape is text, and a save returns the rule exactly as
+   it was loaded. The
+   mock answers as 13.3 says and is itself put to the test with requests the
+   page never sends: 400 for a method it does not know or a multiple that is
+   not above 0, 422 for a rule without a method to a month on the new method
+   (every role, before the 403), 403 for an Admin's changed rule, nothing
+   stored in any of them. The "Rule and amounts" card is measured field by
+   field in Edit at 1920 / 1440 / 1280 / 1024 / 768 / 430 / 390 / 360 (one
+   top and one height per row, a visible one-line label on every field, each
+   help line under its own control and on ONE line where the card has three
+   columns, a help or error line never moving a control off its neighbours'
+   line, nothing past the card, one column at 360, and at 1920 the rows
+   [Rule | Min bill ÷ SLS | Gold Plain] [Antique | Diamond | Others items]),
+   as text on both methods, and against six planted defects. On Incentive
+   (₹) a head on the new method (the owner's own bills 6851, 6887 and 6894
+   of RSO 177, and one bill shared by two RSOs) reads "… at 2 times the SLS
+   amount or more", "bill ₹84,930 · SLS ₹40,000 (2.12 times) · …" on each
+   bill row and names the Payment-Wise Collection in the CSV note.
    Evidence goes to helpers/evidenceDir.mjs
    (SUNAAR_QA_EVIDENCE_DIR; default: the canonical evidence folder).
    Run from the repo root against a local Vite server:
@@ -114,21 +138,46 @@ const seed = () => ({ source: 'saved', scheme: { status: 'draft' }, settings: { 
    carries slabBasis (both heads) and kittyBill (the rule, or null while the month never had one). Synthetic,
    with three special tags so the whole page reads in one screenshot. */
 const BILL_MIX = { gold_plain: 'gold_plain', diamond: 'diamond', antique: 'antique', 'gold_plain+diamond': 'gold_plain', 'diamond+antique': 'diamond', 'gold_plain+antique': 'antique', 'gold_plain+diamond+antique': 'antique' };
+/* A rule on the OLD method, as the code released until 10-Oct-2026 midday stored it: the Kitty discount (SLS +
+   Draw discount) at `min_share_pct` of the bill or more. It has no `method`, and no `base` unless a patch adds
+   one. */
 const billRule = (patch = {}) => ({ enabled: true, min_share_pct: 50, amount_gold_plain: 25, amount_antique: 50, amount_diamond: 100, mix: { ...BILL_MIX }, others_as: 'ignore', ...patch });
-/* Owner 10-Oct-2026 (spec section 12): the rule carries `base`, what its minimum share is a share of. billRule()
-   has no such key on purpose: it is a rule as the released code stored it, which is on the final sale price and
-   must read and be returned that way. The words below are the specification's (12.4), per base: the option's
-   label, the end of the rule sentence and the end of the summary tile's caption. */
+/* Owner 10-Oct-2026 morning (spec section 12): an old-method rule carries `base`, what its minimum share is a
+   share of. billRule() has no such key on purpose: it is a rule as the code before that stored it, which is on
+   the final sale price and must read and be returned that way. The words below are the specification's (12.4),
+   per base: the option's label, the end of the rule sentence and the end of the summary tile's caption. Since
+   midday they are on the screen only as the text of a rule that is still stored on the old method. */
 const BILL_BASE = {
     mrp_with_tax: { label: 'MRP with tax', of: "the bill's MRP (with tax)", tile: 'MRP' },
     final_price_with_tax: { label: 'Final price with tax', of: "the bill's final sale price (with tax)", tile: 'final price' } };
-const BILL_BASE_HELP = 'MRP: before discounts. Final: after.';
 const baseOf = (rule) => rule?.base ?? 'final_price_with_tax';
 const billRuleSentence = (share, base) => `A bill earns a flat amount when Kitty (SLS + Draw discount) is ${share}% or more of ${BILL_BASE[base].of}.`;
 const billShareNotSet = (base) => `A bill earns a flat amount when Kitty (SLS + Draw discount) reaches the minimum share of ${BILL_BASE[base].of}; that share is not set.`;
 const billTileCaption = (share, base) => `≥ ${share}% of ${BILL_BASE[base].tile}`;
+/* Owner 10-Oct-2026 midday (spec section 13): the NEW method. A bill earns its amount when its invoice amount is
+   at least `min_multiple` times the SLS amount paid on it (Payment-Wise Collection). A rule on it is exactly the
+   eight keys of 13.3, in the order the API stores them: it names its `method`, and carries neither
+   `min_share_pct` nor `base`. convertedRule is what pressing Edit makes of a rule stored on the old method
+   (13.4): its switch, its three amounts, its rate table and its Others choice are kept, the multiple is 2. The
+   words are the specification's (13.4): the field's label and help line, the rule sentence, the tile caption, and
+   the two notes of a month whose stored rule is still on the old method. */
+const UPSELL = 'sls_upsell';
+const UPSELL_KEYS = ['enabled', 'method', 'min_multiple', 'amount_gold_plain', 'amount_antique', 'amount_diamond', 'mix', 'others_as'];
+const upsellRule = (patch = {}) => ({ enabled: true, method: UPSELL, min_multiple: 2, amount_gold_plain: 25, amount_antique: 50, amount_diamond: 100, mix: { ...BILL_MIX }, others_as: 'ignore', ...patch });
+const isUpsell = (rule) => rule?.method === UPSELL;
+const convertedRule = (rule) => upsellRule({ enabled: rule.enabled === true, amount_gold_plain: rule.amount_gold_plain, amount_antique: rule.amount_antique, amount_diamond: rule.amount_diamond,
+    mix: { ...rule.mix }, others_as: rule.others_as });
+const MULTIPLE_LABEL = 'Min bill ÷ SLS';
+const MULTIPLE_HELP = 'Invoice amount ÷ SLS paid';
+const upsellSentence = (multiple) => `A bill earns a flat amount when its invoice amount is ${multiple} times the SLS amount paid on it, or more.`;
+const upsellTileCaption = (multiple) => `Bill ≥ ${multiple} × SLS`;
+const OFF_SENTENCE = 'Off — no per-bill Kitty incentive this month.';
+const OLD_METHOD_NOTE = "This month's rule is still on the old method (Kitty discount as a share of the bill). A Super admin moves it to the new method by opening Edit and saving.";
+const MOVES_NOTE = 'Saving moves this month\'s rule to the new method: the bill must be at least "Min bill ÷ SLS" times the SLS amount paid on it.';
 const ladder = (...steps) => steps.map(([threshold_pct, rate]) => ({ threshold_pct, rate, rate_type: 'pct' }));
-const october = ({ basis = 'showroom_share', kittyBill = billRule() } = {}) => ({ ...seed(),
+/* The plan's rule is on the new method unless a check says otherwise: that is the month once a Super admin has
+   opened Edit and saved it after the release. */
+const october = ({ basis = 'showroom_share', kittyBill = upsellRule() } = {}) => ({ ...seed(),
     slabs: { kitty: ladder([0, 3], [100, 5], [175, 8.5], [300, 10]), diamond: ladder([0, 0.25], [9, 0.4], [10, 0.8], [11, 1], [12, 1.25]),
         antique: ladder([0, 0.1], [27, 0.2], [28.5, 0.35], [30, 0.5], [33, 0.6]), collection: [{ threshold_pct: 0, rate: 2, rate_type: 'flat' }] },
     tagBonuses: [{ head_slug: 'diamond', main_category: 'diamond-jewellery', tag_threshold: 70000, bonus_pct: 0.5, min_tier: 1 }, { head_slug: 'antique', main_category: 'pjws', tag_threshold: 70000, bonus_pct: 0.25, min_tier: 1 }],
@@ -153,43 +202,75 @@ const PLAN_REFUSAL = {
     last_month: "Save this month's plan on Set RSO Incentive before finalizing. It is still worked out on last month's plan.",
     default: "Save this month's plan on Set RSO Incentive before finalizing. It is still worked out on the built-in template." };
 const BRANCHES =[{ id: 1, code: 'QA1', name: 'Synthetic One' }, { id: 2, code: 'QA2', name: 'Synthetic Two' }];
+/* What GET /targets/branches lists: these two showrooms, unless a payout scenario is in a showroom of its own. */
+let roster = BRANCHES;
 let ready; let release; let waiting; let plannedRows = [{ main_category: 'pjws', tag_id: '00099', rate: 7, rate_type: 'pct' }];
 let sessionUser = { id: 999999, role: 'super_admin', account_type: 'admin', full_name: 'Synthetic Administrator', branch_ids: [] };
 const draftKey = ['targets', 'incentive-draft', `${sessionUser.account_type}:${sessionUser.id}:${sessionUser.role}`, month];
 /* What the API does with the two October-2026 keys of a save (owner 9-Oct-2026), so a payload it would refuse
    fails here too: a key left out means "unchanged" and is refused (422) where that would drop a saved choice,
    and only a Super admin may send a Kitty on bill rule other than the one in force (403).
-   Owner 10-Oct-2026 (spec section 12.3), the rule's `base`: one it does not know is refused (400); a rule sent
-   without it to a month whose rule is on MRP is a page from before the option and is refused for every role (422,
-   before the 403), because it would put the month back on the final sale price; and the "did an admin change the
-   rule" test reads a missing base as the final sale price on both sides. */
-const sameBillRule = (sent, stored) => (sent == null || stored == null ? sent == null && stored == null
-    : isDeepStrictEqual({ ...sent, base: baseOf(sent) }, { ...stored, base: baseOf(stored) }));
+   Owner 10-Oct-2026 morning (spec section 12.3), the `base` of an old-method rule: one the API does not know is
+   refused (400); a rule sent without it to a month whose rule is on MRP is a page from before the option and is
+   refused for every role (422, before the 403), because it would put the month back on the final sale price; and
+   the "did an admin change the rule" test reads a missing base as the final sale price on both sides.
+   Owner 10-Oct-2026 midday (spec section 13.3), the rule's `method`. A rule that names one is on the new method:
+   a method the API does not know is refused (400), and so is a `min_multiple` that is not a number above 0; a
+   share or a base sent with it is neither asked for nor stored. A rule sent WITHOUT a method is an old-method
+   rule, checked and stored as before; sent to a month whose rule is on the new method it is a page from before
+   the release and is refused for every role (422, before the 403), because it would put the month back on the
+   discount share. Two rules are the same only when they are on the same method and agree on that method's
+   fields. The checks run in the API's order: the payload itself (400), then what it left out (422), then who
+   may change the rule (403). */
+const isNumber = (value) => (typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')) && Number.isFinite(Number(value));
+const upsellFields = (rule) => ({ method: rule.method, enabled: rule.enabled === true, min_multiple: Number(rule.min_multiple),
+    amounts: ['gold_plain', 'antique', 'diamond'].map((rate) => Number(rule[`amount_${rate}`])), mix: Object.keys(BILL_MIX).map((key) => rule.mix?.[key]), others_as: rule.others_as });
+const sameBillRule = (sent, stored) => {
+    if (sent == null || stored == null) return sent == null && stored == null;
+    if (sent.method !== undefined || stored.method !== undefined) return isDeepStrictEqual(upsellFields(sent), upsellFields(stored));
+    return isDeepStrictEqual({ ...sent, base: baseOf(sent) }, { ...stored, base: baseOf(stored) });
+};
 const refusedSave = (config) => {
     const shareSaved = Object.values(data.slabBasis || {}).includes('showroom_share');
     const notLoaded = { status: 422, json: { code: 'CONFIG_NOT_LOADED', message: 'Load the saved configuration before saving.' } };
+    const invalid = (field, problem) => ({ status: 400, json: { code: 'INVALID_TARGET_INPUT', message: `Kitty on bill: ${problem}`, details: { list: 'kittyBill', field } } });
     const sent = config.kittyBill;
-    if ((config.slabBasis === undefined && shareSaved) || (sent === undefined && data.kittyBill != null)) return notLoaded;
-    if (sent != null && 'base' in sent && !Object.hasOwn(BILL_BASE, sent.base)) {
-        return { status: 400, json: { code: 'INVALID_TARGET_INPUT', message: 'Invalid target input.', details: [{ field: 'base' }] } };
+    if (sent != null && sent.method !== undefined) {
+        if (sent.method !== UPSELL) return invalid('method', `the method must be ${UPSELL}.`);
+        if (!isNumber(sent.min_multiple)) return invalid('min_multiple', 'minimum bill ÷ SLS must be a number.');
+        if (!(Number(sent.min_multiple) > 0)) return invalid('min_multiple', 'minimum bill ÷ SLS must be more than 0.');
+    } else if (sent != null && 'base' in sent && !Object.hasOwn(BILL_BASE, sent.base)) {
+        return invalid('base', 'Bill value from must be final_price_with_tax or mrp_with_tax.');
     }
-    if (sent != null && !('base' in sent) && data.kittyBill?.base === 'mrp_with_tax') return notLoaded;
+    if ((config.slabBasis === undefined && shareSaved) || (sent === undefined && data.kittyBill != null)) return notLoaded;
+    if (sent != null && sent.method === undefined && isUpsell(data.kittyBill)) return notLoaded;
+    if (sent != null && sent.method === undefined && !('base' in sent) && data.kittyBill?.base === 'mrp_with_tax') return notLoaded;
     if (sessionUser.role !== 'super_admin' && sent !== undefined && !sameBillRule(sent, data.kittyBill ?? null)) {
         return { status: 403, json: { code: 'KITTY_BILL_SUPER_ADMIN_ONLY', message: 'Only a Super admin can change the Kitty on bill rule.' } };
     }
     return null;
 };
-/* The config after a save the API accepts. A Super admin's rule is stored complete, `base` included (one sent
-   without it is on the final sale price); anyone else's save keeps the stored rule exactly, the key neither added
-   nor dropped. */
+/* The config after a save the API accepts. A Super admin's rule is stored complete and normalised. On the new
+   method that is exactly the eight keys of 13.3, numbers as numbers, whatever else the payload carried. On the
+   old method it is the rule with its `base` (one sent without it is on the final sale price). Anyone else's save
+   keeps the stored rule exactly, no key added or dropped. */
+const storedRule = (sent) => {
+    if (sent == null) return null;
+    if (sent.method === undefined) return { ...sent, base: baseOf(sent) };
+    return { enabled: sent.enabled === true, method: UPSELL, min_multiple: Number(sent.min_multiple), amount_gold_plain: Number(sent.amount_gold_plain), amount_antique: Number(sent.amount_antique),
+        amount_diamond: Number(sent.amount_diamond), mix: Object.fromEntries(Object.keys(BILL_MIX).map((key) => [key, sent.mix?.[key]])), others_as: sent.others_as };
+};
 const savedConfig = (config) => {
     const { kittyBill: sent, ...rest } = config;
     if (sessionUser.role !== 'super_admin' || sent === undefined) return { ...data, ...rest };
-    return { ...data, ...rest, kittyBill: sent == null ? null : { ...sent, base: baseOf(sent) } };
+    return { ...data, ...rest, kittyBill: storedRule(sent) };
 };
 const report = { fixtureOnly: true, checks: [], pageErrors: [], writes: [], targetWrites: [], blockedExternal: [], accessibility: [], octoberLayout: { problems: [], measured: [] },
-    /* Owner 10-Oct-2026: the "Rule and amounts" card with "Bill value from" in it, field by field (see ruleCard below). */
-    billValueLayout: { problems: [], measured: [] }, headTones: [], observations: [] };
+    /* Owner 10-Oct-2026 midday: the "Rule and amounts" card, six fields in Edit, field by field (see ruleCard below);
+       `notes` is the note of a month whose stored rule is still on the old method, as it is drawn. */
+    ruleCardLayout: { problems: [], measured: [], notes: [] },
+    /* What the mock of the save answered to the requests put to it directly (spec 13.3). */
+    mockAnswers: [], headTones: [], observations: [] };
 await assertFixtureServer(base);
 const browser = await chromium.launch({ channel: 'chrome', headless: true }); let page; let clockPage;
 try {
@@ -205,7 +286,7 @@ try {
         /* Every write a targets page sends, whatever answers it: what a refused Finalize is counted against. */
         if (request.method() !== 'GET' && endpoint.startsWith('/targets/')) report.targetWrites.push(`${request.method()} ${endpoint}`);
         if (endpoint === '/auth/me') return route.fulfill({ json: { user: sessionUser } });
-        if (endpoint === '/targets/branches') return route.fulfill({ json: BRANCHES });
+        if (endpoint === '/targets/branches') return route.fulfill({ json: roster });
         /* The RSO tab asks with no staff_class; a staff tab names its class and gets that class's payout. */
         const served = endpoint === '/targets/incentive-payout' ? (address.searchParams.get('staff_class') ? staffPayout : payout) : null;
         if (served) return payoutFail ? route.fulfill({ status: 500, json: { message: 'Synthetic payout failure' } }) : route.fulfill({ json: served });
@@ -247,6 +328,22 @@ try {
         await page.getByRole('button', { name: 'Cancel', exact: true }).click();
         await page.getByRole('alertdialog').getByRole('button', { name: 'Discard changes', exact: true }).click(); await edit().waitFor();
     };
+    /* Leaves Edit without saving: Cancel, and "Discard changes" where the page asks first (it asks when the draft
+       differs from the saved configuration). Returns whether it asked. */
+    const cancelEdit = async () => {
+        await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+        const seen = await page.waitForFunction(() => {
+            const named = (root, name) => [...root.querySelectorAll('button')].some((button) => (button.getAttribute('aria-label') || button.textContent).trim() === name);
+            const dialog = document.querySelector('[role="alertdialog"]');
+            if (dialog) return named(dialog, 'Discard changes') ? 'asked' : null;
+            return named(document, 'Edit') ? 'left' : null;
+        });
+        const asked = (await seen.jsonValue()) === 'asked';
+        if (asked) { await page.getByRole('alertdialog').getByRole('button', { name: 'Discard changes', exact: true }).click(); await edit().waitFor(); }
+        return asked;
+    };
+    /* The page's own word for a draft that differs from the saved configuration. */
+    const unsavedShown = async () => (await page.getByText('Unsaved changes', { exact: true }).count()) > 0;
     /* ── The October-2026 options (owner 9-Oct-2026): what the checks further down read off the page. ── */
     const billSection = () => page.locator('#tgx-inc-bill');
     const billSentence = async () => (await page.locator('#tgs-inc-bill-rule .tgs-sentence').innerText()).trim();
@@ -271,6 +368,118 @@ try {
         'diamond+antique': 'Diamond + Antique', 'gold_plain+antique': 'Gold Plain + Antique', 'gold_plain+diamond+antique': 'Gold Plain + Diamond + Antique' };
     const RATE_LABEL = { gold_plain: 'Gold Plain', antique: 'Antique', diamond: 'Diamond' };
     const mixText = (rule) => Object.entries(MIX_LABEL).map(([mix, label]) => [label, `${RATE_LABEL[rule.mix[mix]]} · ₹${rule[`amount_${rule.mix[mix]}`]}`]);
+    /* ── Owner 10-Oct-2026 midday (spec section 13.4): what the checks read off the "Kitty on bill" section. ── */
+    /* The form of the "Rule and amounts" card: the six fields of the new method, in this order. */
+    const RULE_FIELDS = ['Rule', MULTIPLE_LABEL, 'Gold Plain bill ₹', 'Antique bill ₹', 'Diamond bill ₹', 'Others items'];
+    /* The same card as the text of a rule that is still stored on the old method: its seven values, as released. */
+    const OLD_RULE_FIELDS = ['Rule', 'Min Kitty share %', 'Bill value from', 'Gold Plain bill ₹', 'Antique bill ₹', 'Diamond bill ₹', 'Others items'];
+    /* The card on the owner's screen (three columns): the two rows the specification names, and the three rows the
+       text of an old-method rule had there when it was released. */
+    const OWNER_ROWS = [RULE_FIELDS.slice(0, 3), RULE_FIELDS.slice(3)];
+    const OLD_OWNER_ROWS = [OLD_RULE_FIELDS.slice(0, 3), OLD_RULE_FIELDS.slice(3, 6), OLD_RULE_FIELDS.slice(6)];
+    /* The help line under a field of the form; no other field has one. */
+    const RULE_HELP = { [MULTIPLE_LABEL]: MULTIPLE_HELP, 'Gold Plain bill ₹': 'Also any other bill' };
+    const ruleCardOf = () => page.locator('#tgs-inc-bill-rule');
+    const billFields = () => billSection().locator('input, select, textarea, [role="combobox"]').count();
+    /* "Min bill ÷ SLS" is found as a user finds it: the number field of that name. */
+    const multiple = () => billSection().getByRole('spinbutton', { name: MULTIPLE_LABEL, exact: true });
+    const selectShown = async (name) => (await billSection().getByRole('combobox', { name, exact: true }).locator('.ax-select-value').innerText()).trim();
+    const editedMark = (card) => page.locator(card).getByText('Edited · not saved', { exact: true }).count();
+    /* The help or error line a control is described by (a field's id may be generated, so the line is found through its control). */
+    const helpOf = async (control) => (await page.locator(`[id="${await control.getAttribute('aria-describedby')}"]`).innerText()).trim();
+    /* "Rule and amounts" as text. A rule on the new method: its six values, the multiple as the number that was
+       saved. A rule on the old method: the seven values the released page showed. */
+    const upsellText = (rule) => [['Rule', rule.enabled ? 'On' : 'Off'], [MULTIPLE_LABEL, String(rule.min_multiple)],
+        ['Gold Plain bill ₹', `₹${rule.amount_gold_plain}`], ['Antique bill ₹', `₹${rule.amount_antique}`], ['Diamond bill ₹', `₹${rule.amount_diamond}`],
+        ['Others items', rule.others_as === 'gold_plain' ? 'Count as Gold Plain' : 'Not counted']];
+    const ruleText = (rule) => [['Rule', rule.enabled ? 'On' : 'Off'], ['Min Kitty share %', `${rule.min_share_pct}%`], ['Bill value from', BILL_BASE[baseOf(rule)].label],
+        ['Gold Plain bill ₹', `₹${rule.amount_gold_plain}`], ['Antique bill ₹', `₹${rule.amount_antique}`], ['Diamond bill ₹', `₹${rule.amount_diamond}`],
+        ['Others items', rule.others_as === 'gold_plain' ? 'Count as Gold Plain' : 'Not counted']];
+    /* A stored rule wherever the section shows it as text: its sentence, its values, the summary tile and its rate
+       table, all worded from the method the rule is stored on (13.4: read mode shows what is STORED). On the new
+       method the sentence and the tile name the multiple; on the old method they read as released, from the rule's
+       base (a rule stored without one is on the final sale price). A rule that is switched Off reads the Off
+       sentence and "Off" on the tile, and still shows its values. No field is left in the section. */
+    const assertRuleWords = async (rule, at) => {
+        const upsell = isUpsell(rule);
+        const sentence = !rule.enabled ? OFF_SENTENCE : upsell ? upsellSentence(rule.min_multiple) : billRuleSentence(rule.min_share_pct, baseOf(rule));
+        const caption = !rule.enabled ? null : upsell ? upsellTileCaption(rule.min_multiple) : billTileCaption(rule.min_share_pct, baseOf(rule));
+        assert.equal(await billSentence(), sentence, `${at}: the rule sentence`);
+        assert.deepEqual(await readValues(ruleCardOf()), upsell ? upsellText(rule) : ruleText(rule), `${at}: the rule as text`);
+        assert.deepEqual(await tile('Kitty on bill'), [rule.enabled ? 'On' : 'Off', caption], `${at}: the summary tile`);
+        assert.deepEqual(await mixRows(), mixText(rule), `${at}: which rate a bill gets`);
+        assert.equal(await billFields(), 0, `${at}: a field is left in the Kitty on bill section`);
+    };
+    /* The form never shows the two fields of the old method (13.4). */
+    const assertNoOldFields = async (at) => {
+        for (const gone of ['Min Kitty share %', 'Bill value from']) {
+            assert.equal(await ruleCardOf().getByText(gone, { exact: true }).count(), 0, `${at}: the form still shows "${gone}"`);
+            assert.equal(await billSection().getByRole('combobox', { name: gone, exact: true }).count() + await billSection().getByRole('spinbutton', { name: gone, exact: true }).count(), 0, `${at}: the form still has the field "${gone}"`);
+        }
+        assert.equal(await page.locator('#inc-bill-share').count(), 0, `${at}: the share field of the old method is still on the page`);
+    };
+    /* The form of a Super admin showing `rule`, a rule on the new method: the six fields in their order, each with
+       the rule's value, "Min bill ÷ SLS" a number field with its help line, and the rate table. */
+    const assertRuleForm = async (rule, at) => {
+        assert.deepEqual(await ruleCardOf().locator('.ax-field-label').allInnerTexts(), RULE_FIELDS, `${at}: the six fields in their order`);
+        await assertNoOldFields(at);
+        assert.equal(await selectShown('Rule'), rule.enabled ? 'On' : 'Off', `${at}: Rule`);
+        assert.equal(await multiple().getAttribute('type'), 'number', `${at}: "${MULTIPLE_LABEL}" is not a number field`);
+        assert.equal(await multiple().inputValue(), String(rule.min_multiple), `${at}: ${MULTIPLE_LABEL}`);
+        assert.equal(await helpOf(multiple()), MULTIPLE_HELP, `${at}: the help line of "${MULTIPLE_LABEL}"`);
+        for (const rate of ['gold_plain', 'antique', 'diamond']) assert.equal(await page.locator(`#inc-bill-amount-${rate}`).inputValue(), String(rule[`amount_${rate}`]), `${at}: the ${rate} amount`);
+        assert.equal(await selectShown('Others items'), rule.others_as === 'gold_plain' ? 'Count as Gold Plain' : 'Not counted', `${at}: Others items`);
+        assert.deepEqual(await mixRows(), mixText(rule), `${at}: which rate a bill gets`);
+    };
+    /* A rule the page sent, against spec 13.3: exactly the eight keys of a new-method rule with the expected
+       values, numbers as numbers, and nothing of the old method in it. */
+    const assertUpsellPayload = (sent, expected, at) => {
+        assert.deepEqual(sent, expected, `${at}: the PUT body must carry the complete rule on the new method, numbers as numbers`);
+        assert.deepEqual(Object.keys(sent).sort(), [...UPSELL_KEYS].sort(), `${at}: a new-method rule is exactly the eight keys of spec 13.3`);
+        assert.equal(sent.method, UPSELL, `${at}: the method`);
+        for (const gone of ['min_share_pct', 'base']) assert.equal(gone in sent, false, `${at}: a rule on the new method was sent with ${gone}`);
+        assert.deepEqual(Object.keys(sent.mix).sort(), Object.keys(BILL_MIX).sort(), `${at}: the seven mixes`);
+    };
+    /* A rule a viewer who may not change it sent back: the rule as it was loaded, no key added, dropped or changed. */
+    const assertReturnedAsLoaded = (sent, loaded, at) => {
+        assert.deepEqual(sent, loaded, `${at}: the save must return the rule exactly as it was loaded`);
+        for (const key of ['method', 'min_multiple', 'min_share_pct', 'base']) assert.equal(key in sent, key in loaded, `${at}: the save ${key in sent ? 'added' : 'dropped'} ${key}`);
+    };
+    /* The section's one note about its method (13.4). `text` is on the page exactly once, whole, inside the section
+       and above the "Rule and amounts" card, and the other note is nowhere. With `text` null neither note is on the
+       page, and nothing above the cards speaks of an old or a new method. Returns the note as it is drawn. */
+    const assertMethodNote = async (text, at) => {
+        for (const note of [OLD_METHOD_NOTE, MOVES_NOTE]) {
+            const times = await page.getByText(note, { exact: true }).count();
+            assert.equal(times, note === text ? 1 : 0, `${at}: the note "${note.slice(0, 44)}…" is on the page ${times} time(s)`);
+        }
+        if (!text) {
+            const above = await billSection().evaluate((section) => {
+                const copy = section.cloneNode(true);
+                for (const part of copy.querySelectorAll('details, .tgs-card')) part.remove();
+                return copy.textContent.replace(/\s+/g, ' ').trim();
+            });
+            assert.equal(/\b(old|new) method\b/i.test(above), false, `${at}: the section speaks of a method above its cards: ${above}`);
+            return null;
+        }
+        const drawn = await billSection().getByText(text, { exact: true }).evaluate((note) => {
+            const px = (value) => Math.round(value * 10) / 10;
+            const box = note.getBoundingClientRect();
+            const card = document.getElementById('tgs-inc-bill-rule').getBoundingClientRect();
+            const section = document.getElementById('tgx-inc-bill').getBoundingClientRect();
+            const range = document.createRange();
+            range.selectNodeContents(note);
+            const rects = [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
+            return { viewport: window.innerWidth, left: px(box.left), right: px(box.right), top: px(box.top), bottom: px(box.bottom), lines: new Set(rects.map((r) => Math.round(r.top))).size,
+                textLeft: rects.length ? px(Math.min(...rects.map((r) => r.left))) : null, textRight: rects.length ? px(Math.max(...rects.map((r) => r.right))) : null,
+                shown: !note.checkVisibility || note.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }),
+                cut: note.scrollWidth > note.clientWidth + 1 || note.scrollHeight > note.clientHeight + 1,
+                cardTop: px(card.top), section: [px(section.left), px(section.right)] };
+        });
+        assert.ok(drawn.shown && !drawn.cut && drawn.lines >= 1 && drawn.textLeft >= drawn.section[0] - 1 && drawn.textRight <= drawn.section[1] + 1 && drawn.textRight <= drawn.viewport
+            && drawn.bottom <= drawn.cardTop + 1, `${at}: the note is not whole, inside its section and above the "Rule and amounts" card: ${JSON.stringify(drawn)}`);
+        return drawn;
+    };
     /* Images for the owner's review: the whole page (unless `whole` is false), then each part named in `parts` (file
        suffix → selector). The Shell scrolls inside .ax-screen-body, so the viewport is made as tall as the page for
        the shots, then put back. */
@@ -444,7 +653,7 @@ try {
                 range.selectNodeContents(part);
                 const boxes = [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
                 if (!boxes.length) return null;
-                return { text: part.textContent.trim(), needs: px(Math.max(...boxes.map((r) => r.right)) - Math.min(...boxes.map((r) => r.left))),
+                return { text: part.textContent.trim(), caption: part.matches('.ax-stat-foot > span'), needs: px(Math.max(...boxes.map((r) => r.right)) - Math.min(...boxes.map((r) => r.left))),
                     has: px(part.getBoundingClientRect().width), lines: new Set(boxes.map((r) => Math.round(r.top))).size };
             }).filter(Boolean),
         }));
@@ -499,52 +708,18 @@ try {
         }).filter(Boolean)));
     };
     /* The caption of the "Kitty on bill" tile as it is drawn now: the width it needs, the width it has and its lines.
-       Owner 10-Oct-2026: the caption names the bill value ("≥ 50% of final price"), so it is longer than it was. A
-       narrow tile cuts a caption off with "…" on a desktop and lets it wrap on a phone. */
+       The caption says the rule in a few words ("Bill ≥ 2 × SLS"; for a rule still on the old method "≥ 50% of final
+       price", which is longer). A narrow tile cuts a caption off with "…" on a desktop and lets it wrap on a phone. */
     const billTileDrawn = async () => {
         await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         const found = (await measureStrip()).now.find((item) => item.label === 'Kitty on bill');
-        const caption = found?.parts.find((part) => part.text.startsWith('≥'));
+        const caption = found?.parts.find((part) => part.caption);
         return caption ? { tile: found.width, caption: caption.text, needs: caption.needs, has: caption.has, lines: caption.lines, cutOff: caption.needs > caption.has + 0.5 } : null;
     };
-    /* ── Owner 10-Oct-2026 (spec section 12.4): "Bill value from", and the "Rule and amounts" card it joined. ── */
-    const RULE_FIELDS = ['Rule', 'Min Kitty share %', 'Bill value from', 'Gold Plain bill ₹', 'Antique bill ₹', 'Diamond bill ₹', 'Others items'];
-    /* The card on the owner's screen (three columns): the rows the specification names. */
-    const OWNER_ROWS = [RULE_FIELDS.slice(0, 3), RULE_FIELDS.slice(3, 6), RULE_FIELDS.slice(6)];
-    const baseSelect = () => billSection().getByRole('combobox', { name: 'Bill value from', exact: true });
-    const baseShown = async () => (await baseSelect().locator('.ax-select-value').innerText()).trim();
-    /* The help line a control is described by (a field's id is generated, so the line is found through its control). */
-    const helpOf = async (control) => (await page.locator(`[id="${await control.getAttribute('aria-describedby')}"]`).innerText()).trim();
-    /* Opens "Bill value from" and reads its options as listed: [label, whether it is the chosen one]. The list stays open. */
-    const baseOptions = async () => {
-        await baseSelect().click();
-        const options = page.getByRole('listbox').getByRole('option');
-        await options.first().waitFor();
-        return options.evaluateAll((nodes) => nodes.map((node) => [node.textContent.trim(), node.getAttribute('aria-selected') === 'true']));
-    };
-    /* Picks one of them (opening the list unless it is open) and waits until the list is gone and the closed select shows it. */
-    const pickBase = async (label) => {
-        if (!(await page.getByRole('listbox').count())) await baseSelect().click();
-        await page.getByRole('option', { name: label, exact: true }).click();
-        await page.getByRole('listbox').waitFor({ state: 'detached' });
-        assert.equal(await baseShown(), label, 'the closed select does not show the option that was picked');
-    };
-    /* "Rule and amounts" as text: the seven values of a rule, in the card's order. */
-    const ruleText = (rule) => [['Rule', rule.enabled ? 'On' : 'Off'], ['Min Kitty share %', `${rule.min_share_pct}%`], ['Bill value from', BILL_BASE[baseOf(rule)].label],
-        ['Gold Plain bill ₹', `₹${rule.amount_gold_plain}`], ['Antique bill ₹', `₹${rule.amount_antique}`], ['Diamond bill ₹', `₹${rule.amount_diamond}`],
-        ['Others items', rule.others_as === 'gold_plain' ? 'Count as Gold Plain' : 'Not counted']];
-    /* A rule that is On, wherever the section shows it as text: its sentence, its seven values and the summary tile,
-       all three worded from the rule's base (a rule stored without one is on the final sale price). */
-    const assertRuleWords = async (rule, at) => {
-        const on = baseOf(rule);
-        assert.equal(await billSentence(), billRuleSentence(rule.min_share_pct, on), `${at}: the rule sentence`);
-        assert.deepEqual(await readValues(page.locator('#tgs-inc-bill-rule')), ruleText(rule), `${at}: the rule as text`);
-        assert.deepEqual(await tile('Kitty on bill'), ['On', billTileCaption(rule.min_share_pct, on)], `${at}: the summary tile`);
-    };
-    /* The "Rule and amounts" card as it is drawn, field by field (the owner inspects this card by eye): each cell of
-       its grid with its label, its control (in Edit) or its value (as text), the help or error line under it and,
-       for a select, the room its closed value has and the width that value needs. `outside` lists any text of the
-       card that is drawn past the card's edges. */
+    /* ── Owner 10-Oct-2026 midday (spec section 13.4): the "Rule and amounts" card, which the owner inspects by eye. ── */
+    /* The card as it is drawn, field by field: each cell of its grid with its label, its control (in Edit) or its
+       value (as text), the help or error line under it and, for a select, the room its closed value has and the
+       width that value needs. `outside` lists any text of the card that is drawn past the card's edges. */
     const measureRuleCard = () => page.evaluate(() => {
         const px = (value) => Math.round(value * 10) / 10;
         const box = (el) => {
@@ -582,7 +757,7 @@ try {
                 gridColumn: `${style.gridColumnStart} / ${style.gridColumnEnd}`,
                 label: label ? { ...box(label), ...drawn(label), shown: shown(label), cut: label.scrollWidth > label.clientWidth } : null,
                 control: control ? { ...box(control), ...(text ? { text: words(control), ...drawn(control) } : {}) } : null,
-                note: note ? { text: words(note), ...box(note), ...drawn(note), cut: note.scrollWidth > note.clientWidth } : null,
+                note: note ? { text: words(note), error: note.matches('.ax-field-error'), ...box(note), ...drawn(note), cut: note.scrollWidth > note.clientWidth } : null,
                 select: value ? { text: words(value), ...drawn(value), room: px(value.getBoundingClientRect().width), scrollWidth: value.scrollWidth, clientWidth: value.clientWidth } : null,
             };
         }) : [];
@@ -599,24 +774,28 @@ try {
         return { viewport: window.innerWidth, card: box(card), grids: grids.length, grid: grid ? box(grid) : null, template: grid ? getComputedStyle(grid).gridTemplateColumns : null, cells, outside: [...outside],
             scroll: { card: [card.scrollWidth, card.clientWidth], page: [document.documentElement.scrollWidth, window.innerWidth] } };
     });
-    /* One measured state of that card; `mode` is 'edit' (fields) or 'text' (values). Every defect is logged and kept
-       (asserted together at the end of the run, so one run lists them all) and the measured fields stay in the report.
-       What is a defect:
-         • the card does not show the seven fields in their order, in one grid, each under a visible one-line label;
-         • the grid is not filled in order, cell after cell: its rows must be the seven names taken `columns` at a
-           time. So "Bill value from" is an ordinary cell beside its neighbours (grid-column auto, as wide as the
-           others) and never a row of its own; the fields are one column at 360; and at 1920, the owner's screen, the
-           rows are the three the specification names;
+    /* One measured state of that card; `mode` is 'edit' (fields) or 'text' (values). `fields` are the names the card
+       must show, in their order (the six of the form unless a state says otherwise), `ownerRows` the rows they make
+       on the owner's screen, and `help` the line each control has under it in Edit (an error line takes the place of
+       a help line). Every defect is logged and kept (asserted together at the end of the run, so one run lists them
+       all), and the measured fields stay in the report, row by row. What is a defect:
+         • the card does not show its fields in their order, in one grid, each under a visible one-line label;
+         • the grid is not filled in order, cell after cell: its rows must be the names taken `columns` at a time, so
+           no field has a row of its own or lies across the row; the fields are one column at 360; and at 1920, the
+           owner's screen, the rows are the ones the specification names;
          • the controls of one row differ in top or height (as text: the labels of a row, or its values, are not on
-           one line), or one control starts lower in its cell than another, which is what a label on two lines or a
-           line pushed in above a control does;
-         • a help or error line is not under its own control, leaves its cell or is cut off;
+           one line), the controls of the card are not one height or do not fill their cells alike, or one control
+           starts lower in its cell than another, which is what a label on two lines or a line pushed in above a
+           control does;
+         • a control has another line under it than the one it should have, or a help or error line is not under its
+           own control, leaves its cell, is cut off, or runs into the row below;
+         • a help or error line takes more than ONE line where the card has three columns;
          • the closed select cuts its value off (scrollWidth above clientWidth, or the text wider than its room);
-         • the value of "Bill value from" as text takes more than one line;
+         • a value as text takes more than one line;
          • anything of the card is drawn past the card, or the page scrolls sideways.
        With `record` false nothing is logged or kept: that is for the defects planted to check this code itself. */
-    const ruleCardProblem = (state, problem) => { console.log(`layout (${state}): ${problem}`); report.billValueLayout.problems.push(`${state}: ${problem}`); };
-    const ruleCard = async (state, mode, { record = true } = {}) => {
+    const ruleCardProblem = (state, problem) => { console.log(`layout (${state}): ${problem}`); report.ruleCardLayout.problems.push(`${state}: ${problem}`); };
+    const ruleCard = async (state, mode, { fields = RULE_FIELDS, ownerRows = OWNER_ROWS, help = mode === 'edit' ? RULE_HELP : {}, record = true } = {}) => {
         await page.evaluate(async () => { await document.fonts?.ready; await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))); });
         const found = await measureRuleCard();
         const TOL = 1;
@@ -636,12 +815,12 @@ try {
         const names = found.cells.map((cell) => cell.name);
         const rowNames = rows.map((row) => row.map((cell) => cell.name));
         const inOrder = [];
-        for (let from = 0; columns > 0 && from < RULE_FIELDS.length; from += columns) inOrder.push(RULE_FIELDS.slice(from, from + columns));
+        for (let from = 0; columns > 0 && from < fields.length; from += columns) inOrder.push(fields.slice(from, from + columns));
         if (found.grids !== 1) problems.push(`the fields are in ${found.grids} grids, not in one`);
-        if (!isDeepStrictEqual(names, RULE_FIELDS)) problems.push(`the card shows ${JSON.stringify(names)}, not the seven fields in their order`);
+        if (!isDeepStrictEqual(names, fields)) problems.push(`the card shows ${JSON.stringify(names)}, not ${JSON.stringify(fields)}`);
         if (!isDeepStrictEqual(rowNames, inOrder)) problems.push(`in ${columns} column(s) the rows read ${said(rowNames)}, not ${said(inOrder)}`);
         if (found.viewport <= 360 && columns !== 1) problems.push(`at ${found.viewport}px the fields are in ${columns} columns, not stacked in one`);
-        if (found.viewport >= 1920 && !isDeepStrictEqual(rowNames, OWNER_ROWS)) problems.push(`at ${found.viewport}px the rows read ${said(rowNames)}, not ${said(OWNER_ROWS)}`);
+        if (found.viewport >= 1920 && !isDeepStrictEqual(rowNames, ownerRows)) problems.push(`at ${found.viewport}px the rows read ${said(rowNames)}, not ${said(ownerRows)}`);
         for (const cell of found.cells) {
             const at = `"${cell.name}"`;
             if (!cell.name || !cell.label?.shown) problems.push(`${at}: the field has no visible label`);
@@ -656,47 +835,64 @@ try {
             if (!cell.control) { problems.push(`${at}: no ${what} is shown`); continue; }
             if (cell.label && cell.label.bottom > cell.control.top + TOL) problems.push(`${at}: the label is not above its ${what} (label to ${cell.label.bottom}, ${what} from ${cell.control.top})`);
             if (cell.control.left < cell.cell.left - TOL || cell.control.right > cell.cell.right + TOL) problems.push(`${at}: the ${what} runs past its cell (${cell.control.left}..${cell.control.right} of ${cell.cell.left}..${cell.cell.right})`);
+            if (mode === 'edit' && (cell.note?.text ?? null) !== (help[cell.name] ?? null)) {
+                problems.push(`${at}: the line under the control reads ${JSON.stringify(cell.note?.text ?? null)}, not ${JSON.stringify(help[cell.name] ?? null)}`);
+            }
             if (cell.note) {
                 if (cell.note.top < cell.control.bottom - TOL) problems.push(`${at}: the line "${cell.note.text}" is not under its control (line from ${cell.note.top}, control to ${cell.control.bottom})`);
                 if (cell.note.left < cell.cell.left - TOL || cell.note.right > cell.cell.right + TOL) problems.push(`${at}: the line "${cell.note.text}" leaves its cell (${cell.note.left}..${cell.note.right} of ${cell.cell.left}..${cell.cell.right})`);
                 if (cell.note.cut) problems.push(`${at}: the line "${cell.note.text}" is cut off`);
+                if (columns === 3 && cell.note.lines !== 1) {
+                    problems.push(`${at}: the line "${cell.note.text}" takes ${cell.note.lines} lines where the card has three columns (${cell.note.textWidth}px of text in a ${cell.cell.width}px cell)`);
+                }
             }
             if (cell.select && (cell.select.scrollWidth > cell.select.clientWidth || cell.select.textWidth > cell.select.room + 0.5)) {
                 problems.push(`${at}: the closed select cuts "${cell.select.text}" off (it needs ${cell.select.textWidth}px and has ${cell.select.room}px; scrollWidth ${cell.select.scrollWidth}, clientWidth ${cell.select.clientWidth})`);
             }
+            if (mode === 'text' && cell.control.lines !== 1) problems.push(`${at}: the value "${cell.control.text}" takes ${cell.control.lines} lines`);
         }
         const measured = found.cells.filter((cell) => cell.control);
-        for (const row of rows.map((cells) => cells.filter((cell) => cell.control)).filter((cells) => cells.length > 1)) {
+        const rowControls = [];
+        for (const [index, cells] of rows.entries()) {
+            const row = cells.filter((cell) => cell.control);
             const tops = spread(row.map((cell) => cell.control.top));
             const heights = spread(row.map((cell) => cell.control.height));
             const labels = spread(row.filter((cell) => cell.label).map((cell) => cell.label.top));
-            const line = row.map((cell) => `${cell.name} @${cell.control.top} h${cell.control.height}`).join(' | ');
-            if (mode === 'edit' && (tops > TOL || heights > TOL)) problems.push(`controls on one row differ (top spread ${tops}px, height spread ${heights}px): ${line}`);
-            if (mode === 'text' && (tops > TOL || labels > TOL)) problems.push(`figures on one row differ (label top spread ${labels}px, value top spread ${tops}px): ${line}`);
+            rowControls.push({ row: index + 1, topSpread: tops, heightSpread: heights, labelTopSpread: labels,
+                [`${what}s`]: row.map((cell) => ({ name: cell.name, top: cell.control.top, height: cell.control.height, ...(cell.note ? { line: cell.note.text, lineTakes: cell.note.lines } : {}) })) });
+            if (row.length > 1) {
+                const line = row.map((cell) => `${cell.name} @${cell.control.top} h${cell.control.height}`).join(' | ');
+                if (mode === 'edit' && (tops > TOL || heights > TOL)) problems.push(`controls on one row differ (top spread ${tops}px, height spread ${heights}px): ${line}`);
+                if (mode === 'text' && (tops > TOL || labels > TOL)) problems.push(`figures on one row differ (label top spread ${labels}px, value top spread ${tops}px): ${line}`);
+            }
+            /* A help or error line ends before the row below begins: it never lies over a neighbour. */
+            const below = rows[index + 1];
+            if (below) {
+                const nextTop = Math.min(...below.map((cell) => cell.cell.top));
+                for (const cell of cells.filter((item) => item.note && item.note.bottom > nextTop + TOL)) {
+                    problems.push(`"${cell.name}": the line "${cell.note.text}" runs into the row below (line to ${cell.note.bottom}, next row from ${nextTop})`);
+                }
+            }
         }
         const drops = measured.map((cell) => px(cell.control.top - cell.cell.top));
         if (spread(drops) > TOL) problems.push(`the ${what}s do not start at one distance below the top of their cells: ${measured.map((cell, index) => `${cell.name} ${drops[index]}px`).join(' | ')}`);
-        if (spread(found.cells.map((cell) => cell.cell.width)) > TOL) problems.push(`the cells are not one column wide each: ${found.cells.map((cell) => `${cell.name} ${cell.cell.width}px`).join(' | ')}`);
-        const valueFrom = found.cells.find((cell) => cell.name === 'Bill value from');
-        if (valueFrom) {
-            const row = rows.find((cells) => cells.includes(valueFrom));
-            if (columns > 1 && row.length < 2) problems.push(`"Bill value from" has a row to itself in a grid of ${columns} columns`);
-            if (mode === 'edit') {
-                if (valueFrom.kind !== 'select') problems.push('"Bill value from" is not a select');
-                if (valueFrom.note?.text !== BILL_BASE_HELP) problems.push(`"Bill value from": the help line reads ${JSON.stringify(valueFrom.note?.text ?? null)}`);
-            } else if (valueFrom.control && valueFrom.control.lines !== 1) problems.push(`"Bill value from": the value "${valueFrom.control.text}" takes ${valueFrom.control.lines} lines`);
+        if (mode === 'edit') {
+            if (spread(measured.map((cell) => cell.control.height)) > TOL) problems.push(`the controls are not one height: ${measured.map((cell) => `${cell.name} ${cell.control.height}px`).join(' | ')}`);
+            if (spread(measured.map((cell) => cell.cell.width - cell.control.width)) > TOL) problems.push(`the controls do not fill their cells alike: ${measured.map((cell) => `${cell.name} ${cell.control.width}px of ${cell.cell.width}px`).join(' | ')}`);
         }
+        if (spread(found.cells.map((cell) => cell.cell.width)) > TOL) problems.push(`the cells are not one column wide each: ${found.cells.map((cell) => `${cell.name} ${cell.cell.width}px`).join(' | ')}`);
         for (const text of found.outside) problems.push(`text runs past the card: ${text}`);
         if (found.grid && (found.grid.left < found.card.left - TOL || found.grid.right > found.card.right + TOL)) problems.push(`the fields run past the card (${found.grid.left}..${found.grid.right} of ${found.card.left}..${found.card.right})`);
         if (found.scroll.card[0] > found.scroll.card[1]) problems.push(`the card holds more than its width (scrollWidth ${found.scroll.card[0]}, clientWidth ${found.scroll.card[1]})`);
         if (found.scroll.page[0] > found.scroll.page[1]) problems.push('the page scrolls sideways');
         if (record) {
-            report.billValueLayout.measured.push({ state, mode, viewport: found.viewport, columns, rows: rowNames, card: found.card, grid: found.grid, template: found.template, scroll: found.scroll, fields: found.cells });
+            report.ruleCardLayout.measured.push({ state, mode, viewport: found.viewport, columns, rows: rowNames, rowControls, card: found.card, grid: found.grid, template: found.template, scroll: found.scroll, fields: found.cells });
             for (const problem of problems) ruleCardProblem(state, problem);
-            /* Measured, not a defect by any rule of this round: a help line that takes more than one line makes its row
-               taller (the controls of the row stay on one line, which is checked above). */
-            for (const cell of found.cells.filter((item) => item.note && item.note.lines > 1)) {
-                report.observations.push({ what: `A help line takes ${cell.note.lines} lines`, state, field: cell.name, text: cell.note.text, cellWidth: cell.cell.width, lineBoxHeight: cell.note.height });
+            /* Measured, not a defect by any rule of this round: a help or error line that takes more than one line
+               where the card does not have three columns makes its row taller (the controls of the row stay on one
+               line, which is checked above). */
+            for (const cell of found.cells.filter((item) => item.note && item.note.lines > 1 && columns !== 3)) {
+                report.observations.push({ what: `A help line takes ${cell.note.lines} lines in a card of ${columns} column(s)`, state, field: cell.name, text: cell.note.text, cellWidth: cell.cell.width, lineBoxHeight: cell.note.height });
             }
         }
         return { columns, rows: rowNames, problems };
@@ -993,23 +1189,25 @@ try {
     assert.equal('kittyBillLoaded' in lastSave.config, false, 'a screen-only marker reached the API');
 
     /* Edit: the rule is pre-filled with the owner's October values and switched Off, so it only needs switching on.
-       Owner 10-Oct-2026: the card has a seventh field, "Bill value from", right after "Min Kitty share %", and the
-       pre-fill of a month with no rule is on the MRP with tax. It lists MRP first, then the final price. */
-    await edit().click();
-    assert.deepEqual(await page.locator('#tgs-inc-bill-rule .ax-field-label').allInnerTexts(), RULE_FIELDS);
+       Owner 10-Oct-2026 midday (spec 13.4): the pre-fill is on the new method. The card has six fields, "Min bill ÷
+       SLS" (pre-filled with 2) where "Min Kitty share %" and "Bill value from" were, and neither of those two. A
+       pre-fill is not a change: nothing is marked edited, and the section has no note about a method. */
+    await assertMethodNote(null, 'a month with no rule, read');
+    await edit().click(); await save().waitFor();
+    assert.deepEqual(await page.locator('#tgs-inc-bill-rule .ax-field-label').allInnerTexts(), ['Rule', 'Min bill ÷ SLS', 'Gold Plain bill ₹', 'Antique bill ₹', 'Diamond bill ₹', 'Others items']);
+    await assertRuleForm(upsellRule({ enabled: false }), 'the pre-fill of a month with no rule');
     assert.equal((await billSection().getByRole('combobox', { name: 'Rule', exact: true }).innerText()).trim(), 'Off');
-    for (const [id, value] of [['inc-bill-share', '50'], ['inc-bill-amount-gold_plain', '25'], ['inc-bill-amount-antique', '50'], ['inc-bill-amount-diamond', '100']]) {
+    for (const [id, value] of [['inc-bill-amount-gold_plain', '25'], ['inc-bill-amount-antique', '50'], ['inc-bill-amount-diamond', '100']]) {
         assert.equal(await page.locator(`#${id}`).inputValue(), value, `pre-filled ${id}`);
     }
-    assert.equal(await baseShown(), 'MRP with tax', 'the pre-fill of a month with no rule is not on the MRP with tax');
-    assert.equal(await helpOf(baseSelect()), BILL_BASE_HELP);
-    assert.deepEqual(await baseOptions(), [['MRP with tax', true], ['Final price with tax', false]]);
-    await pickBase('MRP with tax');
-    assert.equal(await page.locator('#tgs-inc-bill-rule').getByText('Edited · not saved', { exact: true }).count(), 0, 'picking the option that is already chosen marks the card edited');
+    assert.equal(await multiple().inputValue(), '2', 'the pre-fill of a month with no rule is not at 2 times the SLS amount');
+    assert.equal(await helpOf(multiple()), 'Invoice amount ÷ SLS paid');
     assert.equal((await billSection().getByRole('combobox', { name: 'Others items', exact: true }).innerText()).trim(), 'Not counted');
-    assert.equal((await page.locator('#inc-bill-share-help').innerText()).trim(), 'SLS + Draw discount ÷ bill value');
     assert.equal((await page.locator('#inc-bill-amount-gold_plain-help').innerText()).trim(), 'Also any other bill');
-    assert.deepEqual(await mixRows(), mixText(billRule()));
+    assert.deepEqual(await mixRows(), mixText(upsellRule()));
+    assert.equal(await unsavedShown(), false, 'the pre-fill of a month with no rule counts as an unsaved change');
+    for (const card of ['#tgs-inc-bill-rule', '#tgs-inc-bill-mix']) assert.equal(await editedMark(card), 0, `the pre-fill of a month with no rule marks ${card} edited`);
+    await assertMethodNote(null, 'the pre-fill of a month with no rule, in Edit');
 
     /* Diamond: "Slab picked by" → Showroom share %. The column header, each cell's label, the input's own name
        and the hint follow the choice, and the card is marked edited. Antique keeps its own choice; Kitty and
@@ -1032,52 +1230,61 @@ try {
     assert.match((await page.locator('#tgx-inc-slabs details.rso-incentive-help').textContent()).replace(/\s+/g, ' '), /Slab picked by can be Showroom share % instead: .*showroom's total sale/);
 
     /* Kitty on bill: switch it On, change one amount and one "Paid as" row (the options show the amounts as typed).
-       The rule is made from the pre-fill, so it is saved on the MRP with tax (owner 10-Oct-2026). */
+       The rule is made from the pre-fill, so it is saved on the new method (owner 10-Oct-2026 midday). */
     await choose('Rule', 'On'); await page.locator('#inc-bill-amount-diamond').fill('150');
     await choose('Gold Plain + Diamond paid as', 'Diamond · ₹150');
-    const savedRule = billRule({ amount_diamond: 150, mix: { ...BILL_MIX, 'gold_plain+diamond': 'diamond' }, base: 'mrp_with_tax' });
+    const savedRule = upsellRule({ amount_diamond: 150, mix: { ...BILL_MIX, 'gold_plain+diamond': 'diamond' } });
     assert.deepEqual(await mixRows(), mixText(savedRule));
-    /* A blank "Min Kitty share %" (or 0, which would pay every bill with any Kitty) blocks the save and takes focus. */
-    for (const [typed, message] of [['', 'Enter a number.'], ['0', 'Enter more than 0.']]) {
+    /* A blank "Min bill ÷ SLS", 0 (which would pay every bill that has any SLS on it) or less blocks the save and
+       takes focus: the multiple must be a number above 0 (spec 13.3). */
+    for (const [typed, message] of [['', 'Enter a number.'], ['0', 'Enter more than 0.'], ['-1', 'Enter more than 0.']]) {
         const before = saves();
-        await page.locator('#inc-bill-share').fill(typed); await save().click();
-        await page.locator('#inc-bill-share-error').waitFor();
-        await page.waitForFunction(() => document.activeElement?.id === 'inc-bill-share');
-        assert.equal((await page.locator('#inc-bill-share-error').innerText()).trim(), message);
-        assert.equal(saves(), before, `a share of "${typed}" was sent to the API`);
+        await multiple().fill(typed); await save().click();
+        await ruleCardOf().locator('.ax-field-error', { hasText: message }).waitFor();
+        await page.waitForFunction((field) => document.activeElement === field, await multiple().elementHandle());
+        assert.equal(await helpOf(multiple()), message, `the line under "Min bill ÷ SLS" after "${typed}" was typed`);
+        assert.equal(saves(), before, `a multiple of "${typed}" was sent to the API`);
     }
-    await page.locator('#inc-bill-share').fill('50'); await save().click(); await edit().waitFor();
+    await multiple().fill('2'); await save().click(); await edit().waitFor();
     assert.deepEqual(lastSave.config.slabBasis, { diamond: 'showroom_share', antique: 'own_target' });
-    assert.deepEqual(lastSave.config.kittyBill, savedRule, 'the PUT body must carry the complete rule, numbers as numbers, with the base the screen showed');
-    assert.equal(lastSave.config.kittyBill.base, 'mrp_with_tax');
+    assertUpsellPayload(lastSave.config.kittyBill, savedRule, 'a rule made from the pre-fill');
+    assert.deepEqual(lastSave.config.kittyBill, { enabled: true, method: 'sls_upsell', min_multiple: 2, amount_gold_plain: 25, amount_antique: 50, amount_diamond: 150,
+        mix: { ...BILL_MIX, 'gold_plain+diamond': 'diamond' }, others_as: 'ignore' }, 'the PUT body is not the rule of spec 13.3');
 
-    /* Read mode: the choice and the saved rule as text, with no field left in the section. The rule is on the MRP:
-       its sentence, its "Bill value from" and the tile's caption say so (the words of spec section 12.4). */
+    /* Read mode: the choice and the saved rule as text, with no field left in the section. The rule is on the new
+       method: its sentence, its "Min bill ÷ SLS" as the number that was saved and the tile's caption say so (the
+       words of spec section 13.4), and there is no note. */
     assert.equal(await thresholdHeader('diamond'), '≥ Showroom share');
     assert.equal(await slabCard('diamond').locator('tbody td[data-label="≥ Showroom share"]').count(), 5);
     assert.deepEqual(await readValues(slabCard('diamond')), [['Slab picked by', 'Showroom share %']]);
     assert.equal(await thresholdHeader('antique'), '≥ Achievement');
     assert.deepEqual(await readValues(slabCard('antique')), [['Slab picked by', "RSO's own target %"]]);
-    assert.equal(await billSection().locator('input, select, textarea, [role="combobox"]').count(), 0, 'read mode keeps a field in the Kitty on bill section');
-    assert.equal(await billSentence(), "A bill earns a flat amount when Kitty (SLS + Draw discount) is 50% or more of the bill's MRP (with tax).");
-    assert.deepEqual(await readValues(page.locator('#tgs-inc-bill-rule')),
-        [['Rule', 'On'], ['Min Kitty share %', '50%'], ['Bill value from', 'MRP with tax'], ['Gold Plain bill ₹', '₹25'], ['Antique bill ₹', '₹50'], ['Diamond bill ₹', '₹150'], ['Others items', 'Not counted']]);
+    assert.equal(await billFields(), 0, 'read mode keeps a field in the Kitty on bill section');
+    assert.equal(await billSentence(), 'A bill earns a flat amount when its invoice amount is 2 times the SLS amount paid on it, or more.');
+    assert.deepEqual(await readValues(ruleCardOf()),
+        [['Rule', 'On'], ['Min bill ÷ SLS', '2'], ['Gold Plain bill ₹', '₹25'], ['Antique bill ₹', '₹50'], ['Diamond bill ₹', '₹150'], ['Others items', 'Not counted']]);
     assert.deepEqual(await mixRows(), mixText(savedRule));
-    assert.deepEqual(await tile('Kitty on bill'), ['On', '≥ 50% of MRP']);
+    assert.deepEqual(await tile('Kitty on bill'), ['On', 'Bill ≥ 2 × SLS']);
+    await assertRuleWords(savedRule, 'the rule made from the pre-fill, saved');
+    await assertMethodNote(null, 'a rule saved on the new method');
+    /* Owner 10-Oct-2026 midday (spec section 13.4): the block "How Kitty on bill works" is rewritten for the new
+       method. Both amounts come from the Payment-Wise Collection report (its columns SLS and Invoice_Amt); a bill
+       qualifies at "Min bill ÷ SLS" times the SLS amount; the example is two of the owner's own rows (invoices 6851
+       and 6874: ₹84,930 on an SLS of ₹40,000 is 2.12 times, ₹54,321 on ₹54,321 is 1 time); the rate comes from the
+       sale lines of the same bill number and the rate table; a bill whose sale lines are not found pays nobody. */
     const billHelp = (await billSection().locator('details.rso-incentive-help').textContent()).replace(/\s+/g, ' ');
-    assert.match(billHelp, /How Kitty on bill works/); assert.match(billHelp, /₹1,00,000 bill needs ₹50,000 of Kitty, so ₹61,000 qualifies and ₹6,000 does not/);
-    assert.match(billHelp, /scaled by the scorecard payout %/);
-    /* Owner 10-Oct-2026 (spec section 12.4): the help names the two report columns, once each, and explains the option
-       with the owner's draw bill. Its ₹ figures: half of an MRP of ₹80,336 is ₹40,168, half of ₹10,336 is ₹5,168. */
-    assert.ok(billHelp.includes('MRP with tax is the report column MRPWITHTAX; the final sale price with tax is FINALSALEPRICEWITHTAX.'), `the help does not name the two report columns: ${billHelp}`);
-    for (const column of ['MRPWITHTAX', 'FINALSALEPRICEWITHTAX']) assert.equal(billHelp.split(column).length - 1, 1, `the help names the report column ${column} ${billHelp.split(column).length - 1} times, not once`);
-    for (const fact of [/MRP ₹80,336, final sale price ₹10,336, Draw discount ₹70,000/, /On MRP the Kitty share is 87% and the bill needs ₹40,168 of Kitty/,
-        /On the final sale price it is 677% and the bill needs only ₹5,168/, /a discount of one third of the MRP already passes 50%/,
-        /A ₹3,150 SLS discount on an ₹80,061 bill qualifies on neither/]) {
-        assert.match(billHelp, fact, 'the help does not explain "Bill value from" with the owner\'s draw bill');
+    assert.match(billHelp, /How Kitty on bill works/);
+    for (const fact of [/Payment-Wise Collection report \(its columns SLS and Invoice_Amt\)/, /at least ["“]?Min bill ÷ SLS["”]? times the SLS amount/,
+        /SLS ₹40,000 on a bill of ₹84,930 qualifies \(2\.12 times\)/, /SLS ₹54,321 on a bill of ₹54,321 does not \(1 time\)/,
+        /comes from the sale lines of the same bill number/, /Which rate a bill gets/, /A bill with SLS whose sale lines are not found pays nobody/i]) {
+        assert.match(billHelp, fact, `the help does not explain the new method: ${billHelp}`);
     }
-    /* The column names are in the help only: with one in an option's label the closed select cut it off on a phone. */
-    assert.equal(/MRPWITHTAX|FINALSALEPRICEWITHTAX/.test(await page.locator('#tgs-inc-bill-rule').innerText()), false, 'a report column name is on the "Rule and amounts" card');
+    assert.match(billHelp, /scaled by the scorecard payout %/);
+    /* What explained the old method is gone: the two report columns and the draw bill of section 12, and the
+       ₹1,00,000 bill that needed ₹50,000 of Kitty. */
+    for (const gone of ['MRPWITHTAX', 'FINALSALEPRICEWITHTAX', '₹80,336', '₹50,000 of Kitty']) {
+        assert.equal(billHelp.includes(gone), false, `the help still explains the old method ("${gone}"): ${billHelp}`);
+    }
     /* Second round (owner 9-Oct-2026): the amount is shared equally between the RSOs on the bill; it no longer goes to the one who sold the most. */
     assert.match(billHelp, /shared equally between the RSOs who sold on that bill: when two RSOs sold on a bill that earns ₹25, each gets ₹12\.50/);
     assert.match(billHelp, /People on the bill who are not RSOs are not counted/);
@@ -1085,93 +1292,263 @@ try {
 
     /* Switching a saved rule Off stores it Off, complete: it does not clear it. */
     await edit().click(); await choose('Rule', 'Off'); await save().click(); await edit().waitFor();
-    assert.deepEqual(lastSave.config.kittyBill, { ...savedRule, enabled: false });
-    assert.equal(await billSentence(), 'Off — no per-bill Kitty incentive this month.');
+    assertUpsellPayload(lastSave.config.kittyBill, { ...savedRule, enabled: false }, 'a rule switched Off');
+    assert.equal(await billSentence(), OFF_SENTENCE);
     assert.deepEqual(await tile('Kitty on bill'), ['Off', null]);
+    await assertRuleWords({ ...savedRule, enabled: false }, 'a rule switched Off');
     await checkAccessibility(page, 'rso incentive rule switched Off 1440', report.accessibility);
     report.checks.push({ tagNumberWording: 'pass', oldMonthSavedUnchanged: 'pass', billPrefillSwitchedOff: 'pass', slabPickedByNamesFollow: 'pass', kittyAndCollectionHaveNoChoice: 'pass',
-        blankOrZeroShareBlocksSave: 'pass', putCarriesBasisAndCompleteRule: 'pass', readModeShowsSavedRule: 'pass', summaryTileOn: 'pass', ruleOffIsStoredNotCleared: 'pass', billHelpSaysSharedEqually: 'pass',
-        billPrefillIsOnMrp: 'pass', billHelpNamesReportColumnsOnce: 'pass', billHelpExplainsWithDrawBill: 'pass' });
+        blankZeroOrNegativeMultipleBlocksSave: 'pass', putCarriesBasisAndCompleteRule: 'pass', readModeShowsSavedRule: 'pass', summaryTileOn: 'pass', ruleOffIsStoredNotCleared: 'pass', billHelpSaysSharedEqually: 'pass',
+        billPrefillIsOnTheNewMethod: 'pass', billFormHasSixFields: 'pass', billHelpExplainsTheNewMethodWithTheOwnersRows: 'pass' });
 
-    /* ── Owner 10-Oct-2026 (spec section 12): "Bill value from" on rules that are already stored, as a Super admin.
-       A rule the released code stored has no base. It is on the final sale price and must read so: "Final price
-       with tax", the final-price sentence and the final-price caption on the tile. In Edit the select lists the MRP
-       first. Choosing it changes the words that are on screen while editing (the tile's caption: the rule sentence
-       is text, and is read again after the save) and marks that card edited; the save carries the complete rule
-       with base 'mrp_with_tax', and the section then reads on MRP. Choosing the final price again is saved the same
-       way, by name. ── */
-    data = october(); await page.goto(url); await edit().waitFor();
-    assert.equal('base' in data.kittyBill, false, 'this must be a rule as the released code stored it: without a base');
-    await assertRuleWords(billRule(), 'a rule stored without a base, read');
+    /* ── Owner 10-Oct-2026 midday (spec section 13): a month whose stored rule is on the NEW method, as a Super
+       admin. Read mode shows what is stored: the sentence with the multiple, the six values ("Min bill ÷ SLS" is the
+       number as it was saved, 2.5 here) and "Bill ≥ 2.5 × SLS" under the tile, with no note. Edit shows the six
+       fields with those values and has nothing to convert: nothing is marked edited. Changing "Min bill ÷ SLS" marks
+       that card edited (the rate table is not), and the save sends the rule in the shape of 13.3: exactly its eight
+       keys, numbers as numbers, neither min_share_pct nor base. Saving anything else returns the rule as stored. ── */
+    const storedNew = upsellRule({ min_multiple: 2.5, amount_gold_plain: 30, amount_antique: 60, amount_diamond: 120, mix: { ...BILL_MIX, 'diamond+antique': 'antique' }, others_as: 'gold_plain' });
+    data = october({ kittyBill: storedNew }); await page.goto(url); await edit().waitFor();
+    await assertRuleWords(storedNew, 'a rule stored on the new method, read');
+    assert.equal(await billSentence(), 'A bill earns a flat amount when its invoice amount is 2.5 times the SLS amount paid on it, or more.');
+    assert.deepEqual(await tile('Kitty on bill'), ['On', 'Bill ≥ 2.5 × SLS']);
+    await assertMethodNote(null, 'a rule stored on the new method, read');
     await edit().click(); await save().waitFor();
-    assert.equal(await baseShown(), 'Final price with tax', 'a rule stored without a base does not open on the final price');
-    assert.equal(await helpOf(baseSelect()), BILL_BASE_HELP);
-    assert.deepEqual(await tile('Kitty on bill'), ['On', '≥ 50% of final price']);
-    assert.deepEqual(await baseOptions(), [['MRP with tax', false], ['Final price with tax', true]], 'the options of "Bill value from", in the order of the specification');
-    await pickBase('MRP with tax');
-    assert.deepEqual(await tile('Kitty on bill'), ['On', '≥ 50% of MRP'], 'the tile does not follow the choice while editing');
-    assert.equal(await page.locator('#tgs-inc-bill-rule').getByText('Edited · not saved', { exact: true }).count(), 1, 'choosing the other bill value does not mark "Rule and amounts" edited');
-    assert.equal(await page.locator('#tgs-inc-bill-mix').getByText('Edited · not saved', { exact: true }).count(), 0, 'choosing a bill value marks the rate table edited');
-    const savesBeforeBase = saves();
+    await assertRuleForm(storedNew, 'a rule stored on the new method, Edit');
+    await assertMethodNote(null, 'a rule stored on the new method, Edit');
+    assert.equal(await unsavedShown(), false, 'Edit on a month whose rule is already on the new method counts as an unsaved change');
+    for (const card of ['#tgs-inc-bill-rule', '#tgs-inc-bill-mix']) assert.equal(await editedMark(card), 0, `Edit on a month whose rule is already on the new method marks ${card} edited`);
+    await multiple().fill('3');
+    assert.equal(await editedMark('#tgs-inc-bill-rule'), 1, 'changing "Min bill ÷ SLS" does not mark "Rule and amounts" edited');
+    assert.equal(await editedMark('#tgs-inc-bill-mix'), 0, 'changing "Min bill ÷ SLS" marks the rate table edited');
+    /* Measured, not asserted (13.4 words the tile for read mode only): what the tile shows while the draft differs. */
+    report.observations.push({ what: 'The "Kitty on bill" tile while "Min bill ÷ SLS" is changed from 2.5 to 3 and not yet saved', tile: await tile('Kitty on bill') });
+    const savesBeforeMultiple = saves();
     await save().click(); await edit().waitFor();
-    assert.equal(saves(), savesBeforeBase + 1);
-    assert.deepEqual(lastSave.config.kittyBill, billRule({ base: 'mrp_with_tax' }), 'the PUT body must carry the complete rule with base mrp_with_tax');
+    assert.equal(saves(), savesBeforeMultiple + 1);
+    assertUpsellPayload(lastSave.config.kittyBill, { ...storedNew, min_multiple: 3 }, 'a changed "Min bill ÷ SLS"');
     assert.deepEqual(lastSave.config.slabBasis, { diamond: 'showroom_share', antique: 'showroom_share' });
-    await assertRuleWords(billRule({ base: 'mrp_with_tax' }), 'after choosing MRP and saving');
-    assert.deepEqual(await mixRows(), mixText(billRule()));
-    await edit().click(); await save().waitFor();
-    assert.equal(await baseShown(), 'MRP with tax');
-    assert.deepEqual(await baseOptions(), [['MRP with tax', true], ['Final price with tax', false]]);
-    await pickBase('Final price with tax');
-    assert.deepEqual(await tile('Kitty on bill'), ['On', '≥ 50% of final price']);
-    await save().click(); await edit().waitFor();
-    assert.deepEqual(lastSave.config.kittyBill, billRule({ base: 'final_price_with_tax' }), 'the final sale price must be saved by name');
-    await assertRuleWords(billRule({ base: 'final_price_with_tax' }), 'after choosing the final price and saving');
-    /* A release must not move a saved month. Saving anything else on a month whose rule has no base sends that rule
-       back on the final sale price (the API then writes the key), never on the MRP the pre-fill carries. */
-    data = october(); await page.goto(url); await edit().click(); await save().waitFor();
+    await assertRuleWords({ ...storedNew, min_multiple: 3 }, 'after changing "Min bill ÷ SLS" and saving');
+    await assertMethodNote(null, 'after changing "Min bill ÷ SLS" and saving');
+    data = october({ kittyBill: storedNew }); await page.goto(url); await edit().click(); await save().waitFor();
     await page.locator('#inc-negative-cut').fill('14'); await save().click(); await edit().waitFor();
-    assert.deepEqual(lastSave.config.kittyBill, billRule({ base: 'final_price_with_tax' }), 'another change moved a rule stored without a base off the final sale price');
+    assertUpsellPayload(lastSave.config.kittyBill, storedNew, 'another change on a month whose rule is on the new method');
     assert.equal(Number(data.settings.kitty_negative_deduct_pct), 14);
-    await assertRuleWords(billRule(), 'a rule stored without a base, after another change was saved');
-    /* A rule stored on MRP opens on the MRP words, in read mode and in Edit, and a save of anything else returns it
-       on MRP. */
-    data = october({ kittyBill: billRule({ base: 'mrp_with_tax' }) }); await page.goto(url); await edit().waitFor();
-    await assertRuleWords(billRule({ base: 'mrp_with_tax' }), 'a rule stored on MRP, read');
+    await assertRuleWords(storedNew, 'a rule stored on the new method, after another change was saved');
+    /* A rule stored on the new method and switched Off reads Off, with its values. */
+    data = october({ kittyBill: upsellRule({ enabled: false }) }); await page.goto(url); await edit().waitFor();
+    await assertRuleWords(upsellRule({ enabled: false }), 'a rule stored on the new method and switched Off, read');
+    await assertMethodNote(null, 'a rule stored on the new method and switched Off, read');
+    /* A new-method rule with no multiple (the API stores none; a row written by hand could hold one). The words
+       for it are not the specification's, so they are kept in the report and only the page's standing rule is
+       asserted: a missing figure is a word, never a number made up on the page. */
+    data = october({ kittyBill: upsellRule({ min_multiple: null }) }); await page.goto(url); await edit().waitFor();
+    const noMultiple = { sentence: await billSentence(), value: (await readValues(ruleCardOf())).find(([label]) => label === MULTIPLE_LABEL)?.[1] ?? null, tile: await tile('Kitty on bill') };
+    report.observations.push({ what: 'A rule on the new method stored without its multiple, as text', ...noMultiple });
+    assert.equal(/undefined|null|NaN|\b0 times| is times/.test(noMultiple.sentence), false, `a rule with no multiple reads: ${noMultiple.sentence}`);
+    assert.ok(noMultiple.value && !/^(0|undefined|null|NaN)$/.test(noMultiple.value), `"Min bill ÷ SLS" of a rule with no multiple reads ${JSON.stringify(noMultiple.value)}`);
+    assert.equal(/undefined|null|NaN|≥ 0 ×|≥ +×/.test(noMultiple.tile[1] ?? ''), false, `the tile of a rule with no multiple reads ${JSON.stringify(noMultiple.tile)}`);
+
+    /* ── Spec 13.4: a month whose stored rule is still on the OLD method, as a Super admin (one stored without a
+       base, one on MRP, one switched Off). Read mode is what the released page showed for it (its sentence, "Min
+       Kitty share %", "Bill value from", the tile caption) plus one note above the card. Pressing Edit turns the
+       DRAFT into a new-method rule: the six fields, with the rule's switch, its three amounts, its rate table and
+       its Others choice kept and the multiple 2; the note then says what saving does, and the section counts as
+       edited at once (it is: saving changes the rule). Cancel puts the stored rule back and sends nothing. Save
+       stores the new method: the rule goes without min_share_pct and without base, read mode then shows the new
+       method with no note, and the next Edit has nothing to convert. ── */
+    const oldMonths = [
+        { name: 'a rule stored without a base', stored: billRule({ amount_gold_plain: 30, amount_antique: 60, amount_diamond: 120, mix: { ...BILL_MIX, 'diamond+antique': 'antique' }, others_as: 'gold_plain' }) },
+        { name: 'a rule stored on MRP', stored: billRule({ min_share_pct: 62.5, base: 'mrp_with_tax' }) },
+        { name: 'a rule stored switched Off', stored: billRule({ enabled: false, amount_diamond: 150, base: 'final_price_with_tax' }) },
+    ];
+    const movedMonths = [];
+    /* How the block "How Kitty on bill works" opens (its heading and first words). Kept in the report, not asserted:
+       13.4 words the block for the new method only, and on 10-Oct-2026 the page gained a first line for a month
+       whose rule is still on the old one. */
+    const helpOpening = async () => (await billSection().locator('details.rso-incentive-help').textContent()).replace(/\s+/g, ' ').trim().slice(0, 170);
+    for (const { name, stored } of oldMonths) {
+        const converted = convertedRule(stored);
+        data = october({ kittyBill: stored }); await page.goto(url); await edit().waitFor();
+        const loaded = data;
+        await assertRuleWords(stored, `${name}, read`);
+        await assertMethodNote(OLD_METHOD_NOTE, `${name}, read`);
+        const helpOpensWith = { read: await helpOpening() };
+        await edit().click(); await save().waitFor();
+        await assertRuleForm(converted, `${name}, Edit`);
+        await assertMethodNote(MOVES_NOTE, `${name}, Edit`);
+        assert.equal(await unsavedShown(), true, `${name}: pressing Edit does not count the section as edited`);
+        assert.equal(await editedMark('#tgs-inc-bill-rule'), 1, `${name}: pressing Edit does not mark "Rule and amounts" edited`);
+        assert.equal(await editedMark('#tgs-inc-bill-mix'), 0, `${name}: pressing Edit marks the rate table edited, which it did not change`);
+        const tileWhileEditing = await tile('Kitty on bill');
+        helpOpensWith.editing = await helpOpening();
+        const sentBefore = saves();
+        const cancelAsked = await cancelEdit();
+        assert.equal(saves(), sentBefore, `${name}: Cancel sent a save`);
+        assert.equal(data, loaded, `${name}: Cancel changed what is stored`);
+        await assertRuleWords(stored, `${name}, after Cancel`);
+        await assertMethodNote(OLD_METHOD_NOTE, `${name}, after Cancel`);
+        assert.equal(await unsavedShown(), false, `${name}: the page still says Unsaved changes after Cancel`);
+        await edit().click(); await save().waitFor();
+        await assertRuleForm(converted, `${name}, Edit again`);
+        await save().click(); await edit().waitFor();
+        assert.equal(saves(), sentBefore + 1, `${name}: Save did not send exactly one save`);
+        assertUpsellPayload(lastSave.config.kittyBill, converted, `${name}, saved from Edit`);
+        assert.deepEqual(data.kittyBill, converted, `${name}: the month is not stored on the new method after the save`);
+        await assertRuleWords(converted, `${name}, after the save`);
+        await assertMethodNote(null, `${name}, after the save`);
+        helpOpensWith.afterTheSave = await helpOpening();
+        await edit().click(); await save().waitFor();
+        await assertRuleForm(converted, `${name}, Edit after the save`);
+        await assertMethodNote(null, `${name}, Edit after the save`);
+        assert.equal(await unsavedShown(), false, `${name}: Edit after the save counts as an unsaved change`);
+        await cancelEdit();
+        movedMonths.push({ month: name, cancelAskedBeforeDiscarding: cancelAsked, tileWhileEditing, helpOpensWith });
+    }
+    /* Measured, not asserted: whether Cancel asked before it discarded the converted draft, what the tile showed
+       while that draft was open (13.4 words the tile for read mode only), and how the help block opened. */
+    report.observations.push({ what: 'A Super admin opens Edit on a month whose stored rule is on the old method', measured: movedMonths });
+    report.checks.push({ storedNewMethodRuleReadsItsMultipleAsSaved: 'pass', newMethodFormNeedsNoConversion: 'pass', changedMultipleIsSentInTheShapeOf13_3: 'pass', anotherChangeKeepsTheStoredMultiple: 'pass',
+        storedOldMethodRuleReadsAsReleasedUnderItsNote: oldMonths.map((item) => item.name), editConvertsTheDraftAndMarksItEdited: 'pass', cancelPutsTheStoredRuleBack: 'pass',
+        saveMovesTheMonthToTheNewMethod: 'pass', noNoteOnceOnTheNewMethod: 'pass' });
+
+    /* ── Spec 13.4, "Cancel leaves the stored rule as it was", where there is no reply to read the stored rule from.
+       A Super admin presses Edit on a month whose rule is on the old method (the draft is converted, and an unsaved
+       draft is kept for the session), leaves the page, and comes back more than five minutes later while the
+       configuration cannot be read: the editor reopens on the kept draft with no reply behind it. Cancel and
+       Discard must then put back the rule as it was loaded, because read mode shows what is STORED, never the
+       draft. On 10-Oct-2026 the reviewers found the section reading "2 times the SLS amount" there, under the note
+       of the old method. A fake clock runs React Query's 5-minute collection, as in BUGF-03 above, and the one
+       retry of the failed read. Only locator waits are used on this page: its timers stand still. ── */
+    const clockedOut = page;
+    clockPage = await context.newPage();
+    clockPage.setDefaultTimeout(15000); clockPage.setDefaultNavigationTimeout(60000);
+    clockPage.on('pageerror', (error) => report.pageErrors.push(error.message));
+    await clockPage.clock.install();
+    page = clockPage;
+    const keptRule = billRule({ min_share_pct: 62.5, amount_diamond: 150, base: 'mrp_with_tax' });
+    data = october({ kittyBill: keptRule });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(url, { waitUntil: 'domcontentloaded' });
     await edit().click(); await save().waitFor();
-    assert.equal(await baseShown(), 'MRP with tax', 'a rule stored on MRP does not open on MRP');
-    assert.deepEqual(await tile('Kitty on bill'), ['On', '≥ 50% of MRP']);
-    await page.locator('#inc-negative-cut').fill('15'); await save().click(); await edit().waitFor();
-    assert.deepEqual(lastSave.config.kittyBill, billRule({ base: 'mrp_with_tax' }), 'another change moved a rule stored on MRP');
-    await assertRuleWords(billRule({ base: 'mrp_with_tax' }), 'a rule stored on MRP, after another change was saved');
-    /* A rule with no share (the API stores none; a row written by hand could hold one): the sentence still says
-       which bill value the missing share would be a share of. */
+    await page.getByText('Unsaved changes', { exact: true }).first().waitFor();
+    await assertRuleForm(convertedRule(keptRule), 'no reply behind the draft: Edit');
+    await page.evaluate(async () => {
+        const { queryClient } = await import('/src/api/queryClient.js');
+        queryClient.setQueryData(['qa', 'gc-control'], { unobserved: true });
+        history.pushState({}, '', '/sales/achievement'); dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await billSection().waitFor({ state: 'detached' });
+    await page.clock.fastForward('06:00');
+    mode = 'error';
+    await page.evaluate(() => history.back());
+    await save().waitFor();
+    const replyState = async () => page.evaluate(async (key) => {
+        const { queryClient } = await import('/src/api/queryClient.js');
+        return { control: queryClient.getQueryData(['qa', 'gc-control']) ?? null, status: queryClient.getQueryState(key)?.status ?? null, reply: queryClient.getQueryData(key) ?? null };
+    }, ['targets', 'incentive', { month }]);
+    let noReply = await replyState();
+    for (let turn = 0; turn < 20 && noReply.status !== 'error'; turn += 1) { await page.clock.runFor(1000); noReply = await replyState(); }
+    assert.equal(noReply.control, null, 'the fake clock did not run the 5-minute collection');
+    assert.deepEqual([noReply.status, noReply.reply], ['error', null], `the configuration was read after all: ${JSON.stringify(noReply).slice(0, 300)}`);
+    await assertRuleForm(convertedRule(keptRule), 'no reply behind the draft: the kept draft, back on the page');
+    await assertMethodNote(MOVES_NOTE, 'no reply behind the draft: the kept draft, back on the page');
+    await discard();
+    await assertRuleWords(keptRule, 'no reply behind the draft: after Cancel and Discard');
+    await assertMethodNote(OLD_METHOD_NOTE, 'no reply behind the draft: after Cancel and Discard');
+    assert.equal(await unsavedShown(), false, 'no reply behind the draft: the page still says Unsaved changes after Discard');
+    mode = 'success';
+    await clockPage.close(); clockPage = null; page = clockedOut;
+    report.checks.push({ discardWithNoReplyPutsTheLoadedRuleBack: 'pass' });
+
+    /* ── The mock of the save, put to the test once (spec 13.3), the way the measuring code is checked against
+       planted defects. Requests the correct page never sends are put to it directly, from the open page, with the
+       rest of the config exactly as the page last sent it. Each must be answered as the API answers it, and a
+       refused one must leave what is stored untouched. Here as a Super admin; as an Admin further down. ── */
+    const ABSENT = Symbol('no kittyBill key');
+    const { kittyBill: lastRuleSent, ...configWithout } = lastSave.config;
+    assert.ok(lastRuleSent && configWithout.slabBasis && configWithout.slabs, 'the config the page last sent is not a complete one');
+    const put = (rule) => page.evaluate(async (body) => {
+        const response = await fetch('/api/targets/incentive', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        return { status: response.status, json: await response.json().catch(() => null) };
+    }, { month, config: rule === ABSENT ? configWithout : { ...configWithout, kittyBill: rule } });
+    const expectRefusal = async (sent, rule, status, code, field) => {
+        const held = data; const reached = saves();
+        const answered = await put(rule);
+        assert.equal(answered.status, status, `the mock, ${sent}: answered ${answered.status} ${JSON.stringify(answered.json)}`);
+        assert.equal(answered.json?.code, code, `the mock, ${sent}: the code`);
+        if (field) assert.equal(answered.json?.details?.field, field, `the mock, ${sent}: the field it names`);
+        assert.equal(data, held, `the mock, ${sent}: a refused save was stored`);
+        assert.equal(saves(), reached + 1, `the mock, ${sent}: the request did not reach the mock`);
+        report.mockAnswers.push({ role: sessionUser.role, sent, status, code, ...(field ? { field } : {}), stored: 'unchanged' });
+    };
+    const expectStored = async (sent, rule, stored) => {
+        const answered = await put(rule);
+        assert.equal(answered.status, 200, `the mock, ${sent}: answered ${answered.status} ${JSON.stringify(answered.json)}`);
+        assert.deepEqual(data.kittyBill, stored, `the mock, ${sent}: what it stored`);
+        assert.deepEqual(answered.json?.kittyBill, stored, `the mock, ${sent}: what it returned`);
+        report.mockAnswers.push({ role: sessionUser.role, sent, status: 200, stored });
+    };
+    const onNew = upsellRule();
+    data = october({ kittyBill: onNew });
+    await expectRefusal('a method the API does not know', { ...onNew, method: 'discount_share' }, 400, 'INVALID_TARGET_INPUT', 'method');
+    for (const [said, bad] of [['0', 0], ['a negative number', -1], ['blank', ''], ['null', null], ['text', 'two']]) {
+        await expectRefusal(`a new-method rule whose min_multiple is ${said}`, { ...onNew, min_multiple: bad }, 400, 'INVALID_TARGET_INPUT', 'min_multiple');
+    }
+    const { min_multiple: droppedMultiple, ...ruleWithoutMultiple } = onNew;
+    assert.equal(droppedMultiple, 2);
+    await expectRefusal('a new-method rule without min_multiple', ruleWithoutMultiple, 400, 'INVALID_TARGET_INPUT', 'min_multiple');
+    await expectRefusal('a rule without a method to a month on the new method', billRule(), 422, 'CONFIG_NOT_LOADED');
+    await expectRefusal('a rule without a method that names its base, to a month on the new method', billRule({ base: 'mrp_with_tax' }), 422, 'CONFIG_NOT_LOADED');
+    await expectRefusal('no kittyBill key while a rule is in force', ABSENT, 422, 'CONFIG_NOT_LOADED');
+    /* Accepted: a share and a base sent with a new-method rule are not stored (13.3). */
+    await expectStored('a new-method rule sent with a share and a base', { ...upsellRule({ min_multiple: 3 }), min_share_pct: 50, base: 'mrp_with_tax' }, upsellRule({ min_multiple: 3 }));
+    /* A month on the old method: a rule without a method is checked and stored as released; and a new-method rule
+       is how a Super admin moves the month, from either base. */
+    data = october({ kittyBill: billRule() });
+    await expectRefusal('an old-method rule with a base the API does not know', billRule({ base: 'net_price' }), 400, 'INVALID_TARGET_INPUT', 'base');
+    await expectStored('an old-method rule without a base to a month on the final sale price', billRule({ min_share_pct: 40 }), billRule({ min_share_pct: 40, base: 'final_price_with_tax' }));
+    data = october({ kittyBill: billRule({ base: 'mrp_with_tax' }) });
+    await expectRefusal('an old-method rule without a base to a month on MRP', billRule(), 422, 'CONFIG_NOT_LOADED');
+    await expectStored('a new-method rule to a month on MRP', upsellRule(), upsellRule());
+    report.checks.push({ mockRefusesUnknownMethod: 400, mockRefusesMultipleNotAboveZero: 400, mockRefusesRuleWithoutMethodOnNewMethodMonth: 422, mockStoresNoShareOrBaseWithNewMethodRule: 'pass', mockKeepsReleasedAnswersForOldMethodRules: 'pass' });
+
+    /* What is left of section 12 on this screen: the text of an old-method rule. One with no share (the API stores
+       none; a row written by hand could hold one) still says which bill value the missing share would be a share
+       of. */
     for (const on of ['mrp_with_tax', 'final_price_with_tax']) {
         data = october({ kittyBill: billRule({ min_share_pct: null, base: on }) }); await page.goto(url); await edit().waitFor();
         assert.equal(await billSentence(), billShareNotSet(on), `${on}: the sentence of a rule with no share`);
     }
-    /* The tile's caption is as long as the share it names. On the final sale price a share of five characters
-       ("33.33") gives the longest caption this tile shows. It must be whole on the owner's screen (1920) and on a
-       phone (360, where a caption may wrap). At 1440 and 1280 the tile is narrower, and what it does with this
-       caption there is measured, not asserted: no rule of section 12 covers it, and on 10-Oct-2026 it was cut off
-       with "…" (113.2px in 108.9px), which is in the report's observations for the lead. Once that is corrected,
-       strip() in this state is the check that keeps it so. */
-    data = october({ kittyBill: billRule({ min_share_pct: 33.33 }) }); await page.goto(url); await edit().waitFor();
-    assert.deepEqual(await tile('Kitty on bill'), ['On', '≥ 33.33% of final price']);
-    const longCaption = [];
-    for (const width of [1440, 1280, 1920, 360]) { await page.setViewportSize({ width, height: 900 }); longCaption.push({ viewport: width, ...(await billTileDrawn()) }); }
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    await page.locator('.tgs-summary').screenshot({ path: path.join(output, 'rso-incentive-tile-long-share-1440.png'), animations: 'disabled' });
-    report.observations.push({ what: 'The "Kitty on bill" tile with a share of five characters on the final sale price', screenshot: 'rso-incentive-tile-long-share-1440.png', measured: longCaption });
-    for (const drawn of longCaption.filter((item) => [1920, 360].includes(item.viewport))) {
-        assert.equal(drawn.cutOff, false, `the "Kitty on bill" tile cuts "${drawn.caption}" off at ${drawn.viewport}px: ${JSON.stringify(drawn)}`);
+    /* The tile's caption is as long as the figure it names. For a rule on the old method, on the final sale price,
+       a share of five characters ("33.33") gives the longest caption this tile shows. It must be whole on the
+       owner's screen (1920) and on a phone (360, where a caption may wrap). At 1440 and 1280 the tile is narrower,
+       and what it does with this caption there is measured, not asserted: no rule of section 12 covers it, and on
+       10-Oct-2026 it was cut off with "…" (113.2px in 108.9px), which is in the report's observations for the lead.
+       The caption of the new method is shorter; with a multiple of four characters ("Bill ≥ 2.25 × SLS") it is
+       measured the same way. With the owner's own 2 it is checked at every width by strip(), further down. */
+    for (const [what, rule, caption] of [['The "Kitty on bill" tile with a share of five characters on the final sale price (rule on the old method)', billRule({ min_share_pct: 33.33 }), '≥ 33.33% of final price'],
+        ['The "Kitty on bill" tile with a multiple of four characters (rule on the new method)', upsellRule({ min_multiple: 2.25 }), 'Bill ≥ 2.25 × SLS']]) {
+        data = october({ kittyBill: rule }); await page.goto(url); await edit().waitFor();
+        assert.deepEqual(await tile('Kitty on bill'), ['On', caption]);
+        const drawnAt = [];
+        for (const width of [1440, 1280, 1920, 360]) { await page.setViewportSize({ width, height: 900 }); drawnAt.push({ viewport: width, ...(await billTileDrawn()) }); }
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        const screenshot = isUpsell(rule) ? 'rso-incentive-tile-long-multiple-1440.png' : 'rso-incentive-tile-long-share-1440.png';
+        await page.locator('.tgs-summary').screenshot({ path: path.join(output, screenshot), animations: 'disabled' });
+        report.observations.push({ what, screenshot, measured: drawnAt });
+        for (const drawn of drawnAt.filter((item) => [1920, 360].includes(item.viewport))) {
+            assert.equal(drawn.cutOff, false, `the "Kitty on bill" tile cuts "${drawn.caption}" off at ${drawn.viewport}px: ${JSON.stringify(drawn)}`);
+        }
     }
-    report.checks.push({ storedRuleWithoutBaseReadsFinalPrice: 'pass', baseOptionsMrpFirst: 'pass', choosingMrpChangesTheWords: 'pass', putCarriesBase: ['mrp_with_tax', 'final_price_with_tax'],
-        anotherChangeKeepsTheStoredBase: 'pass', storedRuleOnMrpOpensOnMrp: 'pass', ruleWithoutShareNamesItsBase: 'pass' });
+    report.checks.push({ oldMethodRuleWithoutShareNamesItsBase: 'pass', tileCaptionWholeAt1920And360: ['≥ 33.33% of final price', 'Bill ≥ 2.25 × SLS'] });
 
     /* ── The same options on the owner's full October plan, measured (the owner reads these by eye): read mode,
-       edit mode, and edit mode with an error line under one field, at 360 / 390 / 768 / 1440. ── */
+       edit mode, and edit mode with an error line under one field, at 360 / 390 / 768 / 1440. The plan's rule is on
+       the new method here, as it is once the Super admin has saved it after the release. The same month while its
+       rule is still on the old method, which is what the screen shows from the publish until that save, is measured
+       too: as text under its note, and in Edit (the draft converted) under the other note. ── */
     for (const width of [360, 390, 768, 1440]) {
         data = october(); await page.setViewportSize({ width, height: 900 }); await page.goto(url); await edit().waitFor();
         await page.locator('#tgs-inc-bill-mix').waitFor();
@@ -1187,11 +1564,27 @@ try {
         if ([360, 1440].includes(width)) await checkAccessibility(page, `rso incentive October plan editing ${width}`, report.accessibility);
         if ([390, 1440].includes(width)) await shots(`rso-incentive-october-edit-${width}`);
         /* An error line under one field leaves its neighbours where they were. */
-        await page.locator('#inc-bill-share').fill(''); await save().click(); await page.locator('#inc-bill-share-error').waitFor();
+        await multiple().fill(''); await save().click(); await ruleCardOf().locator('.ax-field-error', { hasText: 'Enter a number.' }).waitFor();
         await layout(`October plan, editing with an error ${width}`);
-        await discard();
+        await cancelEdit();
+        data = october({ kittyBill: billRule() }); await page.goto(url); await edit().waitFor();
+        await page.locator('#tgs-inc-bill-mix').waitFor();
+        await layout(`October plan with its rule on the old method, read ${width}`);
+        await strip(`summary strip, rule on the old method ${width}`);
+        await assertMethodNote(OLD_METHOD_NOTE, `October plan with its rule on the old method, read ${width}`);
+        if ([360, 1440].includes(width)) await checkAccessibility(page, `rso incentive October plan, rule on the old method, read-only ${width}`, report.accessibility);
+        if ([390, 1440].includes(width)) await shots(`rso-incentive-october-old-method-read-${width}`, { '-bill': '#tgx-inc-bill', '-summary': '.tgs-summary' }, { whole: false });
+        await edit().click(); await save().waitFor();
+        await layout(`October plan with its rule on the old method, editing ${width}`);
+        await assertMethodNote(MOVES_NOTE, `October plan with its rule on the old method, editing ${width}`);
+        if ([360, 1440].includes(width)) await checkAccessibility(page, `rso incentive October plan, rule on the old method, editing ${width}`, report.accessibility);
+        if ([390, 1440].includes(width)) await shots(`rso-incentive-october-old-method-edit-${width}`, { '-bill': '#tgx-inc-bill' }, { whole: false });
+        await cancelEdit();
     }
-    /* The summary strip alone at the rest of the width ladder (a resize of the read page, no reload). */
+    /* The summary strip alone at the rest of the width ladder (a resize of the read page, no reload): with the rule
+       still on the old method (the page as the loop left it), then with the rule on the new method. */
+    for (const width of [430, 1024, 1280, 1920]) { await page.setViewportSize({ width, height: 900 }); await strip(`summary strip, rule on the old method ${width}`); }
+    data = october(); await page.setViewportSize({ width: 1440, height: 900 }); await page.goto(url); await edit().waitFor();
     for (const width of [430, 1024, 1280, 1920]) { await page.setViewportSize({ width, height: 900 }); await strip(`summary strip ${width}`); }
     await page.setViewportSize({ width: 1440, height: 900 });
     /* Antique follows its own choice the same way; and the probe is itself checked once: three defects are put on
@@ -1200,69 +1593,86 @@ try {
     await edit().click(); await save().waitFor();
     assert.equal(await thresholdHeader('antique'), '≥ Showroom share %');
     assert.equal((await slabCard('antique').locator('.ax-field-help').innerText()).trim(), "Showroom's Antique sale ÷ showroom's total sale. Paid on the RSO's own Antique sale.");
-    await page.addStyleTag({ content: '#inc-bill-share { margin-top: 4px } #tgs-inc-slab-diamond .ax-field-label { white-space: normal !important; max-width: 2.5rem } #tgs-inc-bill-mix table { width: 120% !important }' });
+    await page.addStyleTag({ content: '#tgs-inc-bill-rule .tgs-fields > :nth-child(2) input { margin-top: 4px } #tgs-inc-slab-diamond .ax-field-label { white-space: normal !important; max-width: 2.5rem } #tgs-inc-bill-mix table { width: 120% !important }' });
     const planted = (await probe()).problems.join('\n');
     for (const named of [/#tgs-inc-bill-rule fields: controls on one row differ \(top spread 4px, height spread 0px\)/, /#tgs-inc-slab-diamond: the label "Slab picked by" takes \d+ line/, /"Which rate a bill gets": the table spans/]) {
         assert.match(planted, named, 'the layout probe missed a planted defect');
     }
-    report.checks.push({ octoberPlanLayout: 'measured', widths: [360, 390, 768, 1440], states: ['read', 'editing', 'editing with an error'], probeNamesPlantedDefects: 'pass' });
+    report.checks.push({ octoberPlanLayout: 'measured', widths: [360, 390, 768, 1440], states: ['read', 'editing', 'editing with an error', 'rule on the old method, read', 'rule on the old method, editing'], probeNamesPlantedDefects: 'pass' });
 
-    /* ── Owner 10-Oct-2026 (spec section 12.4): the "Rule and amounts" card holds seven fields now, and the owner
-       inspects it. Measured field by field at 1920 (the owner's screen: three columns), 1440, 768, 390 and 360, and
-       at the other three widths of the ladder (1280, 1024, 430), because neither option may be cut off "at any
-       width from 360 px up" and the cells are narrowest at 1024: as text; in Edit with the stored "Final price with
-       tax" in the closed select (the longer of the two labels); and in Edit with "MRP with tax" chosen. What counts
-       as a defect is listed above ruleCard. As text the seven values must keep the grid the fields have at that
-       width: the same columns and the same rows. ── */
+    /* ── Owner 10-Oct-2026 midday (spec section 13.4): the "Rule and amounts" card, six fields in Edit, which the
+       owner inspects. Measured field by field at 1920 (the owner's screen: three columns, two full rows of three),
+       1440, 1024, 768, 390 and 360, and at the other two widths of the ladder (1280, 430): in Edit; in Edit with an
+       error line under "Min bill ÷ SLS" (it takes the place of the help line); and as text, where the six values
+       must keep the grid the fields have at that width. Then the same card for a month whose rule is still on the
+       old method: its seven values as text under the note, as released, and the six fields once Edit has converted
+       the draft, under the other note. What counts as a defect is listed above ruleCard. ── */
     const RULE_CARD_WIDTHS = [1920, 1440, 1280, 1024, 768, 430, 390, 360];
     for (const width of RULE_CARD_WIDTHS) {
         data = october(); await page.setViewportSize({ width, height: 900 }); await page.goto(url); await edit().waitFor();
         await page.locator('#tgs-inc-bill-mix').waitFor();
-        assert.deepEqual(await readValues(page.locator('#tgs-inc-bill-rule')), ruleText(billRule()), `as text ${width}: the seven values of the rule`);
+        assert.deepEqual(await readValues(ruleCardOf()), upsellText(upsellRule()), `as text ${width}: the six values of the rule`);
         const asText = await ruleCard(`Rule and amounts as text ${width}`, 'text');
         if ([1920, 1440].includes(width)) await shots('rso-incentive-rule-card', { [`-read-${width}`]: '#tgs-inc-bill-rule' }, { whole: false });
         await edit().click(); await save().waitFor();
-        assert.equal(await baseShown(), 'Final price with tax');
-        const editing = await ruleCard(`Rule and amounts in Edit ${width}, Final price with tax`, 'edit');
+        const editing = await ruleCard(`Rule and amounts in Edit ${width}`, 'edit');
         if (asText.columns !== editing.columns || !isDeepStrictEqual(asText.rows, editing.rows)) {
-            ruleCardProblem(`Rule and amounts as text ${width}`, `the seven values do not keep the grid of the fields: ${asText.columns} column(s) as text, ${editing.columns} in Edit`);
+            ruleCardProblem(`Rule and amounts as text ${width}`, `the six values do not keep the grid of the fields: ${asText.columns} column(s) as text, ${editing.columns} in Edit`);
         }
         if ([1920, 1440, 1024, 360].includes(width)) await shots('rso-incentive-rule-card', { [`-edit-${width}`]: '#tgs-inc-bill-rule' }, { whole: false });
-        if (width === 1920) await checkAccessibility(page, 'rso incentive October plan editing 1920', report.accessibility);
-        await pickBase('MRP with tax');
-        const onMrpChosen = await ruleCard(`Rule and amounts in Edit ${width}, MRP with tax`, 'edit');
         if (width === 1920) {
+            await checkAccessibility(page, 'rso incentive October plan editing 1920', report.accessibility);
             /* The measuring code is itself checked once, as the other probes are: defects are put on the open page (a
-               stylesheet in the browser, never the product) and each one must be named. First the field across the
-               whole row, which is how the screen was first built; then its control 4px below its neighbours, its
-               closed value with too little room, and its label hidden. */
-            const third = '#tgs-inc-bill-rule .tgs-fields > :nth-child(3)';
-            const planted = async (content) => {
+               stylesheet in the browser, never the product) and each one must be named. First "Min bill ÷ SLS" across
+               the whole row; then its control 4px below its neighbours, a help line on two lines in this three-column
+               card, a label hidden, a control wider than its cell, and a closed select with too little room. */
+            const cell = (n) => `#tgs-inc-bill-rule .tgs-fields > :nth-child(${n})`;
+            const plantedOn = async (content) => {
                 const sheet = await page.addStyleTag({ content });
                 const named = (await ruleCard('a planted defect', 'edit', { record: false })).problems.join('\n');
                 await sheet.evaluate((node) => node.remove());
                 return named;
             };
-            const across = await planted(`${third} { grid-column: 1 / -1 }`);
-            for (const named of [/"Bill value from" is placed across the grid \(grid-column 1 \/ -1\)/, /"Bill value from" has a row to itself in a grid of 3 columns/,
-                /at 1920px the rows read \[Rule \| Min Kitty share %\] \[Bill value from\] /]) {
+            const across = await plantedOn(`${cell(2)} { grid-column: 1 / -1 }`);
+            for (const named of [/"Min bill ÷ SLS" is placed across the grid \(grid-column 1 \/ -1\)/,
+                /at 1920px the rows read \[Rule\] \[Min bill ÷ SLS\] \[Gold Plain bill ₹ \| Antique bill ₹ \| Diamond bill ₹\] \[Others items\]/]) {
                 assert.match(across, named, 'the "Rule and amounts" probe missed the field planted across its row');
             }
-            const moved = await planted(`${third} .ax-select-control { margin-top: 4px } ${third} .ax-select-value { max-width: 3rem } ${third} > .ax-field-label { visibility: hidden }`);
-            for (const named of [/controls on one row differ \(top spread 4px, height spread 0px\)/, /"Bill value from": the closed select cuts "MRP with tax" off/, /"Bill value from": the field has no visible label/]) {
+            const moved = await plantedOn(`${cell(2)} input { margin-top: 4px } ${cell(3)} > .ax-field-help { max-width: 4rem } ${cell(4)} > .ax-field-label { visibility: hidden } `
+                + `${cell(5)} input { min-width: 130% } ${cell(6)} .ax-select-value { max-width: 1.5rem }`);
+            for (const named of [/controls on one row differ \(top spread 4px, height spread 0px\)/, /"Gold Plain bill ₹": the line "Also any other bill" takes \d+ lines where the card has three columns/,
+                /"Antique bill ₹": the field has no visible label/, /"Diamond bill ₹": the control runs past its cell/, /"Others items": the closed select cuts "Not counted" off/]) {
                 assert.match(moved, named, 'the "Rule and amounts" probe missed a planted defect');
             }
-            assert.deepEqual((await ruleCard('after the planted defects', 'edit', { record: false })).problems, onMrpChosen.problems, 'a planted defect was left on the page');
+            assert.deepEqual((await ruleCard('after the planted defects', 'edit', { record: false })).problems, editing.problems, 'a planted defect was left on the page');
         }
-        await discard();
+        /* An error line under "Min bill ÷ SLS" takes the place of its help line and leaves every control on its line. */
+        await multiple().fill(''); await save().click(); await ruleCardOf().locator('.ax-field-error', { hasText: 'Enter a number.' }).waitFor();
+        await ruleCard(`Rule and amounts in Edit ${width}, an error line under "Min bill ÷ SLS"`, 'edit', { help: { ...RULE_HELP, [MULTIPLE_LABEL]: 'Enter a number.' } });
+        await cancelEdit();
+        data = october({ kittyBill: billRule() }); await page.goto(url); await edit().waitFor();
+        await page.locator('#tgs-inc-bill-mix').waitFor();
+        assert.deepEqual(await readValues(ruleCardOf()), ruleText(billRule()), `as text ${width}: the seven values of a rule on the old method`);
+        await ruleCard(`Rule and amounts as text ${width}, rule on the old method`, 'text', { fields: OLD_RULE_FIELDS, ownerRows: OLD_OWNER_ROWS });
+        report.ruleCardLayout.notes.push({ state: `rule on the old method, read ${width}`, ...(await assertMethodNote(OLD_METHOD_NOTE, `Rule and amounts as text ${width}, rule on the old method`)) });
+        if (width === 1920) await shots('rso-incentive-rule-card', { '-old-method-read-1920': '#tgx-inc-bill' }, { whole: false });
+        await edit().click(); await save().waitFor();
+        await ruleCard(`Rule and amounts in Edit ${width}, converted from the old method`, 'edit');
+        report.ruleCardLayout.notes.push({ state: `rule on the old method, Edit ${width}`, ...(await assertMethodNote(MOVES_NOTE, `Rule and amounts in Edit ${width}, converted from the old method`)) });
+        if (width === 1920) await shots('rso-incentive-rule-card', { '-old-method-edit-1920': '#tgx-inc-bill' }, { whole: false });
+        await cancelEdit();
     }
-    report.checks.push({ ruleAndAmountsCard: 'measured', widths: RULE_CARD_WIDTHS, states: ['as text', 'Edit with Final price with tax', 'Edit with MRP with tax'],
-        billValueFromIsOneCell: 'measured', closedSelectShowsBothLabelsWhole: 'measured', ruleCardProbeNamesPlantedDefects: 'pass' });
+    report.checks.push({ ruleAndAmountsCard: 'measured', widths: RULE_CARD_WIDTHS, states: ['as text', 'in Edit', 'in Edit with an error line', 'rule on the old method as text', 'in Edit converted from the old method'],
+        sixFieldsInTwoRowsOfThreeAt1920: 'measured', helpLinesOnOneLineInThreeColumns: 'measured', oneColumnAt360: 'measured', ruleCardProbeNamesPlantedDefects: 'pass' });
 
     /* ── Owner 9-Oct-2026 (spec section 6): only a Super admin changes "Kitty on bill". For an admin the section
        stays text while the rest of the page is edited, a month with no rule says so (never "Off", no pre-fill),
        and his save returns the rule exactly as it was loaded: null stays null, a rule comes back untouched.
-       The mock answers 403 to any other rule from an admin, as the API does. ── */
+       The mock answers 403 to any other rule from an admin, as the API does.
+       Owner 10-Oct-2026 midday (spec 13.4): that holds for every stored shape. A rule on the old method (without a
+       base, on MRP) reads as released under the note of read mode, also while the admin edits the rest: his draft
+       is never converted, so nothing is marked edited and his save adds no method. A rule on the new method reads
+       its sentence, its six values and its tile caption, with no note, and comes back as loaded. ── */
     const superPage = page; const superUser = sessionUser;
     sessionUser = { id: 999998, role: 'admin', account_type: 'admin', full_name: 'Synthetic Admin', branch_ids: [] };
     const adminContext = await browser.newContext();
@@ -1270,7 +1680,6 @@ try {
     page = await adminContext.newPage(); page.setDefaultTimeout(15000); page.setDefaultNavigationTimeout(60000);
     page.on('pageerror', (error) => report.pageErrors.push(error.message));
     await page.setViewportSize({ width: 1440, height: 900 });
-    const billFields = () => billSection().locator('input, select, textarea, [role="combobox"]').count();
     const superOnly = () => billSection().getByText('Only a Super admin can change this section.', { exact: true });
     data = october({ kittyBill: null }); await page.goto(url); await edit().waitFor();
     for (const phase of ['read', 'editing']) {
@@ -1279,6 +1688,7 @@ try {
         assert.deepEqual(await tile('Kitty on bill'), ['Not set', null], phase);
         assert.equal(await page.locator('#tgs-inc-bill-mix').count(), 0, `${phase}: a rate table without a rule`);
         assert.equal(await billFields(), 0, `${phase}: a field in the Kitty on bill section`);
+        await assertMethodNote(null, `admin, a month with no rule, ${phase}`);
     }
     /* The rest of the page is the admin's to edit. */
     assert.equal(await page.locator('#inc-negative-cut').isEditable(), true);
@@ -1287,23 +1697,29 @@ try {
     assert.equal(lastSave.config.kittyBill, null, 'an admin saving a month with no rule must send kittyBill null');
     assert.deepEqual(lastSave.config.slabBasis, { diamond: 'showroom_share', antique: 'showroom_share' });
     assert.equal(Number(data.settings.kitty_negative_deduct_pct), 11, 'the admin\'s own change was not saved');
-    /* A month with a rule: its figures and its table as text while the admin edits. Owner 10-Oct-2026: "Bill value
-       from" is one of those figures, read-only with the rest of the section. This rule was stored without a base, so
-       it reads "Final price with tax" and its sentence and the tile name the final sale price. The card is measured
-       as text too (ruleCard), and the tile with this longer caption (strip). */
+    /* A month with a rule on the old method: its figures and its table as text while the admin edits, exactly as
+       released. This rule was stored without a base, so it reads "Final price with tax" and its sentence and the
+       tile name the final sale price. Above the card is the note of read mode, in read mode and while he edits the
+       rest (never the note of a Super admin's Edit: nothing of his draft was converted). The card is measured as
+       text too (ruleCard), and the tile with this longer caption (strip). */
     const loadedRule = billRule({ min_share_pct: 62.5, amount_gold_plain: 30, amount_antique: 60, amount_diamond: 120, mix: { ...BILL_MIX, 'diamond+antique': 'antique' }, others_as: 'gold_plain' });
     for (const width of [360, 1440]) {
-        data = october({ kittyBill: loadedRule }); await page.setViewportSize({ width, height: 900 }); await page.goto(url);
+        data = october({ kittyBill: loadedRule }); await page.setViewportSize({ width, height: 900 }); await page.goto(url); await edit().waitFor();
+        await assertRuleWords(loadedRule, `admin ${width}, a rule on the old method, read`);
+        await assertMethodNote(OLD_METHOD_NOTE, `admin ${width}, a rule on the old method, read`);
         await edit().click(); await save().waitFor();
         assert.equal(await superOnly().isVisible(), true, `admin ${width}: the Super admin note`);
         assert.equal(await billFields(), 0, `admin ${width}: a field in the Kitty on bill section`);
         assert.equal(await billSentence(), "A bill earns a flat amount when Kitty (SLS + Draw discount) is 62.5% or more of the bill's final sale price (with tax).");
-        assert.deepEqual(await readValues(page.locator('#tgs-inc-bill-rule')),
+        assert.deepEqual(await readValues(ruleCardOf()),
             [['Rule', 'On'], ['Min Kitty share %', '62.5%'], ['Bill value from', 'Final price with tax'], ['Gold Plain bill ₹', '₹30'], ['Antique bill ₹', '₹60'], ['Diamond bill ₹', '₹120'], ['Others items', 'Count as Gold Plain']]);
         assert.deepEqual(await mixRows(), mixText(loadedRule));
         assert.deepEqual(await tile('Kitty on bill'), ['On', '≥ 62.5% of final price']);
+        await assertMethodNote(OLD_METHOD_NOTE, `admin ${width}, a rule on the old method, while editing`);
+        assert.equal(await unsavedShown(), false, `admin ${width}: pressing Edit on a month whose rule is on the old method counts as an unsaved change`);
+        for (const card of ['#tgs-inc-bill-rule', '#tgs-inc-bill-mix']) assert.equal(await editedMark(card), 0, `admin ${width}: pressing Edit marks ${card} edited`);
         await layout(`admin, Kitty on bill as text while editing ${width}`);
-        await ruleCard(`admin, Rule and amounts as text while editing ${width}`, 'text');
+        await ruleCard(`admin, Rule and amounts as text while editing ${width}`, 'text', { fields: OLD_RULE_FIELDS, ownerRows: OLD_OWNER_ROWS });
         await strip(`summary strip, admin, 62.5% of final price ${width}`);
         /* Measured, not a defect: a phone lets this caption wrap (it is cut off nowhere, which strip checks). */
         const drawnTile = await billTileDrawn();
@@ -1312,25 +1728,68 @@ try {
         if (width === 1440) await shots('rso-incentive-admin-editing-1440', { '-bill': '#tgx-inc-bill' });
     }
     await page.locator('#inc-slab-diamond-0-rate').fill('0.3'); await save().click(); await edit().waitFor();
-    assert.deepEqual(lastSave.config.kittyBill, loadedRule, 'an admin\'s save must return the rule exactly as it was loaded');
+    assertReturnedAsLoaded(lastSave.config.kittyBill, loadedRule, 'an admin, a rule stored on the old method without a base');
     assert.equal('base' in lastSave.config.kittyBill, false, 'an admin\'s save added a base to a rule that was stored without one');
+    assert.equal('method' in lastSave.config.kittyBill, false, 'an admin\'s save put a rule that is stored on the old method on the new one');
+    assert.equal(data.kittyBill, loadedRule, 'an admin\'s save changed the stored rule');
     assert.equal(Number(data.slabs.diamond[0].rate), 0.3, 'the admin\'s own change was not saved');
-    /* Owner 10-Oct-2026: the base is part of the rule, so it is the Super admin's too. A rule stored on MRP reads on
-       MRP for an admin, as text while he edits the rest, and his save returns it exactly as loaded, base included. */
+    await assertRuleWords(loadedRule, 'admin, a rule on the old method, after his save');
+    await assertMethodNote(OLD_METHOD_NOTE, 'admin, a rule on the old method, after his save');
+    /* A rule stored on MRP reads on MRP for an admin, as text while he edits the rest, and his save returns it exactly
+       as loaded, base included and no method added. */
     const ruleOnMrp = billRule({ base: 'mrp_with_tax' });
     data = october({ kittyBill: ruleOnMrp }); await page.goto(url); await edit().waitFor();
     await assertRuleWords(ruleOnMrp, 'admin, a rule stored on MRP, read');
+    await assertMethodNote(OLD_METHOD_NOTE, 'admin, a rule stored on MRP, read');
     await edit().click(); await save().waitFor();
     assert.equal(await superOnly().isVisible(), true, 'admin, a rule stored on MRP: the Super admin note');
-    assert.equal(await billFields(), 0, 'admin, a rule stored on MRP: a field in the Kitty on bill section');
     await assertRuleWords(ruleOnMrp, 'admin, a rule stored on MRP, while editing');
+    await assertMethodNote(OLD_METHOD_NOTE, 'admin, a rule stored on MRP, while editing');
     await page.locator('#inc-negative-cut').fill('13'); await save().click(); await edit().waitFor();
-    assert.deepEqual(lastSave.config.kittyBill, ruleOnMrp, 'an admin\'s save must return a rule on MRP exactly as it was loaded');
+    assertReturnedAsLoaded(lastSave.config.kittyBill, ruleOnMrp, 'an admin, a rule stored on MRP');
     assert.equal(Number(data.settings.kitty_negative_deduct_pct), 13, 'the admin\'s own change was not saved');
     await assertRuleWords(ruleOnMrp, 'admin, a rule stored on MRP, after his save');
+    /* A rule stored on the new method: the sentence with the multiple, the six values and "Bill ≥ 2.5 × SLS", as text
+       while the admin edits the rest, with no note about a method; measured at 360 and 1440; returned as loaded. */
+    for (const width of [360, 1440]) {
+        data = october({ kittyBill: storedNew }); await page.setViewportSize({ width, height: 900 }); await page.goto(url); await edit().waitFor();
+        await assertRuleWords(storedNew, `admin ${width}, a rule on the new method, read`);
+        await assertMethodNote(null, `admin ${width}, a rule on the new method, read`);
+        await edit().click(); await save().waitFor();
+        assert.equal(await superOnly().isVisible(), true, `admin ${width}, a rule on the new method: the Super admin note`);
+        await assertRuleWords(storedNew, `admin ${width}, a rule on the new method, while editing`);
+        assert.deepEqual(await readValues(ruleCardOf()),
+            [['Rule', 'On'], ['Min bill ÷ SLS', '2.5'], ['Gold Plain bill ₹', '₹30'], ['Antique bill ₹', '₹60'], ['Diamond bill ₹', '₹120'], ['Others items', 'Count as Gold Plain']]);
+        await assertMethodNote(null, `admin ${width}, a rule on the new method, while editing`);
+        await layout(`admin, Kitty on bill on the new method as text while editing ${width}`);
+        await ruleCard(`admin, Rule and amounts on the new method as text while editing ${width}`, 'text');
+        await strip(`summary strip, admin, Bill ≥ 2.5 × SLS ${width}`);
+        await checkAccessibility(page, `rso incentive admin editing, rule on the new method ${width}`, report.accessibility);
+        if (width === 1440) await shots('rso-incentive-admin-editing-new-method-1440', { '-bill': '#tgx-inc-bill' }, { whole: false });
+    }
+    await page.locator('#inc-negative-cut').fill('16'); await save().click(); await edit().waitFor();
+    assertReturnedAsLoaded(lastSave.config.kittyBill, storedNew, 'an admin, a rule stored on the new method');
+    assert.equal(data.kittyBill, storedNew, 'an admin\'s save changed the stored rule');
+    assert.equal(Number(data.settings.kitty_negative_deduct_pct), 16, 'the admin\'s own change was not saved');
+    await assertRuleWords(storedNew, 'admin, a rule on the new method, after his save');
+    /* The mock as an Admin (spec 13.3 and section 6): any rule other than the one in force is refused with 403 and
+       nothing is stored; a rule without a method to a month on the new method is told to load the configuration
+       (422) BEFORE it is told it changed a rule; and a payload the API cannot read is 400 for him too. */
+    data = october({ kittyBill: storedNew });
+    await expectRefusal('an Admin, a changed min_multiple', { ...storedNew, min_multiple: 3 }, 403, 'KITTY_BILL_SUPER_ADMIN_ONLY');
+    await expectRefusal('an Admin, the rule switched Off', { ...storedNew, enabled: false }, 403, 'KITTY_BILL_SUPER_ADMIN_ONLY');
+    await expectRefusal('an Admin, the rule cleared', null, 403, 'KITTY_BILL_SUPER_ADMIN_ONLY');
+    await expectRefusal('an Admin, a rule without a method to a month on the new method', billRule(), 422, 'CONFIG_NOT_LOADED');
+    await expectRefusal('an Admin, a method the API does not know', { ...storedNew, method: 'discount_share' }, 400, 'INVALID_TARGET_INPUT', 'method');
+    await expectStored('an Admin, the rule on the new method as it was loaded', { ...storedNew, mix: { ...storedNew.mix } }, storedNew);
+    assert.equal(data.kittyBill, storedNew, 'the mock, an Admin: the stored rule was replaced by the one he sent');
+    data = october({ kittyBill: loadedRule });
+    await expectRefusal('an Admin, a new-method rule to a month on the old method', convertedRule(loadedRule), 403, 'KITTY_BILL_SUPER_ADMIN_ONLY');
+    await expectStored('an Admin, the rule on the old method as it was loaded', { ...loadedRule, mix: { ...loadedRule.mix } }, loadedRule);
     await adminContext.close(); page = superPage; sessionUser = superUser;
     report.checks.push({ adminSectionReadOnlyWhileEditing: 'pass', adminNoRuleReadsNotSetUp: 'pass', adminSaveSendsNull: 'pass', adminSaveReturnsRuleUntouched: 'pass', adminRestOfPageEditable: 'pass',
-        adminSeesBillValueFromAsText: ['Final price with tax', 'MRP with tax'], adminSaveKeepsRuleWithoutBase: 'pass', adminSaveKeepsRuleOnMrp: 'pass' });
+        adminSeesEveryStoredShapeAsText: ['old method without a base', 'old method on MRP', 'new method'], adminSeesTheNoteOfReadModeOnly: 'pass', adminDraftIsNeverConverted: 'pass',
+        adminSaveKeepsRuleWithoutBase: 'pass', adminSaveKeepsRuleOnMrp: 'pass', adminSaveKeepsRuleOnTheNewMethod: 'pass', mockRefusesAdminsChangedRule: 403, mockAsksAdminToLoadBeforeItRefuses: 422 });
 
     /* ── Owner 9-Oct-2026, Incentive (₹). A month without the options reads as before: the old Diamond line, and
        no word about showroom share or Kitty on bill anywhere. A month with them: a share-basis head reads from
@@ -1802,6 +2261,103 @@ try {
     report.checks.push({ payoutOnMrpSummaryLine: 'pass', payoutOnMrpBillRows: 'pass', payoutOnMrpDrawBill: 'MRP ₹80,336 · Kitty ₹70,000 (87.13%)', payoutOnMrpCsvNote: 'pass', payoutOnMrpNoBill: 'pass',
         payoutOnMrpRowFits: [1440, 390], payoutOnMrpAxe: [1440, 390], payoutWithoutBaseKeepsReleasedWords: 'pass' });
 
+    /* ── Owner 10-Oct-2026 midday (spec sections 13.3 and 13.4), Incentive (₹): a month whose rule is on the NEW
+       method. The engine names it on the "Kitty on bill" head of every RSO row (method 'sls_upsell' and
+       min_multiple where the old method has min_share_pct and base), and a listed bill carries its invoice amount
+       (bill_value), the SLS amount paid on it and how many times the one is of the other (multiple, cut to 2
+       decimals), with no kitty_amount and no share_pct. The page words such a head from the head: "… at 2 times the
+       SLS amount or more" under it, "bill ₹… · SLS ₹… (… times) · …" on each bill row with the split as before,
+       and the Payment-Wise Collection sentence in the CSV note. Every payout above this block is on the old method
+       and keeps its words: the assertions above pin them, untouched.
+       RSO 177 has the owner's own three bills (Payment-Wise Collection, showroom CHK, 2-Oct-2026; spec table 13.5):
+       6851 (₹84,930 on an SLS of ₹40,000: 2.12 times), 6887 (₹2,99,681 on ₹54,000: 5.54) and 6894 (₹1,19,284 on
+       ₹16,000: 7.45), one Gold Plain line each, ₹75 in all. 194 has no bill. Two made-up RSOs share a made-up bill
+       at exactly twice its SLS amount (13.5: 2.00 qualifies), Gold Plain + Diamond, so Gold Plain by the owner's
+       table: ₹25 between the two; one of them also has a Diamond bill of his own (₹100). ── */
+    const upsellHead = (figures = {}) => ({ bills: 0, method: UPSELL, min_multiple: 2, counts: { gold_plain: 0, antique: 0, diamond: 0 }, amounts: { gold_plain: 25, antique: 50, diamond: 100 },
+        pay: { gold_plain: 0, antique: 0, diamond: 0 }, total: 0, list: [], ...figures });
+    const ownerBills = [['6851', 84930, 40000, 2.12], ['6887', 299681, 54000, 5.54], ['6894', 119284, 16000, 7.45]]
+        .map(([invno, invoice, sls, times]) => listedBill(invno, 'CHK', 2, { bill_value: invoice, sls_amount: sls, multiple: times, mix: 'gold_plain', paid_as: 'gold_plain', rate: 25, amount: 25 }));
+    const upsellShared = listedBill('7024', 'CHK', 5, { bill_value: 200000, sls_amount: 100000, multiple: 2, mix: 'gold_plain+diamond', paid_as: 'gold_plain', rate: 25, rsos: 2, amount: 12.5 });
+    const upsellDiamond = listedBill('7031', 'CHK', 6, { bill_value: 150000, sls_amount: 60000, multiple: 2.5, mix: 'diamond', paid_as: 'diamond', rate: 100, amount: 100 });
+    /* The showroom of these rows, as GET /targets/branches lists it while this payout is served. */
+    const CHK_ROSTER = [{ id: 3, code: 'CHK', name: 'Synthetic CHK' }];
+    const upsellPayout = () => ({
+        scheme: { status: 'draft' }, locked: false, finalized: false, grandTotal: 3900, computed_at: '2026-09-16T04:18:00.000Z',
+        rows: [
+            { ...payoutRow('177', 3, 'CHK', 3775), heads: {
+                diamond: shareHead({ share_pct: 10.4, share_actual: 1040000, share_total: 10000000, actual: 400000, slab_no: 3, slab_rate: 0.8, slab_pay: 3200, tag_bonus_pay: 500, total: 3700 }),
+                kitty_bill: upsellHead({ bills: 3, counts: { gold_plain: 3, antique: 0, diamond: 0 }, pay: { gold_plain: 75, antique: 0, diamond: 0 }, total: 75, list: ownerBills }) } },
+            { ...payoutRow('194', 3, 'CHK', 0), heads: { kitty_bill: upsellHead() } },
+            { ...payoutRow('QA-7', 3, 'CHK', 112.5), heads: {
+                kitty_bill: upsellHead({ bills: 2, counts: { gold_plain: 1, antique: 0, diamond: 1 }, pay: { gold_plain: 12.5, antique: 0, diamond: 100 }, total: 112.5, list: [upsellShared, upsellDiamond] }) } },
+            { ...payoutRow('QA-8', 3, 'CHK', 12.5), heads: {
+                kitty_bill: upsellHead({ bills: 1, counts: { gold_plain: 1, antique: 0, diamond: 0 }, pay: { gold_plain: 12.5, antique: 0, diamond: 0 }, total: 12.5, list: [upsellShared] }) } },
+        ],
+    });
+    const UPSELL_SUMMARY = ['3 bills at 2 times the SLS amount or more', 'Gold Plain 3 bills ₹75'];
+    const UPSELL_NOTE = '# Kitty on bill,"A flat amount for each sale bill whose invoice amount is 2 times the SLS amount paid on it or more (Payment-Wise Collection), shared equally between the RSOs who sold on the bill."';
+    const ownerLines = [
+        [`Bill 6851 · CHK · 2 ${monthShort}`, 'bill ₹84,930 · SLS ₹40,000 (2.12 times) · Gold Plain → Gold Plain', '₹25'],
+        [`Bill 6887 · CHK · 2 ${monthShort}`, 'bill ₹2,99,681 · SLS ₹54,000 (5.54 times) · Gold Plain → Gold Plain', '₹25'],
+        [`Bill 6894 · CHK · 2 ${monthShort}`, 'bill ₹1,19,284 · SLS ₹16,000 (7.45 times) · Gold Plain → Gold Plain', '₹25'],
+    ];
+    const sharedLine = [`Bill 7024 · CHK · 5 ${monthShort}`, 'bill ₹2,00,000 · SLS ₹1,00,000 (2 times) · Gold Plain + Diamond → Gold Plain · ₹25 split between 2 RSOs', '₹12.50'];
+    roster = CHK_ROSTER;
+    for (const width of [1440, 390]) {
+        payout = upsellPayout(); await page.setViewportSize({ width, height: 900 }); await page.goto(payoutUrl);
+        /* The mocked head and its bills are the shape of spec 13.3, key for key: nothing of the old method in them. */
+        const mockedHead = payout.rows[0].heads.kitty_bill;
+        assert.deepEqual(Object.keys(mockedHead), ['bills', 'method', 'min_multiple', 'counts', 'amounts', 'pay', 'total', 'list'], 'the mocked head must be the head of spec 13.3');
+        assert.deepEqual(Object.keys(mockedHead.list[0]), ['invno', 'showroom', 'date', 'bill_value', 'sls_amount', 'multiple', 'mix', 'paid_as', 'rate', 'amount'], 'a mocked bill must be the row of spec 13.3');
+        assert.deepEqual(Object.keys(upsellShared), ['invno', 'showroom', 'date', 'bill_value', 'sls_amount', 'multiple', 'mix', 'paid_as', 'rate', 'rsos', 'amount'], 'a mocked shared bill must be the row of spec 13.3');
+        const onUpsell = await openRow('177');
+        assert.equal(await subLine(onUpsell, 'Kitty on bill'), UPSELL_SUMMARY.join(' · '));
+        assert.equal((await headLine(onUpsell, 'Kitty on bill').locator('.tva-mini__amount').innerText()).trim(), '₹75');
+        assert.equal(await billList(onUpsell).getAttribute('aria-expanded'), 'false');
+        await billList(onUpsell).click(); await onUpsell.getByText(`Bill 6894 · CHK · 2 ${monthShort}`, { exact: true }).waitFor();
+        /* The owner's bills read against the SLS amount paid on them: the invoice amount, the SLS amount, and how many
+           times the one is of the other as the engine sent it (cut, never rounded: 5.54, not 5.55). */
+        assert.deepEqual(await billLines(onUpsell), ownerLines);
+        const measured = await rowFits(onUpsell, `payout on the new method ${width}`);
+        await noOverflow(`payout on the new method overflow ${width}`);
+        const parts = await summaryParts(onUpsell);
+        assert.deepEqual(parts.map((part) => part.text), UPSELL_SUMMARY);
+        assert.ok(parts.slice(1).every((part) => part.lines === 1), `payout on the new method ${width}: a rate class of the summary is broken over two lines: ${JSON.stringify(parts)}`);
+        report.octoberLayout.measured.push({ state: `payout row on the new method opened ${width}`, rows: [...measured.amounts, ...measured.heads].map((amount) => `"${amount.text}" ${amount.gap}px from the right end of its line${amount.cut ? ', CUT OFF' : ''}`), summary: parts });
+        await checkAccessibility(page, `payout on the new method row opened ${width}`, report.accessibility);
+        await shots(`rso-incentive-payout-upsell-${width}`, { '-row': '.tva-rso-card:has(#payout-E-177)' });
+        if (width !== 1440) continue;
+        /* The other rows of the month: an RSO with no bill says so; the shared bill says its full amount and between
+           how many RSOs, and reads the same on both their rows, ₹12.50 each. Nothing on the page words a Kitty share. */
+        assert.equal(await subLine(await openRow('194'), 'Kitty on bill'), 'no qualifying bill');
+        const sharer = await openRow('QA-7');
+        assert.equal(await subLine(sharer, 'Kitty on bill'), '2 bills at 2 times the SLS amount or more · Diamond 1 bill ₹100 · Gold Plain 1 bill ₹12.50');
+        assert.equal((await headLine(sharer, 'Kitty on bill').locator('.tva-mini__amount').innerText()).trim(), '₹112.50');
+        await billList(sharer).click();
+        assert.deepEqual(await billLines(sharer), [sharedLine, [`Bill 7031 · CHK · 6 ${monthShort}`, 'bill ₹1,50,000 · SLS ₹60,000 (2.5 times) · Diamond → Diamond', '₹100']]);
+        const otherSharer = await openRow('QA-8');
+        assert.equal(await subLine(otherSharer, 'Kitty on bill'), '1 bill at 2 times the SLS amount or more · Gold Plain 1 bill ₹12.50');
+        await billList(otherSharer).click();
+        assert.deepEqual(await billLines(otherSharer), [sharedLine]);
+        const upsellPanel = (await page.locator('#payout-panel').innerText()).replace(/\s+/g, ' ');
+        assert.equal(/with Kitty at|or more of the bill|or more of the MRP|Kitty ₹/.test(upsellPanel), false, 'a month on the new method still words a Kitty share');
+        assert.deepEqual(await headBars('#tgx-by-head'), [['Diamond', '₹3,700', '94.9%'], ['Kitty on bill', '₹200', '5.1%']]);
+        const upsellDownload = page.waitForEvent('download');
+        await page.getByRole('button', { name: 'Download CSV', exact: true }).click();
+        const upsellCsv = await csvText(upsellDownload);
+        assert.ok(upsellCsv.split('\n').includes(UPSELL_NOTE), `the file of a month on the new method does not carry its note: ${upsellCsv.split('\n').filter((line) => line.startsWith('# Kitty on bill')).join(' / ')}`);
+        assert.equal(/Kitty \(SLS \+ Draw discount\)|of the bill value|MRP with tax/.test(upsellCsv), false, 'the file of a month on the new method still words the old method');
+        assert.ok(upsellCsv.includes('\nEmp Code,Name,Showroom,Diamond (₹),Antique / PJWS (₹),Kitty (₹),Kitty on bill (₹),Collection (₹),Special (other) (₹),Incentive Total (₹)\n'), 'the columns of the file');
+        /* Whole rupees, as every ₹ column of the file always was (₹112.50 is 113, ₹12.50 is 13); an emp code that is
+           all digits is written as text, so a spreadsheet keeps it as it is. */
+        assert.deepEqual(upsellCsv.split('\n').slice(-4), ['"=""177""",Synthetic 177,CHK,3700,0,0,75,0,0,3775', '"=""194""",Synthetic 194,CHK,0,0,0,0,0,0,0',
+            'QA-7,Synthetic QA-7,CHK,0,0,0,113,0,0,113', 'QA-8,Synthetic QA-8,CHK,0,0,0,13,0,0,13']);
+    }
+    payout = null; roster = BRANCHES;
+    report.checks.push({ payoutOnNewMethodSummaryLine: 'pass', payoutOnNewMethodBillRows: 'pass', payoutOnNewMethodOwnersBills: ['6851', '6887', '6894'], payoutOnNewMethodSplitWording: '₹25 split between 2 RSOs',
+        payoutOnNewMethodCsvNote: 'pass', payoutOnNewMethodNoBill: 'pass', payoutOnNewMethodRowFits: [1440, 390], payoutOnNewMethodAxe: [1440, 390], payoutOnOldMethodKeepsReleasedWords: 'pass' });
+
     /* Phone layout (owner 24-Sep-2026): the incentive editor (read and edit)
        and the payout page on a touch phone at 360 / 390 / 430. */
     report.phoneLayout = [];
@@ -1826,7 +2382,8 @@ try {
             } },
             /* The October-2026 plan (owner 9-Oct-2026): the rule On with its table and both slabs picked by showroom
                share, read and while editing; and an opened payout row with its bill-wise list (two of its bills
-               shared with other RSOs), under the note of a month whose plan is not saved. */
+               shared with other RSOs), under the note of a month whose plan is not saved. The plan's rule is on the
+               new method (owner 10-Oct-2026 midday): its six values as text, and its six fields on a touch screen. */
             { label: 'October plan', open: async (phone) => {
                 mode = 'success'; data = october(); await phone.goto(url);
                 await phone.getByRole('button', { name: 'Edit', exact: true }).waitFor(); await phone.locator('#tgs-inc-bill-mix').waitFor();
@@ -1836,28 +2393,49 @@ try {
                 await phone.getByRole('button', { name: 'Edit', exact: true }).click();
                 await phone.getByRole('button', { name: 'Save incentive', exact: true }).waitFor();
             } },
+            /* The same plan while its rule is still on the old method, which is what a phone shows from the publish
+               until a Super admin's save: the released text under its note, and Edit (the draft converted) under the
+               other note. */
+            { label: 'October plan on the old method', open: async (phone) => {
+                mode = 'success'; data = october({ kittyBill: billRule() }); await phone.goto(url);
+                await phone.getByRole('button', { name: 'Edit', exact: true }).waitFor(); await phone.locator('#tgs-inc-bill-mix').waitFor();
+                await phone.getByText(OLD_METHOD_NOTE, { exact: true }).waitFor();
+            } },
+            { label: 'October plan on the old method editing', open: async (phone) => {
+                mode = 'success'; data = october({ kittyBill: billRule() }); await phone.goto(url);
+                await phone.getByRole('button', { name: 'Edit', exact: true }).click();
+                await phone.getByRole('button', { name: 'Save incentive', exact: true }).waitFor();
+                await phone.getByText(MOVES_NOTE, { exact: true }).waitFor();
+            } },
             { label: 'payout bill-wise list', open: async (phone) => {
                 payout = { ...octoberPayout(), plan_source: 'last_month' }; await phone.goto(payoutUrl);
                 const opened = await openRow('QA-1', phone);
                 await opened.getByRole('button', { name: 'Bill-wise list', exact: true }).click();
                 await opened.getByText('+ 2 more bills', { exact: true }).waitFor();
             } },
-            /* Owner 10-Oct-2026: the same list for a month on the MRP with tax ("MRP ₹… · Kitty ₹… (…%)" on each bill).
-               The "October plan" states above already hold "Bill value from", as text and as a select on a touch screen. */
+            /* Owner 10-Oct-2026: the same list for a month on the MRP with tax ("MRP ₹… · Kitty ₹… (…%)" on each bill). */
             { label: 'payout bill-wise list on MRP', open: async (phone) => {
                 payout = mrpPayout(); await phone.goto(payoutUrl);
                 const opened = await openRow('QA-1', phone);
                 await opened.getByRole('button', { name: 'Bill-wise list', exact: true }).click();
                 await opened.getByText(`Bill 3005 · QA1 · 9 ${monthShort}`, { exact: true }).waitFor();
             } },
+            /* Owner 10-Oct-2026 midday: and for a month on the new method ("bill ₹… · SLS ₹… (… times)" on each bill),
+               the owner's three bills of RSO 177. Last, because it is served with a showroom roster of its own. */
+            { label: 'payout bill-wise list on the new method', open: async (phone) => {
+                roster = CHK_ROSTER; payout = upsellPayout(); await phone.goto(payoutUrl);
+                const opened = await openRow('177', phone);
+                await opened.getByRole('button', { name: 'Bill-wise list', exact: true }).click();
+                await opened.getByText(`Bill 6894 · CHK · 2 ${monthShort}`, { exact: true }).waitFor();
+            } },
         ],
     });
-    payout = null;
+    payout = null; roster = BRANCHES;
     report.checks.push({ phoneLayoutProbe: 'pass', widths: [360, 390, 430] });
     /* Every layout defect the October-2026 measurements logged above, in one list. */
     assert.deepEqual(report.octoberLayout.problems, [], 'layout of the October-2026 controls');
-    /* And every defect measured in the "Rule and amounts" card (owner 10-Oct-2026). */
-    assert.deepEqual(report.billValueLayout.problems, [], 'layout of the "Rule and amounts" card with "Bill value from"');
+    /* And every defect measured in the "Rule and amounts" card (owner 10-Oct-2026 midday: six fields in Edit). */
+    assert.deepEqual(report.ruleCardLayout.problems, [], 'layout of the "Rule and amounts" card');
     assert.deepEqual(report.pageErrors, []);
 } catch (error) {
     report.failure = error.message;

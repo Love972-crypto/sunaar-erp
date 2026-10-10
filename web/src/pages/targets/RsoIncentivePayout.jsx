@@ -127,21 +127,29 @@ const ShowroomsWorked = ({ row }) => {
         </div>);
 };
 
-/* "Kitty on bill" (owner 9-Oct-2026): a flat amount for each sale bill whose
-   Kitty (SLS + Draw discount) is the month's set share or more of the bill's
-   value, shared equally between the RSOs who sold on the bill. An RSO's part
+/* "Kitty on bill" (owner 9-Oct-2026): a flat amount for each qualifying sale
+   bill, shared equally between the RSOs who sold on the bill. An RSO's part
    can carry paise (₹25 between two is ₹12.50 each), so this card prints what
    the RSO earned to the paisa (payoutPartRs); in the whole rupees every
    other head is shown in, each half of that bill would read ₹13. The bills
    are listed on demand, in the periods block's own rows, and the rows are
    built only while the list is open: one RSO can carry 100 bills and every
    payout row on the page stays mounted.
-   Owner 10-Oct-2026: the month's rule says which value the share is measured
-   against, the bill's MRP with tax or its final sale price with tax. The
-   head names it (base 'mrp_with_tax'; no key on the final sale price), and
-   the summary line and each bill row are worded from the head
-   (payoutBillSummary, payoutBillList), so a % is never read against the
-   wrong price. */
+   Which bill qualifies is the month's rule. The head says which method paid
+   it, and the summary line and each bill row are worded from the head
+   (payoutBillSummary, payoutBillList), so a figure is never read against
+   the wrong method or the wrong price.
+   Owner 10-Oct-2026, midday: on the new method a bill qualifies when its
+   invoice amount is the month's set number of times the SLS amount paid on
+   it, or more, both from the Payment-Wise Collection data (head method
+   'sls_upsell'; each bill carries its invoice amount, the SLS amount and how
+   many times).
+   A month whose rule was saved before that is still paid on the old method,
+   until a Super admin saves the rule again: Kitty (SLS + Draw discount) at
+   the month's set share or more of the bill's value. Its head has no method
+   and reads exactly as it did; it names the value the share is measured
+   against only when that is the bill's MRP with tax (base 'mrp_with_tax',
+   owner 10-Oct-2026 morning; no key on the final sale price). */
 const KittyBillLine = ({ label, h, rowOpen }) => {
   const [open, setOpen] = useState(false);
   const listId = useId();

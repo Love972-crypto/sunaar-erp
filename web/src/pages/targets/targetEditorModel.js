@@ -922,11 +922,15 @@ export const payoutTargetText = (head, format) => {
        basis 'showroom_share', the showroom's category sale and its total
        sale. The slab % is still paid on the RSO's own sale, and the RSO's
        own target plays no part, so the head has no target to show.
-     • "Kitty on bill": a flat amount for each sale bill whose Kitty (SLS +
-       Draw discount) is the month's set share or more of the bill's value,
-       shared equally between the RSOs who sold on the bill. Owner
-       10-Oct-2026: the month's rule also says which value that is, the
-       bill's MRP with tax or its final sale price with tax (billWords).
+     • "Kitty on bill": a flat amount for each qualifying sale bill, shared
+       equally between the RSOs who sold on the bill. Owner 10-Oct-2026,
+       midday: which bill qualifies is redefined. On the new method the
+       bill's invoice amount must be the month's set number of times the
+       SLS amount paid on it, or more. A month whose rule was saved before
+       that is still paid on the old method: Kitty (SLS + Draw discount) at
+       the month's set share or more of the bill's value, its MRP with tax
+       or its final sale price with tax (billWords). The head says which
+       method paid it (billMethod), and every line is worded from the head.
 
    These lines explain pay, so a figure the engine did not send is a word
    here, never ₹0. `format` is the page's own rupee format. Pure. */
@@ -984,14 +988,43 @@ const billDay = (date) => {
    the words it always had. Those words name no price, so a base this page
    does not know reads the same way and never as a sentence that could be
    false. `value` names the bill's value on a bill row; `of` and `note` end
-   "… or more of …" under the head and in the CSV report block. */
+   "… or more of …" under the head and in the CSV report block. These are
+   the old method's words only: a head on the new method measures no share
+   and is never worded from here (billMethod). */
 const BILL_WORDS = { value: 'bill', of: 'the bill', note: 'the bill value' };
 const BILL_WORDS_MRP = { value: 'MRP', of: 'the MRP', note: 'the bill\'s MRP with tax' };
 const billWords = (head) => (head?.base === 'mrp_with_tax' ? BILL_WORDS_MRP : BILL_WORDS);
 
-/** The line under the "Kitty on bill" head: how many bills qualified, at
- *  what share and of what (billWords), then what each rate class earned this
- *  RSO ("Diamond 1 bill ₹100"). Owner 9-Oct-2026: a bill's amount is shared
+/* Which method a "Kitty on bill" head was paid on. Owner 10-Oct-2026, midday:
+   which bill qualifies is redefined. On the new method a bill earns its
+   amount when its INVOICE AMOUNT is at least the month's "Min bill ÷ SLS"
+   times the SLS amount PAID on it, both read from the Payment-Wise
+   Collection data (the owner's bill 6851: ₹84,930 on an SLS of ₹40,000 is
+   2.12 times). The engine names it on the head (`method: 'sls_upsell'`, with
+   `min_multiple`), and each bill then carries `sls_amount` and `multiple`
+   where a bill of the old method carries `kitty_amount` and `share_pct`.
+   The old method is the Kitty DISCOUNT (SLS + Draw) at a share of the bill's
+   value or more ('share' here). A month saved on it is paid on it until a
+   Super admin saves the rule again, and its head has no `method`: that is
+   every head paid before the new method existed, and it keeps its words to
+   the letter.
+   A `method` this page does not know is a rule it cannot word. Such a head
+   reads as the old method only when it carries that method's own figure
+   (`min_share_pct`); otherwise the page says the rule was not reported,
+   never a sentence about a method the month may not be on. */
+const billMethod = (head) => {
+    if (head?.method === 'sls_upsell') return 'sls_upsell';
+    return head?.method === undefined || payoutFigure(head.min_share_pct) ? 'share' : 'unknown';
+};
+/* "2 times", for "… 2 times the SLS amount …" on the new method: the
+   month's saved "Min bill ÷ SLS", printed as the engine sent it. A number
+   that was not sent is a word, never a number made up here. */
+const billTimes = (head) => (payoutFigure(head?.min_multiple) ? `${head.min_multiple} times` : 'the set multiple of');
+
+/** The line under the "Kitty on bill" head: how many bills qualified and on
+ *  what (billMethod: at how many times the SLS amount, or at what Kitty
+ *  share and of what, billWords), then what each rate class earned this RSO
+ *  ("Diamond 1 bill ₹100"). Owner 9-Oct-2026: a bill's amount is shared
  *  equally between the RSOs who sold on it, so the figure is the RSO's own
  *  rupees for the class (`pay`), never count × rate: one Gold Plain bill sold
  *  with another RSO is ₹12.50, not ₹25. A head with no `pay` (the shape
@@ -1014,7 +1047,33 @@ export const payoutBillSummary = (head) => {
             const pay = head.pay?.[key];
             return payoutFigure(pay) ? group(`${named} ${payoutPartRs(pay)}`) : `${group(named)} amount not reported`;
         });
-    return [`${bills} bill${bills === 1 ? '' : 's'} with Kitty at ${share} or more of ${billWords(head).of}`, ...classes].join(' · ');
+    const counted = `${bills} bill${bills === 1 ? '' : 's'}`;
+    const method = billMethod(head);
+    const lead = method === 'sls_upsell' ? `${counted} at ${billTimes(head)} the SLS amount or more`
+        : method === 'share' ? `${counted} with Kitty at ${share} or more of ${billWords(head).of}`
+            : `${counted}, rule not reported`;
+    return [lead, ...classes].join(' · ');
+};
+
+/* Why one bill qualified, in the words of the method its head was paid on
+   (billMethod). On the new method (owner 10-Oct-2026, midday): the bill's
+   invoice amount, the SLS amount paid on it and how many times the one is of
+   the other, "bill ₹84,930 · SLS ₹40,000 (2.12 times)". The engine cuts that
+   number to 2 decimals and it is printed as sent, never rounded here, so
+   it cannot read as more than the bill really reached. On the old method:
+   the words it always had, the bill's value named by the head's base ("MRP
+   ₹80,336" or "bill ₹10,336", owner 10-Oct-2026 morning), so the % beside
+   the Kitty amount is never read against the wrong price. A method this
+   page does not know has figures it cannot name, and the row says so. */
+const billReason = (head, bill, format) => {
+    const method = billMethod(head);
+    if (method === 'sls_upsell') {
+        return `bill ${payoutAmount(bill?.bill_value, format)} · SLS ${payoutAmount(bill?.sls_amount, format)}`
+            + `${payoutFigure(bill?.multiple) ? ` (${bill.multiple} time${String(bill.multiple).trim() === '1' ? '' : 's'})` : ''}`;
+    }
+    if (method !== 'share') return `bill ${payoutAmount(bill?.bill_value, format)} · rule figures not reported`;
+    return `${billWords(head).value} ${payoutAmount(bill?.bill_value, format)} · Kitty ${payoutAmount(bill?.kitty_amount, format)}`
+        + `${payoutFigure(bill?.share_pct) ? ` (${bill.share_pct}%)` : ''}`;
 };
 
 /** The bills behind a "Kitty on bill" head, one row each: which bill, why it
@@ -1024,13 +1083,10 @@ export const payoutBillSummary = (head) => {
  *  RSO's own part. `more` is how many qualifying bills are counted in the
  *  head but not listed (the engine lists the first 100, by date). A bill
  *  with no main category on it has an empty mix and is paid at the general
- *  rate. `format` prints the bill's own value and Kitty amount; the value is
- *  named by the head's base ("MRP ₹80,336" or "bill ₹10,336", owner
- *  10-Oct-2026), so the % beside the Kitty amount is never read against the
- *  wrong price. */
+ *  rate. `format` prints the bill's own figures, which are named by the
+ *  method the head was paid on (billReason). */
 export const payoutBillList = (head, format) => {
     const list = Array.isArray(head?.list) ? head.list : [];
-    const { value } = billWords(head);
     const rows = list.map((bill, index) => {
         const mix = String(bill?.mix ?? '').split('+').map((part) => part.trim()).filter(Boolean);
         /* A split is said only when the engine says between how many RSOs
@@ -1045,8 +1101,7 @@ export const payoutBillList = (head, format) => {
                 isBlankValue(bill?.showroom) ? '' : String(bill.showroom).trim(),
                 billDay(bill?.date),
             ].filter(Boolean).join(' · '),
-            detail: `${value} ${payoutAmount(bill?.bill_value, format)} · Kitty ${payoutAmount(bill?.kitty_amount, format)}`
-                + `${payoutFigure(bill?.share_pct) ? ` (${bill.share_pct}%)` : ''}`
+            detail: billReason(head, bill, format)
                 + ` · ${mix.length ? mix.map(billClassLabel).join(' + ') : 'other items only'}`
                 + ` → ${isBlankValue(bill?.paid_as) ? 'not reported' : billClassLabel(bill.paid_as)}`
                 + `${rsos ? ` · ${payoutPartRs(bill.rate, 'rate not reported,')} split between ${rsos} RSOs` : ''}`,
@@ -1082,9 +1137,17 @@ export const payoutHeadNotes = (rows, headDefs) => {
         /* Owner 9-Oct-2026: every RSO who sold on the bill gets an equal part
            of its amount; it is not credited to the one who sold the most.
            Owner 10-Oct-2026: the file says what the share is measured
-           against, as the page does (billWords). */
-        notes.push(['Kitty on bill', 'A flat amount for each sale bill on which Kitty (SLS + Draw discount) is '
-            + `${payoutFigure(bill.min_share_pct) ? `${bill.min_share_pct}%` : 'the set share'} or more of ${billWords(bill).note}, shared equally between the RSOs who sold on the bill.`]);
+           against, as the page does (billWords). Owner 10-Oct-2026, midday:
+           and which method the month is on (billMethod); on the new method
+           it names the report both amounts are read from. A method this
+           page does not know is not described: nothing is claimed for it. */
+        const method = billMethod(bill);
+        notes.push(['Kitty on bill', method === 'sls_upsell'
+            ? `A flat amount for each sale bill whose invoice amount is ${billTimes(bill)} the SLS amount paid on it or more (Payment-Wise Collection), shared equally between the RSOs who sold on the bill.`
+            : method === 'share'
+                ? 'A flat amount for each sale bill on which Kitty (SLS + Draw discount) is '
+                    + `${payoutFigure(bill.min_share_pct) ? `${bill.min_share_pct}%` : 'the set share'} or more of ${billWords(bill).note}, shared equally between the RSOs who sold on the bill.`
+                : 'A flat amount for each qualifying sale bill (rule not reported).']);
     }
     return notes;
 };

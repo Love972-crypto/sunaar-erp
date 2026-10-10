@@ -941,6 +941,224 @@ test('owner 10-Oct-2026: a Kitty on bill head on MRP says "of the MRP" and names
     }
 });
 
+/* Owner 10-Oct-2026, midday: which bill qualifies is redefined. On the new
+   method a bill earns its amount when its INVOICE AMOUNT is at least the
+   month's "Min bill ÷ SLS" times the SLS amount PAID on it, both read from
+   the Payment-Wise Collection data. The engine names the method on the head
+   (`method: 'sls_upsell'`, with `min_multiple`) and sends each bill's invoice
+   amount (`bill_value`), `sls_amount` and `multiple` (cut to 2 decimals
+   there). Such a head has no `min_share_pct` and no `base`, and its bills no
+   `kitty_amount` and no `share_pct`. Every Kitty on bill head above has no
+   `method`: it is on the old method (Kitty discount as a share of the bill)
+   and is the released head. The bills are the owner's own rows (showroom
+   CHK, 2-Oct-2026), each one Gold Plain piece (₹25): RSO 177 sold 6851, 6887
+   and 6894. */
+const upsellBill = (invno, billValue, slsAmount, multiple, rest = {}) => ({ invno, showroom: 'CHK', date: '2026-10-02', bill_value: billValue, sls_amount: slsAmount, multiple,
+    mix: 'gold_plain', paid_as: 'gold_plain', rate: 25, amount: 25, ...rest });
+const BILL_6851 = upsellBill('6851', 84930, 40000, 2.12);
+const UPSELL_BILL_HEAD = {
+    bills: 3, method: 'sls_upsell', min_multiple: 2,
+    counts: { gold_plain: 3, antique: 0, diamond: 0 },
+    amounts: { gold_plain: 25, antique: 50, diamond: 100 },
+    pay: { gold_plain: 75, antique: 0, diamond: 0 },
+    total: 75,
+    list: [BILL_6851, upsellBill('6887', 299681, 54000, 5.54), upsellBill('6894', 119284, 16000, 7.45)],
+};
+/* The rule is on and the RSO has no qualifying bill (the owner's RSOs 194 and
+   159, whose bills were under 2 times their SLS amount): the head is still
+   sent, and still names the method. */
+const NO_UPSELL_BILL_HEAD = { bills: 0, method: 'sls_upsell', min_multiple: 2, counts: { gold_plain: 0, antique: 0, diamond: 0 }, amounts: { gold_plain: 25, antique: 50, diamond: 100 },
+    pay: { gold_plain: 0, antique: 0, diamond: 0 }, total: 0, list: [] };
+
+test('owner 10-Oct-2026, midday: a Kitty on bill head on the new method says "N times the SLS amount" and names each bill\'s invoice amount and SLS amount', () => {
+    /* The same grouping as on every Kitty on bill line: a class, its bills and its amount are held by no-break spaces. */
+    const group = (text) => text.replaceAll(' ', String.fromCharCode(160));
+    const oneBill = (pay = 25) => ({ ...NO_UPSELL_BILL_HEAD, bills: 1, counts: { gold_plain: 1, antique: 0, diamond: 0 }, pay: { gold_plain: pay, antique: 0, diamond: 0 }, total: pay });
+
+    /* The summary line, several bills: RSO 177's three, ₹25 each. */
+    assert.equal(payoutBillSummary(UPSELL_BILL_HEAD), ['3 bills at 2 times the SLS amount or more', group('Gold Plain 3 bills ₹75')].join(' · '));
+    assert.equal(UPSELL_BILL_HEAD.list.reduce((sum, bill) => sum + bill.amount, 0), UPSELL_BILL_HEAD.total);
+    assert.equal(Object.values(UPSELL_BILL_HEAD.pay).reduce((sum, pay) => sum + pay, 0), UPSELL_BILL_HEAD.total);
+    /* One bill: the owner's RSOs 164, 175 and 158 have one each. */
+    assert.equal(payoutBillSummary(oneBill()), ['1 bill at 2 times the SLS amount or more', group('Gold Plain 1 bill ₹25')].join(' · '));
+    /* The classes follow as on every head: what each earned this RSO, never count × rate, highest rate first. Here one
+       of the two Gold Plain bills was sold with another RSO (₹25 + ₹12.50). */
+    const mixed = payoutBillSummary({ ...UPSELL_BILL_HEAD, bills: 4, counts: { gold_plain: 2, antique: 1, diamond: 1 }, pay: { gold_plain: 37.5, antique: 50, diamond: 100 }, total: 187.5 });
+    assert.equal(mixed, ['4 bills at 2 times the SLS amount or more', group('Diamond 1 bill ₹100'), group('Antique 1 bill ₹50'), group('Gold Plain 2 bills ₹37.50')].join(' · '));
+    /* The number is the month's saved "Min bill ÷ SLS", printed as the engine sent it. */
+    assert.equal(payoutBillSummary({ ...oneBill(), min_multiple: 3 }), ['1 bill at 3 times the SLS amount or more', group('Gold Plain 1 bill ₹25')].join(' · '));
+    assert.equal(payoutBillSummary({ ...oneBill(), min_multiple: 2.5 }), ['1 bill at 2.5 times the SLS amount or more', group('Gold Plain 1 bill ₹25')].join(' · '));
+    /* A part with paise keeps them: ₹25 between two RSOs, and between three. */
+    assert.equal(payoutBillSummary(oneBill(12.5)), ['1 bill at 2 times the SLS amount or more', group('Gold Plain 1 bill ₹12.50')].join(' · '));
+    assert.equal(payoutBillSummary(oneBill(8.33)), ['1 bill at 2 times the SLS amount or more', group('Gold Plain 1 bill ₹8.33')].join(' · '));
+    /* The words that say what qualified wrap like any other words; only a class group is held together. */
+    const [lead, ...held] = mixed.split(' · ');
+    assert.equal(lead.includes(String.fromCharCode(160)), false);
+    assert.equal(held.some((part) => part.includes(' ')), false);
+    /* The rule is on and nothing qualified: a real zero in the words every head uses, with no rule named. */
+    assert.equal(payoutBillSummary(NO_UPSELL_BILL_HEAD), 'no qualifying bill');
+    assert.equal(payoutBillSummary({ method: 'sls_upsell', min_multiple: 2, total: 0 }), 'bills not reported');
+    /* Figures the engine did not send are words, never ₹0 and never a number made up here. */
+    assert.equal(payoutBillSummary({ bills: 2, method: 'sls_upsell', counts: { gold_plain: 2 }, amounts: { gold_plain: 25 } }),
+        `2 bills at the set multiple of the SLS amount or more · ${group('Gold Plain 2 bills')} amount not reported`);
+    assert.equal(payoutBillSummary({ ...UPSELL_BILL_HEAD, min_multiple: ' ', pay: { gold_plain: null } }),
+        `3 bills at the set multiple of the SLS amount or more · ${group('Gold Plain 3 bills')} amount not reported`);
+    /* Nothing of the old method is said: no Kitty share, no % and no price. */
+    assert.doesNotMatch(`${payoutBillSummary(UPSELL_BILL_HEAD)} ${mixed} ${payoutBillSummary(oneBill())}`, /Kitty|share|%|MRP|×|of the bill/);
+
+    /* The bills. Each names its invoice amount, the SLS amount paid on it and how many times the one is of the other. */
+    const { rows, more } = payoutBillList(UPSELL_BILL_HEAD, payoutRs);
+    assert.deepEqual(rows.map((row) => [row.id, row.detail, row.amount]), [
+        /* The owner's row 6851: Invoice_Amt 84,930, SLS 40,000, so 2.12 times; one Gold Plain piece, ₹25. */
+        ['Bill 6851 · CHK · 2 Oct', 'bill ₹84,930 · SLS ₹40,000 (2.12 times) · Gold Plain → Gold Plain', '₹25'],
+        ['Bill 6887 · CHK · 2 Oct', 'bill ₹2,99,681 · SLS ₹54,000 (5.54 times) · Gold Plain → Gold Plain', '₹25'],
+        ['Bill 6894 · CHK · 2 Oct', 'bill ₹1,19,284 · SLS ₹16,000 (7.45 times) · Gold Plain → Gold Plain', '₹25'],
+    ]);
+    assert.equal(more, 0);
+    assert.equal(new Set(rows.map((row) => row.key)).size, rows.length, 'every listed bill has its own key');
+    const rowOf = (bill) => { const row = payoutBillList({ ...UPSELL_BILL_HEAD, bills: 1, list: [bill] }, payoutRs).rows[0]; return [row.detail, row.amount]; };
+    /* The owner's three other qualifying rows. */
+    assert.deepEqual(rowOf(upsellBill('6877', 385451, 32000, 12.04)), ['bill ₹3,85,451 · SLS ₹32,000 (12.04 times) · Gold Plain → Gold Plain', '₹25']);
+    assert.deepEqual(rowOf(upsellBill('6892', 115179, 48000, 2.39)), ['bill ₹1,15,179 · SLS ₹48,000 (2.39 times) · Gold Plain → Gold Plain', '₹25']);
+    assert.deepEqual(rowOf(upsellBill('6911', 82489, 40000, 2.06)), ['bill ₹82,489 · SLS ₹40,000 (2.06 times) · Gold Plain → Gold Plain', '₹25']);
+    /* Sold by two RSOs: the bill's full amount and the split, worded as on every head, and this RSO's own part as the amount. */
+    assert.deepEqual(rowOf({ ...BILL_6851, rsos: 2, amount: 12.5 }),
+        ['bill ₹84,930 · SLS ₹40,000 (2.12 times) · Gold Plain → Gold Plain · ₹25 split between 2 RSOs', '₹12.50']);
+    assert.deepEqual(rowOf({ ...BILL_6851, rsos: 3, amount: 8.33 }),
+        ['bill ₹84,930 · SLS ₹40,000 (2.12 times) · Gold Plain → Gold Plain · ₹25 split between 3 RSOs', '₹8.33'], 'three RSOs: ₹8.33 each, never ₹8');
+    /* One RSO on the bill (a Floor Manager beside them is not counted): the full ₹25 and no word about a split. */
+    assert.deepEqual(rowOf({ ...BILL_6851, rsos: 1 }), ['bill ₹84,930 · SLS ₹40,000 (2.12 times) · Gold Plain → Gold Plain', '₹25']);
+    /* The rate class comes from the bill's sale lines: the owner's table for a mix, and a Diamond-only bill at ₹100. */
+    assert.deepEqual(rowOf({ ...BILL_6851, mix: 'gold_plain+diamond' }), ['bill ₹84,930 · SLS ₹40,000 (2.12 times) · Gold Plain + Diamond → Gold Plain', '₹25']);
+    assert.deepEqual(rowOf({ ...BILL_6851, mix: 'diamond', paid_as: 'diamond', rate: 100, amount: 100 }), ['bill ₹84,930 · SLS ₹40,000 (2.12 times) · Diamond → Diamond', '₹100']);
+    assert.deepEqual(rowOf({ ...BILL_6851, mix: 'diamond', paid_as: 'diamond', rate: 100, rsos: 2, amount: 50 }),
+        ['bill ₹84,930 · SLS ₹40,000 (2.12 times) · Diamond → Diamond · ₹100 split between 2 RSOs', '₹50']);
+    /* A bill with no main category on its sale lines has an empty mix and is paid at the general rate, as on every head. */
+    assert.deepEqual(rowOf({ ...BILL_6851, mix: '' }), ['bill ₹84,930 · SLS ₹40,000 (2.12 times) · other items only → Gold Plain', '₹25']);
+    /* How many times is printed as the engine sent it (cut to 2 decimals there), never rounded here. Exactly double is
+       "2 times"; two payment rows on one invoice, ₹1,00,000 and −₹10,000 with an SLS of ₹40,000, are 2.25 times. */
+    assert.equal(rowOf(upsellBill('7001', 100000, 50000, 2))[0], 'bill ₹1,00,000 · SLS ₹50,000 (2 times) · Gold Plain → Gold Plain');
+    assert.equal(rowOf(upsellBill('7002', 90000, 40000, 2.25))[0], 'bill ₹90,000 · SLS ₹40,000 (2.25 times) · Gold Plain → Gold Plain');
+    assert.equal(rowOf(upsellBill('7003', 84930, 40000, 2.1))[0], 'bill ₹84,930 · SLS ₹40,000 (2.1 times) · Gold Plain → Gold Plain');
+    assert.equal(rowOf(upsellBill('7004', 84930, 40000, '2.10'))[0], 'bill ₹84,930 · SLS ₹40,000 (2.10 times) · Gold Plain → Gold Plain');
+    /* A month whose "Min bill ÷ SLS" is saved at 1 or under can list a bill at or under its SLS amount (the owner's
+       6874, paid in full by SLS, would be one): exactly 1 reads "1 time", never "1 times", and a fraction is printed as sent. */
+    assert.equal(rowOf(upsellBill('6874', 54321, 54321, 1))[0], 'bill ₹54,321 · SLS ₹54,321 (1 time) · Gold Plain → Gold Plain');
+    assert.equal(rowOf(upsellBill('7005', 20000, 40000, 0.5))[0], 'bill ₹20,000 · SLS ₹40,000 (0.5 times) · Gold Plain → Gold Plain');
+    /* A figure that was not sent is a word, and how many times is then left out, never worked out here. */
+    assert.equal(rowOf({ ...BILL_6851, multiple: undefined })[0], 'bill ₹84,930 · SLS ₹40,000 · Gold Plain → Gold Plain');
+    assert.equal(rowOf({ ...BILL_6851, sls_amount: null })[0], 'bill ₹84,930 · SLS not reported (2.12 times) · Gold Plain → Gold Plain');
+    assert.equal(rowOf({ ...BILL_6851, bill_value: '' })[0], 'bill not reported · SLS ₹40,000 (2.12 times) · Gold Plain → Gold Plain');
+    assert.deepEqual(rowOf({ ...BILL_6851, rate: undefined, rsos: 2, amount: null }),
+        ['bill ₹84,930 · SLS ₹40,000 (2.12 times) · Gold Plain → Gold Plain · rate not reported, split between 2 RSOs', '—']);
+    const thin = payoutBillList({ method: 'sls_upsell', bills: 1, list: [{ invno: ' ', showroom: null, date: null, mix: 'gold_plain', paid_as: null }] }, payoutRs).rows[0];
+    assert.deepEqual([thin.id, thin.detail, thin.amount], ['Bill number not recorded', 'bill not reported · SLS not reported · Gold Plain → not reported', '—']);
+    assert.doesNotMatch(`${thin.detail} ${thin.amount}`, /₹/, 'a figure that was not sent is a word, never ₹0');
+    /* The old method's figures are not this method's: a row never says Kitty or a %, even if it carried them. */
+    assert.equal(rowOf({ ...BILL_6851, kitty_amount: 70000, share_pct: 87.13 })[0], 'bill ₹84,930 · SLS ₹40,000 (2.12 times) · Gold Plain → Gold Plain');
+    assert.doesNotMatch(JSON.stringify(rows), /Kitty|%|MRP/);
+    /* More than 100 bills: the first 100 are listed and the rest are counted, as on every head. No bill: no row. */
+    const hundred = Array.from({ length: 100 }, (_, index) => ({ ...BILL_6851, invno: String(7100 + index) }));
+    assert.equal(payoutBillList({ ...UPSELL_BILL_HEAD, bills: 112, list: hundred, list_more: 12 }, payoutRs).more, 12);
+    assert.equal(payoutBillList({ ...UPSELL_BILL_HEAD, bills: 112, list: hundred }, payoutRs).more, 12, 'a short list is noticed even without list_more');
+    assert.equal(payoutBillList({ ...UPSELL_BILL_HEAD, bills: 100, list: hundred }, payoutRs).more, 0);
+    assert.deepEqual(payoutBillList(NO_UPSELL_BILL_HEAD, payoutRs), { rows: [], more: 0 });
+
+    /* The file's note: one sentence that says what qualifies a bill and names the report both amounts are read from. */
+    const meta = { report: 'RSO incentive payout', generatedAt: '2026-10-10T08:30:00.000Z', coverage: '2 RSOs' };
+    const fileOf = (first, second) => {
+        const fileRows = [
+            { emp_code: '0177', name: 'Synthetic A', branch_code: 'QA1', branch_id: 1, total: 3775, heads: { diamond: SHARE_HEAD, kitty_bill: first } },
+            { emp_code: '194', name: 'Synthetic B', branch_code: 'QA1', branch_id: 1, total: 0, heads: { kitty_bill: second } },
+        ];
+        return payoutReportCsv({ rows: fileRows, headDefs: RSO_HEADS, meta: { ...meta, notes: payoutHeadNotes(fileRows, RSO_HEADS) } }).csv.split('\n');
+    };
+    const noteLines = (lines) => lines.filter((line) => line.startsWith('# Kitty on bill,'));
+    const upsellNote = '# Kitty on bill,"A flat amount for each sale bill whose invoice amount is 2 times the SLS amount paid on it or more (Payment-Wise Collection), shared equally between the RSOs who sold on the bill."';
+    const releasedNote = '# Kitty on bill,"A flat amount for each sale bill on which Kitty (SLS + Draw discount) is 50% or more of the bill value, shared equally between the RSOs who sold on the bill."';
+    const upsellFile = fileOf(UPSELL_BILL_HEAD, NO_UPSELL_BILL_HEAD);
+    assert.deepEqual(noteLines(upsellFile), [upsellNote]);
+    assert.ok(upsellFile.indexOf(upsellNote) < upsellFile.indexOf('# Rows,2'), 'the note sits inside the report block, above the row count');
+    /* The rupee columns do not follow the method: ₹75 on bills is 75 whichever method paid it, and the note is the
+       only line that differs from the file of a month still on the old method. */
+    const header = upsellFile.indexOf('Emp Code,Name,Showroom,Diamond (₹),Antique / PJWS (₹),Kitty (₹),Kitty on bill (₹),Collection (₹),Special (other) (₹),Incentive Total (₹)');
+    assert.ok(header > 0, upsellFile.join('\n'));
+    assert.equal(upsellFile[header + 1], '"=""0177""",Synthetic A,QA1,3700,0,0,75,0,0,3775');
+    assert.equal(upsellFile[header + 2], '"=""194""",Synthetic B,QA1,0,0,0,0,0,0,0', 'rule on and no qualifying bill is a real ₹0');
+    const releasedFile = fileOf({ ...BILL_HEAD, total: 75 }, NO_BILL_HEAD);
+    assert.deepEqual(noteLines(releasedFile), [releasedNote]);
+    assert.deepEqual(upsellFile.map((line) => (line === upsellNote ? releasedNote : line)), releasedFile);
+    /* The rule is read from the first row that carries the head; while the rule is on that is every RSO's row, with or without a bill. */
+    assert.deepEqual(noteLines(fileOf(NO_UPSELL_BILL_HEAD, UPSELL_BILL_HEAD)), [upsellNote]);
+    assert.equal(payoutBillRule([{ heads: {} }, { heads: { kitty_bill: UPSELL_BILL_HEAD } }]), UPSELL_BILL_HEAD);
+    /* The month's own number, and a word when it was not sent. */
+    const noteOf = (head) => payoutHeadNotes([{ heads: { kitty_bill: head } }], RSO_HEADS);
+    assert.deepEqual(noteOf({ ...NO_UPSELL_BILL_HEAD, min_multiple: 3 }), [['Kitty on bill',
+        'A flat amount for each sale bill whose invoice amount is 3 times the SLS amount paid on it or more (Payment-Wise Collection), shared equally between the RSOs who sold on the bill.']]);
+    assert.deepEqual(noteOf({ method: 'sls_upsell', bills: 1, total: 25 }), [['Kitty on bill',
+        'A flat amount for each sale bill whose invoice amount is the set multiple of the SLS amount paid on it or more (Payment-Wise Collection), shared equally between the RSOs who sold on the bill.']]);
+    assert.doesNotMatch(JSON.stringify(noteOf(UPSELL_BILL_HEAD)), /Kitty \(|Draw|%|MRP|bill value/);
+});
+
+test('owner 10-Oct-2026, midday: only a head that names the new method reads as it; a head without a method keeps the released words, and a method this page does not know is said to be not reported', () => {
+    const group = (text) => text.replaceAll(' ', String.fromCharCode(160));
+    const wordsOf = (head) => [payoutBillSummary(head), payoutBillList(head, payoutRs), payoutHeadNotes([{ heads: { kitty_bill: head } }], RSO_HEADS)];
+    /* Anything but the exact name: another spelling, another method, a value of another type. */
+    const UNKNOWN = ['', 'SLS_UPSELL', ' sls_upsell', 'sls_upsell ', 'sls', 'kitty_share', 'toString', '__proto__', null, true, false, 1, 0, {}, ['sls_upsell']];
+
+    /* The released heads, on either base, have no `method` and read as they did. A head that carries the old method's
+       own figure (min_share_pct) still does when its `method` holds something this page does not know. */
+    const releasedWords = wordsOf(BILL_HEAD);
+    const mrpWords = wordsOf(MRP_BILL_HEAD);
+    assert.equal(releasedWords[0], ['3 bills with Kitty at 50% or more of the bill', group('Diamond 1 bill ₹100'), group('Antique 1 bill ₹50'), group('Gold Plain 1 bill ₹12.50')].join(' · '));
+    assert.equal(mrpWords[0], ['3 bills with Kitty at 50% or more of the MRP', group('Diamond 1 bill ₹100'), group('Antique 1 bill ₹50'), group('Gold Plain 1 bill ₹12.50')].join(' · '));
+    for (const method of [undefined, ...UNKNOWN]) {
+        assert.deepEqual(wordsOf({ ...BILL_HEAD, method }), releasedWords, `method ${JSON.stringify(method)} on a head with min_share_pct must read as the released head`);
+        assert.deepEqual(wordsOf({ ...MRP_BILL_HEAD, method }), mrpWords, `method ${JSON.stringify(method)} on a head on MRP must read as the released head on MRP`);
+        assert.deepEqual(wordsOf({ ...NO_BILL_HEAD, method }), wordsOf(NO_BILL_HEAD));
+    }
+    assert.doesNotMatch(JSON.stringify([releasedWords, mrpWords]), /SLS amount|SLS ₹|times|Payment-Wise|not reported/);
+    /* A head with no `method` at all is a released head whatever else it holds: that is every head paid before the new
+       method existed, and a thin one keeps the words the released page gave it. */
+    const { method: _named, ...unnamed } = UPSELL_BILL_HEAD;
+    assert.equal(payoutBillSummary(unnamed), ['3 bills with Kitty at the set share or more of the bill', group('Gold Plain 3 bills ₹75')].join(' · '));
+    assert.equal(payoutBillList(unnamed, payoutRs).rows[0].detail, 'bill ₹84,930 · Kitty not reported · Gold Plain → Gold Plain');
+    assert.deepEqual(wordsOf({ ...unnamed, method: undefined }), wordsOf(unnamed));
+
+    /* The new method's name decides, even beside a stray figure of the old method. */
+    const upsellWords = wordsOf(UPSELL_BILL_HEAD);
+    assert.deepEqual(wordsOf({ ...UPSELL_BILL_HEAD, min_share_pct: 50, base: 'mrp_with_tax' }), upsellWords);
+    assert.doesNotMatch(JSON.stringify(upsellWords), /Kitty at|Kitty ₹|Kitty \(|%|MRP|bill value|not reported/);
+
+    /* A `method` this page does not know, on a head with no figure of the old method, is a rule the page cannot word.
+       It says so. The bills, what each class earned, each bill's value, its rate class and the split are still the
+       engine's figures and are shown; no sentence about Kitty, a share or the SLS amount is made up. */
+    for (const method of UNKNOWN) {
+        const head = { ...UPSELL_BILL_HEAD, method };
+        const label = `method ${JSON.stringify(method)}`;
+        assert.equal(payoutBillSummary(head), ['3 bills, rule not reported', group('Gold Plain 3 bills ₹75')].join(' · '), label);
+        assert.deepEqual(payoutBillList(head, payoutRs).rows.map((row) => [row.id, row.detail, row.amount]), [
+            ['Bill 6851 · CHK · 2 Oct', 'bill ₹84,930 · rule figures not reported · Gold Plain → Gold Plain', '₹25'],
+            ['Bill 6887 · CHK · 2 Oct', 'bill ₹2,99,681 · rule figures not reported · Gold Plain → Gold Plain', '₹25'],
+            ['Bill 6894 · CHK · 2 Oct', 'bill ₹1,19,284 · rule figures not reported · Gold Plain → Gold Plain', '₹25'],
+        ], label);
+        assert.deepEqual(payoutHeadNotes([{ heads: { kitty_bill: head } }], RSO_HEADS), [['Kitty on bill', 'A flat amount for each qualifying sale bill (rule not reported).']], label);
+        assert.doesNotMatch(JSON.stringify(wordsOf(head)), /Kitty at|Kitty ₹|Kitty not|Kitty \(|SLS|times|%|MRP|Payment-Wise|₹0(?![\d,.])|NaN|undefined/, label);
+        /* A min_share_pct that is not a number is no figure: the head is still not worded as the old method. */
+        for (const share of [null, '', ' ', 'abc', false, Number.NaN]) {
+            assert.equal(payoutBillSummary({ ...head, min_share_pct: share }), ['3 bills, rule not reported', group('Gold Plain 3 bills ₹75')].join(' · '), `${label}, min_share_pct ${JSON.stringify(share)}`);
+        }
+        /* Nothing qualified, or the count was not sent: the words every head uses. */
+        assert.equal(payoutBillSummary({ ...NO_UPSELL_BILL_HEAD, method }), 'no qualifying bill', label);
+        assert.equal(payoutBillSummary({ method, total: 0 }), 'bills not reported', label);
+    }
+    /* A split is still said, and a bill whose value was not sent says so: never ₹0. */
+    const unknownRow = (bill) => payoutBillList({ ...UPSELL_BILL_HEAD, method: 'next_rule', bills: 1, list: [bill] }, payoutRs).rows[0];
+    assert.deepEqual([unknownRow({ ...BILL_6851, rsos: 2, amount: 12.5 }).detail, unknownRow({ ...BILL_6851, rsos: 2, amount: 12.5 }).amount],
+        ['bill ₹84,930 · rule figures not reported · Gold Plain → Gold Plain · ₹25 split between 2 RSOs', '₹12.50']);
+    assert.equal(unknownRow({ invno: '7', mix: 'diamond', paid_as: 'diamond' }).detail, 'bill not reported · rule figures not reported · Diamond → Diamond');
+});
+
 test('owner 9-Oct-2026: an RSO\'s part of a bill keeps its paise, and a whole amount stays whole', () => {
     const parts = [[12.5, '₹12.50'], [8.33, '₹8.33'], [24.99, '₹24.99'], [162.5, '₹162.50'], [1237.5, '₹1,237.50'], ['12.50', '₹12.50'],
         [5, '₹5'], [25, '₹25'], [50, '₹50'], [100, '₹100'], [100000, '₹1,00,000'], ['25.00', '₹25'], [0, '₹0']];

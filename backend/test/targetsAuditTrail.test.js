@@ -606,6 +606,81 @@ test('a save that changes only the bill rule\'s "Bill value from" is recorded wi
     } finally { db.restore(); }
 });
 
+/* Owner 10-Oct-2026 midday: the rule is redefined, a bill qualifying when its
+   invoice amount is a set multiple of the SLS amount paid on it. A rule on
+   that method names it inside the stored rule (`method: 'sls_upsell'`, with
+   `min_multiple` in place of the share and the base). The rule is audited
+   whole, so moving a month off the discount share is an edit on its history
+   with the old rule and the new one side by side, and so is a change of the
+   multiple alone. */
+test('a save that moves the bill rule to upsell, or changes only its minimum multiple, is recorded with both rules whole; a rule sent without a method on a month that is by upsell is refused before anything is written, so nothing is recorded', async () => {
+    const mix = { gold_plain: 'gold_plain', diamond: 'diamond', antique: 'antique', 'gold_plain+diamond': 'gold_plain', 'diamond+antique': 'diamond',
+        'gold_plain+antique': 'antique', 'gold_plain+diamond+antique': 'antique' };
+    /* As October 2026 was saved on the morning of 10-Oct-2026, and as a rule was stored before the base option existed. */
+    const onMrp = { enabled: true, min_share_pct: 50, amount_gold_plain: 25, amount_antique: 50, amount_diamond: 100, mix, others_as: 'ignore', base: 'mrp_with_tax' };
+    const { base: _base, ...beforeBase } = onMrp;
+    const byUpsell = (min_multiple) => ({ enabled: true, method: 'sls_upsell', min_multiple, amount_gold_plain: 25, amount_antique: 50, amount_diamond: 100, mix, others_as: 'ignore' });
+    const slab = { head_slug: 'kitty', tier: 1, threshold_pct: '0.00000000', rate: '3.00000000', rate_type: 'pct', basis: 'own_target', note: null };
+    const config = (kittyBill) => ({
+        settings: PRIOR_INCENTIVE.settings, slabs: { kitty: [{ threshold_pct: 0, rate: 3, rate_type: 'pct' }] }, tagBonuses: [], gates: [], specialTags: [],
+        slabBasis: { diamond: 'own_target', antique: 'own_target' }, kittyBill,
+    });
+    for (const [label, storedRule, sent] of [
+        ['from the discount share on MRP', onMrp, byUpsell(2)],
+        ['from a rule saved before the base option', beforeBase, byUpsell(2)],
+        ['the multiple alone, 2 to 3', byUpsell(2), byUpsell(3)],
+    ]) {
+        const prior = { slabs: [slab], settings: { ...PRIOR_INCENTIVE.settings, kitty_bill: storedRule } };
+        const saved = { slabs: [slab], settings: { ...PRIOR_INCENTIVE.settings, kitty_bill: sent } };
+        const db = stubDb((sql) => {
+            if (/CREATE TABLE|ALTER TABLE|DO \$/.test(sql)) return { rows: [] };
+            if (/FROM targets\.schemes WHERE period_month/.test(sql)) return { rows: [{ id: 42, status: 'draft', period_month: '2001-03-01' }] };
+            if (/INSERT INTO audit\.entity_change_events/.test(sql)) return { rows: [{ id: '1' }] };
+            const state = /FOR UPDATE/.test(sql) ? prior : saved;
+            if (/FROM targets\.incentive_slabs/.test(sql)) return { rows: state.slabs };
+            if (/FROM targets\.incentive_settings/.test(sql)) return { rows: [state.settings] };
+            return undefined;
+        });
+        try {
+            const reply = await call(saveIncentive, { body: { month: '2001-03', reason: 'Kitty on bill by upsell', config: config(sent) } });
+            assert.equal(reply.status, 200, `${label}: ${JSON.stringify(reply.body)}`);
+            const inserts = auditInserts(db.calls);
+            assert.equal(inserts.length, 1, `${label}: the rule alone is an edit`);
+            const event = auditRow(inserts[0]);
+            assert.deepEqual([event.before.settings.kitty_bill, event.after.settings.kitty_bill], [storedRule, sent], `${label}: the old rule whole, and the new one whole`);
+            for (const key of ['min_share_pct', 'base']) assert.equal(key in event.after.settings.kitty_bill, false, `${label}: no ${key} is left on the rule by upsell`);
+            assert.deepEqual({ ...event.after, settings: prior.settings }, event.before, `${label}: the rule is the whole difference`);
+            assert.deepEqual([event.entity_type, event.action, event.reason, event.source_ref], ['incentive_config', 'update', 'Kitty on bill by upsell', 'PUT /api/targets/incentive'], label);
+            /* The rule is written as it was sent, and the save answers with it. */
+            const settingsInsert = db.calls.find((c) => /INSERT INTO targets\.incentive_settings/.test(c.sql));
+            assert.deepEqual(JSON.parse(settingsInsert.params[7]), sent, label);
+            assert.deepEqual(Object.keys(JSON.parse(settingsInsert.params[7])), ['enabled', 'method', 'min_multiple', 'amount_gold_plain', 'amount_antique', 'amount_diamond', 'mix', 'others_as'], label);
+            assert.deepEqual(reply.body.kittyBill, sent, label);
+        } finally { db.restore(); }
+    }
+
+    /* A page loaded before the release sends the rule without a method, with its base or without. On a month whose
+       rule is by upsell it is refused before anything is written, so nothing is recorded either. */
+    for (const old of [onMrp, beforeBase]) {
+        const current = { slabs: [slab], settings: { ...PRIOR_INCENTIVE.settings, kitty_bill: byUpsell(2) } };
+        const db = stubDb((sql) => {
+            if (/CREATE TABLE|ALTER TABLE|DO \$/.test(sql)) return { rows: [] };
+            if (/FROM targets\.schemes WHERE period_month/.test(sql)) return { rows: [{ id: 42, status: 'draft', period_month: '2001-03-01' }] };
+            if (/FROM targets\.incentive_slabs/.test(sql)) return { rows: current.slabs };
+            if (/FROM targets\.incentive_settings/.test(sql)) return { rows: [current.settings] };
+            return undefined;
+        });
+        try {
+            const reply = await call(saveIncentive, { body: { month: '2001-03', config: config(old) } });
+            assert.deepEqual([reply.status, reply.body], [422, { message: 'Load the saved configuration before saving.', code: 'CONFIG_NOT_LOADED' }]);
+            assert.equal(auditInserts(db.calls).length, 0);
+            assert.deepEqual(db.calls.filter((c) => /^\s*(DELETE|INSERT|UPDATE)\b/.test(c.sql)), []);
+            assert.ok(db.calls.some((c) => c.sql === 'ROLLBACK'));
+            assert.equal(db.calls.some((c) => c.sql === 'COMMIT'), false);
+        } finally { db.restore(); }
+    }
+});
+
 test('clearRso with a reason deletes inside one transaction and keeps the deleted rows as the before-state', async () => {
     const deletedSalary = [{ rso_key: 'E:102', branch_id: 7, rso_name: 'B', emp_code: '102', salary: '18000.00' },
         { rso_key: 'E:101', branch_id: 7, rso_name: 'A', emp_code: '101', salary: '20000.00' }];
