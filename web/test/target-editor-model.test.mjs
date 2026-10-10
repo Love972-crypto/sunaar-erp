@@ -601,6 +601,26 @@ const UNSPLIT_BILL_HEAD = {
         { invno: '1024', showroom: 'QA2', date: '2026-10-11', bill_value: 100000, kitty_amount: 50000, share_pct: 50, mix: 'gold_plain+diamond', paid_as: 'gold_plain', amount: 25, shared: true },
     ],
 };
+/* Owner 10-Oct-2026: the month's rule says what the Kitty share is measured
+   against, the bill's MRP with tax or its final sale price with tax. The
+   engine names it on the head, right after min_share_pct, ONLY when it is
+   MRP; every head above has no such key and is the released head. The same
+   three bills on MRP: their bill_value and share_pct are then on MRP. */
+const MRP_BILL_HEAD = {
+    bills: 3, min_share_pct: 50, base: 'mrp_with_tax',
+    counts: { gold_plain: 1, antique: 1, diamond: 1 },
+    amounts: { gold_plain: 25, antique: 50, diamond: 100 },
+    pay: { gold_plain: 12.5, antique: 50, diamond: 100 },
+    total: 162.5,
+    list: BILL_HEAD.list,
+};
+/* The draw bill the owner sent on 10-Oct-2026, one Gold Plain piece: Draw
+   discount ₹70,000, MRPWITHTAX 80,335.85, FINALSALEPRICEWITHTAX 10,336 (the
+   report row). The bill number, showroom and day are made up. The engine
+   sends the bill's value and the Kitty share of it on the head's base. */
+const DRAW_BILL = { invno: '3001', showroom: 'QA1', date: '2026-10-08', kitty_amount: 70000, mix: 'gold_plain', paid_as: 'gold_plain', rate: 25, amount: 25 };
+const DRAW_BILL_ON_MRP = { ...DRAW_BILL, bill_value: 80335.85, share_pct: 87.13 };
+const DRAW_BILL_ON_FINAL_PRICE = { ...DRAW_BILL, bill_value: 10336, share_pct: 677.24 };
 
 test('owner 9-Oct-2026: the RSO payout lists Kitty on bill after Kitty, the staff tabs do not, and the CSV carries its column', () => {
     assert.deepEqual(RSO_HEADS.map((head) => head.key), ['diamond', 'antique', 'kitty', 'kitty_bill', 'collection', 'special_other']);
@@ -816,6 +836,109 @@ test('owner 9-Oct-2026: Kitty on bill says what each rate class earned the RSO a
     assert.deepEqual([thin.id, thin.detail, thin.amount], ['Bill number not recorded', 'bill not reported · Kitty not reported · Diamond → not reported', '—']);
     assert.deepEqual(payoutBillList(NO_BILL_HEAD, payoutRs), { rows: [], more: 0 });
     assert.deepEqual(payoutBillList(undefined, payoutRs), { rows: [], more: 0 });
+});
+
+test('owner 10-Oct-2026: a Kitty on bill head on MRP says "of the MRP" and names each bill\'s MRP; a head without the key keeps the released words', () => {
+    /* The same grouping as on the released line: a class, its bills and its amount are held by no-break spaces. */
+    const group = (text) => text.replaceAll(' ', String.fromCharCode(160));
+    const classes = [group('Diamond 1 bill ₹100'), group('Antique 1 bill ₹50'), group('Gold Plain 1 bill ₹12.50')];
+    const onMrp = (head) => ({ ...head, base: 'mrp_with_tax' });
+
+    /* The summary line: "… or more of the MRP". Everything after it is what the released line says. */
+    assert.equal(payoutBillSummary(MRP_BILL_HEAD), ['3 bills with Kitty at 50% or more of the MRP', ...classes].join(' · '));
+    assert.equal(payoutBillSummary(BILL_HEAD), ['3 bills with Kitty at 50% or more of the bill', ...classes].join(' · '));
+    assert.equal(payoutBillSummary(MRP_BILL_HEAD), payoutBillSummary(BILL_HEAD).replace('or more of the bill', 'or more of the MRP'));
+    /* The words that name the base wrap like any other words; only a class group is held together. */
+    const [lead, ...held] = payoutBillSummary(MRP_BILL_HEAD).split(' · ');
+    assert.equal(lead.includes(String.fromCharCode(160)), false);
+    assert.equal(held.some((part) => part.includes(' ')), false);
+    /* The released cases again, on MRP: one bill, a share with a decimal, a part with paise, a rate of ₹0. */
+    assert.equal(payoutBillSummary(onMrp({ ...NO_BILL_HEAD, bills: 1, counts: { gold_plain: 0, antique: 0, diamond: 1 }, pay: { gold_plain: 0, antique: 0, diamond: 100 }, total: 100 })),
+        ['1 bill with Kitty at 50% or more of the MRP', group('Diamond 1 bill ₹100')].join(' · '));
+    const mixed = payoutBillSummary(onMrp({ ...NO_BILL_HEAD, bills: 5, min_share_pct: 62.5, counts: { gold_plain: 3, antique: 0, diamond: 2 },
+        pay: { gold_plain: 62.5, antique: 0, diamond: 200 }, total: 262.5 }));
+    assert.equal(mixed, ['5 bills with Kitty at 62.5% or more of the MRP', group('Diamond 2 bills ₹200'), group('Gold Plain 3 bills ₹62.50')].join(' · '));
+    assert.equal(payoutBillSummary(onMrp({ ...NO_BILL_HEAD, bills: 1, counts: { gold_plain: 1, antique: 0, diamond: 0 }, pay: { gold_plain: 8.33, antique: 0, diamond: 0 }, total: 8.33 })),
+        ['1 bill with Kitty at 50% or more of the MRP', group('Gold Plain 1 bill ₹8.33')].join(' · '));
+    assert.equal(payoutBillSummary(onMrp({ ...NO_BILL_HEAD, bills: 1, counts: { gold_plain: 0, antique: 1, diamond: 0 } })),
+        ['1 bill with Kitty at 50% or more of the MRP', group('Antique 1 bill ₹0')].join(' · '));
+    /* Nothing qualified, or the count was not sent: no share is named, so no base is either. */
+    assert.equal(payoutBillSummary(onMrp(NO_BILL_HEAD)), 'no qualifying bill');
+    assert.equal(payoutBillSummary({ base: 'mrp_with_tax', total: 0 }), 'bills not reported');
+    /* Figures the engine did not send are words on MRP too, never ₹0. */
+    assert.equal(payoutBillSummary({ bills: 2, base: 'mrp_with_tax', counts: { diamond: 2 }, amounts: { diamond: 100 } }),
+        `2 bills with Kitty at the set share or more of the MRP · ${group('Diamond 2 bills')} amount not reported`);
+    assert.equal(payoutBillSummary({ ...MRP_BILL_HEAD, pay: { diamond: 100, antique: null } }),
+        ['3 bills with Kitty at 50% or more of the MRP', group('Diamond 1 bill ₹100'), `${group('Antique 1 bill')} amount not reported`, `${group('Gold Plain 1 bill')} amount not reported`].join(' · '));
+
+    /* A bill row names the value its % is of: "MRP ₹…" where the released row says "bill ₹…". */
+    const mrp = payoutBillList(MRP_BILL_HEAD, payoutRs);
+    assert.deepEqual(mrp.rows.map((row) => [row.id, row.detail, row.amount]), [
+        ['Bill 1016 · QA1 · 3 Oct', 'MRP ₹1,00,000 · Kitty ₹61,000 (61%) · Gold Plain + Diamond + Antique → Antique', '₹50'],
+        ['Bill 1017 · QA1 · 4 Oct', 'MRP ₹80,000 · Kitty ₹40,000 (50%) · Diamond → Diamond', '₹100'],
+        /* Sold by two RSOs: the split is worded as before, and the amount is still this RSO's own part. */
+        ['Bill 1024 · QA2 · 11 Oct', 'MRP ₹1,00,000 · Kitty ₹50,000 (50%) · Gold Plain + Diamond → Gold Plain · ₹25 split between 2 RSOs', '₹12.50'],
+    ]);
+    assert.equal(mrp.more, 0);
+    /* That one word is the whole difference: the bill's name, its key, the RSO's part and the count are the released row's. */
+    const released = payoutBillList(BILL_HEAD, payoutRs);
+    assert.deepEqual(mrp, { rows: released.rows.map((row) => ({ ...row, detail: row.detail.replace(/^bill /, 'MRP ') })), more: released.more });
+    assert.equal(released.rows.every((row) => row.detail.startsWith('bill ₹')), true);
+
+    /* The owner's draw bill: ₹70,000 of Draw discount is 87.13% of its MRP, and 677.24% of what was left after the discount.
+       Each head shows the figures the engine sent for its base, the share exactly as sent (floored to 2 decimals there). */
+    const drawRow = (head, bill) => { const row = payoutBillList({ ...head, bills: 1, list: [bill] }, payoutRs).rows[0]; return [row.id, row.detail, row.amount]; };
+    assert.deepEqual(drawRow(MRP_BILL_HEAD, DRAW_BILL_ON_MRP), ['Bill 3001 · QA1 · 8 Oct', 'MRP ₹80,336 · Kitty ₹70,000 (87.13%) · Gold Plain → Gold Plain', '₹25']);
+    assert.deepEqual(drawRow(BILL_HEAD, DRAW_BILL_ON_FINAL_PRICE), ['Bill 3001 · QA1 · 8 Oct', 'bill ₹10,336 · Kitty ₹70,000 (677.24%) · Gold Plain → Gold Plain', '₹25']);
+    /* The same bill sold by two RSOs: ₹12.50 each. */
+    assert.deepEqual(drawRow(MRP_BILL_HEAD, { ...DRAW_BILL_ON_MRP, rsos: 2, amount: 12.5 }),
+        ['Bill 3001 · QA1 · 8 Oct', 'MRP ₹80,336 · Kitty ₹70,000 (87.13%) · Gold Plain → Gold Plain · ₹25 split between 2 RSOs', '₹12.50']);
+    /* A piece whose whole price went into the discount (final sale price 0) is a bill only on MRP: Diamond, ₹100. */
+    assert.deepEqual(drawRow(MRP_BILL_HEAD, { invno: '3005', showroom: 'QA1', date: '2026-10-09', bill_value: 70000, kitty_amount: 70000, share_pct: 100, mix: 'diamond', paid_as: 'diamond', rate: 100, amount: 100 }),
+        ['Bill 3005 · QA1 · 9 Oct', 'MRP ₹70,000 · Kitty ₹70,000 (100%) · Diamond → Diamond', '₹100']);
+    /* Only other items on the bill, more bills than are listed, and a bill with figures missing: as released, but for the word. */
+    assert.equal(drawRow(MRP_BILL_HEAD, { invno: '1021', showroom: 'QA1', date: '2026-10-09', bill_value: 10000, kitty_amount: 6000, share_pct: 60, mix: '', paid_as: 'gold_plain', amount: 25 })[1],
+        'MRP ₹10,000 · Kitty ₹6,000 (60%) · other items only → Gold Plain');
+    const hundred = Array.from({ length: 100 }, (_, index) => ({ ...BILL_HEAD.list[1], invno: String(2000 + index) }));
+    assert.equal(payoutBillList({ ...MRP_BILL_HEAD, bills: 112, list: hundred, list_more: 12 }, payoutRs).more, 12);
+    assert.equal(payoutBillList({ ...MRP_BILL_HEAD, bills: 112, list: hundred }, payoutRs).more, 12);
+    const thin = payoutBillList({ base: 'mrp_with_tax', bills: 1, list: [{ invno: ' ', showroom: null, date: null, mix: 'diamond', paid_as: null }] }, payoutRs).rows[0];
+    assert.deepEqual([thin.id, thin.detail, thin.amount], ['Bill number not recorded', 'MRP not reported · Kitty not reported · Diamond → not reported', '—']);
+    assert.doesNotMatch(`${thin.detail} ${thin.amount}`, /₹/, 'a figure that was not sent is a word, never ₹0');
+    assert.deepEqual(payoutBillList(onMrp(NO_BILL_HEAD), payoutRs), { rows: [], more: 0 });
+
+    /* The file's note says the same as the page: "… of the bill's MRP with tax, …". Nothing else in the file moves. */
+    const meta = { report: 'RSO incentive payout', generatedAt: '2026-10-10T04:18:00.000Z', coverage: '2 RSOs' };
+    const fileOf = (first, second) => {
+        const rows = [
+            { emp_code: '0012', name: 'Synthetic A', branch_code: 'QA1', branch_id: 1, total: 3862.5, heads: { diamond: SHARE_HEAD, kitty_bill: first } },
+            { emp_code: '77', name: 'Synthetic B', branch_code: 'QA1', branch_id: 1, total: 0, heads: { kitty_bill: second } },
+        ];
+        return payoutReportCsv({ rows, headDefs: RSO_HEADS, meta: { ...meta, notes: payoutHeadNotes(rows, RSO_HEADS) } }).csv.split('\n');
+    };
+    const mrpNote = '# Kitty on bill,"A flat amount for each sale bill on which Kitty (SLS + Draw discount) is 50% or more of the bill\'s MRP with tax, shared equally between the RSOs who sold on the bill."';
+    const releasedNote = '# Kitty on bill,"A flat amount for each sale bill on which Kitty (SLS + Draw discount) is 50% or more of the bill value, shared equally between the RSOs who sold on the bill."';
+    const mrpFile = fileOf(MRP_BILL_HEAD, onMrp(NO_BILL_HEAD));
+    const releasedFile = fileOf(BILL_HEAD, NO_BILL_HEAD);
+    assert.equal(mrpFile.filter((line) => line.startsWith('# Kitty on bill,')).join('\n'), mrpNote);
+    assert.equal(releasedFile.filter((line) => line.startsWith('# Kitty on bill,')).join('\n'), releasedNote);
+    assert.deepEqual(mrpFile.map((line) => (line === mrpNote ? releasedNote : line)), releasedFile, 'the note is the only line of the file that follows the base');
+    /* The rule is read from the first row that carries the head; while the rule is on that is every RSO's row, with or without a bill. */
+    assert.equal(fileOf(onMrp(NO_BILL_HEAD), MRP_BILL_HEAD).includes(mrpNote), true);
+    assert.equal(payoutBillRule([{ heads: {} }, { heads: { kitty_bill: MRP_BILL_HEAD } }]).base, 'mrp_with_tax');
+    /* A rule whose share was not sent is not given a number, on MRP either. */
+    assert.deepEqual(payoutHeadNotes([{ heads: { kitty_bill: { base: 'mrp_with_tax', bills: 1, total: 25 } } }], RSO_HEADS), [['Kitty on bill',
+        'A flat amount for each sale bill on which Kitty (SLS + Draw discount) is the set share or more of the bill\'s MRP with tax, shared equally between the RSOs who sold on the bill.']]);
+
+    /* A head without the key is the released head, and so is a head whose base this page does not know (the engine sends
+       the key only for MRP): the released words name no price, so they are never false. Nothing but the exact value reads as MRP. */
+    const wordsOf = (head) => [payoutBillSummary(head), payoutBillList(head, payoutRs), payoutHeadNotes([{ heads: { kitty_bill: head } }], RSO_HEADS)];
+    const releasedWords = wordsOf(BILL_HEAD);
+    assert.doesNotMatch(JSON.stringify(releasedWords), /MRP/);
+    assert.doesNotMatch(JSON.stringify(wordsOf(MRP_BILL_HEAD)), /of the bill[ ,"]|bill value|"detail":"bill /);
+    for (const base of ['final_price_with_tax', 'MRP_WITH_TAX', ' mrp_with_tax', 'mrp_with_tax ', 'mrp', 'mrp_without_tax', 'toString', '__proto__', '', null, undefined, true, 1, 0, {}, ['mrp_with_tax']]) {
+        assert.deepEqual(wordsOf({ ...BILL_HEAD, base }), releasedWords, `base ${JSON.stringify(base)} must read as the released head`);
+    }
 });
 
 test('owner 9-Oct-2026: an RSO\'s part of a bill keeps its paise, and a whole amount stays whole', () => {

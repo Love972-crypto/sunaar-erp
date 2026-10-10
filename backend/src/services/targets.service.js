@@ -1279,7 +1279,9 @@ const ensureIncentive = async () => {
      · "Kitty on bill" (targets.incentive_settings.kitty_bill): a flat amount
        per sale bill whose Kitty (SLS + Draw discount) is a set share of the
        bill value, paid at the rate of the bill's item mix. No amount, share
-       or mix is a constant here: the admin types them and they are stored. */
+       or mix is a constant here: the admin types them and they are stored.
+       So is what the bill value is (owner 10-Oct-2026, "Bill value from"):
+       the bill's MRP with tax, or its final sale price with tax. */
 const SLAB_BASIS_HEADS = ['diamond', 'antique'];
 const SLAB_BASES = ['own_target', 'showroom_share'];
 const defaultSlabBasis = () => ({ diamond: 'own_target', antique: 'own_target' });
@@ -1302,6 +1304,37 @@ const KITTY_BILL_CLASSES = ['gold_plain', 'antique', 'diamond'];
 const KITTY_BILL_MIX_ORDER = ['gold_plain', 'diamond', 'antique'];
 const KITTY_BILL_MIX_KEYS = ['gold_plain', 'diamond', 'antique', 'gold_plain+diamond', 'diamond+antique', 'gold_plain+antique', 'gold_plain+diamond+antique'];
 const KITTY_BILL_LABELS = { gold_plain: 'Gold Plain', antique: 'Antique', diamond: 'Diamond' };
+/* "Bill value from" (owner 10-Oct-2026: "muje aap option dedo UI me he
+   Finalsales pricewithtxa se krna h ya MRPWITHTAX se"): what the rule's share
+   is measured against, as the value ONE sale line counts for in the bill
+   reader's SQL (kittyBills). The final sale price is what is left after the
+   discount, so against it a discount of a third of the price already reads
+   as 50%, and the owner's draw bill (Draw discount 70,000, final price
+   10,336, MRP 80,335.85) reads 677%; against the MRP it reads 87%.
+   A rule saved before 10-Oct-2026 has no `base` and is on the final sale
+   price, as it has always been paid: a release must not move a saved month.
+   On MRP a line counts at the greater of the two magnitudes, its MRP and its
+   final sale price (builder decision, 10-Oct-2026). The MRP is the price
+   before discounts, so one that is missing, 0 or below the final price is a
+   gap in the data; read as it stands it would shrink the bill and let it
+   qualify too easily. The line counts in the direction it counts on the
+   final price: against the bill when it is a return (qty < 0, whichever sign
+   the source gave it) or its price is negative. So a line with no MRP counts
+   exactly what it counts on the final price, a negative line with a blank
+   quantity (the sales sync stores it as 0) included.
+   These two fixed texts are the only difference between the two statements
+   and the only way the choice reaches SQL: the reader picks one by the
+   checked value of the rule and never places anything the rule holds. */
+const KITTY_BILL_LINE_VALUE = Object.freeze({
+    final_price_with_tax: 'CASE WHEN qty < 0 THEN -ABS(COALESCE(finalsalepricewithtax, 0)) ELSE COALESCE(finalsalepricewithtax, 0) END',
+    mrp_with_tax: '(CASE WHEN qty < 0 OR COALESCE(finalsalepricewithtax, 0) < 0 OR (COALESCE(finalsalepricewithtax, 0) = 0 AND COALESCE(mrpwithtax, 0) < 0) THEN -1 ELSE 1 END) * GREATEST(ABS(COALESCE(mrpwithtax, 0)), ABS(COALESCE(finalsalepricewithtax, 0)))',
+});
+const KITTY_BILL_BASES = Object.keys(KITTY_BILL_LINE_VALUE);
+/** Was a rule's base sent, or stored? A rule saved before 10-Oct-2026 has
+ *  none, and a page loaded before that release sends none. */
+const kittyBillHasBase = (rule) => rule.base !== undefined;
+/** The base a rule is on: its own, and the final sale price when it has none. */
+const kittyBillBaseOf = (rule) => (kittyBillHasBase(rule) ? rule.base : 'final_price_with_tax');
 
 /** Has a month a plan of its own? Only when it has a list row of its own: a
  *  slab, tag bonus, gate or special tag row (owner 9-Oct-2026, "Dono kar do").
@@ -1485,7 +1518,11 @@ const slabBasisInput = (raw) => {
  *  normalised rule, which is what is stored. It is checked the same whether
  *  the rule is on or off, so a stored rule can always be switched on as it
  *  stands. Blank is refused, unlike a blank slab row: there is no row to
- *  skip, and a rule without its share or an amount cannot be applied. */
+ *  skip, and a rule without its share or an amount cannot be applied.
+ *  `base` ("Bill value from", owner 10-Oct-2026) is the one part that may be
+ *  missing: a rule without it is on the final sale price (kittyBillBaseOf),
+ *  and the rule returned always says which, so what is stored is complete.
+ *  A base that is sent must be one of the two. */
 const kittyBillInput = (raw) => {
     if (raw === undefined || raw === null) return raw;
     const where = { label: 'Kitty on bill', details: { list: 'kittyBill' } };
@@ -1514,28 +1551,37 @@ const kittyBillInput = (raw) => {
         mix[key] = raw.mix[key];
     }
     if (raw.others_as !== 'ignore' && raw.others_as !== 'gold_plain') throw refuse('others_as', 'Others items must be ignore or gold_plain.');
-    return { enabled: raw.enabled === true, min_share_pct: minShare, ...amounts, mix, others_as: raw.others_as };
+    const base = kittyBillBaseOf(raw);
+    if (!KITTY_BILL_BASES.includes(base)) throw refuse('base', 'Bill value from must be final_price_with_tax or mrp_with_tax.');
+    return { enabled: raw.enabled === true, min_share_pct: minShare, ...amounts, mix, others_as: raw.others_as, base };
 };
 
 /** Does the rule a save sent say what the stored rule says? `sent` is null or
  *  a rule as kittyBillInput returned it; `stored` is null or the rule as it
  *  was read. No rule equals only no rule. Two rules are compared field by
  *  field the way kittyBillInput reads them: on or off, numbers as numbers (50
- *  and '50' are one number), the seven mixes and the Others choice. A stored
- *  value that is blank or not a number equals nothing that can be sent. */
+ *  and '50' are one number), the seven mixes, the Others choice and the base
+ *  (owner 10-Oct-2026). A stored rule without a base is on the final sale
+ *  price, so a rule sent back on the final sale price is that same rule,
+ *  whether or not the stored one names it. A stored value that is blank or
+ *  not a number, or a stored base that is neither of the two, equals nothing
+ *  that can be sent. */
 const sameKittyBillRule = (sent, stored) => {
     if (sent === null || stored === null) return sent === stored;
     const sameNumber = (field) => { const n = readConfigNumber(stored[field]); return n !== null && n === sent[field]; };
     return sent.enabled === (stored.enabled === true) && sameNumber('min_share_pct')
         && KITTY_BILL_CLASSES.every((cls) => sameNumber(`amount_${cls}`))
         && isPlainObject(stored.mix) && KITTY_BILL_MIX_KEYS.every((key) => sent.mix[key] === stored.mix[key])
-        && sent.others_as === stored.others_as;
+        && sent.others_as === stored.others_as
+        && sent.base === kittyBillBaseOf(stored);
 };
 
 /** Validate an RSO incentive payload before any write. Every list the save
  *  replaces must be present — a missing list used to delete that list.
  *  slabBasis and kittyBill (9-Oct-2026) may be absent: each comes back
- *  undefined then, so the save can tell "not sent" from an explicit value. */
+ *  undefined then, so the save can tell "not sent" from an explicit value.
+ *  The same goes for the bill rule's base (10-Oct-2026): kittyBill always
+ *  names one, and kittyBillBaseSent says whether the payload did. */
 const validateRsoIncentivePayload = (payload) => {
     if (!isPlainObject(payload) || !isPlainObject(payload.slabs) || !isPlainObject(payload.settings)
         || !['tagBonuses', 'gates', 'specialTags'].every((key) => Array.isArray(payload[key]))
@@ -1593,7 +1639,8 @@ const validateRsoIncentivePayload = (payload) => {
         kitty_negative_basis: s.kitty_negative_basis === 'prev_period_slab' ? 'prev_period_slab' : 'fixed_pct',
     };
     return { slabs, tagBonuses, gates, specialTags, settings, skipped,
-        slabBasis: slabBasisInput(payload.slabBasis), kittyBill: kittyBillInput(payload.kittyBill) };
+        slabBasis: slabBasisInput(payload.slabBasis), kittyBill: kittyBillInput(payload.kittyBill),
+        kittyBillBaseSent: isPlainObject(payload.kittyBill) && kittyBillHasBase(payload.kittyBill) };
 };
 
 /** The RSO incentive config of a scheme as audited: every list a save
@@ -1642,6 +1689,13 @@ const readRsoIncentiveState = async (client, schemeId, periodMonth, { lock = fal
  *  settings row, as the RSO targets import leaves it, it is still on last
  *  month's choices.
  *
+ *  The bill rule's base ("Bill value from", owner 10-Oct-2026) is such a
+ *  part inside the rule. A page loaded before that release sends the rule
+ *  without it, and a rule without a base is on the final sale price. That is
+ *  what the month is on already, unless its effective rule is on MRP: there
+ *  the save would put the month back on the final sale price with nobody
+ *  having chosen to, so it is refused (422) the same way, whoever sends it.
+ *
  *  Owner 9-Oct-2026 ("25,50,100 ye amount bhi m dal pau Super admin only",
  *  then "the whole Kitty on bill section"): only a Super admin sets,
  *  changes, switches on or off, or clears the bill rule. For anyone else the
@@ -1652,8 +1706,9 @@ const readRsoIncentiveState = async (client, schemeId, periodMonth, { lock = fal
 const resolveIncentiveChoices = async (client, { input, before, month, user }) => {
     const sent = input.slabBasis || {};
     const ruleIsKept = user?.role !== 'super_admin';
+    const baseNotSent = isPlainObject(input.kittyBill) && !input.kittyBillBaseSent;
     let effective = null;
-    if (ruleIsKept || input.kittyBill === undefined || SLAB_BASIS_HEADS.some((head) => sent[head] === undefined)) {
+    if (ruleIsKept || input.kittyBill === undefined || baseNotSent || SLAB_BASIS_HEADS.some((head) => sent[head] === undefined)) {
         const stored = planHasRows(before.slabs, before.tag_bonuses, before.gates, before.special_tags);
         if (stored) effective = { slabBasis: slabBasisOf(before.slabs), kittyBill: before.settings?.kitty_bill ?? null };
         else {
@@ -1668,6 +1723,9 @@ const resolveIncentiveChoices = async (client, { input, before, month, user }) =
         slabBasis[head] = sent[head] ?? 'own_target';
     }
     if (input.kittyBill === undefined && effective.kittyBill !== null) throw configNotLoaded();
+    /* Before the 403 below on purpose: an admin's page that never saw the
+       base must be told to load the configuration, not that it changed a rule. */
+    if (baseNotSent && isPlainObject(effective.kittyBill) && effective.kittyBill.base === 'mrp_with_tax') throw configNotLoaded();
     if (!ruleIsKept) return { slabBasis, kittyBill: input.kittyBill ?? null };
     /* The rule GET showed this caller: an object, or none. */
     const kept = isPlainObject(effective.kittyBill) ? effective.kittyBill : null;
@@ -4106,13 +4164,20 @@ const categorySplit = async ({ month, schemeId, tagThresholds }) => {
 /** "Kitty on bill" (owner 9-Oct-2026): the month's sale bills that earn the
  *  flat per-bill amount → [bill], each bill once, with the emp codes who sold
  *  on it. A bill is every line of one invno in one showroom (_branch_id, or
- *  the code where a line has none) in the month. Its value is Σ
- *  finalsalepricewithtax and its Kitty is Σ (SLS discount + Draw discount); a
- *  return line (qty < 0) counts negative on both, whichever sign the source
- *  gave it, so a piece returned in the month takes its value and its Kitty
- *  back out. The bill qualifies when both are above 0 and Kitty × 100 ≥ value
- *  × the month's minimum share, compared in SQL on NUMERIC so a bill at
- *  exactly the share is never lost to a float.
+ *  the code where a line has none) in the month. Its value is Σ of what its
+ *  lines count for on the rule's "Bill value from" (owner 10-Oct-2026,
+ *  KITTY_BILL_LINE_VALUE): the final sale price with tax, or the MRP with
+ *  tax. Its Kitty is Σ (SLS discount + Draw discount) on either. A return
+ *  line (qty < 0) counts negative on both, whichever sign the source gave
+ *  it, on its own figures: a returned piece nets out only as far as that line
+ *  repeats the sale line's (on MRP, the MRP too). The bill qualifies when both
+ *  are above 0 and Kitty × 100 ≥ value × the month's minimum share, compared
+ *  in SQL on NUMERIC so a bill at exactly the share is never lost to a float.
+ *  Everything read off the line value follows that choice: the bill's value
+ *  and its share, which main categories are on it (a net value above 0) and
+ *  who sold on it. So on MRP a piece whose whole price went into the discount
+ *  (final sale price 0) still has its category and its seller; on the final
+ *  sale price that bill has a value of 0 and is not a row.
  *  `sellers` are the emp codes (as rso_key, lowest first) whose line values
  *  on the bill add up to more than 0, a return counting negative as it does
  *  for the bill: lines without an emp code take no part, and an emp code that
@@ -4125,17 +4190,21 @@ const categorySplit = async ({ month, schemeId, tagThresholds }) => {
  *  grouped by bill and seller, then by bill: no view and no per-bill subquery.
  *  The saved rule is first checked the way a save checks it, so a rule a save
  *  would refuse stops the payout (409 through incentiveSources) and is never
- *  paid on a guess. */
+ *  paid on a guess. The line value is the fixed text of that checked rule's
+ *  base. On the final sale price, which a rule saved before 10-Oct-2026 (no
+ *  `base`) is on too, the statement is the one those months were always read
+ *  with, to the character. */
 const kittyBills = async ({ month, rule }) => {
     const pm = normMonth(month);
-    const { min_share_pct: minSharePct } = kittyBillInput(rule);
+    const { min_share_pct: minSharePct, base } = kittyBillInput(rule);
+    const lineValue = KITTY_BILL_LINE_VALUE[base];
     const { rows } = await pool.query(
         `WITH line AS (
             SELECT _branch_id AS branch_id,
                    CASE WHEN _branch_id IS NULL THEN UPPER(TRIM(code)) END AS code_key,
                    UPPER(TRIM(code)) AS code, invno, sale_date,
                    NULLIF(COALESCE((regexp_match(rsoname,'(\\d+)\\s*$'))[1],(regexp_match(rsoname,'^\\s*(\\d+)'))[1]),'')::int AS emp,
-                   CASE WHEN qty < 0 THEN -ABS(COALESCE(finalsalepricewithtax, 0)) ELSE COALESCE(finalsalepricewithtax, 0) END AS amt,
+                   ${lineValue} AS amt,
                    (ABS(COALESCE(slsdisc, 0)) + ABS(COALESCE(drawdisc, 0))) * (CASE WHEN qty < 0 THEN -1 ELSE 1 END) AS kitty,
                    CASE WHEN _main_category = $2 THEN 'gold_plain' WHEN _main_category = $3 THEN 'diamond'
                         WHEN _main_category = $4 THEN 'antique' ELSE 'others' END AS cls
@@ -4321,7 +4390,12 @@ const KITTY_BILL_LIST_MAX = 100;
  *  is the RSO's rupees by rate class and `total` all of them: the parts are
  *  added unrounded and rounded once, so three RSOs on a ₹25 bill get ₹8.33
  *  each (that bill pays ₹24.99 in all: builder decision B8 of batch 27, not yet asked of the owner).
- *  Bills are listed by date, then bill number. showroomOf gives the showroom code shown for a bill. */
+ *  Bills are listed by date, then bill number. showroomOf gives the showroom code shown for a bill.
+ *  In a month whose rule is on MRP the head says so (`base`, owner
+ *  10-Oct-2026): each row's bill_value is then the bill's MRP and its
+ *  share_pct the Kitty share of that, and the pages word the head by it. On
+ *  the final sale price, which a rule with no base is on too, there is no
+ *  such key: it is the head every month before 10-Oct-2026 has. */
 const kittyBillHead = (bills, rule, showroomOf = (bill) => bill.code) => {
     const amounts = Object.fromEntries(KITTY_BILL_CLASSES.map((cls) => [cls, Number(rule[`amount_${cls}`]) || 0]));
     const counts = Object.fromEntries(KITTY_BILL_CLASSES.map((cls) => [cls, 0]));
@@ -4341,7 +4415,8 @@ const kittyBillHead = (bills, rule, showroomOf = (bill) => bill.code) => {
         });
     const pay = Object.fromEntries(KITTY_BILL_CLASSES.map((cls) => [cls, r2(parts[cls])]));
     const total = KITTY_BILL_CLASSES.reduce((sum, cls) => sum + parts[cls], 0);
-    return { bills: list.length, min_share_pct: Number(rule.min_share_pct), counts, amounts, pay, total: r2(total),
+    return { bills: list.length, min_share_pct: Number(rule.min_share_pct), ...(rule.base === 'mrp_with_tax' ? { base: 'mrp_with_tax' } : {}),
+        counts, amounts, pay, total: r2(total),
         list: list.slice(0, KITTY_BILL_LIST_MAX), ...(list.length > KITTY_BILL_LIST_MAX ? { list_more: list.length - KITTY_BILL_LIST_MAX } : {}) };
 };
 

@@ -243,9 +243,16 @@ the rules after both rounds: where the second round changed a rule, the text
 says "second round". One second-round rule is not about the two options and
 reaches every month, older ones included: which months count as having a
 saved plan, and that Finalize needs one (the sub-block before "Tag bonus
-wording" below). Status when this block was last changed (9-Oct-2026):
-implemented and tested locally on synthetic rows; not checked on real data,
-not deployed.
+wording" below). A third round followed on the morning of 10-Oct-2026: what
+the Kitty on bill share is measured against became a choice saved with the
+month's rule ("Bill value from" under "Kitty on bill" below; the text says
+"third round"). Status when this block was last changed (10-Oct-2026): the
+rules of the two 9-Oct rounds were published by the owner on the evening of
+9-Oct-2026 (commit `86e945a`). The third round is implemented and not
+published; its local checks are recorded in the implementation log (entry of
+10-Oct-2026). Nothing here was checked on real data by a query: the only
+real figures seen are two printed invoices and one row of the sales report
+that the owner sent (batch 27, third round).
 
 *The plan's ladders (values typed for October 2026):*
 - **Kitty** (slab on gross achievement %, paid on net, as before):
@@ -266,7 +273,9 @@ not deployed.
 - **Kitty on bill** (flat ₹ per qualifying sale bill): Gold Plain ₹25 ·
   Antique ₹50 · Diamond ₹100, when the Kitty on the bill is 50% of the bill
   value or more; the bill's amount is shared equally between the RSOs who
-  sold on it (owner, second round)
+  sold on it (owner, second round); what the bill value is measured on is
+  the month's "Bill value from", MRP with tax or final sale price with tax
+  (owner, third round)
 - **The flat Kitty collection incentive stops from October 2026** (owner,
   second round). It is not in the plan. Nothing in the code decides this: its
   two slab rows (90%→1000 · 100%→1500) are removed when the October plan is
@@ -318,10 +327,66 @@ means no such head and no extra read.
   and `invno`, with `sale_date` in the month. The showroom is `_branch_id`, or
   the trimmed upper-case `code` where a line has no branch. Lines with a blank
   `invno` are not a bill and take no part.
-- **Per line:** value = `finalsalepricewithtax`; Kitty amount = `slsdisc` +
-  `drawdisc` (SLS discount + Draw discount), each taken without its sign. A
-  blank is 0. A return line (`qty < 0`) counts negative on both, whichever sign
-  the source gave it.
+- **Per line:** value = what the line counts for on the month's "Bill value
+  from" (third round, the next bullet). On the final sale price that is
+  `finalsalepricewithtax`, as it was for every rule saved before 10-Oct-2026.
+  Kitty amount = `slsdisc` + `drawdisc` (SLS discount + Draw discount), each
+  taken without its sign, on either choice. A blank is 0. A return line
+  (`qty < 0`) counts negative on both, whichever sign the source gave it.
+- **"Bill value from" (owner 10-Oct-2026, third round of batch 27):** what
+  the month's "Min Kitty share %" is a share of is saved with the rule, as its
+  key `base`. Like the rest of the rule it is per month and a Super admin's
+  alone.
+  - `mrp_with_tax` — the bill's **MRP with tax**: the price before discounts
+    (the sales report's column MRPWITHTAX, `sales.transactions.mrpwithtax`).
+    On the screen: "MRP with tax".
+  - `final_price_with_tax` — the bill's **final sale price with tax**: what
+    is left after the discounts (the report's FINALSALEPRICEWITHTAX,
+    `finalsalepricewithtax`). On the screen: "Final price with tax".
+  - **A stored rule without the key is `final_price_with_tax`.** That is how
+    every rule saved before 10-Oct-2026 has been paid. Nothing is migrated:
+    the key is written the next time the rule is saved, and a rule sent
+    without it is stored with `final_price_with_tax`. So a release moves no
+    saved month: a month goes onto MRP only when a Super admin chooses "MRP
+    with tax" and saves.
+  - **Pre-fill:** for a month with no rule at all, the Super admin's screen
+    pre-fills "MRP with tax" (the owner's "MRPWITHTAX kar do") with the rule
+    Off. It is a pre-fill only; the payout never reads it.
+  - **Why the choice matters:** the final sale price is the MRP less the
+    discount. Against it a discount of one third of the MRP is already 50%,
+    and the owner's draw bill (Draw discount ₹70,000, MRP with tax
+    ₹80,335.85, final sale price with tax ₹10,336) reads 677%. Against the
+    MRP it reads 87%, and the discount must really be half.
+  - **Line value on `final_price_with_tax`**, and on a rule without the key:
+    `CASE WHEN qty < 0 THEN -ABS(COALESCE(finalsalepricewithtax, 0)) ELSE COALESCE(finalsalepricewithtax, 0) END`.
+    The statement the bill reader sends is then the one released on
+    9-Oct-2026, character for character, whatever `mrpwithtax` holds.
+  - **Line value on `mrp_with_tax`:** the greater of the two magnitudes of
+    the line's `mrpwithtax` and `finalsalepricewithtax` (a blank is 0),
+    counted in the direction the line counts on the final sale price: against
+    the bill when the line is a return (`qty < 0`) or its price is negative,
+    for the bill otherwise:
+    `(CASE WHEN qty < 0 OR COALESCE(finalsalepricewithtax, 0) < 0 OR (COALESCE(finalsalepricewithtax, 0) = 0 AND COALESCE(mrpwithtax, 0) < 0) THEN -1 ELSE 1 END) * GREATEST(ABS(COALESCE(mrpwithtax, 0)), ABS(COALESCE(finalsalepricewithtax, 0)))`.
+    So a line with no MRP (blank or 0) counts exactly what it counts on the
+    final sale price, sign included, and a return counts negative whichever
+    sign the source gave it. (Builder's guard, batch 27 B15: MRP with tax is
+    the price before discounts, so one that is missing, 0 or below the final
+    sale price is a gap in the data; read as it stands it would shrink the
+    bill and let it qualify too easily. On a normal line the guard changes
+    nothing.)
+  - **Only the line value differs between the two.** Everything read off it
+    follows the choice: the bill value (Σ line value), the qualifying test
+    below, the share shown (`share_pct`: Kitty amount × 100 ÷ bill value, cut
+    to 2 decimals), which main categories are on the bill (net value above 0)
+    and who its sellers are (line values adding up to more than 0). So on MRP
+    a piece whose whole price went into the discount (final sale price 0) has
+    a value, its category and its seller; on the final sale price that bill
+    has a value of 0 and cannot qualify. The Kitty amount, the mix table, the
+    one amount per bill, the split between the bill's RSOs and the rounding
+    are the same on both.
+  - The two expressions are fixed texts in the code (`KITTY_BILL_LINE_VALUE`
+    in `targets.service.js`). The reader picks one by the checked value of
+    the rule; no text of the rule is ever placed into SQL.
 - **Bill value** = Σ line value. **Kitty amount** = Σ line Kitty amount.
 - **The bill qualifies** when Kitty amount > 0, bill value > 0, and
   Kitty amount × 100 ≥ bill value × the month's "Min Kitty share %". The
@@ -329,7 +394,36 @@ means no such head and no extra read.
   the share qualifies: ₹12,345.67 of ₹24,691.34 at 50%.
 - **Owner's example at 50%:** a ₹1,00,000 bill with Gold Plain ₹20,000,
   Diamond ₹40,000 and Antique ₹40,000. SLS ₹1,000 + Draw ₹5,000 = ₹6,000 → no.
-  SLS ₹1,000 + Draw ₹60,000 = ₹61,000 → yes.
+  SLS ₹1,000 + Draw ₹60,000 = ₹61,000 → yes. (Given on the final sale price.
+  On "MRP with tax", third round, the same bill is measured against its MRP,
+  which is higher by the discount, so it needs more Kitty to qualify.)
+- **The two choices on the same bills (third round).** Rule On, 50%, ₹25 /
+  ₹50 / ₹100, the October table, one RSO. Each line is given as MRP with tax
+  / final sale price with tax, then its discounts. The first two are the two
+  real bills the owner sent on 10-Oct-2026 (each is one 22-KT finger ring,
+  taken as Gold Plain here; their category in the sales data was not seen);
+  the rest are worked examples with made-up figures (the acceptance examples
+  of this round).
+
+  | Bill | On `mrp_with_tax`: bill value · Kitty · share | On `final_price_with_tax`: bill value · share |
+  |---|---|---|
+  | The owner's draw bill (the one report row seen). Gold Plain 80,335.85 / 10,336; Draw 70,000 | 80,335.85 · 70,000 · 87.13% → qualifies, Gold Plain ₹25 | 10,336 · 677.24% → qualifies, ₹25 |
+  | The owner's other bill (from the printed invoice; its MRP with tax is worked out as price 80,879 + GST 2,332). Gold Plain 83,211 / 80,061; SLS 3,150 | 83,211 · 3,150 · 3.78% → no | 80,061 · 3.93% → no |
+  | Exactly half. Gold Plain 1,00,000 / 50,000; Draw 50,000 | 1,00,000 · 50,000 · 50.00% → qualifies, ₹25 | 50,000 · 100.00% → qualifies, ₹25 |
+  | One paisa short of half. Gold Plain 1,00,000 / 50,000.01; Draw 49,999.99 | 1,00,000 · 49,999.99 · 49.99% → no | 50,000.01 · 99.99% → qualifies, ₹25 |
+  | A discount of about one third. Gold Plain 91,650 / 56,650; Draw 35,000 | 91,650 · 35,000 · 38.18% → no | 56,650 · 61.78% → qualifies, ₹25 |
+  | The whole price in the discount. Diamond 70,000 / 0; Draw 70,000 | 70,000 · 70,000 · 100.00% → qualifies, Diamond ₹100 | bill value 0 → cannot qualify |
+  | Two lines. Gold Plain 20,000 / 20,000, no discount; Diamond 80,000 / 20,000, Draw 60,000 | 1,00,000 · 60,000 · 60.00% → qualifies, Gold Plain + Diamond → Gold Plain ₹25 | 40,000 · 150.00% → qualifies, Gold Plain ₹25 |
+  | The example the owner wrote on 10-Oct-2026 (MRP taken as the final price plus the discounts). Gold Plain 17,00,000 / 10,00,000; SLS 4,00,000 + Draw 3,00,000 | 17,00,000 · 7,00,000 · 41.17% → no | 10,00,000 · 70.00% → qualifies, ₹25 |
+  | A negative line with a quantity of 0 that has an MRP. Gold Plain, qty 1: 30,000 / 20,000, Draw 10,000; Gold Plain, qty 0: 8,000 / −5,000, no discount | 22,000 · 10,000 · 45.45% → no | 15,000 · 66.66% → qualifies, ₹25 |
+
+  The two choices give the same figures where a line carries no usable MRP:
+  an MRP that is blank or 0 (final 10,000, Draw 6,000: 60.00%, ₹25 on both);
+  an MRP below the final sale price (5,000 / 10,000, Draw 4,000: 40.00%, no
+  on both); and a negative line with a quantity of 0 and no MRP (final 20,000
+  with Draw 12,000, and final −5,000: bill value 15,000, 80.00%, ₹25 on
+  both). A piece sold and returned on the same bill leaves a value of 0 on
+  both.
 - **Which amount:** ONE amount per bill. The main categories on the bill are
   those whose net value on it is above 0: Gold Plain (`gold-plain`), Diamond
   (`diamond-jewellery`) and Antique (`pjws`). Anything else is "Others" and is
@@ -390,6 +484,11 @@ means no such head and no extra read.
   part of the base incentive, so the scorecard payout % scales it like every
   other head. The head carries:
   - `bills`: the qualifying bills this RSO has a part in, and `min_share_pct`;
+  - `base` (third round): `"mrp_with_tax"`, right after `min_share_pct`, and
+    **only** in a month whose rule is on MRP. Each list row's `bill_value` is
+    then the bill's value on MRP and its `share_pct` the Kitty share of that.
+    In a month on the final sale price, or whose rule has no `base`, the head
+    has no such key: it is exactly the head released on 9-Oct-2026;
   - `counts`: those bills by rate (Gold Plain, Antique, Diamond); a shared
     bill counts once for each of its RSOs;
   - `amounts`: the month's amount per bill for each rate;
@@ -408,6 +507,25 @@ means no such head and no extra read.
   own line, in "Incentive by head" and in a showroom's split. A person's
   total, a showroom's total, the grand total and every amount in the CSV are
   in whole rupees, as before, so a part of ₹12.50 reads 13 in the file.
+- **Words on MRP (third round):** the pages word the head from the head. With
+  `base: "mrp_with_tax"` the line reads "3 bills with Kitty at 50% or more of
+  the MRP · ...", a row of the Bill-wise list reads "MRP ₹80,336 · Kitty
+  ₹70,000 (87.13%) · Gold Plain → Gold Plain", and the CSV's note reads "...
+  or more of the bill's MRP with tax, shared equally between the RSOs who
+  sold on the bill." A head without `base` keeps the words it always had:
+  "... or more of the bill", "bill ₹10,336 · Kitty ₹70,000 (677.24%) · ..."
+  and "... or more of the bill value, ...".
+- **On Set RSO Incentive (third round):** the field "Bill value from" follows
+  "Min Kitty share %" in the card "Rule and amounts", as one ordinary cell,
+  with the choices "MRP with tax" and "Final price with tax" and the help
+  line "MRP: before discounts. Final: after." A Super admin
+  changes it while editing; an Admin sees it as text. A rule stored without
+  `base` shows "Final price with tax". The section's words follow the choice:
+  "A bill earns a flat amount when Kitty (SLS + Draw discount) is 50% or more
+  of the bill's MRP (with tax)." or "... of the bill's final sale price (with
+  tax)."; the summary tile reads "≥ 50% of MRP" or "≥ 50% of final price".
+  The help "How Kitty on bill works" names the two report columns once and
+  works the owner's draw bill on both choices.
 - **Reads:** with the rule On the payout makes one more read, of the month's
   sale lines. For a viewer who sees one showroom only, it also reads the
   month's whole RSO roster. With no rule, or the rule Off, neither is read.
@@ -425,6 +543,11 @@ this section as text.
   carries last month's rule forward unchanged.
 - An admin's save that carries a different rule is refused: 403
   `KITTY_BILL_SUPER_ADMIN_ONLY`, nothing written.
+- The rule's `base` (third round) is part of the rule. An admin's save that
+  carries a different base is refused the same way (403). An admin's save
+  that returns the rule as it was loaded keeps the stored rule exactly,
+  whether or not it has the key; nothing is added to it. Last month's rule
+  travels to the next month with its base.
 - No role was renamed or added.
 
 **Reading the month's plan is for Super admin and Admin only (owner
@@ -459,6 +582,19 @@ login included.
   it is refused with 422 `CONFIG_NOT_LOADED`, so a showroom-share ladder or a
   saved rule is never dropped by accident.
 - A change of either choice is in the audit record of the config save.
+- **Third round, the rule's `base`:** no new column, no new table and no
+  migration; the key is inside `kitty_bill`. The save checks it before
+  anything is written: a `base` that is sent must be one of the two values
+  (400 `INVALID_TARGET_INPUT`, field `base`), and a rule sent without it is
+  stored with `final_price_with_tax`. `GET` returns the rule as it is stored,
+  so one stored without the key comes back without it. A page loaded before
+  this release does not know the option and sends the rule without `base`.
+  While the month's effective rule (its own, else last month's when that
+  fallback applies) is on `mrp_with_tax`, that save is refused with 422
+  `CONFIG_NOT_LOADED`, for every role and with nothing written, so a month is
+  never put back on the final sale price by accident. While the effective
+  rule is on the final sale price, or has no key, it is accepted. A change of
+  `base` is in the audit record like any other change of the rule.
 
 **A month's plan is "saved" only when it has rows of its own, and Finalize
 needs a saved plan (owner 9-Oct-2026, second round, "Dono kar do"):**

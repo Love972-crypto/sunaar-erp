@@ -274,9 +274,12 @@ CREATE TABLE IF NOT EXISTS targets.incentive_settings (
     --                        none found → kitty_negative_deduct_pct is the fallback
     kitty_negative_basis  TEXT NOT NULL DEFAULT 'fixed_pct' CHECK (kitty_negative_basis IN ('fixed_pct','prev_period_slab')),
     -- "Kitty on bill" rule of the month (owner 9-Oct-2026), stored whole as the save normalised it:
-    --   { enabled, min_share_pct, amount_gold_plain, amount_antique, amount_diamond, mix: { <items on the bill>: <rate> ×7 }, others_as }
+    --   { enabled, min_share_pct, amount_gold_plain, amount_antique, amount_diamond, mix: { <items on the bill>: <rate> ×7 }, others_as, base }
     -- A sale bill whose Kitty (SLS discount + Draw discount) is at least min_share_pct % of the bill value
     -- earns ONE flat amount, at the rate its item mix maps to. NULL = never set for this month (no such head).
+    -- base (owner 10-Oct-2026) says what the bill value is: 'mrp_with_tax' (the bill's MRP with tax) or
+    -- 'final_price_with_tax' (its final sale price with tax). A rule stored before that day has no base
+    -- and is on the final sale price.
     kitty_bill            JSONB,
     updated_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_by            TEXT

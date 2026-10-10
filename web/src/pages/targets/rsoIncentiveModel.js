@@ -19,11 +19,27 @@ export const SLAB_BASIS_HEADS = ['diamond', 'antique'];
 export const KITTY_BILL_CLASSES = ['gold_plain', 'antique', 'diamond'];
 export const KITTY_BILL_MIXES = ['gold_plain', 'diamond', 'antique', 'gold_plain+diamond', 'diamond+antique', 'gold_plain+antique', 'gold_plain+diamond+antique'];
 const KITTY_BILL_NUMBERS = ['min_share_pct', 'amount_gold_plain', 'amount_antique', 'amount_diamond'];
+/* Owner 10-Oct-2026 ("Bill value from", saved with the rule): what the rule's
+   minimum share is a share of. The bill's MRP with tax is its price before
+   discounts; its final sale price with tax is what is left after them, so a
+   draw bill of ₹70,000 off an MRP of ₹80,336 reads 87% of the MRP and 677%
+   of the final price. The two values the API stores, in the order the screen
+   lists them. */
+export const KITTY_BILL_BASES = ['mrp_with_tax', 'final_price_with_tax'];
+
+/** The base a rule is on. A rule saved before the choice existed has no
+ *  `base`, and every one of those was paid on the final sale price: reading
+ *  it any other way would move a saved month. A value that is neither of the
+ *  two (the API stores no such value) reads the same way. */
+export const kittyBillBase = (rule) => (rule?.base === 'mrp_with_tax' ? 'mrp_with_tax' : 'final_price_with_tax');
 
 /** What a Super admin's screen shows while a month has no "Kitty on bill" rule
  *  saved (the API sends null): the owner's October 2026 values with the rule
- *  OFF, so the Super admin only switches it on. A screen pre-fill only: the
- *  payout engine reads the saved rule and never sees these. */
+ *  OFF, so the Super admin only switches it on. It is on the MRP with tax,
+ *  the owner's choice of 10-Oct-2026 for a rule that is yet to be made; a
+ *  rule that is already saved keeps the base it has (kittyBillBase). A screen
+ *  pre-fill only: the payout engine reads the saved rule and never sees
+ *  these. */
 export const defaultKittyBill = () => ({
     enabled: false,
     min_share_pct: 50,
@@ -40,6 +56,7 @@ export const defaultKittyBill = () => ({
         'gold_plain+diamond+antique': 'antique',
     },
     others_as: 'ignore',
+    base: 'mrp_with_tax',
 });
 
 const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -58,7 +75,9 @@ const seedSlabBasis = (value) => Object.fromEntries(SLAB_BASIS_HEADS
     .map((head) => [head, value?.[head] === 'showroom_share' ? 'showroom_share' : 'own_target']));
 
 /* The complete rule in one key order (the fingerprint compares text). A saved
-   amount that is missing stays blank rather than taking the pre-fill. */
+   amount that is missing stays blank rather than taking the pre-fill, and a
+   saved rule without a base is on the final sale price, never on the
+   pre-fill's MRP (kittyBillBase). */
 const seedKittyBill = (value) => {
     const preset = defaultKittyBill();
     if (!isPlainObject(value)) return preset;
@@ -68,6 +87,7 @@ const seedKittyBill = (value) => {
         mix: Object.fromEntries(KITTY_BILL_MIXES
             .map((key) => [key, KITTY_BILL_CLASSES.includes(value.mix?.[key]) ? value.mix[key] : preset.mix[key]])),
         others_as: value.others_as === 'gold_plain' ? 'gold_plain' : 'ignore',
+        base: kittyBillBase(value),
     };
 };
 
@@ -77,7 +97,9 @@ const seedKittyBill = (value) => {
    the safe side. Then the draft holds the rule exactly as the API sent it
    (null stays null: no pre-fill), the save returns it untouched and its
    figures are not checked, because that viewer cannot correct them. The API
-   refuses (403) any save of theirs that would alter the rule. */
+   refuses (403) any save of theirs that would alter the rule. The rule's
+   base (10-Oct-2026) is part of the rule: no `base` is added to a rule that
+   was stored without one, and the screen reads it with kittyBillBase. */
 
 /* The rule for a viewer who may not change it: what the API sent, as a copy,
    so the draft never shares an object with the cached reply. */
@@ -115,16 +137,20 @@ export const incentiveFingerprint = (config) => JSON.stringify(config, (key, val
 /** The config PUT /targets/incentive receives: the draft as typed, with the
  *  two per-month choices in the shape the API stores. slabBasis carries both
  *  heads. The Kitty-on-bill rule of a viewer who may change it (billEditable)
- *  goes with its four figures as numbers. While the month had no rule, a
- *  draft that is Off and still holds only the screen's pre-fill goes as null,
- *  so saving any other change leaves a month that never had the rule exactly
- *  as it was ("never configured") instead of writing the pre-fill into it. A
- *  month that did have a rule always gets the complete rule back: switching
- *  it Off stores it Off, it does not clear it. From any other viewer the rule
- *  goes back exactly as the API sent it (spec section 6). A draft that never
- *  held one of the two keys does not send it: the API reads a missing key as
- *  "unchanged" and refuses the save where that would drop a saved choice,
- *  which a default sent from here would silently overwrite. */
+ *  goes with its four figures as numbers and always with its base (owner
+ *  10-Oct-2026): the API takes a rule sent without `base` for one on the
+ *  final sale price, and refuses it where that would move a month off MRP.
+ *  While the month had no rule, a draft that is Off and still holds only the
+ *  screen's pre-fill goes as null, so saving any other change leaves a month
+ *  that never had the rule exactly as it was ("never configured") instead of
+ *  writing the pre-fill into it. A month that did have a rule always gets
+ *  the complete rule back: switching it Off stores it Off, it does not clear
+ *  it. From any other viewer the rule goes back exactly as the API sent it
+ *  (spec section 6): a rule stored without `base` returns without it, so the
+ *  API finds the rule it holds. A draft that never held one of the two keys
+ *  does not send it: the API reads a missing key as "unchanged" and refuses
+ *  the save where that would drop a saved choice, which a default sent from
+ *  here would silently overwrite. */
 export const rsoIncentivePayload = (config, { billEditable = false } = {}) => {
     const { kittyBillLoaded, ...payload } = config;
     if (config.slabBasis !== undefined) payload.slabBasis = seedSlabBasis(config.slabBasis);

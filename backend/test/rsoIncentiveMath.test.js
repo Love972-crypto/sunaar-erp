@@ -20,10 +20,13 @@
    database). The splitter half needs no database and always runs; so do the
    pure helpers of 1c and the scripted-pool engine tests of 2a (owner
    9-Oct-2026: slab by showroom share, Kitty on bill and its equal split
-   between the RSOs of a bill, a month whose own plan is not saved). */
+   between the RSOs of a bill, a month whose own plan is not saved), and
+   those of 1d and 2b (owner 10-Oct-2026: "Bill value from", the bill's MRP
+   with tax or its final sale price with tax). */
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import * as XLSX from 'xlsx';
@@ -284,8 +287,8 @@ test('the two new parts of a save are optional: not sent comes back undefined, n
     const sent = validateRsoIncentivePayload({ ...base, slabBasis: { diamond: 'showroom_share' },
         kittyBill: { ...OCT_BILL_RULE, enabled: 'true', min_share_pct: ' 50 ', amount_diamond: '100', mix: { ...OCT_BILL_RULE.mix, 'diamond+others': 'diamond' }, note: 'x' } });
     assert.deepEqual(sent.slabBasis, { diamond: 'showroom_share' }, 'a head that was not named stays undefined, for the save to decide');
-    assert.deepEqual(sent.kittyBill, { ...OCT_BILL_RULE, mix: { ...OCT_BILL_RULE.mix }, enabled: false }, 'on only when literally true; unknown keys are dropped');
-    assert.deepEqual(Object.keys(sent.kittyBill), ['enabled', 'min_share_pct', 'amount_gold_plain', 'amount_antique', 'amount_diamond', 'mix', 'others_as']);
+    assert.deepEqual(sent.kittyBill, { ...OCT_BILL_RULE, mix: { ...OCT_BILL_RULE.mix }, enabled: false, base: 'final_price_with_tax' }, 'on only when literally true; unknown keys are dropped');
+    assert.deepEqual(Object.keys(sent.kittyBill), ['enabled', 'min_share_pct', 'amount_gold_plain', 'amount_antique', 'amount_diamond', 'mix', 'others_as', 'base']);
     assert.deepEqual(validateRsoIncentivePayload({ ...base, kittyBill: sent.kittyBill }).kittyBill, sent.kittyBill, 'a stored rule passes the same check unchanged');
 
     /* A head's basis is read from its tier-1 row; Kitty and Collection have none. */
@@ -294,6 +297,86 @@ test('the two new parts of a save are optional: not sent comes back undefined, n
         { head_slug: 'diamond', tier: 2, basis: 'own_target' }, { head_slug: 'diamond', tier: 1, basis: 'showroom_share' },
         { head_slug: 'antique', tier: 1 }, { head_slug: 'kitty', tier: 1, basis: 'showroom_share' },
     ]), { diamond: 'showroom_share', antique: 'own_target' });
+});
+
+/* ═════ 1d. Owner 10-Oct-2026: what the bill value is ("Bill value from") ═════
+   "muje aap option dedo UI me he Finalsales pricewithtxa se krna h ya
+   MRPWITHTAX se". The month's Kitty on bill rule gains one key, `base`: its
+   share is measured against the bill's final sale price with tax
+   (final_price_with_tax) or its MRP with tax (mrp_with_tax). The final sale
+   price is what is left after the discount: on it the owner's draw bill (MRP
+   80,335.85, final sale price 10,336, Draw discount 70,000) reads 677%; on
+   MRP it reads 87%. A rule saved before that day has no base and stays on the
+   final sale price, the way it has always been paid. */
+const ON_FINAL = Object.freeze({ ...OCT_BILL_RULE, base: 'final_price_with_tax' });
+const ON_MRP = Object.freeze({ ...OCT_BILL_RULE, base: 'mrp_with_tax' });
+const BILL_RULE_KEYS = ['enabled', 'min_share_pct', 'amount_gold_plain', 'amount_antique', 'amount_diamond', 'mix', 'others_as', 'base'];
+
+test('a bill rule sent without "Bill value from" is on the final sale price and is stored saying so; one that names it keeps what it names, a value that is neither of the two is refused, and the save is told whether the payload named one', () => {
+    const lists = { settings: {}, slabs: {}, tagBonuses: [], gates: [], specialTags: [] };
+    const read = (kittyBill) => validateRsoIncentivePayload({ ...lists, kittyBill });
+    /* As every page sent the rule before 10-Oct-2026. */
+    for (const old of [read({ ...OCT_BILL_RULE }), read({ ...OCT_BILL_RULE, base: undefined })]) {
+        assert.deepEqual(old.kittyBill, { ...OCT_BILL_RULE, mix: { ...OCT_BILL_RULE.mix }, base: 'final_price_with_tax' });
+        assert.deepEqual(Object.keys(old.kittyBill), BILL_RULE_KEYS, 'what is stored is complete: it says which');
+        assert.equal(old.kittyBillBaseSent, false, 'and the save knows that nobody chose it');
+    }
+    for (const rule of [ON_FINAL, ON_MRP]) {
+        const sent = read({ ...rule, note: 'x' });
+        assert.deepEqual(sent.kittyBill, { ...rule, mix: { ...rule.mix } });
+        assert.deepEqual(Object.keys(sent.kittyBill), BILL_RULE_KEYS);
+        assert.equal(sent.kittyBillBaseSent, true);
+        assert.deepEqual(read(sent.kittyBill).kittyBill, sent.kittyBill, 'a stored rule passes the same check unchanged');
+    }
+    /* Switched off, the rule keeps its base like its amounts. */
+    assert.equal(read({ ...ON_MRP, enabled: false }).kittyBill.base, 'mrp_with_tax');
+    /* No rule, or the rule not sent at all: no base was sent either. */
+    assert.equal(read(null).kittyBillBaseSent, false);
+    assert.equal(validateRsoIncentivePayload(lists).kittyBillBaseSent, false);
+    /* A base that is sent is never guessed at: not a near miss, not a blank. */
+    for (const value of ['mrp', 'MRP_WITH_TAX', ' mrp_with_tax', 'final_price', '', null, false, 0, ['mrp_with_tax']]) {
+        assert.throws(() => read({ ...OCT_BILL_RULE, base: value }), (error) => {
+            assert.deepEqual([error.status, error.code, error.details, error.message], [400, 'INVALID_TARGET_INPUT', { list: 'kittyBill', field: 'base' },
+                'Kitty on bill: Bill value from must be final_price_with_tax or mrp_with_tax.'], JSON.stringify(value));
+            return true;
+        });
+    }
+});
+
+test('the Kitty on bill head names its base only in a month whose rule is on MRP, right after the minimum share; on the final sale price, named or not, it is the head as released, key for key', () => {
+    const bill = (invno, list, extra = {}) => ({ invno, branch_id: 1, code: 'CHK', date: '2026-10-03', bill_value: 80335.85, kitty_amount: 70000, share_pct: 87.13,
+        present: itemsOf(list), sellers: ['E:301'], rsos: 1, ...extra });
+    const bills = [bill('74704', ['gold_plain']), bill('74705', ['diamond'], { sellers: ['E:301', 'E:302'], rsos: 2 })];
+    const RELEASED_KEYS = ['bills', 'min_share_pct', 'counts', 'amounts', 'pay', 'total', 'list'];
+    /* A rule saved before 10-Oct-2026 has no base: this is the head 9-Oct-2026 released. */
+    const released = kittyBillHead(bills, OCT_BILL_RULE);
+    assert.deepEqual(released, {
+        bills: 2, min_share_pct: 50,
+        counts: { gold_plain: 1, antique: 0, diamond: 1 }, amounts: { gold_plain: 25, antique: 50, diamond: 100 },
+        pay: { gold_plain: 25, antique: 0, diamond: 50 }, total: 75,
+        list: [
+            { invno: '74704', showroom: 'CHK', date: '2026-10-03', bill_value: 80335.85, kitty_amount: 70000, share_pct: 87.13, mix: 'gold_plain', paid_as: 'gold_plain', rate: 25, amount: 25 },
+            { invno: '74705', showroom: 'CHK', date: '2026-10-03', bill_value: 80335.85, kitty_amount: 70000, share_pct: 87.13, mix: 'diamond', paid_as: 'diamond', rate: 100, rsos: 2, amount: 50 },
+        ],
+    });
+    assert.deepEqual(Object.keys(released), RELEASED_KEYS);
+    /* Naming the final sale price changes nothing: no new key. */
+    const named = kittyBillHead(bills, ON_FINAL);
+    assert.deepEqual(named, released);
+    assert.deepEqual(Object.keys(named), RELEASED_KEYS);
+    /* On MRP the head says so, right after min_share_pct, and that is the whole difference. */
+    const onMrp = kittyBillHead(bills, ON_MRP);
+    assert.deepEqual(Object.keys(onMrp), ['bills', 'min_share_pct', 'base', 'counts', 'amounts', 'pay', 'total', 'list']);
+    assert.equal(onMrp.base, 'mrp_with_tax');
+    const { base: _base, ...rest } = onMrp;
+    assert.deepEqual(rest, released);
+    assert.deepEqual(onMrp.list.map((row) => Object.keys(row)), released.list.map((row) => Object.keys(row)), 'a bill row keeps exactly its keys');
+    /* An RSO with no bill carries it too, and so does a head whose list is cut at 100. */
+    assert.deepEqual(kittyBillHead([], ON_MRP), { bills: 0, min_share_pct: 50, base: 'mrp_with_tax', counts: { gold_plain: 0, antique: 0, diamond: 0 },
+        amounts: { gold_plain: 25, antique: 50, diamond: 100 }, pay: { gold_plain: 0, antique: 0, diamond: 0 }, total: 0, list: [] });
+    const many = Array.from({ length: 101 }, (_, index) => bill(String(3000 + index), ['diamond']));
+    assert.deepEqual(Object.keys(kittyBillHead(many, ON_MRP)), ['bills', 'min_share_pct', 'base', 'counts', 'amounts', 'pay', 'total', 'list', 'list_more']);
+    assert.deepEqual(Object.keys(kittyBillHead(many, OCT_BILL_RULE)), [...RELEASED_KEYS, 'list_more']);
 });
 
 /* ═══════════════════ 2. The payout maths, on real rows ═══════════════════ */
@@ -881,6 +964,132 @@ test('ENGINE: a month whose own plan was never saved - only the settings row the
             assert.deepEqual([seen.payout.plan_source, seen.by.get('E:201').heads, seen.by.get('E:201').base_incentive], ['default', heads, 1000], user.role);
         }
     }
+});
+
+/* ═════ 2b. Owner 10-Oct-2026: "Bill value from" (see 1d) through computeIncentive, on the scripted pool ═════
+   The bill reader's statement is the one thing that differs between the two
+   bases, and in it only what ONE sale line counts for. On the final sale
+   price it must be the statement 9-Oct-2026 released, to the character:
+   every month saved before the option existed is read with it, and a release
+   must not move a saved month. The scripted pool answers the same bills
+   whatever the statement, so these tests are about what is SENT and what the
+   head says; section 8 runs both statements on real rows. */
+const FINAL_LINE_VALUE = 'CASE WHEN qty < 0 THEN -ABS(COALESCE(finalsalepricewithtax, 0)) ELSE COALESCE(finalsalepricewithtax, 0) END';
+const MRP_LINE_VALUE = '(CASE WHEN qty < 0 OR COALESCE(finalsalepricewithtax, 0) < 0 OR (COALESCE(finalsalepricewithtax, 0) = 0 AND COALESCE(mrpwithtax, 0) < 0) THEN -1 ELSE 1 END) * GREATEST(ABS(COALESCE(mrpwithtax, 0)), ABS(COALESCE(finalsalepricewithtax, 0)))';
+/* SHA-256 of the bill reader's statement exactly as the 9-Oct-2026 release
+   (commit 86e945a) sends it, line ends as LF. It was taken from that commit's
+   file, not from the working copy. A deliberate change of the reader has to
+   take it again. */
+const RELEASED_BILL_STATEMENT = '2eed7e0c1b812ce21201b1aaafa4c1943662610a4c535d0d846bc07074897b1b';
+const statementDigest = (sql) => createHash('sha256').update(sql.replace(/\r\n/g, '\n')).digest('hex');
+/** A payout with the base taken off every Kitty on bill head: what is left must be the released result. */
+const withoutBillBase = (payout) => ({ ...payout, rows: payout.rows.map((row) => {
+    const { base: _base, ...head } = row.heads.kitty_bill;
+    return { ...row, heads: { ...row.heads, kitty_bill: head } };
+}) });
+/** scriptedEngine, also collecting each read of the sale lines for the bills
+ *  (its statement and its parameters) into `reads`, which a caller passes in
+ *  when the payout is expected to be refused. */
+const scriptedBillRun = async (fixture, reads = []) => {
+    const run = await scriptedEngine(fixture, async () => {
+        const scripted = pool.query;
+        pool.query = (sql, params = []) => {
+            const text = String(sql?.text ?? sql);
+            if (/slsdisc/.test(text)) reads.push({ sql: text, params });
+            return scripted(sql, params);
+        };
+        try { return await service.computeIncentive({ month: fixture.month, user: { role: 'admin' } }); } finally { pool.query = scripted; }
+    });
+    return { ...run, reads };
+};
+const BILL_HEAD_KEYS = ['bills', 'min_share_pct', 'counts', 'amounts', 'pay', 'total', 'list'];
+const BILL_HEAD_KEYS_ON_MRP = ['bills', 'min_share_pct', 'base', 'counts', 'amounts', 'pay', 'total', 'list'];
+
+test('ENGINE: "Bill value from" - on the final sale price, named or not, the bill reader sends the released statement and every head is the released head; on MRP only what a sale line counts for differs in the statement, and every RSO\'s head says so', async () => {
+    const noKey = await scriptedBillRun(billFixture(OCT_BILL_RULE));
+    const onFinal = await scriptedBillRun(billFixture(ON_FINAL));
+    const onMrp = await scriptedBillRun(billFixture(ON_MRP));
+    for (const run of [noKey, onFinal, onMrp]) assert.equal(run.reads.length, 1, 'one pass over the sale lines');
+    const [released, named, mrp] = [noKey, onFinal, onMrp].map((run) => run.reads[0]);
+
+    /* A rule saved before 10-Oct-2026 and a rule that names the final sale price: one statement, the released one. */
+    assert.equal(named.sql, released.sql);
+    assert.equal(statementDigest(released.sql), RELEASED_BILL_STATEMENT, 'the statement the 9-Oct-2026 release sends, to the character');
+    assert.equal(/mrpwithtax/i.test(released.sql), false, 'it never reads the MRP');
+    assert.equal(released.sql.split(FINAL_LINE_VALUE).length, 2, 'what a line counts for stands in it once');
+    assert.ok(released.sql.includes(`${FINAL_LINE_VALUE} AS amt,`));
+    /* On MRP: that statement with the one expression replaced by the guarded one (the greater of the MRP and the
+       final sale price, a return always negative), and nothing else. */
+    assert.equal(mrp.sql, released.sql.replace(FINAL_LINE_VALUE, MRP_LINE_VALUE));
+    assert.ok(mrp.sql.includes(`${MRP_LINE_VALUE} AS amt,`));
+    assert.notEqual(mrp.sql, released.sql);
+    /* Nothing the rule holds is placed into the statement. Its minimum share travels as a parameter beside the
+       month and the three category slugs; its base only picks one of the two fixed texts above. */
+    for (const read of [released, named, mrp]) {
+        assert.deepEqual(read.params, ['2026-10-01', 'gold-plain', 'diamond-jewellery', 'pjws', 50]);
+        assert.equal(/final_price_with_tax|mrp_with_tax/.test(read.sql), false);
+    }
+
+    /* The result. Naming the final sale price moves nothing at all, and no head gains a key. */
+    assert.deepEqual(onFinal.payout, noKey.payout);
+    for (const row of noKey.payout.rows) assert.deepEqual(Object.keys(row.heads.kitty_bill), BILL_HEAD_KEYS, row.rso_key);
+    /* On MRP the fixture answers the same bills, so every figure is the same: the base on the head is the whole difference. */
+    assert.deepEqual(withoutBillBase(onMrp.payout), noKey.payout);
+    assert.deepEqual(onMrp.payout.rows.map((row) => row.rso_key).sort(), ['E:301', 'E:302', 'E:303']);
+    for (const row of onMrp.payout.rows) {
+        assert.deepEqual(Object.keys(row.heads.kitty_bill), BILL_HEAD_KEYS_ON_MRP, `${row.rso_key}: right after the minimum share`);
+        assert.equal(row.heads.kitty_bill.base, 'mrp_with_tax', row.rso_key);
+    }
+    /* An RSO with no part in any bill says it too: "no qualifying bill" is then a statement about MRP. */
+    assert.deepEqual(onMrp.by.get('E:303').heads.kitty_bill, { ...NO_BILL, base: 'mrp_with_tax' });
+    assert.deepEqual([onMrp.by.get('E:301').base_incentive, onMrp.by.get('E:302').base_incentive, onMrp.by.get('E:303').base_incentive, onMrp.payout.base_grand_total], [487.5, 12.5, 0, 500]);
+});
+
+test('ENGINE: a stored "Bill value from" that a save would refuse stops the payout before any sale line is read; a rule that is off reads nothing whatever its base; a read that fails on MRP is refused like any other', async () => {
+    const refused = (error) => {
+        assert.deepEqual([error.status, error.code], [409, 'INCENTIVE_UNAVAILABLE']);
+        assert.deepEqual(error.details.failed_sources.map((source) => [source.source, source.label]), [['kitty_bills', 'Kitty on bill (sale lines)']]);
+        return true;
+    };
+    /* Never paid on a guess, neither as MRP nor as the final sale price, and never placed into a statement. */
+    for (const base of ['mrp', 'MRP_WITH_TAX', 'final', '', null, 0, ['mrp_with_tax'], 'mrpwithtax', 'mrp_with_tax; DROP TABLE sales.transactions']) {
+        const reads = [];
+        await assert.rejects(scriptedBillRun(billFixture({ ...OCT_BILL_RULE, base }), reads), refused, JSON.stringify(base));
+        assert.deepEqual(reads, [], `${JSON.stringify(base)}: no statement was sent`);
+    }
+    /* Switched off: no head and no read, on either base. */
+    for (const rule of [{ ...ON_MRP, enabled: false }, { ...ON_FINAL, enabled: false }]) {
+        const off = await scriptedBillRun(billFixture(rule));
+        assert.deepEqual([off.reads, Object.keys(off.by.get('E:301').heads), off.by.get('E:301').base_incentive, salaryReads(off)], [[], [], 0, 1], rule.base);
+    }
+    /* OWNER_DECISIONS batch 19 holds for the MRP statement too: a failed read is never a ₹0. */
+    await assert.rejects(scriptedBillRun(billFixture(ON_MRP, Object.assign(new Error('Connection terminated unexpectedly'), { code: '57P01' }))), refused);
+    await assert.rejects(scriptedBillRun(billFixture(ON_MRP, Object.assign(new Error('column "mrpwithtax" does not exist'), { code: '42703' }))), refused);
+});
+
+test('ENGINE: a month whose own plan is not saved is worked out on last month\'s rule, its base included - on MRP it sends the MRP statement and its head says so; on a rule from before the option it sends the released statement and has the released head', async () => {
+    const lastMonth = (kittyBill) => ({ kittyBill, settings: { kitty_periods_count: 1 },
+        slabs: [{ head_slug: 'collection', tier: 1, threshold_pct: '90.00000000', rate: '1000.00000000', rate_type: 'flat', basis: 'own_target' }] });
+    /* October holds only the settings row the RSO targets import writes. Its one bill is the owner's draw bill as the
+       MRP statement reads it: 80,335.85 with 70,000 of Draw discount, 87.13%. */
+    const october = (previous) => ({ month: '2026-10', settings: { kitty_periods_count: 1 }, previous,
+        salaries: [salaryRow(301, 1)], bills: [billRow('74704', 80335.85, 70000, ['gold_plain'])] });
+
+    const inherited = await scriptedBillRun(october(lastMonth(ON_MRP)));
+    assert.equal(inherited.payout.plan_source, 'last_month');
+    assert.deepEqual(inherited.reads.map((read) => read.sql.includes(`${MRP_LINE_VALUE} AS amt,`)), [true]);
+    const head = inherited.by.get('E:301').heads.kitty_bill;
+    assert.deepEqual(head, { bills: 1, min_share_pct: 50, base: 'mrp_with_tax', counts: { gold_plain: 1, antique: 0, diamond: 0 }, amounts: BILL_AMOUNTS,
+        pay: { gold_plain: 25, antique: 0, diamond: 0 }, total: 25,
+        list: [{ invno: '74704', showroom: 'S1', date: '2026-10-03', bill_value: 80335.85, kitty_amount: 70000, share_pct: 87.13, mix: 'gold_plain', paid_as: 'gold_plain', rate: 25, amount: 25 }] });
+    assert.deepEqual(Object.keys(head), BILL_HEAD_KEYS_ON_MRP);
+
+    /* Last month's rule was saved before the option existed: the month is read as it always was. */
+    const before = await scriptedBillRun(october(lastMonth(OCT_BILL_RULE)));
+    assert.equal(before.payout.plan_source, 'last_month');
+    assert.deepEqual(before.reads.map((read) => statementDigest(read.sql)), [RELEASED_BILL_STATEMENT]);
+    assert.deepEqual(Object.keys(before.by.get('E:301').heads.kitty_bill), BILL_HEAD_KEYS);
+    assert.deepEqual(withoutBillBase(inherited.payout), before.payout);
 });
 
 test('PG: the highest slab met is paid, below the lowest threshold pays nothing, a down-gate drops exactly one slab and a gate whose metric has no target does not apply', { skip }, async () => {
@@ -1577,8 +1786,8 @@ test('PG: Kitty on bill pays one flat amount per sale bill whose SLS + Draw disc
         slabs: { collection: [{ threshold_pct: 90, rate: 1000, rate_type: 'flat' }] },
     });
     const saved = await ok(saveIncentive, { user: superAdmin, body: { month, config: config(OCT_BILL_RULE) } });
-    assert.deepEqual(saved.kittyBill, { ...OCT_BILL_RULE, mix: { ...OCT_BILL_RULE.mix } }, 'GET returns the rule as stored');
-    assert.deepEqual(await storedBillRule(month), { ...OCT_BILL_RULE, mix: { ...OCT_BILL_RULE.mix } });
+    assert.deepEqual(saved.kittyBill, { ...OCT_BILL_RULE, mix: { ...OCT_BILL_RULE.mix }, base: 'final_price_with_tax' }, 'GET returns the rule as stored');
+    assert.deepEqual(await storedBillRule(month), { ...OCT_BILL_RULE, mix: { ...OCT_BILL_RULE.mix }, base: 'final_price_with_tax' });
     assert.deepEqual(Object.keys(saved.settings).sort(), Object.keys(SETTINGS).sort(), 'the rule is not inside the Kitty settings');
     /* The scorecard reads fine, scores nothing and pays 90% to everyone. */
     await neutralScoring(month);
@@ -1811,7 +2020,7 @@ test('PG: a month with only the settings row the RSO targets import writes is wo
     /* The plan shown for July is June's, whole, with July's own periods count. (It used to read as saved, on the template ladders.) */
     const shown = await ok(getIncentive, { query: { month: july } });
     assert.deepEqual([shown.source, shown.slabs, shown.kittyBill, shown.settings.kitty_periods_count, Number(shown.settings.kitty_negative_deduct_pct)],
-        ['last_month', { diamond: [{ threshold_pct: 0, rate: 2, rate_type: 'pct' }] }, rule, 2, 12]);
+        ['last_month', { diamond: [{ threshold_pct: 0, rate: 2, rate_type: 'pct' }] }, { ...rule, base: 'final_price_with_tax' }, 2, 12]);
     /* The Kitty sync reads July's count with a statement of its own (kitty.service.js, kittyPeriodsCountFor): the same number. */
     const { rows: [sync] } = await pool.query(`SELECT s.kitty_periods_count AS k FROM targets.incentive_settings s
         JOIN targets.schemes sc ON sc.id = s.scheme_id WHERE sc.period_month = $1::date`, [`${july}-01`]);
@@ -1847,11 +2056,328 @@ test('PG: a month with only the settings row the RSO targets import writes is wo
 
     /* The admin saves July's plan as it was shown: June's rule is carried into July, and July keeps its own periods count. */
     const saved = await ok(saveIncentive, { body: { month: july, config: shown } });
-    assert.deepEqual([saved.source, saved.kittyBill, saved.settings.kitty_periods_count], ['saved', rule, 2]);
+    assert.deepEqual([saved.source, saved.kittyBill, saved.settings.kitty_periods_count], ['saved', { ...rule, base: 'final_price_with_tax' }, 2]);
     const own = await withEngines(() => loadIncentivePayout({ month: july, user: admin, live: true }));
     assert.equal('plan_source' in own, false);
     assert.deepEqual(own.rows.map((r) => [r.rso_key, r.total]), [['E:501', 3100]], 'the same plan, now July\'s own: not a rupee moves');
     const run = await withEngines(() => finalizeIncentive({ month: july, user: admin, reason: 'Synthetic finalize', sourceRef: 'test' }));
     assert.deepEqual([run.finalized, run.count, run.grandTotal], [true, 1, 3100]);
     assert.deepEqual(await state(july), { slabs: 1, settings: 1, periods: 2, finalized: true, payouts: 1, finalizes: 1 });
+});
+
+/* ═════ 8. Owner 10-Oct-2026: "Bill value from" (see 1d, 2b) on real rows ═════
+   The worked examples the owner's decision was checked against, through the
+   real statement, once on each base. A sale line carries both prices: its MRP
+   with tax (the report's MRPWITHTAX) and its final sale price with tax; the
+   SLS and Draw discounts are the Kitty. The rule is the October one: minimum
+   share 50, 25 / 50 / 100, the owner's mix, Others not counted. */
+
+/** One sale line with both of its prices, in showroom A. */
+const pricedLine = (month, { invno, category, mrp, amount, day = '03', rso = 'SYNTH-301', sls = null, draw = null, qty = 1, tag = `${invno}-${category}` }) => pool.query(
+    `INSERT INTO sales.transactions (sale_date, code, invno, tagid, qty, mrpwithtax, finalsalepricewithtax, slsdisc, drawdisc, _branch_id, rsoname, _main_category, cat, nw, dmdwt, totaldiscount, taxamount)
+     VALUES ($1,'A',$2,$3,$4,$5,$6,$7,$8,1,$9,$10,'Fixture',0,0,0,0)`,
+    [`${month}-${day}`, invno, tag, qty, mrp, amount, sls, draw, rso, category]);
+/** A month's plan holding this bill rule. A ladder of its own, so the month does not fall back to the template ladders. */
+const billPlan = (kittyBill) => ({
+    settings: SETTINGS, tagBonuses: [], gates: [], specialTags: [], kittyBill,
+    slabBasis: { diamond: 'own_target', antique: 'own_target' },
+    slabs: { collection: [{ threshold_pct: 90, rate: 1000, rate_type: 'flat' }] },
+});
+/** Save the month's rule as a Super admin and work the month out: the payout, the statements that read the sale
+ *  lines for the bills, and an RSO's Kitty on bill head. */
+const billsUnder = async (month, rule) => {
+    await ok(saveIncentive, { user: superAdmin, body: { month, config: billPlan(rule) } });
+    const run = await recording(() => withEngines(() => computeIncentive({ month, user: admin })));
+    return { payout: run.result, statements: run.statements.filter((sql) => /slsdisc/.test(sql)),
+        row: (code = 301) => run.result.rows.find((r) => r.rso_key === `E:${code}`), head: (code = 301) => run.result.rows.find((r) => r.rso_key === `E:${code}`)?.heads.kitty_bill };
+};
+/** A bill row of the head for a bill sold by one RSO in showroom A on the 3rd. */
+const billListed = (month, invno, value, kitty, share, mix, paidAs, rate) => ({ invno, showroom: 'A', date: `${month}-03`, bill_value: value, kitty_amount: kitty,
+    share_pct: share, mix, paid_as: paidAs, rate, amount: rate });
+
+/* The bills of the worked examples, written once for the two tests that read
+   them (one per base). One RSO, 301. R09 and R11 are the same piece sold and
+   returned on one bill; the source may store a return's figures with either
+   sign, so each comes in both spellings. */
+let workedExampleBills = null;
+const workedExamples = () => (workedExampleBills ||= (async () => {
+    const month = '2006-01';
+    await ok(saveRso, { body: { month, rows: [{ emp_code: '301', rso_name: 'Synthetic RSO 301', branch_id: 1, salary: 10000, heads: [] }] } });
+    await neutralScoring(month);
+    const line = (invno, category, mrp, amount, extra = {}) => pricedLine(month, { invno, category, mrp, amount, ...extra });
+    /* 1. The owner's draw bill: MRP 80,335.85, a Draw discount of 70,000, final sale price 10,336. */
+    await line('R01', 'gold-plain', 80335.85, 10336, { draw: 70000 });
+    /* 2. The owner's other bill: an SLS discount of 3,150 on an MRP of 83,211. */
+    await line('R02', 'gold-plain', 83211, 80061, { sls: 3150 });
+    /* 3a. A discount of exactly half the MRP. 3b. One paisa short of half. */
+    await line('R03A', 'gold-plain', 100000, 50000, { draw: 50000 });
+    await line('R03B', 'gold-plain', 100000, 50000.01, { draw: 49999.99 });
+    /* 4. A discount of about a third of the MRP. */
+    await line('R04', 'gold-plain', 91650, 56650, { draw: 35000 });
+    /* 5. The whole price went into the discount: a Diamond piece with a final sale price of 0. */
+    await line('R05', 'diamond-jewellery', 70000, 0, { draw: 70000 });
+    /* 6a. No MRP on the line. 6b. An MRP of 0. 7. An MRP below the final sale price. Each is a gap in the data. */
+    await line('R06A', 'gold-plain', null, 10000, { draw: 6000 });
+    await line('R06B', 'gold-plain', 0, 10000, { draw: 6000 });
+    await line('R07', 'gold-plain', 5000, 10000, { draw: 4000 });
+    /* 8. Two lines: Gold Plain at full price, and a Diamond piece of 80,000 with 60,000 of Draw discount. */
+    await line('R08', 'gold-plain', 20000, 20000); await line('R08', 'diamond-jewellery', 80000, 20000, { draw: 60000 });
+    /* 9. A piece sold and returned on the same bill, the return carrying the same three figures. */
+    await line('R09P', 'gold-plain', 80000, 10000, { draw: 70000, tag: 'P-1' });
+    await line('R09P', 'gold-plain', 80000, 10000, { draw: 70000, tag: 'P-1', qty: -1, day: '10' });
+    await line('R09N', 'gold-plain', 80000, 10000, { draw: 70000, tag: 'N-1' });
+    await line('R09N', 'gold-plain', -80000, -10000, { draw: -70000, tag: 'N-1', qty: -1, day: '10' });
+    /* 10. The owner's first example: a final sale price of 10,00,000 after 4,00,000 + 3,00,000 of discount, so an MRP of 17,00,000. */
+    await line('R10', 'gold-plain', 1700000, 1000000, { sls: 400000, draw: 300000 });
+    /* 11. As 9, but the return line carries no discount: the bill keeps its 70,000 of Kitty, so only its value can
+       keep it out. The return must take the whole value back on either base. */
+    await line('R11P', 'gold-plain', 80000, 10000, { draw: 70000, tag: 'Q-1' });
+    await line('R11P', 'gold-plain', 80000, 10000, { tag: 'Q-1', qty: -1, day: '10' });
+    await line('R11N', 'gold-plain', 80000, 10000, { draw: 70000, tag: 'M-1' });
+    await line('R11N', 'gold-plain', -80000, -10000, { tag: 'M-1', qty: -1, day: '10' });
+    return month;
+})());
+
+/* Rows 11 and 12 of the worked examples (added to them on 10-Oct-2026, with
+   the corrected rule for what a line counts for on MRP) and one bill beyond
+   them, Z01. They have a month of their own, so that not a figure of the
+   bills above moves. Each has a second line with a quantity of 0, which is
+   how the sales sync stores a blank quantity. Such a line is not a return,
+   and on MRP it must still count against the bill: at its final sale price
+   when it has no MRP (T11), at its MRP when that is the greater (T12), and
+   when its price is 0 and its MRP is negative (Z01). T11 and T12 are the two
+   rows; R11P and R11N above are another bill, not row 11. One RSO, 301. */
+let laterExampleBills = null;
+const laterExamples = () => (laterExampleBills ||= (async () => {
+    const month = '2006-04';
+    await ok(saveRso, { body: { month, rows: [{ emp_code: '301', rso_name: 'Synthetic RSO 301', branch_id: 1, salary: 10000, heads: [] }] } });
+    await neutralScoring(month);
+    const line = (invno, category, mrp, amount, extra = {}) => pricedLine(month, { invno, category, mrp, amount, ...extra });
+    /* 11. A negative line with no quantity and no MRP, beside a piece that has no MRP either and 12,000 of Draw discount. */
+    await line('T11', 'gold-plain', null, 20000, { draw: 12000 });
+    await line('T11', 'gold-plain', null, -5000, { qty: 0, tag: 'T11-2' });
+    /* 12. The same negative line with an MRP of 8,000, beside a piece of 30,000 sold at 20,000 with 10,000 of Draw discount. */
+    await line('T12', 'gold-plain', 30000, 20000, { draw: 10000 });
+    await line('T12', 'gold-plain', 8000, -5000, { qty: 0, tag: 'T12-2' });
+    /* Beyond the table: a second line with a final sale price of 0 and a negative MRP. No bill above has such a line
+       that is not a return, and it is the one case the third sign rule of the MRP line value decides. */
+    await line('Z01', 'gold-plain', 30000, 20000, { draw: 10000 });
+    await line('Z01', 'gold-plain', -8000, 0, { qty: 0, tag: 'Z01-2' });
+    return month;
+})());
+
+test('PG: Bill value from MRP with tax - the worked examples: the owner\'s draw bill reads 87.13%, a third of the price no longer passes, exactly half does, a piece whose whole price went into the discount counts, a line with no usable MRP counts at its final price, and a piece returned on a line that repeats its figures nets to nothing', { skip }, async () => {
+    const month = await workedExamples();
+    /* Every bill with any Kitty at all, to read each bill's own figures: the minimum share is the month's number. */
+    const all = await billsUnder(month, { ...ON_MRP, min_share_pct: 0.01 });
+    assert.deepEqual(all.head().list.map((row) => [row.invno, row.bill_value, row.kitty_amount, row.share_pct]), [
+        ['R01', 80335.85, 70000, 87.13],
+        ['R02', 83211, 3150, 3.78],
+        ['R03A', 100000, 50000, 50],
+        ['R03B', 100000, 49999.99, 49.99],
+        ['R04', 91650, 35000, 38.18],
+        ['R05', 70000, 70000, 100],
+        ['R06A', 10000, 6000, 60],          // no MRP: the line counts at its final sale price
+        ['R06B', 10000, 6000, 60],          // an MRP of 0: the same
+        ['R07', 10000, 4000, 40],           // an MRP of 5,000 below a final price of 10,000: the same
+        ['R08', 100000, 60000, 60],
+        ['R10', 1700000, 700000, 41.17],
+    ], 'R09 and R11 are not here in either spelling: sold and returned, the bill has no value');
+    assert.equal(all.head().base, 'mrp_with_tax');
+
+    /* At the owner's 50%: six bills. 301 is paid Gold Plain 5 x 25 and Diamond 1 x 100. */
+    const paid = await billsUnder(month, ON_MRP);
+    assert.deepEqual(paid.head(), { bills: 6, min_share_pct: 50, base: 'mrp_with_tax', counts: { gold_plain: 5, antique: 0, diamond: 1 }, amounts: BILL_AMOUNTS,
+        pay: { gold_plain: 125, antique: 0, diamond: 100 }, total: 225,
+        list: [
+            billListed(month, 'R01', 80335.85, 70000, 87.13, 'gold_plain', 'gold_plain', 25),
+            billListed(month, 'R03A', 100000, 50000, 50, 'gold_plain', 'gold_plain', 25),
+            billListed(month, 'R05', 70000, 70000, 100, 'diamond', 'diamond', 100),
+            billListed(month, 'R06A', 10000, 6000, 60, 'gold_plain', 'gold_plain', 25),
+            billListed(month, 'R06B', 10000, 6000, 60, 'gold_plain', 'gold_plain', 25),
+            billListed(month, 'R08', 100000, 60000, 60, 'gold_plain+diamond', 'gold_plain', 25),
+        ] });
+    assert.deepEqual(Object.keys(paid.head()), BILL_HEAD_KEYS_ON_MRP, 'the base stands right after the minimum share');
+    assert.deepEqual([paid.row().base_incentive, paid.row().total, paid.payout.grandTotal], [225, 225, 225]);
+    headsReconcile(paid.row(), 'E:301');
+    assert.equal(paid.statements.length, 1, 'one pass over the sale lines');
+    assert.ok(paid.statements[0].includes(`${MRP_LINE_VALUE} AS amt,`));
+    /* The rule is stored whole with its base, and GET returns it as stored. */
+    assert.deepEqual(await storedBillRule(month), { ...ON_MRP, mix: { ...ON_MRP.mix } });
+    assert.deepEqual((await ok(getIncentive, { query: { month } })).kittyBill, { ...ON_MRP, mix: { ...ON_MRP.mix } });
+
+    /* Rows 11 and 12, and Z01. A line with a negative price and a quantity of 0 counts against the bill as it does on
+       the final sale price, at the greater of its two prices: T11's has no MRP, so 5,000 comes off (20,000 - 5,000);
+       T12's has an MRP of 8,000, so 8,000 comes off (30,000 - 8,000). Z01's has a price of 0 and an MRP of -8,000:
+       against the bill too, 8,000 off (30,000 - 8,000). */
+    const later = await laterExamples();
+    const laterAll = await billsUnder(later, { ...ON_MRP, min_share_pct: 0.01 });
+    assert.deepEqual(laterAll.head().list.map((row) => [row.invno, row.bill_value, row.kitty_amount, row.share_pct]), [
+        ['T11', 15000, 12000, 80],
+        ['T12', 22000, 10000, 45.45],
+        ['Z01', 22000, 10000, 45.45],
+    ]);
+    /* At the owner's 50%: T11 alone, Gold Plain 1 x 25. */
+    const laterPaid = await billsUnder(later, ON_MRP);
+    assert.deepEqual(laterPaid.head(), { bills: 1, min_share_pct: 50, base: 'mrp_with_tax', counts: { gold_plain: 1, antique: 0, diamond: 0 }, amounts: BILL_AMOUNTS,
+        pay: { gold_plain: 25, antique: 0, diamond: 0 }, total: 25,
+        list: [billListed(later, 'T11', 15000, 12000, 80, 'gold_plain', 'gold_plain', 25)] });
+    assert.deepEqual([laterPaid.row().base_incentive, laterPaid.row().total, laterPaid.payout.grandTotal], [25, 25, 25]);
+    headsReconcile(laterPaid.row(), 'E:301');
+    /* What choosing MRP must never move. Neither line of T11 has an MRP, and one of them has a negative price and no
+       quantity: the bill as it is read on MRP against the same bill as it is read on the final sale price. */
+    const laterOnFinal = await billsUnder(later, { ...ON_FINAL, min_share_pct: 0.01 });
+    const bill = (run, invno) => run.head().list.find((row) => row.invno === invno);
+    assert.deepEqual(bill(laterAll, 'T11'), bill(laterOnFinal, 'T11'),
+        'under mrp_with_tax a line with no MRP counts exactly what it counts on the final price, also when its price is negative and its quantity is 0');
+});
+
+test('PG: Bill value from final sale price with tax - the same bills as the 9-Oct-2026 release reads them: the draw bill reads 677.24%, a third of the price passes; a rule that names this base and one stored before the option give one result and one statement, whatever MRP the lines carry', { skip }, async () => {
+    const month = await workedExamples();
+    const all = await billsUnder(month, { ...ON_FINAL, min_share_pct: 0.01 });
+    assert.deepEqual(all.head().list.map((row) => [row.invno, row.bill_value, row.kitty_amount, row.share_pct]), [
+        ['R01', 10336, 70000, 677.24],
+        ['R02', 80061, 3150, 3.93],
+        ['R03A', 50000, 50000, 100],
+        ['R03B', 50000.01, 49999.99, 99.99],
+        ['R04', 56650, 35000, 61.78],
+        ['R06A', 10000, 6000, 60],
+        ['R06B', 10000, 6000, 60],
+        ['R07', 10000, 4000, 40],
+        ['R08', 40000, 60000, 150],
+        ['R10', 1000000, 700000, 70],
+    ], 'R05 is not here either: on the final sale price its value is 0');
+
+    /* At 50%: eight Gold Plain bills, 200. R08 is Gold Plain + Diamond on either base, paid as Gold Plain. */
+    const paid = await billsUnder(month, ON_FINAL);
+    assert.deepEqual(paid.head(), { bills: 8, min_share_pct: 50, counts: { gold_plain: 8, antique: 0, diamond: 0 }, amounts: BILL_AMOUNTS,
+        pay: { gold_plain: 200, antique: 0, diamond: 0 }, total: 200,
+        list: [
+            billListed(month, 'R01', 10336, 70000, 677.24, 'gold_plain', 'gold_plain', 25),
+            billListed(month, 'R03A', 50000, 50000, 100, 'gold_plain', 'gold_plain', 25),
+            billListed(month, 'R03B', 50000.01, 49999.99, 99.99, 'gold_plain', 'gold_plain', 25),
+            billListed(month, 'R04', 56650, 35000, 61.78, 'gold_plain', 'gold_plain', 25),
+            billListed(month, 'R06A', 10000, 6000, 60, 'gold_plain', 'gold_plain', 25),
+            billListed(month, 'R06B', 10000, 6000, 60, 'gold_plain', 'gold_plain', 25),
+            billListed(month, 'R08', 40000, 60000, 150, 'gold_plain+diamond', 'gold_plain', 25),
+            billListed(month, 'R10', 1000000, 700000, 70, 'gold_plain', 'gold_plain', 25),
+        ] });
+    assert.deepEqual(Object.keys(paid.head()), BILL_HEAD_KEYS, 'the released head: it names no base');
+    assert.deepEqual([paid.row().base_incentive, paid.row().total, paid.payout.grandTotal], [200, 200, 200]);
+    headsReconcile(paid.row(), 'E:301');
+    assert.equal(paid.statements.length, 1, 'one pass over the sale lines');
+    assert.equal(statementDigest(paid.statements[0]), RELEASED_BILL_STATEMENT, 'the statement the 9-Oct-2026 release sends, to the character');
+    assert.equal(/mrpwithtax/i.test(paid.statements[0]), false, 'so the MRP on a line cannot move it');
+
+    /* The same month with its rule as every save before 10-Oct-2026 stored it: without the key. Nothing is migrated,
+       and nothing moves: the whole result and the statement are the same. */
+    await pool.query(`UPDATE targets.incentive_settings t SET kitty_bill = t.kitty_bill - 'base'::text
+        FROM targets.schemes m WHERE m.id = t.scheme_id AND m.period_month = $1::date`, [`${month}-01`]);
+    assert.deepEqual(await storedBillRule(month), { ...OCT_BILL_RULE, mix: { ...OCT_BILL_RULE.mix } });
+    const before = await recording(() => withEngines(() => computeIncentive({ month, user: admin })));
+    assert.deepEqual(before.result, paid.payout);
+    assert.deepEqual(before.statements.filter((sql) => /slsdisc/.test(sql)), paid.statements);
+
+    /* Rows 11 and 12, and Z01, as the 9-Oct-2026 release reads them: the line with a quantity of 0 counts at its
+       final sale price, whatever its MRP. T11 and T12: 20,000 - 5,000. Z01: 20,000 and nothing off. */
+    const later = await laterExamples();
+    const laterAll = await billsUnder(later, { ...ON_FINAL, min_share_pct: 0.01 });
+    assert.deepEqual(laterAll.head().list.map((row) => [row.invno, row.bill_value, row.kitty_amount, row.share_pct]), [
+        ['T11', 15000, 12000, 80],
+        ['T12', 15000, 10000, 66.66],
+        ['Z01', 20000, 10000, 50],
+    ]);
+    /* At 50%: all three, Z01 at exactly half. Gold Plain 3 x 25. */
+    const laterPaid = await billsUnder(later, ON_FINAL);
+    assert.deepEqual(laterPaid.head(), { bills: 3, min_share_pct: 50, counts: { gold_plain: 3, antique: 0, diamond: 0 }, amounts: BILL_AMOUNTS,
+        pay: { gold_plain: 75, antique: 0, diamond: 0 }, total: 75,
+        list: [
+            billListed(later, 'T11', 15000, 12000, 80, 'gold_plain', 'gold_plain', 25),
+            billListed(later, 'T12', 15000, 10000, 66.66, 'gold_plain', 'gold_plain', 25),
+            billListed(later, 'Z01', 20000, 10000, 50, 'gold_plain', 'gold_plain', 25),
+        ] });
+    assert.deepEqual([laterPaid.row().base_incentive, laterPaid.row().total, laterPaid.payout.grandTotal], [75, 75, 75]);
+    headsReconcile(laterPaid.row(), 'E:301');
+    assert.deepEqual(laterPaid.statements.map(statementDigest), [RELEASED_BILL_STATEMENT], 'read with the released statement too');
+});
+
+test('PG: on MRP the items on a bill and who sold on it are read on MRP too - a piece whose whole price went into the discount keeps its category in the bill\'s mix and its RSO in the bill\'s split; on the final sale price it has neither', { skip }, async () => {
+    const month = '2006-02';
+    await ok(saveRso, { body: { month, rows: [301, 302].map((code) => ({ emp_code: String(code), rso_name: `Synthetic RSO ${code}`, branch_id: 1, salary: 10000, heads: [] })) } });
+    await neutralScoring(month);
+    const line = (invno, category, mrp, amount, extra = {}) => pricedLine(month, { invno, category, mrp, amount, ...extra });
+    /* X01: a Gold Plain piece at full price and an Antique piece whose whole 70,000 went into the Draw discount. */
+    await line('X01', 'gold-plain', 30000, 30000); await line('X01', 'pjws', 70000, 0, { draw: 70000 });
+    /* X02: 301 sold a Gold Plain piece at full price; 302 sold the Diamond piece whose whole price went into the discount. */
+    await line('X02', 'gold-plain', 30000, 30000); await line('X02', 'diamond-jewellery', 70000, 0, { draw: 70000, rso: 'SYNTH-302' });
+    const part = (invno, value, share, mix, paidAs, rate, rsos = 1) => ({ invno, showroom: 'A', date: `${month}-03`, bill_value: value, kitty_amount: 70000, share_pct: share,
+        mix, paid_as: paidAs, rate, ...(rsos > 1 ? { rsos } : {}), amount: rate / rsos });
+
+    /* On MRP each bill is worth 1,00,000 with 70,000 of Kitty, 70%. X01 is Gold Plain + Antique, paid as Antique: 50.
+       X02 is Gold Plain + Diamond, paid as Gold Plain, and both RSOs sold on it: 12.50 each. */
+    const onMrp = await billsUnder(month, ON_MRP);
+    assert.deepEqual(onMrp.head(301).list, [part('X01', 100000, 70, 'gold_plain+antique', 'antique', 50), part('X02', 100000, 70, 'gold_plain+diamond', 'gold_plain', 25, 2)]);
+    assert.deepEqual(onMrp.head(302).list, [part('X02', 100000, 70, 'gold_plain+diamond', 'gold_plain', 25, 2)]);
+    assert.deepEqual([onMrp.head(301).total, onMrp.head(302).total, onMrp.payout.grandTotal], [62.5, 12.5, 75]);
+
+    /* On the final sale price the discounted piece is worth nothing, so it is no item of the bill and nobody sold it:
+       each bill is 30,000 of Gold Plain with 70,000 of Kitty (233.33%), sold by 301 alone. */
+    const onFinal = await billsUnder(month, ON_FINAL);
+    assert.deepEqual(onFinal.head(301).list, [part('X01', 30000, 233.33, 'gold_plain', 'gold_plain', 25), part('X02', 30000, 233.33, 'gold_plain', 'gold_plain', 25)]);
+    assert.deepEqual(onFinal.head(302), NO_BILL);
+    assert.deepEqual([onFinal.head(301).total, onFinal.payout.grandTotal], [50, 50]);
+});
+
+test('PG: on MRP a month whose sale lines carry no MRP is paid exactly as on the final sale price - every bill, its share, its mix and its split - and the base on the head is the only difference', { skip }, async () => {
+    const month = '2006-03';
+    await ok(saveRso, { body: { month, rows: [301, 302].map((code) => ({ emp_code: String(code), rso_name: `Synthetic RSO ${code}`, branch_id: 1, salary: 10000, heads: [] })) } });
+    await neutralScoring(month);
+    /* Lines as every fixture before 10-Oct-2026 wrote them: a final sale price and no MRP. */
+    const line = (invno, category, amount, extra = {}) => billLine(month, { invno, category, amount, ...extra });
+    await line('F01', 'diamond-jewellery', 80000, { sls: 40000 });                                               // exactly 50%: Diamond
+    await line('F02', 'gold-plain', 100000, { sls: 49990 });                                                      // 49.99%: no
+    await line('F03', 'gold-plain', 20000, { day: '05' }); await line('F03', 'diamond-jewellery', 40000, { day: '05', sls: 1000 });
+    await line('F03', 'pjws', 40000, { day: '05', draw: 60000 });                                                 // all three categories: Antique
+    await line('F04', 'diamond-jewellery', 100000, { sls: 60000, tag: 'R-1' });
+    await line('F04', 'diamond-jewellery', -100000, { sls: 60000, tag: 'R-1', qty: -1, day: '10' });              // returned: nothing
+    await line('F05', 'diamond-jewellery', 100000, { sls: 60000, tag: 'R-2' });
+    await line('F05', 'diamond-jewellery', 100000, { sls: -60000, tag: 'R-2', qty: -1, day: '10' });              // returned, the other spelling
+    await line('F06', 'diamond-jewellery', 60000, { sls: 50000 }); await line('F06', 'gold-plain', 40000, { rso: 'SYNTH-302' });   // two RSOs: half each
+    await line('F07', 'others', 10000, { draw: 6000 });                                                           // Others only: the Gold Plain rate
+    await line('F08', 'diamond-jewellery', 60000, { sls: 50000, tag: 'B-1' }); await line('F08', 'gold-plain', 40000, { rso: 'SYNTH-302', tag: 'B-2' });
+    await line('F08', 'gold-plain', -40000, { rso: 'SYNTH-302', tag: 'B-2', qty: -1, day: '09' });                // 302's piece came back: a Diamond bill, 301's alone
+    await line('F09', 'gold-plain', 24691.34, { draw: 12345.67 });                                                // exactly 50%, in paise
+
+    /* 301: Diamond F01 and F08, Antique F03, Gold Plain F07, F09 and half of F06 = 312.50. 302: the other half of F06. */
+    const onFinal = await billsUnder(month, ON_FINAL);
+    assert.deepEqual(onFinal.head(301).list.map((row) => [row.invno, row.bill_value, row.kitty_amount, row.share_pct, row.mix, row.paid_as, row.amount]), [
+        ['F01', 80000, 40000, 50, 'diamond', 'diamond', 100],
+        ['F06', 100000, 50000, 50, 'gold_plain+diamond', 'gold_plain', 12.5],
+        ['F07', 10000, 6000, 60, '', 'gold_plain', 25],
+        ['F08', 60000, 50000, 83.33, 'diamond', 'diamond', 100],
+        ['F09', 24691.34, 12345.67, 50, 'gold_plain', 'gold_plain', 25],
+        ['F03', 100000, 61000, 61, 'gold_plain+diamond+antique', 'antique', 50],
+    ]);
+    assert.deepEqual([onFinal.head(301).total, onFinal.head(302).total, onFinal.payout.grandTotal], [312.5, 12.5, 325]);
+    assert.deepEqual(Object.keys(onFinal.head(301)), BILL_HEAD_KEYS);
+
+    const onMrp = await billsUnder(month, ON_MRP);
+    for (const code of [301, 302]) {
+        const { base, ...head } = onMrp.head(code);
+        assert.equal(base, 'mrp_with_tax', `E:${code}`);
+        assert.deepEqual(head, onFinal.head(code), `E:${code}: not a figure moves`);
+    }
+    assert.deepEqual(withoutBillBase(onMrp.payout).rows, onFinal.payout.rows, 'nor anything else on a row');
+    assert.equal(onMrp.payout.grandTotal, 325);
+    /* The two statements differ only in what a sale line counts for. */
+    assert.deepEqual(onMrp.statements, onFinal.statements.map((sql) => sql.replace(FINAL_LINE_VALUE, MRP_LINE_VALUE)));
+    assert.equal(onMrp.statements.length, 1);
+
+    /* The month-end snapshot stores each head whole, so a finalized month keeps saying which base it was paid on. */
+    const run = await withEngines(() => finalizeIncentive({ month, user: admin, reason: 'Synthetic finalize', sourceRef: 'test' }));
+    assert.deepEqual([run.finalized, run.count, run.grandTotal], [true, 2, 325]);
+    const snapshot = await loadIncentivePayout({ month, user: admin });
+    assert.equal(snapshot.finalized, true);
+    assert.deepEqual(snapshot.rows.map((row) => [row.rso_key, row.heads.kitty_bill.base, row.total]).sort(), [['E:301', 'mrp_with_tax', 312.5], ['E:302', 'mrp_with_tax', 12.5]]);
+    for (const row of snapshot.rows) assert.deepEqual(row.heads, onMrp.payout.rows.find((live) => live.rso_key === row.rso_key).heads, `${row.rso_key}: the snapshot keeps the head`);
 });

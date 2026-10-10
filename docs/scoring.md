@@ -3,10 +3,10 @@
 > Status: **DESIGN (build not started)** · Spec captured **2026-06-13** from owner's
 > monthly "SCORING" Excel sheets (RSO + SM/FM screenshots).
 > This is **Phase 3** of [target-vs-achievement.md](target-vs-achievement.md) §6
-> (the reserved placeholder at [targets-schema.sql:336](../backend/db/targets-schema.sql)).
+> (the reserved placeholder at [targets-schema.sql:339](../backend/db/targets-schema.sql)).
 > Builds on the existing `targets.schemes` monthly container (draft → lock,
 > copy-last-month) and the existing **RSO incentive engine** `computeIncentive`
-> ([targets.service.js:4363](../backend/src/services/targets.service.js)).
+> ([targets.service.js:4438](../backend/src/services/targets.service.js)).
 
 ---
 
@@ -301,9 +301,9 @@ Permissions (same as targets): **SET** admin/super_admin · **VIEW** payout role
 | Need | Reuse from |
 |------|-----------|
 | Monthly container, draft/lock, copy | `targets.schemes`, `copyScheme`, `setLock` |
-| Config get/save pattern | `getIncentiveConfig` / `saveIncentiveConfig` ([service:1371/1687](../backend/src/services/targets.service.js)) |
+| Config get/save pattern | `getIncentiveConfig` / `saveIncentiveConfig` ([service:1404/1745](../backend/src/services/targets.service.js)) |
 | On-demand table create | `ensureIncentive` pattern ([service:1177](../backend/src/services/targets.service.js)) |
-| RSO incentive base ₹ | `computeIncentive` ([service:4363](../backend/src/services/targets.service.js)) |
+| RSO incentive base ₹ | `computeIncentive` ([service:4438](../backend/src/services/targets.service.js)) |
 | Achievement helpers | `storeAchievement` / `rsoAchievement` / `collectionAchievement` / `kittyAchievement` |
 | Config-editor UI | `SetRsoIncentive.jsx` |
 | Excel template/import | `buildRsoTemplate` / `importRsoTemplate` + `multer` route |

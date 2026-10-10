@@ -5,8 +5,8 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import {
-    KITTY_BILL_CLASSES, KITTY_BILL_MIXES, SLAB_BASIS_HEADS, defaultKittyBill, seedRsoIncentive, incentiveFingerprint, reviewRsoIncentive,
-    rsoIncentivePayload, validateRsoIncentive, specialTagCsv,
+    KITTY_BILL_BASES, KITTY_BILL_CLASSES, KITTY_BILL_MIXES, SLAB_BASIS_HEADS, defaultKittyBill, kittyBillBase, seedRsoIncentive, incentiveFingerprint,
+    reviewRsoIncentive, rsoIncentivePayload, validateRsoIncentive, specialTagCsv,
 } from '../src/pages/targets/rsoIncentiveModel.js';
 import {
     buildStoreRows, clearedStoreBranches, fieldId, istDateTime, istTime, kittyCutoffSaveValue, nextCustomParamKey,
@@ -61,7 +61,11 @@ test('CSV uses canonical escaping, preserves zero IDs and numeric rates, and neu
    screen pre-fills (switched off) while a month has no rule saved.
    Only a Super admin may change the Kitty-on-bill rule (spec section 6), so
    the seed, the validation and the payload take { billEditable }. SUPER is
-   that viewer; a call without it is anyone else, covered further down. */
+   that viewer; a call without it is anyone else, covered further down.
+   Owner 10-Oct-2026 (spec section 12): the rule also says what its share is
+   a share of, `base`: the bill's MRP with tax or its final sale price with
+   tax. The pre-fill is on the MRP. A rule saved before that day has no
+   `base` and is on the final sale price, the way it was always paid. */
 
 const SUPER = { billEditable: true };
 /* The config keys PUT /targets/incentive knows. */
@@ -73,9 +77,10 @@ const OCTOBER_RULE = {
         'gold_plain+diamond': 'gold_plain', 'diamond+antique': 'diamond',
         'gold_plain+antique': 'antique', 'gold_plain+diamond+antique': 'antique',
     },
-    others_as: 'ignore',
+    others_as: 'ignore', base: 'mrp_with_tax',
 };
-/* A rule as the API returns it once saved: a NUMERIC may arrive as text. */
+/* A rule as the API returns it once saved: a NUMERIC may arrive as text. It
+   was saved before 10-Oct-2026, so it has no `base`. */
 const savedRule = () => ({
     enabled: true, min_share_pct: '60.00', amount_gold_plain: '30', amount_antique: 75, amount_diamond: 150,
     mix: { ...OCTOBER_RULE.mix, 'gold_plain+diamond': 'diamond' }, others_as: 'gold_plain',
@@ -93,6 +98,8 @@ test('the screen lists both slab heads, the three rates and the seven mixes the 
     assert.deepEqual(KITTY_BILL_MIXES, ['gold_plain', 'diamond', 'antique', 'gold_plain+diamond', 'diamond+antique', 'gold_plain+antique', 'gold_plain+diamond+antique']);
     assert.deepEqual([...KITTY_BILL_MIXES].sort(), Object.keys(OCTOBER_RULE.mix).sort());
     assert.deepEqual(defaultKittyBill(), OCTOBER_RULE);
+    /* The two bases the API stores, MRP first: the order the "Bill value from" select lists them. */
+    assert.deepEqual(KITTY_BILL_BASES, ['mrp_with_tax', 'final_price_with_tax']);
     /* Every mix key is its rates in the fixed order gold_plain, diamond, antique, joined by "+". */
     for (const key of KITTY_BILL_MIXES) {
         const parts = key.split('+');
@@ -117,9 +124,10 @@ test('seed (Super admin): a month with no rule saved gets the October pre-fill s
 test('seed (Super admin): a saved rule and basis are carried as saved, numeric text as its number', () => {
     const config = seedRsoIncentive(reply({ slabBasis: { diamond: 'showroom_share', antique: 'own_target' }, kittyBill: savedRule() }), SUPER);
     assert.deepEqual(config.slabBasis, { diamond: 'showroom_share', antique: 'own_target' });
+    /* savedRule() has no base: it is on the final sale price, never on the pre-fill's MRP (section 12, below). */
     assert.deepEqual(config.kittyBill, {
         enabled: true, min_share_pct: 60, amount_gold_plain: 30, amount_antique: 75, amount_diamond: 150,
-        mix: { ...OCTOBER_RULE.mix, 'gold_plain+diamond': 'diamond' }, others_as: 'gold_plain',
+        mix: { ...OCTOBER_RULE.mix, 'gold_plain+diamond': 'diamond' }, others_as: 'gold_plain', base: 'final_price_with_tax',
     });
     /* A rule saved switched off keeps its own figures; it is not replaced by the pre-fill. */
     assert.deepEqual(seedRsoIncentive(reply({ kittyBill: { ...savedRule(), enabled: false } }), SUPER).kittyBill,
@@ -166,6 +174,8 @@ test('fingerprint: a typed amount equals its number; a basis, rule, figure, mix 
         'diamond amount': (draft) => { draft.kittyBill.amount_diamond = 100; },
         'mix': (draft) => { draft.kittyBill.mix['diamond+antique'] = 'antique'; },
         'others': (draft) => { draft.kittyBill.others_as = 'ignore'; },
+        /* Owner 10-Oct-2026: the draft is on the final sale price (savedRule has no base). */
+        'bill value from': (draft) => { draft.kittyBill.base = 'mrp_with_tax'; },
     };
     for (const [name, change] of Object.entries(changes)) {
         const draft = structuredClone(config); change(draft);
@@ -372,9 +382,9 @@ test('section 6: without billEditable the payload returns the loaded rule untouc
             assert.deepEqual(Object.keys(payload).sort(), API_KEYS, 'kittyBillLoaded is never sent');
         }
     }
-    /* The same loaded rule in a Super admin's hands is their draft: complete, figures as numbers. */
+    /* The same loaded rule in a Super admin's hands is their draft: complete, figures as numbers, its base named. */
     assert.deepEqual(rsoIncentivePayload(seedRsoIncentive(reply({ kittyBill: rules['an On rule whose figures came as text'] }), SUPER), SUPER).kittyBill,
-        { enabled: true, min_share_pct: 60, amount_gold_plain: 30, amount_antique: 75, amount_diamond: 150, mix: { ...OCTOBER_RULE.mix, 'gold_plain+diamond': 'diamond' }, others_as: 'gold_plain' });
+        { enabled: true, min_share_pct: 60, amount_gold_plain: 30, amount_antique: 75, amount_diamond: 150, mix: { ...OCTOBER_RULE.mix, 'gold_plain+diamond': 'diamond' }, others_as: 'gold_plain', base: 'final_price_with_tax' });
 });
 
 test('section 6: without billEditable no Kitty-on-bill figure is checked, so one can never stop the rest of a save', () => {
@@ -392,6 +402,182 @@ test('section 6: without billEditable no Kitty-on-bill figure is checked, so one
     assert.deepEqual(Object.keys(validateRsoIncentive(config, SUPER)), ['inc-slab-diamond-0-rate', 'inc-bill-share',
         'inc-bill-amount-gold_plain', 'inc-bill-amount-antique', 'inc-bill-amount-diamond']);
     assert.deepEqual(Object.keys(reviewRsoIncentive(config, SUPER).errors), Object.keys(validateRsoIncentive(config, SUPER)));
+});
+
+/* ─── Spec section 12 (owner 10-Oct-2026): "Bill value from" ───────────────
+   The rule's `base` says what its minimum share is a share of: the bill's MRP
+   with tax, its price before discounts, or its final sale price with tax,
+   what is left after them. On the owner's draw bill (₹70,000 off an MRP of
+   ₹80,336) the same discount is 87% of the MRP and 677% of the final price.
+   A rule saved before the choice existed has no base and was always paid on
+   the final sale price, so it must read that way here: a release must not
+   move a saved month. Only the pre-fill of a month with no rule is on MRP. */
+
+/* A rule as the released code (9-Oct-2026) stored it when a Super admin
+   switched the pre-filled rule on and later off: the pre-fill's own figures,
+   Off, and no base. But for the base it looks like today's untouched
+   pre-fill, which makes it the hardest case for the seed and for the save. */
+const releasedOffRule = () => { const { base: _base, ...rule } = structuredClone(OCTOBER_RULE); return rule; };
+/* The rule that is live for October 2026, as the owner's own screen showed it on the morning of
+   10-Oct-2026: saved Off by the released code, so it has no base, and three rows of its rate table
+   are not the pre-fill's. What the owner saved on the screen is theirs: nothing here may touch it. */
+const liveOctoberRule = () => ({
+    enabled: false, min_share_pct: 50, amount_gold_plain: 25, amount_antique: 50, amount_diamond: 100,
+    mix: { ...OCTOBER_RULE.mix, 'diamond+antique': 'antique', 'gold_plain+antique': 'gold_plain', 'gold_plain+diamond+antique': 'gold_plain' },
+    others_as: 'ignore',
+});
+const storedOn = (base) => ({ ...savedRule(), base });
+
+test('section 12 seed: a stored rule is on the base it names, a rule with no base is on the final sale price, and only the pre-fill is on MRP', () => {
+    /* The one reader the seed and the screen share. */
+    assert.equal(kittyBillBase({ base: 'mrp_with_tax' }), 'mrp_with_tax');
+    assert.equal(kittyBillBase({ base: 'final_price_with_tax' }), 'final_price_with_tax');
+    for (const rule of [{}, { base: undefined }, { base: null }, { base: '' }, { base: 'mrp' }, { base: 'MRP_WITH_TAX' }, { base: 'mrpwithtax' }, { base: true }, { base: 1 }, { base: ['mrp_with_tax'] }, null, undefined]) {
+        assert.equal(kittyBillBase(rule), 'final_price_with_tax', JSON.stringify(rule));
+    }
+
+    /* Super admin, a stored rule with each base: the base is carried, and the rest of the rule is read as it always was. */
+    for (const base of KITTY_BILL_BASES) {
+        const config = seedRsoIncentive(reply({ kittyBill: storedOn(base) }), SUPER);
+        assert.deepEqual(config.kittyBill, {
+            enabled: true, min_share_pct: 60, amount_gold_plain: 30, amount_antique: 75, amount_diamond: 150,
+            mix: { ...OCTOBER_RULE.mix, 'gold_plain+diamond': 'diamond' }, others_as: 'gold_plain', base,
+        });
+        assert.equal(config.kittyBillLoaded, true);
+    }
+    /* A stored rule without a base, or with one the API does not store: the final sale price.
+       Never MRP, although a gap in the mix does fall back to the pre-fill. */
+    for (const base of [undefined, null, '', 'mrp', 'MRP_WITH_TAX']) {
+        assert.equal(seedRsoIncentive(reply({ kittyBill: storedOn(base) }), SUPER).kittyBill.base, 'final_price_with_tax', String(base));
+    }
+    assert.equal(seedRsoIncentive(reply({ kittyBill: savedRule() }), SUPER).kittyBill.base, 'final_price_with_tax');
+    /* A rule the released code saved Off has the pre-fill's own figures. It is still a saved rule, on the final sale price. */
+    const live = seedRsoIncentive(reply({ kittyBill: releasedOffRule() }), SUPER);
+    assert.deepEqual(live.kittyBill, { ...OCTOBER_RULE, base: 'final_price_with_tax' });
+    assert.equal(live.kittyBillLoaded, true);
+
+    /* No rule at all: the pre-fill, switched off, on MRP (the owner's "MRPWITHTAX kar do"). */
+    assert.equal(defaultKittyBill().base, 'mrp_with_tax');
+    for (const kittyBill of [null, undefined]) {
+        const fresh = seedRsoIncentive(reply({ kittyBill }), SUPER);
+        assert.deepEqual(fresh.kittyBill, OCTOBER_RULE);
+        assert.equal(fresh.kittyBill.base, 'mrp_with_tax');
+        assert.equal(fresh.kittyBill.enabled, false);
+        assert.equal(fresh.kittyBillLoaded, false);
+    }
+
+    /* One key order whatever order the rule was stored in, so the same rule always has the same fingerprint. */
+    const reordered = { base: 'mrp_with_tax', others_as: 'gold_plain', mix: savedRule().mix, amount_diamond: 150, amount_antique: 75, amount_gold_plain: '30', min_share_pct: '60.00', enabled: true };
+    assert.deepEqual(Object.keys(seedRsoIncentive(reply({ kittyBill: reordered }), SUPER).kittyBill), Object.keys(defaultKittyBill()));
+    assert.equal(incentiveFingerprint(seedRsoIncentive(reply({ kittyBill: reordered }), SUPER)), incentiveFingerprint(seedRsoIncentive(reply({ kittyBill: storedOn('mrp_with_tax') }), SUPER)));
+
+    /* Anyone else (spec section 6): the rule exactly as the API sent it. No base is added to a rule stored
+       without one, none is corrected, and a month with no rule gets no pre-fill, so no MRP either. */
+    for (const sent of [storedOn('mrp_with_tax'), storedOn('final_price_with_tax'), savedRule(), releasedOffRule(), storedOn('mrp')]) {
+        const wire = JSON.stringify(sent);
+        for (const options of [undefined, {}, { billEditable: false }]) {
+            const config = seedRsoIncentive(reply({ kittyBill: sent }), options);
+            assert.equal(JSON.stringify(config.kittyBill), wire);
+            assert.equal(Object.hasOwn(config.kittyBill, 'base'), Object.hasOwn(sent, 'base'), wire);
+        }
+    }
+    assert.equal(seedRsoIncentive(reply({ kittyBill: null })).kittyBill, null);
+});
+
+test('section 12 payload: a Super admin always sends the base; anyone else returns the loaded rule with the key or without it; an untouched pre-fill is still null', () => {
+    /* Super admin, a stored rule on each base: it goes back on that base. */
+    for (const base of KITTY_BILL_BASES) {
+        const draft = seedRsoIncentive(reply({ kittyBill: storedOn(base) }), SUPER);
+        draft.settings.kitty_negative_deduct_pct = '7';
+        assert.equal(rsoIncentivePayload(draft, SUPER).kittyBill.base, base);
+    }
+    /* A rule stored without a base goes back with the base it was always paid on, named:
+       this page never sends a rule without one (the API would have to guess what an old page meant). */
+    const older = seedRsoIncentive(reply({ kittyBill: savedRule() }), SUPER);
+    assert.ok(Object.hasOwn(rsoIncentivePayload(older, SUPER).kittyBill, 'base'));
+    assert.equal(rsoIncentivePayload(older, SUPER).kittyBill.base, 'final_price_with_tax');
+
+    /* The choice made on the screen is what is sent, both ways, and each is an unsaved change. */
+    const toMrp = structuredClone(older); toMrp.kittyBill.base = 'mrp_with_tax';
+    assert.deepEqual(rsoIncentivePayload(toMrp, SUPER).kittyBill, { ...older.kittyBill, base: 'mrp_with_tax' });
+    assert.notEqual(incentiveFingerprint(toMrp), incentiveFingerprint(older));
+    const onMrp = seedRsoIncentive(reply({ kittyBill: storedOn('mrp_with_tax') }), SUPER);
+    const toFinal = structuredClone(onMrp); toFinal.kittyBill.base = 'final_price_with_tax';
+    assert.deepEqual(rsoIncentivePayload(toFinal, SUPER).kittyBill, { ...onMrp.kittyBill, base: 'final_price_with_tax' });
+    assert.notEqual(incentiveFingerprint(toFinal), incentiveFingerprint(onMrp));
+    /* Only the two values the API stores are ever sent. */
+    const odd = structuredClone(onMrp); odd.kittyBill.base = 'mrp';
+    assert.equal(rsoIncentivePayload(odd, SUPER).kittyBill.base, 'final_price_with_tax');
+    /* The base needs no check of its own: nothing a draft can hold in it stops a save. */
+    for (const draft of [older, toMrp, onMrp, toFinal, odd]) assert.deepEqual(validateRsoIncentive(draft, SUPER), {});
+
+    /* A month with no rule: the pre-fill, untouched, is still sent as null ("never configured")... */
+    const fresh = seedRsoIncentive(reply(), SUPER);
+    assert.equal(fresh.kittyBill.base, 'mrp_with_tax');
+    assert.equal(rsoIncentivePayload(fresh, SUPER).kittyBill, null);
+    /* ...switched on as pre-filled it is the complete rule, on MRP... */
+    const on = structuredClone(fresh); on.kittyBill.enabled = true;
+    assert.deepEqual(rsoIncentivePayload(on, SUPER).kittyBill, { ...OCTOBER_RULE, enabled: true });
+    assert.equal(rsoIncentivePayload(on, SUPER).kittyBill.base, 'mrp_with_tax');
+    /* ...and with only its base changed it is saved, Off, so the choice is not lost. */
+    const chosen = structuredClone(fresh); chosen.kittyBill.base = 'final_price_with_tax';
+    assert.deepEqual(rsoIncentivePayload(chosen, SUPER).kittyBill, { ...OCTOBER_RULE, base: 'final_price_with_tax' });
+
+    /* A rule the released code saved Off (the pre-fill's figures, no base) is a rule: it is never sent as
+       null, and it stays on the final sale price although its figures are the MRP pre-fill's. */
+    const live = seedRsoIncentive(reply({ kittyBill: releasedOffRule() }), SUPER);
+    live.settings.kitty_negative_deduct_pct = '7';
+    assert.deepEqual(rsoIncentivePayload(live, SUPER).kittyBill, { ...OCTOBER_RULE, base: 'final_price_with_tax' });
+
+    /* Anyone else: the loaded rule goes back exactly as it came, with the key and without it, so the API
+       finds the rule it holds and the rest of the save goes through (spec 12.3: an Admin's untouched
+       save is unchanged whether or not the stored rule has the key). */
+    const rules = {
+        'on MRP': storedOn('mrp_with_tax'),
+        'on the final sale price': storedOn('final_price_with_tax'),
+        'saved before the choice existed (no base)': savedRule(),
+        'saved Off by the released code, the pre-fill\'s figures (no base)': releasedOffRule(),
+        'the base stored first': { base: 'mrp_with_tax', ...savedRule() },
+    };
+    for (const [name, sent] of Object.entries(rules)) {
+        const wire = JSON.stringify(sent);
+        for (const options of [undefined, { billEditable: false }]) {
+            const draft = seedRsoIncentive(reply({ kittyBill: sent }), options);
+            draft.settings.kitty_negative_deduct_pct = '7'; draft.slabBasis.diamond = 'showroom_share';
+            const payload = rsoIncentivePayload(draft, options);
+            assert.equal(JSON.stringify(payload.kittyBill), wire, name);
+            assert.equal(Object.hasOwn(payload.kittyBill, 'base'), Object.hasOwn(sent, 'base'), `${name}: the key is neither added nor dropped`);
+            assert.equal(payload.settings.kitty_negative_deduct_pct, '7', 'the rest of the save still goes');
+            assert.deepEqual(Object.keys(payload).sort(), API_KEYS);
+        }
+    }
+    /* No rule: null goes back, never the MRP pre-fill. */
+    assert.equal(rsoIncentivePayload(seedRsoIncentive(reply())).kittyBill, null);
+});
+
+/* The one month this release meets with a rule already saved. The owner asked for MRP; the rule stays on
+   the final sale price until a Super admin chooses MRP on the screen and saves, and then that is all
+   that changes. */
+test('section 12: the rule live for October 2026 opens on the final sale price; choosing MRP and switching it on sends exactly that, its rate table as the owner saved it', () => {
+    const draft = seedRsoIncentive(reply({ kittyBill: liveOctoberRule() }), SUPER);
+    assert.equal(draft.kittyBillLoaded, true);
+    assert.deepEqual(draft.kittyBill, { ...liveOctoberRule(), base: 'final_price_with_tax' });
+    assert.equal(incentiveFingerprint(draft), incentiveFingerprint(seedRsoIncentive(reply({ kittyBill: liveOctoberRule() }), SUPER)), 'opening the page is not an unsaved change');
+    /* Saving anything else first names the base the rule was always on, and moves nothing. */
+    const other = structuredClone(draft); other.settings.kitty_negative_deduct_pct = '7';
+    assert.deepEqual(rsoIncentivePayload(other, SUPER).kittyBill, { ...liveOctoberRule(), base: 'final_price_with_tax' });
+    /* The owner's choice: MRP, and On. */
+    const chosen = structuredClone(draft); chosen.kittyBill.base = 'mrp_with_tax'; chosen.kittyBill.enabled = true;
+    assert.deepEqual(rsoIncentivePayload(chosen, SUPER).kittyBill, { ...liveOctoberRule(), enabled: true, base: 'mrp_with_tax' });
+    assert.deepEqual(rsoIncentivePayload(chosen, SUPER).kittyBill.mix, liveOctoberRule().mix);
+    assert.deepEqual(validateRsoIncentive(chosen, SUPER), {});
+    /* An admin's save of that month, before the choice and after it: the rule exactly as it is stored. */
+    for (const stored of [liveOctoberRule(), { ...liveOctoberRule(), enabled: true, base: 'mrp_with_tax' }]) {
+        const admin = seedRsoIncentive(reply({ kittyBill: stored }));
+        admin.settings.kitty_negative_deduct_pct = '7';
+        assert.equal(JSON.stringify(rsoIncentivePayload(admin).kittyBill), JSON.stringify(stored));
+        assert.deepEqual(validateRsoIncentive(admin), {});
+    }
 });
 
 /* The model and the page meet in three places a model test cannot see: the
@@ -414,6 +600,10 @@ test('page contract: the save sends the model payload, and each Kitty-on-bill er
     }
     /* The page never calls the validation on its own: it would need the same option. */
     assert.doesNotMatch(page, /validateRsoIncentive/);
+    /* Section 12: a rule saved before 10-Oct-2026 has no base, so the page reads a rule's base through the
+       model's reader and never as bill.base, which is blank for every such rule. */
+    assert.match(page, /const billBaseKey = kittyBillBase\(bill\);/);
+    assert.doesNotMatch(page, /\bbill\??\.base\b/);
     /* The two sentences a viewer who is not a Super admin reads, each written once (drawn by role further down). */
     for (const sentence of ['Only a Super admin can change this section.', 'Not set up. A Super admin sets this rule.']) {
         assert.equal(page.split(sentence).length - 1, 1, sentence);
@@ -465,6 +655,17 @@ const STAND_INS = {
     '/src/pages/targets/TargetMonthFilter.jsx': 'export const TargetMonthFilter = () => null;',
     '/src/pages/org/EntityHistoryPanel.jsx': 'export const EntityHistoryPanel = () => null;',
     '/src/api/targets.js': 'export const targetsApi = {}; export const downloadBlob = () => {};',
+    /* The real fields, with one note taken on the way: a closed select draws only the option it holds and a
+       server render cannot be clicked, so what the page offered in each select, and the page's own onChange
+       for it, are kept for a test to read and to call. Nothing drawn changes. */
+    '/src/anvatrix/Fields.jsx': `
+        import { createElement } from 'react';
+        import * as fields from './src/anvatrix/Fields.jsx';
+        export * from './src/anvatrix/Fields.jsx';
+        export const SelectField = (props) => {
+            globalThis.__rsoIncentiveScreen?.selects?.push({ name: props.ariaLabel || props.label, value: props.value, options: props.options, onChange: props.onChange });
+            return createElement(fields.SelectField, props);
+        };`,
     'react-for-the-page': `
         export * from 'react';
         const cells = []; const effects = []; let at = 0;
@@ -541,31 +742,39 @@ let screenViewers = 0;
 /** Set RSO Incentive as `role` sees a month whose rule from the API is
  *  `kittyBill`: loaded and left in read mode, or (editing) opened on a kept
  *  draft. Returns the page markup, the Kitty on bill section, its two cards
- *  without the help text, and the summary tile. */
+ *  without the help text, the summary tile, and the selects of the page as
+ *  drawn (name, value, the options offered and the page's own onChange).
+ *  `redraw()` draws the same page again after a select's onChange was
+ *  called, the way a browser re-renders it; it must be used before the next
+ *  openScreen, which starts a new page. */
 const openScreen = async ({ role, kittyBill, editing = false }) => {
     const { renderPage, queryClient, pageHooks } = await loadScreen();
     /* A new viewer each time: no draft of an earlier one is restored. */
     const user = { id: 990000 + (screenViewers += 1), account_type: 'admin', role };
     const reply = screenReply(kittyBill);
-    globalThis.__rsoIncentiveScreen = { user, reply };
+    const selects = [];
+    globalThis.__rsoIncentiveScreen = { user, reply, selects };
     if (editing) {
         const cfg = seedRsoIncentive(reply, { billEditable: role === 'super_admin' });
         queryClient.setQueryData(['targets', 'incentive-draft', `${user.account_type}:${user.id}:${user.role}`, screenMonth], { cfg, baseline: cfg });
     }
-    const draw = () => { pageHooks.beginRender(); return renderPage(screenMonth); };
+    const draw = () => { pageHooks.beginRender(); selects.length = 0; return renderPage(screenMonth); };
+    const drawn = (html) => {
+        const start = html.indexOf('id="tgx-inc-bill"');
+        assert.ok(start > 0, 'the page drew its Kitty on bill section');
+        const section = html.slice(start, html.indexOf('id="tgx-inc-special"'));
+        /* The section's body up to its help text: the note (if any) and the cards. */
+        const cards = section.slice(section.indexOf('class="ax-section-body"'), section.indexOf('<details'));
+        const tile = /Kitty on bill<\/div><div class="ax-stat-value( ax-stat-missing)?">([^<]*)<\/div>(?:<div class="ax-stat-foot"><span>([^<]*)<\/span>)?/.exec(html);
+        assert.ok(tile, 'the summary strip has a Kitty on bill tile');
+        return { html, section, cards, tile: { value: tile[2], missing: Boolean(tile[1]), caption: tile[3] ?? null },
+            editing: /class="tgx-savebar__state">/.test(html), selects: [...selects], redraw: () => drawn(draw()) };
+    };
     pageHooks.newPage();
     let html = draw();
     /* Read mode: the page's own load effect seeds the config, as in a browser. */
     if (!editing) { pageHooks.runEffects(); html = draw(); }
-    const start = html.indexOf('id="tgx-inc-bill"');
-    assert.ok(start > 0, 'the page drew its Kitty on bill section');
-    const section = html.slice(start, html.indexOf('id="tgx-inc-special"'));
-    /* The section's body up to its help text: the note (if any) and the cards. */
-    const cards = section.slice(section.indexOf('class="ax-section-body"'), section.indexOf('<details'));
-    const tile = /Kitty on bill<\/div><div class="ax-stat-value( ax-stat-missing)?">([^<]*)<\/div>(?:<div class="ax-stat-foot"><span>([^<]*)<\/span>)?/.exec(html);
-    assert.ok(tile, 'the summary strip has a Kitty on bill tile');
-    return { html, section, cards, tile: { value: tile[2], missing: Boolean(tile[1]), caption: tile[3] ?? null },
-        editing: /class="tgx-savebar__state">/.test(html) };
+    return drawn(html);
 };
 const BILL_NOTE = 'Only a Super admin can change this section.';
 const BILL_NOT_SET_UP = 'Not set up. A Super admin sets this rule.';
@@ -582,8 +791,8 @@ test('section 6 on screen: while an admin edits the page, Kitty on bill stays te
     assert.equal(occurrences(admin.html, BILL_NOTE), 1);
     assert.ok(admin.section.includes(`<p class="tgs-note">${BILL_NOTE}</p>`));
     assert.doesNotMatch(admin.section, /<input|<button|role="combobox"/, 'nothing in the section can be typed in or opened');
-    /* The saved rule, exactly, as text. */
-    assert.ok(admin.cards.includes('<p class="tgs-sentence">A bill earns a flat amount when Kitty (SLS + Draw discount) is 60% or more of the bill value.</p>'));
+    /* The saved rule, exactly, as text. It has no base, so it is on the final sale price (section 12; &#x27; is the apostrophe as React writes it). */
+    assert.ok(admin.cards.includes('<p class="tgs-sentence">A bill earns a flat amount when Kitty (SLS + Draw discount) is 60% or more of the bill&#x27;s final sale price (with tax).</p>'));
     assert.ok(admin.cards.includes('<span id="inc-bill-share">60%</span>'));
     for (const [rate, amount] of [['gold_plain', '₹30'], ['antique', '₹75'], ['diamond', '₹150']]) {
         assert.ok(admin.cards.includes(`<span id="inc-bill-amount-${rate}">${amount}</span>`), rate);
@@ -594,7 +803,7 @@ test('section 6 on screen: while an admin edits the page, Kitty on bill stays te
     /* The text table keeps its read spacing although the page is not in read mode. */
     assert.ok(admin.cards.includes('<div class="tgs-grid tgs-grid--wide tgs-readonly">'));
     assert.doesNotMatch(admin.cards, /is-edited|Edited/);
-    assert.deepEqual(admin.tile, { value: 'On', missing: false, caption: '≥ 60% of bill' });
+    assert.deepEqual(admin.tile, { value: 'On', missing: false, caption: '≥ 60% of final price' });
 
     const owner = await openScreen({ role: 'super_admin', kittyBill: rule, editing: true });
     assert.equal(owner.editing, true);
@@ -670,11 +879,12 @@ test('read mode shows the figures and table of a rule the API sent, On or Off; a
     const on = await openScreen({ role: 'super_admin', kittyBill: { ...savedOff, enabled: true } });
     assert.match(on.cards, />Rule<\/span><span class="tgs-read__value">On<\/span>/);
     assert.ok(on.cards.includes('<span id="inc-bill-amount-diamond">₹150</span>'));
-    assert.deepEqual(on.tile, { value: 'On', missing: false, caption: '≥ 50% of bill' });
+    /* OCTOBER_RULE is on MRP (section 12), and the caption says so. */
+    assert.deepEqual(on.tile, { value: 'On', missing: false, caption: '≥ 50% of MRP' });
 
     /* A stored rule the screen cannot fully read (an older or hand-edited row): an admin's page still draws, with words for the gaps. */
     const gaps = await openScreen({ role: 'admin', kittyBill: { enabled: true, amount_gold_plain: 25, amount_antique: null, mix: { diamond: 'platinum' } }, editing: true });
-    assert.ok(gaps.cards.includes('reaches the minimum share of the bill value; that share is not set.'));
+    assert.ok(gaps.cards.includes('reaches the minimum share of the bill&#x27;s final sale price (with tax); that share is not set.'));
     assert.ok(gaps.cards.includes('<span id="inc-bill-share">Not set</span>'));
     assert.ok(gaps.cards.includes('<span id="inc-bill-amount-gold_plain">₹25</span>'));
     assert.ok(gaps.cards.includes('<span id="inc-bill-amount-antique">Not set</span>') && gaps.cards.includes('<span id="inc-bill-amount-diamond">Not set</span>'));
@@ -709,6 +919,339 @@ test('owner 9-Oct-2026: "How Kitty on bill works" says the amount is shared equa
         assert.match(text, /People on the bill who are not RSOs are not counted\./);
         assert.doesNotMatch(text, /sold the most|credited to|whole amount/);
     }
+});
+
+/* ─── Spec section 12 on screen (owner 10-Oct-2026): "Bill value from" ──────
+   One field more in the "Rule and amounts" card, directly after "Min Kitty
+   share %": a select for a Super admin while editing, the chosen option as
+   text everywhere else. The rule sentence, the tile caption and the help
+   then say what the share is a share of. A rule with no base reads the final
+   sale price; the pre-fill of a month with no rule reads MRP.
+   The field is one ordinary cell of the card's grid, as a select and as text
+   (spec 12.4 as shortened on 10-Oct-2026). The first build named the report's
+   column in each option: the longer one did not fit a cell, so the field was
+   given a whole row, and on a phone the closed select still cut it with "…".
+   The option labels are now short, and the two column names are given once,
+   in the help. */
+const BASE_LABEL = { mrp_with_tax: 'MRP with tax', final_price_with_tax: 'Final price with tax' };
+const BASE_OF = { mrp_with_tax: "the bill's MRP (with tax)", final_price_with_tax: "the bill's final sale price (with tax)" };
+const BASE_TILE = { mrp_with_tax: 'MRP', final_price_with_tax: 'final price' };
+const BASE_HELP_LINE = 'MRP: before discounts. Final: after.';
+/* The help under the section names the report's two columns, once. */
+const REPORT_COLUMNS = ['MRPWITHTAX', 'FINALSALEPRICEWITHTAX'];
+const REPORT_COLUMNS_LINE = 'MRP with tax is the report column MRPWITHTAX; the final sale price with tax is FINALSALEPRICEWITHTAX.';
+/* A field or a text value that is an ordinary cell of the card's grid carries one of these class lists and
+   nothing else: no class that makes it span the row (ax-field-span, layer.css) and no style of its own. */
+const SELECT_CELL = 'ax-field ax-select-wrap ax-appbar-select';
+const NUMBER_CELL = 'ax-field';
+const TEXT_CELL = 'tgs-read';
+/* Every cell of the card's one grid, in order, by its opening tag: a field (<div class="ax-field …">) or a
+   text value (<div class="tgs-read …">). `classes` is its whole class list and `attributes` whatever else
+   the tag carries. A field's own parts (ax-field-label, ax-field-help) are other class names and no cell. */
+const gridCells = (card) => {
+    const start = card.indexOf('<div class="tgs-fields">');
+    return start < 0 ? [] : [...card.slice(start).matchAll(/<div class="((?:ax-field|tgs-read)(?: [^"]*)?)"([^>]*)>/g)]
+        .map((match) => ({ classes: match[1], attributes: match[2] }));
+};
+/* How the help under the section names the bill value: of the rule on screen, or both while no rule is on screen. */
+const HELP_VALUE = {
+    mrp_with_tax: "Bill value = the bill's MRP with tax (see Bill value from);",
+    final_price_with_tax: "Bill value = the bill's final sale price with tax (see Bill value from);",
+};
+const HELP_VALUE_EITHER = "Bill value = the bill's MRP with tax or its final sale price with tax (see Bill value from);";
+const RULE_FIELDS = ['Rule', 'Min Kitty share %', 'Bill value from', 'Gold Plain bill ₹', 'Antique bill ₹', 'Diamond bill ₹', 'Others items'];
+/* What a reader sees of a piece of markup: its text, with the escapes React writes undone. Bold and
+   italic leave nothing behind (a word in bold still touches the bracket after it); any other tag is a break. */
+const shownText = (html) => html.replace(/<\/?(?:strong|em|span)\b[^>]*>/g, '').replace(/<[^>]+>/g, ' ')
+    .replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+/* The "Rule and amounts" card of a drawn page (the whole <article>, its classes included), its sentence,
+   and the section's help as text. */
+const ruleCard = (page) => {
+    const from = page.cards.lastIndexOf('<article', page.cards.indexOf('id="tgs-inc-bill-rule"'));
+    const mix = page.cards.indexOf('id="tgs-inc-bill-mix"');
+    return page.cards.slice(from, mix < 0 ? undefined : page.cards.lastIndexOf('<article', mix));
+};
+const ruleSentence = (page) => shownText(/<p class="tgs-sentence">([\s\S]*?)<\/p>/.exec(ruleCard(page))?.[1] || '');
+const billHelp = (page) => shownText(/<details class="rso-incentive-help"><summary>How Kitty on bill works<\/summary>([\s\S]*?)<\/details>/.exec(page.section)?.[1] || '');
+const fieldLabels = (card) => [...card.matchAll(/<label class="ax-field-label"[^>]*>([^<]*)<\/label>/g)].map((match) => match[1]);
+const readLabels = (card) => [...card.matchAll(/<span class="tgs-read__label">([^<]*)<\/span>/g)].map((match) => match[1]);
+
+test('section 12 on screen: editing, a Super admin gets "Bill value from" as a select of the two bases, directly after Min Kitty share %, in one ordinary cell of the card\'s grid', async () => {
+    /* The two options by their short labels, MRP first. No browser runs here, so what keeps the closed
+       select from cutting one is pinned as text: the labels themselves, and (below) that the field is a
+       cell like its neighbours. The page gives no field a whole row of its grid. */
+    const options = KITTY_BILL_BASES.map((value) => ({ value, label: BASE_LABEL[value] }));
+    assert.deepEqual(options.map((option) => option.label), ['MRP with tax', 'Final price with tax']);
+    assert.doesNotMatch(fs.readFileSync(new URL('../src/pages/targets/SetRsoIncentive.jsx', import.meta.url), 'utf8'), /ax-field-span/);
+    const cases = [
+        ['a rule on MRP', storedOn('mrp_with_tax'), 'mrp_with_tax'],
+        ['a rule on the final sale price', storedOn('final_price_with_tax'), 'final_price_with_tax'],
+        ['a rule saved before the choice existed (no base)', savedRule(), 'final_price_with_tax'],
+        ['a rule the released code saved Off, with the pre-fill\'s figures (no base)', releasedOffRule(), 'final_price_with_tax'],
+        ['the rule live for October 2026 (Off, no base)', liveOctoberRule(), 'final_price_with_tax'],
+        ['a month with no rule: the pre-fill', null, 'mrp_with_tax'],
+    ];
+    for (const [name, kittyBill, base] of cases) {
+        const page = await openScreen({ role: 'super_admin', kittyBill, editing: true });
+        assert.equal(page.editing, true, name);
+        const card = ruleCard(page);
+        /* Seven fields in the card's one grid, every one with its label, the new one third. */
+        assert.equal(occurrences(card, '<div class="tgs-fields">'), 1, name);
+        assert.deepEqual(fieldLabels(card), RULE_FIELDS, name);
+        assert.equal((card.match(/<div class="ax-field(?: [^"]*)?">/g) || []).length, 7, `${name}: a field without a label`);
+        /* Each of the seven is one ordinary cell: the three selects carry one class list, the four number
+           fields another, and no tag carries anything more. The new field does not span the row. */
+        assert.deepEqual(gridCells(card), [SELECT_CELL, NUMBER_CELL, SELECT_CELL, NUMBER_CELL, NUMBER_CELL, NUMBER_CELL, SELECT_CELL]
+            .map((classes) => ({ classes, attributes: '' })), name);
+        assert.equal(occurrences(card, 'ax-field-span'), 0, `${name}: no field of the card spans the row`);
+        /* The select as drawn: the chosen option, under its label, with the one help line below the control. */
+        const field = /<div class="(ax-field[^"]*)"><label class="ax-field-label"[^>]*>Bill value from<\/label><div class="ax-select-control"><button[^>]*role="combobox"[^>]*aria-label="Bill value from"[^>]*aria-describedby="([^"]*)"[^>]*><span class="ax-select-value">([^<]*)<\/span><\/button>[\s\S]*?<\/div><div class="ax-field-help" id="([^"]*)">([^<]*)<\/div><\/div>/.exec(card);
+        assert.ok(field, `${name}: the Bill value from select is drawn`);
+        assert.equal(field[1], SELECT_CELL, `${name}: built like the card's other selects`);
+        assert.equal(field[3], BASE_LABEL[base], name);
+        assert.equal(field[5], BASE_HELP_LINE, name);
+        assert.equal(field[2], field[4], `${name}: the help line describes the select`);
+        assert.doesNotMatch(field[0], / disabled/, `${name}: the select can be opened`);
+        /* The report's column names are in the help under the section, never in the card. */
+        assert.doesNotMatch(card, new RegExp(REPORT_COLUMNS.join('|')), name);
+        /* What the select offers: both bases, MRP first, and the rule's own base chosen. */
+        const offered = page.selects.filter((select) => select.name === 'Bill value from');
+        assert.equal(offered.length, 1, name);
+        assert.deepEqual(offered[0].options, options, name);
+        assert.equal(offered[0].value, base, name);
+        /* Its neighbours are as they were: Min Kitty share % keeps its own help line, and the card's other selects their options. */
+        assert.ok(card.includes('<div class="ax-field-help" id="inc-bill-share-help">SLS + Draw discount ÷ bill value</div>'), name);
+        assert.deepEqual(page.selects.find((select) => select.name === 'Rule').options, [{ value: 'on', label: 'On' }, { value: 'off', label: 'Off' }], name);
+        assert.deepEqual(page.selects.find((select) => select.name === 'Others items').options, [{ value: 'ignore', label: 'Not counted' }, { value: 'gold_plain', label: 'Count as Gold Plain' }], name);
+        assert.doesNotMatch(card, /undefined|NaN|\[object/, name);
+    }
+});
+
+/* A server render cannot be clicked, so the select's own onChange (the page's handler, kept by the Fields
+   stand-in) is called and the page drawn again, as a browser would after the choice. */
+test('section 12 on screen: choosing the other base is an unsaved change of the rule card, and the tile and the help follow it at once', async () => {
+    const cases = [
+        [savedRule(), 'final_price_with_tax', 'mrp_with_tax'],
+        [storedOn('mrp_with_tax'), 'mrp_with_tax', 'final_price_with_tax'],
+        /* A rule that is Off stays Off: the choice touches the base and nothing else. */
+        [releasedOffRule(), 'final_price_with_tax', 'mrp_with_tax'],
+    ];
+    for (const [stored, from, to] of cases) {
+        const at = `${stored.enabled ? 'On' : 'Off'}, ${from} → ${to}`;
+        const share = Number(stored.min_share_pct);
+        const tile = (base) => ({ value: stored.enabled ? 'On' : 'Off', missing: false, caption: stored.enabled ? `≥ ${share}% of ${BASE_TILE[base]}` : null });
+        const others = (drawn) => drawn.selects.filter((item) => item.name !== 'Bill value from').map((item) => [item.name, item.value]);
+        const page = await openScreen({ role: 'super_admin', kittyBill: stored, editing: true });
+        const select = page.selects.find((item) => item.name === 'Bill value from');
+        assert.equal(select.value, from, at);
+        assert.doesNotMatch(page.cards, /is-edited|Edited/, at);
+        assert.equal(page.html.includes('Unsaved incentive changes'), false, at);
+        assert.deepEqual(page.tile, tile(from), at);
+        assert.ok(others(page).some(([name, value]) => name === 'Rule' && value === (stored.enabled ? 'on' : 'off')), at);
+
+        select.onChange(to);
+        const after = page.redraw();
+        const chosen = after.selects.find((item) => item.name === 'Bill value from');
+        assert.equal(chosen.value, to, at);
+        assert.ok(ruleCard(after).includes(`<span class="ax-select-value">${BASE_LABEL[to]}</span>`), at);
+        /* The rule card is marked edited and the page has unsaved changes; the rate table was not touched. */
+        assert.match(ruleCard(after), /^<article class="tgs-card is-edited[ "]/, at);
+        assert.ok(ruleCard(after).includes('Edited · not saved'), at);
+        assert.equal(occurrences(after.cards, 'is-edited'), 1, at);
+        assert.ok(after.html.includes('Unsaved incentive changes'), at);
+        /* Nothing else of the rule moved: the switch, the share, the amounts and every other select of the page. */
+        assert.deepEqual(others(after), others(page), at);
+        for (const [id, value] of [['inc-bill-share', share], ['inc-bill-amount-gold_plain', Number(stored.amount_gold_plain)], ['inc-bill-amount-antique', Number(stored.amount_antique)], ['inc-bill-amount-diamond', Number(stored.amount_diamond)]]) {
+            assert.match(ruleCard(after), new RegExp(`<input[^>]*id="${id}"[^>]*value="${value}"`), `${at}: ${id}`);
+        }
+        /* The words follow the draft. */
+        assert.deepEqual(after.tile, tile(to), at);
+        assert.ok(billHelp(after).includes(HELP_VALUE[to]), at);
+        assert.equal(billHelp(after).includes(HELP_VALUE[from]), false, at);
+
+        /* Choosing the saved base again leaves nothing to save. */
+        chosen.onChange(from);
+        const back = after.redraw();
+        assert.equal(back.selects.find((item) => item.name === 'Bill value from').value, from);
+        assert.doesNotMatch(back.cards, /is-edited|Edited/);
+        assert.equal(back.html.includes('Unsaved incentive changes'), false);
+        assert.deepEqual(back.tile, page.tile);
+    }
+});
+
+test('section 12 on screen: as text, "Bill value from" reads the rule\'s base, the sentence and the tile name it, and nobody but a Super admin who is editing gets the select', async () => {
+    const cases = [
+        [storedOn('mrp_with_tax'), 'mrp_with_tax'],
+        [storedOn('final_price_with_tax'), 'final_price_with_tax'],
+        /* Saved before the choice existed, or holding a value the API does not store: the final sale price, as it is paid. */
+        [savedRule(), 'final_price_with_tax'],
+        [storedOn('mrp'), 'final_price_with_tax'],
+    ];
+    for (const [kittyBill, base] of cases) {
+        for (const viewer of [{ role: 'super_admin' }, { role: 'admin' }, { role: 'admin', editing: true }]) {
+            const at = `${viewer.role}${viewer.editing ? ' while editing' : ''}, stored base ${JSON.stringify(kittyBill.base)}`;
+            const page = await openScreen({ ...viewer, kittyBill });
+            assert.equal(page.editing, viewer.editing === true, at);
+            const card = ruleCard(page);
+            /* Seven values in the card's one grid, the new one third, each one ordinary cell like the fields:
+               the new value does not span the row. */
+            assert.equal(occurrences(card, '<div class="tgs-fields">'), 1, at);
+            assert.deepEqual(readLabels(card), RULE_FIELDS, at);
+            assert.deepEqual(gridCells(card), RULE_FIELDS.map(() => ({ classes: TEXT_CELL, attributes: '' })), at);
+            assert.ok(card.includes(`<div class="tgs-read"><span class="tgs-read__label">Bill value from</span><span class="tgs-read__value">${BASE_LABEL[base]}</span></div>`), at);
+            assert.equal(occurrences(card, 'ax-field-span'), 0, at);
+            assert.doesNotMatch(card, new RegExp(REPORT_COLUMNS.join('|')), at);
+            /* Text only: an admin has no field here even while the rest of the page is being edited. */
+            assert.doesNotMatch(page.section, /<input|<button|role="combobox"/, at);
+            assert.equal(page.selects.some((select) => select.name === 'Bill value from'), false, at);
+            assert.equal(occurrences(page.html, BILL_NOTE), viewer.role === 'admin' ? 1 : 0, at);
+            /* savedRule() is On at 60%. */
+            assert.equal(ruleSentence(page), `A bill earns a flat amount when Kitty (SLS + Draw discount) is 60% or more of ${BASE_OF[base]}.`, at);
+            assert.deepEqual(page.tile, { value: 'On', missing: false, caption: `≥ 60% of ${BASE_TILE[base]}` }, at);
+        }
+    }
+    /* What the owner's screen shows right after this release, before anything is chosen: October's rule,
+       still Off, on the final sale price, with the rate table exactly as it was saved. */
+    for (const role of ['super_admin', 'admin']) {
+        const live = await openScreen({ role, kittyBill: liveOctoberRule() });
+        assert.equal(ruleSentence(live), BILL_OFF, role);
+        assert.ok(ruleCard(live).includes('<div class="tgs-read"><span class="tgs-read__label">Bill value from</span><span class="tgs-read__value">Final price with tax</span></div>'), role);
+        assert.deepEqual(live.tile, { value: 'Off', missing: false, caption: null }, role);
+        for (const [items, paidAs] of [['Diamond + Antique', 'Antique · ₹50'], ['Gold Plain + Antique', 'Gold Plain · ₹25'], ['Gold Plain + Diamond + Antique', 'Gold Plain · ₹25'], ['Gold Plain + Diamond', 'Gold Plain · ₹25']]) {
+            assert.ok(live.cards.includes(`<th scope="row" class="tgs-tiers__head">${items}</th><td data-label="Paid as" class="tgs-tiers__fig">${paidAs}</td>`), `${role}: ${items}`);
+        }
+    }
+});
+
+test('section 12 on screen: the two rule sentences and the tile caption, word for word on both bases', async () => {
+    const sentences = {
+        mrp_with_tax: [
+            "A bill earns a flat amount when Kitty (SLS + Draw discount) is 50% or more of the bill's MRP (with tax).",
+            "A bill earns a flat amount when Kitty (SLS + Draw discount) reaches the minimum share of the bill's MRP (with tax); that share is not set.",
+            '≥ 50% of MRP',
+        ],
+        final_price_with_tax: [
+            "A bill earns a flat amount when Kitty (SLS + Draw discount) is 50% or more of the bill's final sale price (with tax).",
+            "A bill earns a flat amount when Kitty (SLS + Draw discount) reaches the minimum share of the bill's final sale price (with tax); that share is not set.",
+            '≥ 50% of final price',
+        ],
+    };
+    assert.deepEqual(Object.keys(sentences), KITTY_BILL_BASES);
+    for (const base of KITTY_BILL_BASES) {
+        const [withShare, withoutShare, caption] = sentences[base];
+        const rule = { ...OCTOBER_RULE, enabled: true, base };
+        for (const role of ['super_admin', 'admin']) {
+            const on = await openScreen({ role, kittyBill: rule });
+            assert.equal(ruleSentence(on), withShare, `${role} ${base}`);
+            assert.deepEqual(on.tile, { value: 'On', missing: false, caption }, `${role} ${base}`);
+            /* A share with decimals is shown as saved, on the same words. */
+            const decimal = await openScreen({ role, kittyBill: { ...rule, min_share_pct: '62.50' } });
+            assert.equal(ruleSentence(decimal), withShare.replace('50%', '62.5%'), `${role} ${base}`);
+            assert.deepEqual(decimal.tile, { value: 'On', missing: false, caption: caption.replace('50%', '62.5%') }, `${role} ${base}`);
+        }
+        /* On, with no share stored (only an older or hand-edited row; an admin's page draws it as it is). */
+        const unset = await openScreen({ role: 'admin', kittyBill: { ...rule, min_share_pct: null } });
+        assert.equal(ruleSentence(unset), withoutShare, base);
+        assert.deepEqual(unset.tile, { value: 'On', missing: false, caption: 'Min share not set' }, base);
+        /* Off: the sentence names no price and the tile has no caption; the rule's base is still shown with its other values. */
+        const off = await openScreen({ role: 'admin', kittyBill: { ...rule, enabled: false } });
+        assert.equal(ruleSentence(off), BILL_OFF, base);
+        assert.deepEqual(off.tile, { value: 'Off', missing: false, caption: null }, base);
+        assert.ok(ruleCard(off).includes(`<span class="tgs-read__label">Bill value from</span><span class="tgs-read__value">${BASE_LABEL[base]}</span>`), base);
+    }
+    /* The released words named no price ("of the bill value", "of bill"): neither sentence nor caption says them now. */
+    const page = fs.readFileSync(new URL('../src/pages/targets/SetRsoIncentive.jsx', import.meta.url), 'utf8');
+    assert.doesNotMatch(page, /or more of the bill value\.|minimum share of the bill value;|% of bill`/);
+});
+
+test('section 12 on screen: with no rule there is no "Bill value from" to read; the pre-fill shows it, on MRP, only as a Super admin\'s field', async () => {
+    /* Neither option's label, neither report column, and no row-spanning field: nothing of a base. */
+    const anyBase = /MRP with tax|Final price with tax|MRPWITHTAX|FINALSALEPRICEWITHTAX|ax-field-span/;
+    for (const label of Object.values(BASE_LABEL)) assert.match(label, anyBase);
+    /* An admin, reading or editing: "Not set up", and nothing of a rule nobody saved. */
+    for (const editing of [false, true]) {
+        const admin = await openScreen({ role: 'admin', kittyBill: null, editing });
+        assert.ok(ruleCard(admin).includes(`<p class="tgs-sentence">${BILL_NOT_SET_UP}</p>`));
+        assert.equal(admin.cards.includes('Bill value from'), false);
+        assert.doesNotMatch(admin.cards, anyBase);
+        assert.deepEqual(admin.tile, { value: 'Not set', missing: true, caption: null });
+    }
+    /* A Super admin in read mode: Off, and the pre-fill is not shown as though it were saved. */
+    const read = await openScreen({ role: 'super_admin', kittyBill: null });
+    assert.equal(ruleSentence(read), BILL_OFF);
+    assert.equal(read.cards.includes('Bill value from'), false);
+    assert.doesNotMatch(read.cards, anyBase);
+    assert.deepEqual(read.tile, { value: 'Off', missing: false, caption: null });
+    /* The same Super admin editing: the select, holding MRP with tax. */
+    const edit = await openScreen({ role: 'super_admin', kittyBill: null, editing: true });
+    assert.match(ruleCard(edit), /role="combobox"[^>]*aria-label="Bill value from"[^>]*><span class="ax-select-value">MRP with tax<\/span>/);
+    assert.equal(edit.selects.find((select) => select.name === 'Bill value from').value, 'mrp_with_tax');
+    assert.deepEqual(edit.tile, { value: 'Off', missing: false, caption: null });
+    /* A stored rule with nothing but its switch: every missing figure is a word, and its bill value is the
+       final sale price, never blank: that is what a rule without a base is paid on. */
+    const bare = await openScreen({ role: 'admin', kittyBill: { enabled: false } });
+    assert.ok(ruleCard(bare).includes(`<span class="tgs-read__label">Bill value from</span><span class="tgs-read__value">${BASE_LABEL.final_price_with_tax}</span>`));
+    assert.equal(occurrences(ruleCard(bare), '>Not set</span>'), 5);
+});
+
+test('section 12 on screen: "How Kitty on bill works" names the bill value of the rule on screen, names the report\'s two columns once and explains the choice with one draw bill, on both bases', async () => {
+    /* The report row the owner sent on 10-Oct-2026, and the other bill of that morning. The help's figures are
+       worked out from them here, so a typed figure that does not follow from the row fails. */
+    const row = { mrpWithTax: 80335.85, finalWithTax: 10336, drawDisc: 70000 };
+    const other = { slsDisc: 3150, finalWithTax: 80061, mrpWithTax: 83211 };
+    const rs = (value) => `₹${Math.round(value).toLocaleString('en-IN')}`;
+    const share = (kitty, value) => Math.trunc(kitty * 100 / value);
+    const drawBill = `MRP ${rs(row.mrpWithTax)}, final sale price ${rs(row.finalWithTax)}, Draw discount ${rs(row.drawDisc)}. `
+        + `On MRP the Kitty share is ${share(row.drawDisc, row.mrpWithTax)}% and the bill needs ${rs(row.mrpWithTax / 2)} of Kitty. `
+        + `On the final sale price it is ${share(row.drawDisc, row.finalWithTax)}% and the bill needs only ${rs(row.finalWithTax / 2)}, and there a discount of one third of the MRP already passes 50%. `
+        + `A ${rs(other.slsDisc)} SLS discount on an ${rs(other.finalWithTax)} bill qualifies on neither.`;
+    /* Spec section 12.4, to the letter. */
+    assert.equal(drawBill, 'MRP ₹80,336, final sale price ₹10,336, Draw discount ₹70,000. On MRP the Kitty share is 87% and the bill needs ₹40,168 of Kitty. '
+        + 'On the final sale price it is 677% and the bill needs only ₹5,168, and there a discount of one third of the MRP already passes 50%. '
+        + 'A ₹3,150 SLS discount on an ₹80,061 bill qualifies on neither.');
+    /* "One third of the MRP already passes 50%" on the final price: what is left is two thirds, and a third is half of that. */
+    assert.equal((30000 * 100) / (90000 - 30000), 50);
+    assert.ok(share(30000, 90000) < 50);
+    /* "Qualifies on neither": under 50% of the final price and of the MRP. */
+    assert.ok(share(other.slsDisc, other.finalWithTax) < 50 && share(other.slsDisc, other.mrpWithTax) < 50);
+
+    const VALUE = HELP_VALUE;
+    const EITHER = HELP_VALUE_EITHER;
+    const reads = (page, value, at) => {
+        const text = billHelp(page);
+        assert.ok(text, `${at}: the section has no help text`);
+        assert.ok(text.includes(value), `${at}: ${text.slice(0, 160)}`);
+        for (const wrong of [VALUE.mrp_with_tax, VALUE.final_price_with_tax, EITHER]) if (wrong !== value) assert.equal(text.includes(wrong), false, `${at}: also says "${wrong}"`);
+        /* The choice is explained the same way whichever base the rule is on. */
+        assert.ok(text.includes('Bill value from changes which bills qualify: the final sale price is what is left after the discount, so the same discount is a bigger share of it.'), at);
+        assert.ok(text.includes(`One draw bill, at 50%: ${drawBill}`), at);
+        /* The report's two columns, in the words of spec 12.4, before the example that uses them. The option
+           labels are short and do not carry them, so each column is named once on the whole page, here. */
+        assert.equal(occurrences(text, REPORT_COLUMNS_LINE), 1, at);
+        assert.ok(text.indexOf(REPORT_COLUMNS_LINE) < text.indexOf('One draw bill, at 50%:'), at);
+        for (const column of REPORT_COLUMNS) assert.equal(occurrences(page.html, column), 1, `${at}: ${column} is named once on the page`);
+        /* What the help already said stays: the share example, and how the amount is shared. */
+        assert.ok(text.includes('at 50%, a ₹1,00,000 bill needs ₹50,000 of Kitty, so ₹61,000 qualifies and ₹6,000 does not.'), at);
+        assert.match(text, /A qualifying bill earns one amount .* It is shared equally between the RSOs who sold on that bill:/, at);
+        /* The released line named one price for every month. */
+        assert.equal(text.includes('Bill value = final sale price with tax;'), false, at);
+        assert.doesNotMatch(text, /undefined|NaN|\[object/, at);
+    };
+    for (const base of KITTY_BILL_BASES) {
+        for (const viewer of [{ role: 'super_admin', editing: true }, { role: 'super_admin' }, { role: 'admin' }, { role: 'admin', editing: true }]) {
+            reads(await openScreen({ ...viewer, kittyBill: storedOn(base) }), VALUE[base], `${viewer.role}${viewer.editing ? ' editing' : ''}, ${base}`);
+        }
+        /* A rule saved Off still has its base, and the help names it. */
+        reads(await openScreen({ role: 'admin', kittyBill: { ...storedOn(base), enabled: false } }), VALUE[base], `Off, ${base}`);
+    }
+    /* A rule with no base: the final sale price. */
+    reads(await openScreen({ role: 'super_admin', kittyBill: savedRule(), editing: true }), VALUE.final_price_with_tax, 'Super admin editing, no base');
+    reads(await openScreen({ role: 'admin', kittyBill: savedRule() }), VALUE.final_price_with_tax, 'admin, no base');
+    /* No rule on screen: no base to name, so both are named. The pre-fill is named only where it is on screen, as a Super admin's field. */
+    reads(await openScreen({ role: 'admin', kittyBill: null }), EITHER, 'admin, no rule');
+    reads(await openScreen({ role: 'admin', kittyBill: null, editing: true }), EITHER, 'admin editing, no rule');
+    reads(await openScreen({ role: 'super_admin', kittyBill: null }), EITHER, 'Super admin reading, no rule');
+    reads(await openScreen({ role: 'super_admin', kittyBill: null, editing: true }), VALUE.mrp_with_tax, 'Super admin editing the pre-fill');
 });
 
 /* ─── W6-06: the target-editor model pieces this package added ───────────

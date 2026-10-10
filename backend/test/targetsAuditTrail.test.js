@@ -531,7 +531,78 @@ test('a save that changes only "Slab picked by" and the Kitty on bill rule is re
         const slabInsert = db.calls.find((c) => /INSERT INTO targets\.incentive_slabs/.test(c.sql));
         assert.deepEqual(slabInsert.params, [42, 'diamond', 1, 0, 0.25, 'pct', 'showroom_share']);
         const settingsInsert = db.calls.find((c) => /INSERT INTO targets\.incentive_settings/.test(c.sql));
-        assert.deepEqual(JSON.parse(settingsInsert.params[7]), rule);
+        assert.deepEqual(JSON.parse(settingsInsert.params[7]), { ...rule, base: 'final_price_with_tax' });
+    } finally { db.restore(); }
+});
+
+/* Owner 10-Oct-2026: "Bill value from" is one key inside the stored rule
+   (`base`: the bill's MRP with tax or its final sale price with tax). The
+   rule is audited whole, so a save that changes that key and nothing else is
+   an edit on the month's history like any other change of the rule. */
+test('a save that changes only the bill rule\'s "Bill value from" is recorded with both states: from a rule saved before the option to MRP, and from MRP back to the final sale price', async () => {
+    const rule = {
+        enabled: true, min_share_pct: 50, amount_gold_plain: 25, amount_antique: 50, amount_diamond: 100,
+        mix: { gold_plain: 'gold_plain', diamond: 'diamond', antique: 'antique', 'gold_plain+diamond': 'gold_plain', 'diamond+antique': 'diamond',
+            'gold_plain+antique': 'antique', 'gold_plain+diamond+antique': 'antique' },
+        others_as: 'ignore',
+    };
+    const slab = { head_slug: 'kitty', tier: 1, threshold_pct: '0.00000000', rate: '3.00000000', rate_type: 'pct', basis: 'own_target', note: null };
+    for (const [label, storedRule, base] of [
+        ['a rule saved before the option, moved to MRP', rule, 'mrp_with_tax'],
+        ['from MRP back to the final sale price', { ...rule, base: 'mrp_with_tax' }, 'final_price_with_tax'],
+    ]) {
+        const sent = { ...rule, base };
+        const prior = { slabs: [slab], settings: { ...PRIOR_INCENTIVE.settings, kitty_bill: storedRule } };
+        const saved = { slabs: [slab], settings: { ...PRIOR_INCENTIVE.settings, kitty_bill: sent } };
+        const db = stubDb((sql) => {
+            if (/CREATE TABLE|ALTER TABLE|DO \$/.test(sql)) return { rows: [] };
+            if (/FROM targets\.schemes WHERE period_month/.test(sql)) return { rows: [{ id: 42, status: 'draft', period_month: '2001-03-01' }] };
+            if (/INSERT INTO audit\.entity_change_events/.test(sql)) return { rows: [{ id: '1' }] };
+            const state = /FOR UPDATE/.test(sql) ? prior : saved;
+            if (/FROM targets\.incentive_slabs/.test(sql)) return { rows: state.slabs };
+            if (/FROM targets\.incentive_settings/.test(sql)) return { rows: [state.settings] };
+            return undefined;
+        });
+        try {
+            const reply = await call(saveIncentive, { body: { month: '2001-03', reason: 'Bill value from', config: {
+                settings: PRIOR_INCENTIVE.settings, slabs: { kitty: [{ threshold_pct: 0, rate: 3, rate_type: 'pct' }] }, tagBonuses: [], gates: [], specialTags: [],
+                slabBasis: { diamond: 'own_target', antique: 'own_target' }, kittyBill: sent,
+            } } });
+            assert.equal(reply.status, 200, `${label}: ${JSON.stringify(reply.body)}`);
+            const inserts = auditInserts(db.calls);
+            assert.equal(inserts.length, 1, `${label}: the base alone is an edit`);
+            const event = auditRow(inserts[0]);
+            assert.deepEqual([event.before.settings.kitty_bill, event.after.settings.kitty_bill], [storedRule, sent], label);
+            assert.deepEqual(['base' in event.before.settings.kitty_bill, event.after.settings.kitty_bill.base], ['base' in storedRule, base], label);
+            assert.deepEqual({ ...event.after, settings: prior.settings }, event.before, `${label}: the rule is the whole difference`);
+            assert.deepEqual([event.entity_type, event.action, event.reason, event.source_ref], ['incentive_config', 'update', 'Bill value from', 'PUT /api/targets/incentive'], label);
+            /* The rule is written with its base, and the save answers with it. */
+            const settingsInsert = db.calls.find((c) => /INSERT INTO targets\.incentive_settings/.test(c.sql));
+            assert.deepEqual(JSON.parse(settingsInsert.params[7]), sent, label);
+            assert.deepEqual(reply.body.kittyBill, sent, label);
+        } finally { db.restore(); }
+    }
+
+    /* A page loaded before the release sends the rule without a base. On a month whose rule is on MRP it is
+       refused before anything is written, so nothing is recorded either. */
+    const onMrp = { slabs: [slab], settings: { ...PRIOR_INCENTIVE.settings, kitty_bill: { ...rule, base: 'mrp_with_tax' } } };
+    const db = stubDb((sql) => {
+        if (/CREATE TABLE|ALTER TABLE|DO \$/.test(sql)) return { rows: [] };
+        if (/FROM targets\.schemes WHERE period_month/.test(sql)) return { rows: [{ id: 42, status: 'draft', period_month: '2001-03-01' }] };
+        if (/FROM targets\.incentive_slabs/.test(sql)) return { rows: onMrp.slabs };
+        if (/FROM targets\.incentive_settings/.test(sql)) return { rows: [onMrp.settings] };
+        return undefined;
+    });
+    try {
+        const reply = await call(saveIncentive, { body: { month: '2001-03', config: {
+            settings: PRIOR_INCENTIVE.settings, slabs: { kitty: [{ threshold_pct: 0, rate: 3, rate_type: 'pct' }] }, tagBonuses: [], gates: [], specialTags: [],
+            slabBasis: { diamond: 'own_target', antique: 'own_target' }, kittyBill: rule,
+        } } });
+        assert.deepEqual([reply.status, reply.body], [422, { message: 'Load the saved configuration before saving.', code: 'CONFIG_NOT_LOADED' }]);
+        assert.equal(auditInserts(db.calls).length, 0);
+        assert.deepEqual(db.calls.filter((c) => /^\s*(DELETE|INSERT|UPDATE)\b/.test(c.sql)), []);
+        assert.ok(db.calls.some((c) => c.sql === 'ROLLBACK'));
+        assert.equal(db.calls.some((c) => c.sql === 'COMMIT'), false);
     } finally { db.restore(); }
 });
 

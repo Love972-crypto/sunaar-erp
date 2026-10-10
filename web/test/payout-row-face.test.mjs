@@ -152,6 +152,16 @@ const UNSPLIT_BILLS = {
         { invno: '1024', showroom: 'QA2', date: '2026-10-11', bill_value: 100000, kitty_amount: 50000, share_pct: 50, mix: 'gold_plain+diamond', paid_as: 'gold_plain', amount: 25, shared: true },
     ],
 };
+/* Owner 10-Oct-2026: the month's rule says what the Kitty share is measured against, the bill's MRP with tax or its final
+   sale price with tax. The engine names it on the head, right after min_share_pct, ONLY when it is MRP; every head above
+   has no such key and is the released head. The same three bills on MRP: their bill_value and share_pct are then on MRP. */
+const MRP_BILLS = { bills: 3, min_share_pct: 50, base: 'mrp_with_tax', counts: BILLS.counts, amounts: BILLS.amounts, pay: BILLS.pay, total: BILLS.total, list: BILLS.list };
+/* The draw bill the owner sent on 10-Oct-2026, one Gold Plain piece: Draw discount ₹70,000, MRPWITHTAX 80,335.85,
+   FINALSALEPRICEWITHTAX 10,336 (the report row). The bill number, showroom and day are made up. `rule` is what the head
+   says of the month's rule ({} as released, or the base), `figures` the bill's value and Kitty share on that base. */
+const drawBillHead = (rule, figures) => ({ bills: 1, min_share_pct: 50, ...rule, counts: { gold_plain: 1, antique: 0, diamond: 0 }, amounts: BILLS.amounts,
+    pay: { gold_plain: 25, antique: 0, diamond: 0 }, total: 25,
+    list: [{ invno: '3001', showroom: 'QA1', date: '2026-10-08', kitty_amount: 70000, mix: 'gold_plain', paid_as: 'gold_plain', rate: 25, amount: 25, ...figures }] });
 
 test('heads the engine sent before October 2026 read exactly as they did: own target, gates, Kitty, collection, staff', () => {
     const lines = [
@@ -277,6 +287,64 @@ test('owner 9-Oct-2026: a bill split between three RSOs shows 8.33, and a head f
         + 'Bill 1017 · QA1 · 4 Oct bill ₹80,000 · Kitty ₹40,000 (50%) · Diamond → Diamond ₹100 '
         + 'Bill 1024 · QA2 · 11 Oct bill ₹1,00,000 · Kitty ₹50,000 (50%) · Gold Plain + Diamond → Gold Plain ₹25');
     assert.doesNotMatch(`${textOf(before)} ${textOf(beforeOpened)}`, /split|another RSO|×|NaN|undefined|₹0(?![\d,.])/);
+});
+
+test('owner 10-Oct-2026: a Kitty on bill head on MRP reads "of the MRP" and names each bill\'s MRP; the card is otherwise the released card', () => {
+    const card = (h) => renderHead({ headKey: 'kitty_bill', label: 'Kitty on bill', h, rowOpen: true });
+    const cardOpened = (h) => renderBillsOpened({ label: 'Kitty on bill', rowOpen: true, h });
+    const released = card(BILLS);
+    const closed = card(MRP_BILLS);
+    assert.equal(textOf(closed), 'Kitty on bill ₹162.50 3 bills with Kitty at 50% or more of the MRP · Diamond 1 bill ₹100 · Antique 1 bill ₹50 · Gold Plain 1 bill ₹12.50 Bill-wise list');
+    /* The same markup and classes: those words of the summary line are the whole difference, and a class, its bills and
+       its amount are still held on one line by no-break spaces. */
+    assert.notEqual(closed, released);
+    assert.equal(closed, released.replace('or more of the bill · ', 'or more of the MRP · '));
+    const held = (text) => text.replaceAll(' ', String.fromCharCode(160));
+    assert.ok(closed.includes(`<div class="tva-mini__sub">3 bills with Kitty at 50% or more of the MRP · ${held('Diamond 1 bill ₹100')} · ${held('Antique 1 bill ₹50')} · ${held('Gold Plain 1 bill ₹12.50')}</div>`), closed);
+
+    /* Opened: each bill names the value its % is of. "MRP" in place of "bill" is the whole difference there too, on a
+       bill sold by one RSO and on a bill split between two. */
+    const releasedOpened = cardOpened(BILLS);
+    const opened = cardOpened(MRP_BILLS);
+    assert.equal(billListText(opened),
+        'Bill 1016 · QA1 · 3 Oct MRP ₹1,00,000 · Kitty ₹61,000 (61%) · Gold Plain + Diamond + Antique → Antique ₹50 '
+        + 'Bill 1017 · QA1 · 4 Oct MRP ₹80,000 · Kitty ₹40,000 (50%) · Diamond → Diamond ₹100 '
+        + 'Bill 1024 · QA2 · 11 Oct MRP ₹1,00,000 · Kitty ₹50,000 (50%) · Gold Plain + Diamond → Gold Plain · ₹25 split between 2 RSOs ₹12.50');
+    assert.ok(opened.includes('<div class="tva-mini__prow"><span class="tva-mini__pmid"><span class="tva-mini__pwin" style="display:block">Bill 1016 · QA1 · 3 Oct</span> '
+        + 'MRP ₹1,00,000 · Kitty ₹61,000 (61%) · Gold Plain + Diamond + Antique → Antique</span><span class="ax-list-meta">₹50</span></div>'));
+    assert.ok(opened.includes('<div class="tva-mini__prow"><span class="tva-mini__pmid"><span class="tva-mini__pwin" style="display:block">Bill 1024 · QA2 · 11 Oct</span> '
+        + 'MRP ₹1,00,000 · Kitty ₹50,000 (50%) · Gold Plain + Diamond → Gold Plain · ₹25 split between 2 RSOs</span><span class="ax-list-meta">₹12.50</span></div>'));
+    assert.equal(releasedOpened.match(/<\/span> bill ₹/g).length, 3);
+    assert.equal(opened, releasedOpened.replace('or more of the bill · ', 'or more of the MRP · ').replaceAll('</span> bill ₹', '</span> MRP ₹'));
+
+    /* The owner's draw bill: ₹70,000 of Draw discount on an MRP of ₹80,335.85. On MRP the card says 87.13% beside the MRP. */
+    const drawOnMrp = drawBillHead({ base: 'mrp_with_tax' }, { bill_value: 80335.85, share_pct: 87.13 });
+    assert.equal(textOf(card(drawOnMrp)), 'Kitty on bill ₹25 1 bill with Kitty at 50% or more of the MRP · Gold Plain 1 bill ₹25 Bill-wise list');
+    assert.equal(billListText(cardOpened(drawOnMrp)), 'Bill 3001 · QA1 · 8 Oct MRP ₹80,336 · Kitty ₹70,000 (87.13%) · Gold Plain → Gold Plain ₹25');
+    /* The same bill in a month still on the final sale price: the released head and the released words, 677.24% beside
+       the ₹10,336 that was left after the discount. */
+    const drawOnFinalPrice = drawBillHead({}, { bill_value: 10336, share_pct: 677.24 });
+    assert.equal(textOf(card(drawOnFinalPrice)), 'Kitty on bill ₹25 1 bill with Kitty at 50% or more of the bill · Gold Plain 1 bill ₹25 Bill-wise list');
+    assert.equal(billListText(cardOpened(drawOnFinalPrice)), 'Bill 3001 · QA1 · 8 Oct bill ₹10,336 · Kitty ₹70,000 (677.24%) · Gold Plain → Gold Plain ₹25');
+    /* Sold by two RSOs, on MRP: ₹12.50 each, said as before. */
+    const drawShared = { ...drawBillHead({ base: 'mrp_with_tax' }, { bill_value: 80335.85, share_pct: 87.13, rsos: 2, amount: 12.5 }), pay: { gold_plain: 12.5, antique: 0, diamond: 0 }, total: 12.5 };
+    assert.equal(textOf(card(drawShared)), 'Kitty on bill ₹12.50 1 bill with Kitty at 50% or more of the MRP · Gold Plain 1 bill ₹12.50 Bill-wise list');
+    assert.equal(billListText(cardOpened(drawShared)), 'Bill 3001 · QA1 · 8 Oct MRP ₹80,336 · Kitty ₹70,000 (87.13%) · Gold Plain → Gold Plain · ₹25 split between 2 RSOs ₹12.50');
+    /* A bill whose value was not sent says so in words beside "MRP": never ₹0. */
+    const thin = cardOpened(drawBillHead({ base: 'mrp_with_tax' }, { bill_value: undefined, share_pct: undefined }));
+    assert.equal(billListText(thin), 'Bill 3001 · QA1 · 8 Oct MRP not reported · Kitty ₹70,000 · Gold Plain → Gold Plain ₹25');
+    assert.doesNotMatch(billListText(thin), /₹0(?![\d,.])|NaN|undefined/);
+
+    /* The rule on MRP and nothing qualified: the same real ₹0 in the same words. No share is named, so no base is either. */
+    assert.equal(card({ ...NO_BILLS, base: 'mrp_with_tax' }), card(NO_BILLS));
+    assert.equal(textOf(card({ ...NO_BILLS, base: 'mrp_with_tax' })), 'Kitty on bill ₹0 no qualifying bill');
+    /* A base this page does not know (the engine sends the key only for MRP) draws the released card: its words name
+       no price, so they are never false. */
+    for (const base of ['final_price_with_tax', 'MRP_WITH_TAX', 'mrp', '', null, 1, true, ['mrp_with_tax']]) {
+        assert.equal(card({ ...BILLS, base }), released, `closed, base ${JSON.stringify(base)}`);
+        assert.equal(cardOpened({ ...BILLS, base }), releasedOpened, `opened, base ${JSON.stringify(base)}`);
+    }
+    assert.doesNotMatch(`${released} ${releasedOpened}`, /MRP/);
 });
 
 test('owner 9-Oct-2026: a month whose plan is not saved carries one notice, worded for last month\'s plan and for the template', () => {
@@ -466,6 +534,47 @@ test('owner 9-Oct-2026, the page drawn: the Kitty on bill bar keeps its paise, a
     /* The staff tabs have their own head list: no Kitty on bill bar, and their bars are in whole rupees as before. */
     all.press('Showroom Manager');
     assert.deepEqual(barsOf(all.draw(), 'tgx-by-head'), [['Diamond', '₹3,700', '95.5%', 'var(--brand)']]);
+});
+
+test('owner 10-Oct-2026, the page drawn: a month on MRP says so on every card and in its file; a month without the key is the released page', async () => {
+    /* While the month's rule is on MRP the engine names the base on every RSO's head, right after min_share_pct. */
+    const onMrp = ({ bills, min_share_pct, ...rest }) => ({ bills, min_share_pct, base: 'mrp_with_tax', ...rest });
+    const fileOf = (page) => { page.press('Download CSV'); return page.state.downloads.at(-1).csv.split('\n'); };
+    const note = (words) => `# Kitty on bill,"A flat amount for each sale bill on which Kitty (SLS + Draw discount) is 50% or more of ${words}, shared equally between the RSOs who sold on the bill."`;
+    const notesOf = (lines) => lines.filter((line) => line.startsWith('# Kitty on bill,'));
+
+    /* October as released: no key on any head. */
+    const releasedMonth = await openPayoutPage({ role: 'admin', payout: pagePayout([ROW_ONE, ROW_TWO]) });
+    const releasedPage = releasedMonth.draw();
+    const releasedFile = fileOf(releasedMonth);
+    /* The same month, the same bills and the same rupees, with the rule on MRP. */
+    const mrpMonth = await openPayoutPage({ role: 'admin', payout: pagePayout([
+        { ...ROW_ONE, heads: { ...ROW_ONE.heads, kitty_bill: MRP_BILLS } }, { ...ROW_TWO, heads: { kitty_bill: onMrp(OTHER_HALF) } }]) });
+    const mrpPage = mrpMonth.draw();
+    const mrpFile = fileOf(mrpMonth);
+
+    /* Both RSOs' cards say what the share is measured against. */
+    assert.match(textOf(mrpPage), /Kitty on bill ₹162\.50 3 bills with Kitty at 50% or more of the MRP · Diamond 1 bill ₹100 · Antique 1 bill ₹50 · Gold Plain 1 bill ₹12\.50 Bill-wise list/);
+    assert.match(textOf(mrpPage), /Kitty on bill ₹12\.50 1 bill with Kitty at 50% or more of the MRP · Gold Plain 1 bill ₹12\.50 Bill-wise list/);
+    /* Those words are the whole difference: every rupee, bar and total and the hint under the list are the released page's. */
+    assert.equal(releasedPage.split('or more of the bill · ').length, 3, 'the released page draws two Kitty on bill cards');
+    assert.equal(mrpPage, releasedPage.replaceAll('or more of the bill · ', 'or more of the MRP · '));
+    assert.doesNotMatch(releasedPage, /MRP/);
+    assert.deepEqual(barsOf(mrpPage, 'tgx-by-head'), [['Diamond', '₹3,700', '95.5%', 'var(--brand)'], ['Kitty on bill', '₹175', '4.5%', 'var(--ink-muted)']]);
+
+    /* The file says it in its report block, in one sentence; the released month's file keeps the released sentence. */
+    assert.deepEqual(notesOf(mrpFile), [note('the bill\'s MRP with tax')]);
+    assert.deepEqual(notesOf(releasedFile), [note('the bill value')]);
+    assert.ok(mrpFile.indexOf(notesOf(mrpFile)[0]) < mrpFile.indexOf('# Rows,2'), 'the note sits inside the report block');
+    /* Nothing else in the file follows the base: the same columns, the same rows, the same other notes. */
+    const steady = (lines) => lines.filter((line) => !/^# (Generated at|Kitty on bill),/.test(line));
+    assert.deepEqual(steady(mrpFile), steady(releasedFile));
+    assert.ok(steady(mrpFile).includes('Emp Code,Name,Showroom,Diamond (₹),Antique / PJWS (₹),Kitty (₹),Kitty on bill (₹),Collection (₹),Special (other) (₹),Incentive Total (₹)'), mrpFile.join('\n'));
+
+    /* An RSO's own page on MRP (the server sends only their row) says it too, on the card and in the file. */
+    const own = await openPayoutPage({ role: 'user', payout: pagePayout([{ ...ROW_TWO, heads: { kitty_bill: onMrp(OTHER_HALF) } }]) });
+    assert.match(textOf(own.draw()), /Kitty on bill ₹12\.50 1 bill with Kitty at 50% or more of the MRP · Gold Plain 1 bill ₹12\.50 Bill-wise list/);
+    assert.deepEqual(notesOf(fileOf(own)), [note('the bill\'s MRP with tax')]);
 });
 
 test('owner 9-Oct-2026, the page drawn: the "plan is not saved" notice is on the RSO tab only, above the list and in its file; a refused Finalize shows the server\'s words', async () => {

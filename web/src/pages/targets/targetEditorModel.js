@@ -923,8 +923,10 @@ export const payoutTargetText = (head, format) => {
        sale. The slab % is still paid on the RSO's own sale, and the RSO's
        own target plays no part, so the head has no target to show.
      • "Kitty on bill": a flat amount for each sale bill whose Kitty (SLS +
-       Draw discount) is the month's set share of the bill value or more,
-       shared equally between the RSOs who sold on the bill.
+       Draw discount) is the month's set share or more of the bill's value,
+       shared equally between the RSOs who sold on the bill. Owner
+       10-Oct-2026: the month's rule also says which value that is, the
+       bill's MRP with tax or its final sale price with tax (billWords).
 
    These lines explain pay, so a figure the engine did not send is a word
    here, never ₹0. `format` is the page's own rupee format. Pure. */
@@ -969,13 +971,32 @@ const billDay = (date) => {
     return month ? `${Number(match[2])} ${month}` : text;
 };
 
-/** The line under the "Kitty on bill" head: how many bills qualified and at
- *  what share, then what each rate class earned this RSO ("Diamond 1 bill
- *  ₹100"). Owner 9-Oct-2026: a bill's amount is shared equally between the
- *  RSOs who sold on it, so the figure is the RSO's own rupees for the class
- *  (`pay`), never count × rate: one Gold Plain bill sold with another RSO is
- *  ₹12.50, not ₹25. A head with no `pay` (the shape before the split, which
- *  was never released) names its bills and says the amount was not reported. */
+/* What a bill's Kitty share is measured against. Owner 10-Oct-2026: it is an
+   option of the month's rule on Set RSO Incentive, the bill's MRP with tax
+   (the report's MRPWITHTAX) or its final sale price with tax, because the
+   final price is what is left after the discount: the owner's draw bill
+   (₹70,000 off an MRP of ₹80,336) reads 677% of its final price and 87% of
+   its MRP. The engine names the base on the head only when it is MRP
+   (`base: 'mrp_with_tax'`), and `bill_value` and `share_pct` of its bills
+   are then on MRP (a line whose MRP is missing or below its final price
+   counts at its final price there). A head without the key is on the final
+   sale price, which is every head paid before the option existed, and keeps
+   the words it always had. Those words name no price, so a base this page
+   does not know reads the same way and never as a sentence that could be
+   false. `value` names the bill's value on a bill row; `of` and `note` end
+   "… or more of …" under the head and in the CSV report block. */
+const BILL_WORDS = { value: 'bill', of: 'the bill', note: 'the bill value' };
+const BILL_WORDS_MRP = { value: 'MRP', of: 'the MRP', note: 'the bill\'s MRP with tax' };
+const billWords = (head) => (head?.base === 'mrp_with_tax' ? BILL_WORDS_MRP : BILL_WORDS);
+
+/** The line under the "Kitty on bill" head: how many bills qualified, at
+ *  what share and of what (billWords), then what each rate class earned this
+ *  RSO ("Diamond 1 bill ₹100"). Owner 9-Oct-2026: a bill's amount is shared
+ *  equally between the RSOs who sold on it, so the figure is the RSO's own
+ *  rupees for the class (`pay`), never count × rate: one Gold Plain bill sold
+ *  with another RSO is ₹12.50, not ₹25. A head with no `pay` (the shape
+ *  before the split, which was never released) names its bills and says the
+ *  amount was not reported. */
 export const payoutBillSummary = (head) => {
     if (!payoutFigure(head?.bills)) return 'bills not reported';
     const bills = Number(head.bills);
@@ -993,7 +1014,7 @@ export const payoutBillSummary = (head) => {
             const pay = head.pay?.[key];
             return payoutFigure(pay) ? group(`${named} ${payoutPartRs(pay)}`) : `${group(named)} amount not reported`;
         });
-    return [`${bills} bill${bills === 1 ? '' : 's'} with Kitty at ${share} or more of the bill`, ...classes].join(' · ');
+    return [`${bills} bill${bills === 1 ? '' : 's'} with Kitty at ${share} or more of ${billWords(head).of}`, ...classes].join(' · ');
 };
 
 /** The bills behind a "Kitty on bill" head, one row each: which bill, why it
@@ -1003,9 +1024,13 @@ export const payoutBillSummary = (head) => {
  *  RSO's own part. `more` is how many qualifying bills are counted in the
  *  head but not listed (the engine lists the first 100, by date). A bill
  *  with no main category on it has an empty mix and is paid at the general
- *  rate. `format` prints the bill's own value and Kitty amount. */
+ *  rate. `format` prints the bill's own value and Kitty amount; the value is
+ *  named by the head's base ("MRP ₹80,336" or "bill ₹10,336", owner
+ *  10-Oct-2026), so the % beside the Kitty amount is never read against the
+ *  wrong price. */
 export const payoutBillList = (head, format) => {
     const list = Array.isArray(head?.list) ? head.list : [];
+    const { value } = billWords(head);
     const rows = list.map((bill, index) => {
         const mix = String(bill?.mix ?? '').split('+').map((part) => part.trim()).filter(Boolean);
         /* A split is said only when the engine says between how many RSOs
@@ -1020,7 +1045,7 @@ export const payoutBillList = (head, format) => {
                 isBlankValue(bill?.showroom) ? '' : String(bill.showroom).trim(),
                 billDay(bill?.date),
             ].filter(Boolean).join(' · '),
-            detail: `bill ${payoutAmount(bill?.bill_value, format)} · Kitty ${payoutAmount(bill?.kitty_amount, format)}`
+            detail: `${value} ${payoutAmount(bill?.bill_value, format)} · Kitty ${payoutAmount(bill?.kitty_amount, format)}`
                 + `${payoutFigure(bill?.share_pct) ? ` (${bill.share_pct}%)` : ''}`
                 + ` · ${mix.length ? mix.map(billClassLabel).join(' + ') : 'other items only'}`
                 + ` → ${isBlankValue(bill?.paid_as) ? 'not reported' : billClassLabel(bill.paid_as)}`
@@ -1055,9 +1080,11 @@ export const payoutHeadNotes = (rows, headDefs) => {
     const bill = payoutBillRule(rows);
     if (bill) {
         /* Owner 9-Oct-2026: every RSO who sold on the bill gets an equal part
-           of its amount; it is not credited to the one who sold the most. */
+           of its amount; it is not credited to the one who sold the most.
+           Owner 10-Oct-2026: the file says what the share is measured
+           against, as the page does (billWords). */
         notes.push(['Kitty on bill', 'A flat amount for each sale bill on which Kitty (SLS + Draw discount) is '
-            + `${payoutFigure(bill.min_share_pct) ? `${bill.min_share_pct}%` : 'the set share'} or more of the bill value, shared equally between the RSOs who sold on the bill.`]);
+            + `${payoutFigure(bill.min_share_pct) ? `${bill.min_share_pct}%` : 'the set share'} or more of ${billWords(bill).note}, shared equally between the RSOs who sold on the bill.`]);
     }
     return notes;
 };

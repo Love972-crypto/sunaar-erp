@@ -437,11 +437,11 @@ test('PG: RSO incentive - "Slab picked by" and "Kitty on bill" are stored and re
     assert.deepEqual(await stored(month), { slabs: [['diamond', 1, 'own_target'], ['diamond', 2, 'own_target'], ['kitty', 1, 'own_target']], rule: null });
     const chosen = await save(typed, month, superAdmin);
     assert.equal(chosen.status, 200, JSON.stringify(chosen.body));
-    assert.deepEqual([chosen.body.slabBasis, chosen.body.kittyBill], [SHARE, billRule()]);
+    assert.deepEqual([chosen.body.slabBasis, chosen.body.kittyBill], [SHARE, billRule({ base: 'final_price_with_tax' })]);
     assert.deepEqual(Object.keys(chosen.body.settings).sort(), Object.keys(old.settings).sort(), 'the bill rule is not inside the Kitty settings');
     assert.deepEqual(chosen.body.slabs.diamond[1], { threshold_pct: 9, rate: 0.4, rate_type: 'pct' }, 'a slab row keeps its three fields');
     const kept = await stored(month);
-    assert.deepEqual(kept, { slabs: [['diamond', 1, 'showroom_share'], ['diamond', 2, 'showroom_share'], ['kitty', 1, 'own_target']], rule: billRule() });
+    assert.deepEqual(kept, { slabs: [['diamond', 1, 'showroom_share'], ['diamond', 2, 'showroom_share'], ['kitty', 1, 'own_target']], rule: billRule({ base: 'final_price_with_tax' }) });
 
     /* A save that leaves either one out would wipe it: refused inside the transaction, rolled back, nothing written. */
     const recorder = recordStatements();
@@ -470,7 +470,7 @@ test('PG: RSO incentive - "Slab picked by" and "Kitty on bill" are stored and re
 
     /* Next month has nothing saved and shows this month's config, choices included. */
     const copied = await call(getIncentive, { query: { month: next } });
-    assert.deepEqual([copied.body.source, copied.body.slabBasis, copied.body.kittyBill], ['last_month', SHARE, billRule()]);
+    assert.deepEqual([copied.body.source, copied.body.slabBasis, copied.body.kittyBill], ['last_month', SHARE, billRule({ base: 'final_price_with_tax' })]);
     /* The refused save writes no config. The month's header row in targets.schemes may exist afterwards: every
        targets save creates it before its transaction, and an empty one still reads as "nothing saved". */
     assert.deepEqual((await save(old, next)).body, NOT_LOADED, 'what the admin was shown cannot be dropped by a save that never saw it');
@@ -481,8 +481,8 @@ test('PG: RSO incentive - "Slab picked by" and "Kitty on bill" are stored and re
     /* ...and with the rule as it was shown, the save carries that rule into the month unchanged. The basis is the admin's to choose. */
     const carried = await save({ ...old, slabBasis: OWN, kittyBill: copied.body.kittyBill }, next);
     assert.equal(carried.status, 200, JSON.stringify(carried.body));
-    assert.deepEqual([carried.body.source, carried.body.slabBasis, carried.body.kittyBill], ['saved', OWN, billRule()]);
-    assert.deepEqual((await stored(next)).rule, billRule());
+    assert.deepEqual([carried.body.source, carried.body.slabBasis, carried.body.kittyBill], ['saved', OWN, billRule({ base: 'final_price_with_tax' })]);
+    assert.deepEqual((await stored(next)).rule, billRule({ base: 'final_price_with_tax' }));
     /* A Super admin's explicit choice for the new month is accepted, and may differ from last month's. */
     const fresh = await save({ ...old, slabBasis: OWN, kittyBill: null }, next, superAdmin);
     assert.equal(fresh.status, 200, JSON.stringify(fresh.body));
@@ -506,10 +506,129 @@ test('PG: RSO incentive - "Slab picked by" and "Kitty on bill" are stored and re
     const basisOf = (state) => state.slabs.map((row) => [row.head_slug, row.tier, row.basis]);
     assert.deepEqual([basisOf(trail[1].before_state), trail[1].before_state.settings.kitty_bill],
         [[['diamond', 1, 'own_target'], ['diamond', 2, 'own_target'], ['kitty', 1, 'own_target']], null]);
-    assert.deepEqual([basisOf(trail[1].after_state), trail[1].after_state.settings.kitty_bill], [kept.slabs, billRule()]);
+    assert.deepEqual([basisOf(trail[1].after_state), trail[1].after_state.settings.kitty_bill], [kept.slabs, billRule({ base: 'final_price_with_tax' })]);
     assert.equal(trail[2].after_state.settings.kitty_bill.enabled, false);
     assert.deepEqual(trail[3].before_state, trail[2].after_state);
     assert.deepEqual([basisOf(trail[3].after_state), trail[3].after_state.settings.kitty_bill], [basisOf(trail[1].before_state), null]);
+});
+
+/* Owner 10-Oct-2026 ("muje aap option dedo UI me he Finalsales pricewithtxa se
+   krna h ya MRPWITHTAX se"): the bill rule says what its share is measured
+   against, "Bill value from". It is one more key of the rule, `base`:
+   final_price_with_tax or mrp_with_tax. A rule without it is on the final
+   sale price, as every rule saved before that day has been paid, and nothing
+   is migrated. Being part of the rule, everything above holds for it: stored
+   and returned with the rule, audited, a Super admin's alone, carried into
+   next month. One thing is new. A page loaded before the release sends the
+   rule without a base, and such a save must never put a month that is on MRP
+   back on the final sale price: it is refused like any other save that never
+   saw what it would replace. */
+const FINAL_PRICE = 'final_price_with_tax', MRP = 'mrp_with_tax';
+const BILL_RULE_KEYS = ['enabled', 'min_share_pct', 'amount_gold_plain', 'amount_antique', 'amount_diamond', 'mix', 'others_as', 'base'];
+
+test('PG: RSO incentive - "Bill value from" is stored in the rule, returned as stored and audited; a rule sent without it is the final sale price, and is refused where the month, or the month it copies, is on MRP; only a Super admin changes it, and an admin\'s save keeps the stored rule as it is', { skip }, async () => {
+    const month = '2002-04', next = '2002-05';
+    const storedRule = async (of) => (await snapshot(`SELECT t.kitty_bill FROM targets.incentive_settings t JOIN targets.schemes sc ON sc.id = t.scheme_id
+        WHERE sc.period_month = $1::date`, [`${of}-01`]))[0]?.kitty_bill ?? null;
+    const plan = (kittyBill) => ({
+        settings: { kitty_basis: 'gross', kitty_from_instalment: 6, premature_on_net: true, kitty_negative_deduct_pct: 10, kitty_periods_count: 1, kitty_negative_basis: 'fixed_pct' },
+        slabs: { kitty: [{ threshold_pct: 0, rate: 3, rate_type: 'pct' }] }, tagBonuses: [], gates: [], specialTags: [],
+        slabBasis: { diamond: 'own_target', antique: 'own_target' }, kittyBill,
+    });
+    /* Saved as the admin unless a Super admin is named. */
+    const save = (kittyBill, of = month, user = admin) => call(saveIncentive, { user, body: { month: of, config: plan(kittyBill) } });
+    const shown = async (of) => (await call(getIncentive, { query: { month: of } })).body;
+
+    /* A page loaded before the release creates the rule: its payload has no base. That is the final sale price, and what is stored says so. */
+    const created = await save(billRule(), month, superAdmin);
+    assert.equal(created.status, 200, JSON.stringify(created.body));
+    assert.deepEqual(created.body.kittyBill, billRule({ base: FINAL_PRICE }));
+    assert.deepEqual(await storedRule(month), billRule({ base: FINAL_PRICE }));
+
+    /* The rule as the 9-Oct-2026 release stored it: without the key. GET returns it as it is stored, and nothing migrates it. */
+    await pool.query(`UPDATE targets.incentive_settings t SET kitty_bill = t.kitty_bill - 'base'::text
+        FROM targets.schemes sc WHERE sc.id = t.scheme_id AND sc.period_month = $1::date`, [`${month}-01`]);
+    assert.deepEqual((await shown(month)).kittyBill, billRule());
+    /* An admin's page sends it back on the final sale price, naming it (the new page) or not (a page from before):
+       saved with the rest of the page, and the stored rule stays exactly as it was, without the key. */
+    for (const sent of [billRule({ base: FINAL_PRICE }), billRule()]) {
+        const reply = await save(sent);
+        assert.equal(reply.status, 200, JSON.stringify(reply.body));
+        assert.deepEqual(await storedRule(month), billRule(), JSON.stringify(sent.base));
+    }
+    /* An admin cannot move it to MRP. */
+    const refusedMrp = await save(billRule({ base: MRP }));
+    assert.deepEqual([refusedMrp.status, refusedMrp.body], [403, SUPER_ADMIN_ONLY]);
+    assert.deepEqual(await storedRule(month), billRule());
+
+    /* A Super admin chooses MRP: stored whole, returned as stored. */
+    const chosen = await save(billRule({ base: MRP }), month, superAdmin);
+    assert.equal(chosen.status, 200, JSON.stringify(chosen.body));
+    assert.deepEqual(chosen.body.kittyBill, billRule({ base: MRP }));
+    const kept = await storedRule(month);
+    assert.deepEqual(kept, billRule({ base: MRP }));
+    assert.deepEqual(Object.keys(kept).sort(), [...BILL_RULE_KEYS].sort());
+
+    /* A page loaded before the release: the rule without a base, as it is or with something else changed on it too.
+       Refused for a Super admin and an admin alike, inside the transaction, rolled back, nothing written. */
+    const recorder = recordStatements();
+    try {
+        for (const user of [superAdmin, admin]) {
+            for (const sent of [billRule(), billRule({ enabled: false }), billRule({ amount_diamond: 500 })]) {
+                const reply = await save(sent, month, user);
+                assert.deepEqual([reply.status, reply.body], [422, NOT_LOADED], `${user.role}: ${JSON.stringify(sent)}`);
+            }
+        }
+        assert.deepEqual(recorder.statements.filter((sql) => /^\s*(DELETE|INSERT|UPDATE)\b/i.test(sql)), []);
+        assert.equal(recorder.statements.filter((sql) => sql === 'ROLLBACK').length, 6);
+        assert.equal(recorder.statements.includes('COMMIT'), false);
+    } finally { recorder.restore(); }
+    assert.deepEqual(await storedRule(month), kept);
+
+    /* An admin's page that shows MRP sends it back: saved, the rule kept. Sent back on the final sale price it is a change: refused. */
+    assert.equal((await save(billRule({ base: MRP }))).status, 200);
+    assert.deepEqual(await storedRule(month), kept);
+    const refusedFinal = await save(billRule({ base: FINAL_PRICE }));
+    assert.deepEqual([refusedFinal.status, refusedFinal.body], [403, SUPER_ADMIN_ONLY]);
+    assert.deepEqual(await storedRule(month), kept);
+
+    /* Next month has nothing saved and shows this month's rule, its base included. */
+    const copied = await shown(next);
+    assert.deepEqual([copied.source, copied.kittyBill], ['last_month', billRule({ base: MRP })]);
+    /* A page from before the release cannot drop that base on the month's first save, whoever sends it... */
+    for (const user of [superAdmin, admin]) assert.deepEqual((await save(billRule(), next, user)).body, NOT_LOADED, user.role);
+    assert.equal(await storedRule(next), null);
+    /* ...an admin cannot change it... */
+    assert.deepEqual((await save(billRule({ base: FINAL_PRICE }), next)).body, SUPER_ADMIN_ONLY);
+    assert.equal(await storedRule(next), null);
+    /* ...and with the rule as it was shown, the admin's first save carries it into the month unchanged. */
+    const carried = await save(copied.kittyBill, next);
+    assert.equal(carried.status, 200, JSON.stringify(carried.body));
+    assert.deepEqual([carried.body.source, carried.body.kittyBill], ['saved', billRule({ base: MRP })]);
+    assert.deepEqual(await storedRule(next), billRule({ base: MRP }));
+
+    /* A Super admin puts the month back on the final sale price: a choice that is made is accepted. */
+    const back = await save(billRule({ base: FINAL_PRICE }), month, superAdmin);
+    assert.equal(back.status, 200, JSON.stringify(back.body));
+    assert.deepEqual(await storedRule(month), billRule({ base: FINAL_PRICE }));
+    /* On the final sale price a page from before the release is harmless again: it says what the month is on already. */
+    assert.equal((await save(billRule(), month, superAdmin)).status, 200);
+    assert.equal((await save(billRule())).status, 200);
+    assert.deepEqual(await storedRule(month), billRule({ base: FINAL_PRICE }));
+    assert.deepEqual(await storedRule(next), billRule({ base: MRP }), 'next month keeps its own choice');
+
+    /* The base alone is an edit on the month's history, with both states: created, moved to MRP, moved back.
+       The saves that sent the rule back unchanged are not edits. */
+    const trail = await snapshot(`SELECT e.before_state, e.after_state FROM audit.entity_change_events e JOIN targets.schemes sc ON sc.id = e.entity_id
+        WHERE e.entity_type = 'incentive_config' AND sc.period_month = $1::date ORDER BY e.id`, [`${month}-01`]);
+    assert.deepEqual(trail.map((event) => [event.before_state.settings?.kitty_bill ?? null, event.after_state.settings.kitty_bill]), [
+        [null, billRule({ base: FINAL_PRICE })],
+        [billRule(), billRule({ base: MRP })],
+        [billRule({ base: MRP }), billRule({ base: FINAL_PRICE })],
+    ]);
+    const { settings: movedFrom, ...restBefore } = trail[2].before_state, { settings: movedTo, ...restAfter } = trail[2].after_state;
+    assert.deepEqual(restAfter, restBefore, 'nothing but the rule changed');
+    assert.deepEqual({ ...movedTo, kitty_bill: { ...movedTo.kitty_bill, base: MRP } }, movedFrom, 'and in the rule nothing but the base');
 });
 
 /* ───────────────────────── stubbed database ───────────────────────── */
@@ -1060,7 +1179,7 @@ test('RSO incentive: what a Super admin\'s save carries is what is written - the
         assert.equal(reply.status, 200, JSON.stringify(reply.body));
         assert.deepEqual(db.slabInserts(), [['diamond', 1, 'showroom_share'], ['diamond', 2, 'showroom_share'], ['antique', 1, 'own_target'], ['kitty', 1, 'own_target']],
             'Kitty and Collection have no such choice');
-        assert.deepEqual(JSON.parse(db.storedRule()), billRule({ enabled: false, min_share_pct: 40, amount_gold_plain: 30, others_as: 'gold_plain' }),
+        assert.deepEqual(JSON.parse(db.storedRule()), billRule({ enabled: false, min_share_pct: 40, amount_gold_plain: 30, others_as: 'gold_plain', base: 'final_price_with_tax' }),
             'stored as the complete normalised rule; on only when literally true');
         const settingsInsert = db.client().find((c) => /INSERT INTO targets\.incentive_settings/.test(c.sql));
         assert.match(settingsInsert.sql, /kitty_bill=EXCLUDED\.kitty_bill/, 'a later save replaces or clears the stored rule');
@@ -1082,7 +1201,7 @@ test('RSO incentive: what a Super admin\'s save carries is what is written - the
     try {
         const reply = await saveSeptember({ ...OLD_PAYLOAD, slabBasis: BASIS_OWN, kittyBill: billRule({ enabled: false }) }, superAdmin);
         assert.equal(reply.status, 200, JSON.stringify(reply.body));
-        assert.deepEqual(JSON.parse(db.storedRule()), billRule({ enabled: false }));
+        assert.deepEqual(JSON.parse(db.storedRule()), billRule({ enabled: false, base: 'final_price_with_tax' }));
         assert.equal(db.calls.some((c) => c.params[0] === 29 || c.params[0] === '2001-08-01'), false);
     } finally { db.restore(); }
 });
@@ -1338,5 +1457,230 @@ test('RSO incentive: the first save of a month that has only a settings row goes
                 assert.deepEqual(db.slabInserts().map((row) => row[2]), ['own_target', 'own_target', 'own_target', 'own_target'], label);
             } finally { db.restore(); }
         }
+    }
+});
+
+/* ── Owner 10-Oct-2026: "Bill value from", the base of the bill rule (see the PG test above) ── */
+
+/** A complete payload around this bill rule, as the page sends it. */
+const withBillRule = (kittyBill) => ({ ...OLD_PAYLOAD, slabBasis: BASIS_OWN, kittyBill });
+/** Last month's saved plan (scheme 29) holding this bill rule. */
+const lastMonthWithRule = (kitty_bill) => ({ slabs: [slabRow('kitty', 1, 'own_target')], settings: { ...SETTINGS_ROW, kitty_bill } });
+
+test('RSO incentive: a "Bill value from" that is not one of the two is refused naming the field, before any database call; a rule sent without one is the final sale price, and what a Super admin\'s save writes always says which (scripted database)', async () => {
+    const base = { settings: {}, slabs: { diamond: [] }, tagBonuses: [], gates: [], specialTags: [] };
+    const calls = await withoutDatabase(async () => {
+        /* Not a near miss, not a blank, not a column name. Checked the same whether the rule is on or off, and whoever sends it. */
+        for (const value of ['mrp', 'MRP_WITH_TAX', 'mrp_with_tax ', 'final', 'finalsalepricewithtax', '', null, true, false, 0, 1, [MRP], { is: MRP }]) {
+            for (const [enabled, user] of [[true, superAdmin], [false, superAdmin], [true, admin]]) {
+                const reply = await call(saveIncentive, { user, body: { month: '2001-08', config: { ...base, kittyBill: billRule({ enabled, base: value }) } } });
+                assert.deepEqual([reply.status, reply.body], [400, { list: 'kittyBill', field: 'base', code: 'INVALID_TARGET_INPUT',
+                    message: 'Kitty on bill: Bill value from must be final_price_with_tax or mrp_with_tax.' }], `${JSON.stringify(value)}, rule ${enabled ? 'on' : 'off'}, ${user.role}`);
+            }
+        }
+    });
+    assert.equal(calls, 0);
+
+    /* What is written. `sent` is the rule as a page sends it; the month has no rule yet. */
+    for (const [label, sent, written] of [
+        ['no base sent (a page loaded before 10-Oct-2026)', billRule(), billRule({ base: FINAL_PRICE })],
+        ['the final sale price', billRule({ base: FINAL_PRICE }), billRule({ base: FINAL_PRICE })],
+        ['MRP', billRule({ base: MRP }), billRule({ base: MRP })],
+        ['MRP on a rule that is off, numbers as typed', billRule({ base: MRP, enabled: false, min_share_pct: ' 40 ', note: 'x' }), billRule({ base: MRP, enabled: false, min_share_pct: 40 })],
+    ]) {
+        const db = incentiveDb({ current: withRule(null) });
+        try {
+            const reply = await saveSeptember(withBillRule(sent), superAdmin);
+            assert.equal(reply.status, 200, `${label}: ${JSON.stringify(reply.body)}`);
+            assert.deepEqual(JSON.parse(db.storedRule()), written, label);
+            assert.deepEqual(Object.keys(JSON.parse(db.storedRule())), BILL_RULE_KEYS, `${label}: the complete rule, its base last`);
+        } finally { db.restore(); }
+    }
+});
+
+test('RSO incentive: a rule sent without "Bill value from" - a page loaded before the option existed - is refused (422) inside the transaction wherever the month\'s effective rule is on MRP, for a Super admin and an admin alike; where the month is on the final sale price already it is saved (scripted database)', async () => {
+    const onMrp = billRule({ base: MRP });
+    /* Refused. `sent` never names a base. Effective = the month's own rule when the month has a plan, else last month's. */
+    for (const [label, state, sent] of [
+        ['the month\'s own rule is on MRP', { current: withRule(onMrp) }, billRule()],
+        ['its own rule is on MRP and switched off', { current: withRule(billRule({ base: MRP, enabled: false })) }, billRule({ enabled: false })],
+        ['its own rule is on MRP, and the payload changes an amount too', { current: withRule(onMrp) }, billRule({ amount_diamond: 500 })],
+        ['its own rule is on MRP, whatever last month is on', { current: withRule(onMrp), previous: lastMonthWithRule(billRule({ base: FINAL_PRICE })) }, billRule()],
+        ['nothing stored for the month, last month on MRP', { previous: lastMonthWithRule(onMrp) }, billRule()],
+        /* The RSO targets import leaves a settings row; a rule on that row is not the month's plan (owner 9-Oct-2026). */
+        ['only a settings row in the month, last month on MRP',
+            { current: { settings: { ...SETTINGS_ROW, kitty_periods_count: 3, kitty_bill: billRule({ base: FINAL_PRICE }) } }, previous: lastMonthWithRule(onMrp) }, billRule()],
+    ]) {
+        for (const user of [superAdmin, admin]) {
+            const db = incentiveDb(state);
+            try {
+                const reply = await saveSeptember(withBillRule(sent), user);
+                assert.deepEqual([reply.status, reply.body], [422, NOT_LOADED], `${label} (${user.role})`);
+                const tx = db.client().map((c) => c.sql);
+                assert.equal(tx[0], 'BEGIN', label);
+                assert.equal(tx.at(-1), 'ROLLBACK', `${label}: rolled back`);
+                assert.equal(tx.includes('COMMIT'), false, label);
+                assert.equal(tx.filter((sql) => /FOR UPDATE/.test(sql)).length, 5, `${label}: decided on the locked before-state`);
+                assert.deepEqual(db.writes(), [], `${label}: nothing deleted or written`);
+                assert.deepEqual(db.calls.filter((c) => c.via === 'release').map((c) => c.params), [[undefined]], `${label}: the connection goes back to the pool`);
+            } finally { db.restore(); }
+        }
+    }
+
+    /* Saved: the month is on the final sale price already, named or not, so leaving the base out changes nothing.
+       `effective` is the rule the month is on, as stored. A Super admin's save writes the complete rule; an
+       admin's keeps the stored rule exactly as it stands. */
+    for (const [label, state, effective] of [
+        ['its own rule names the final sale price', { current: withRule(billRule({ base: FINAL_PRICE })) }, billRule({ base: FINAL_PRICE })],
+        ['its own rule is from before the option', { current: withRule(billRule()) }, billRule()],
+        ['its own rule is from before the option while last month is on MRP', { current: withRule(billRule()), previous: lastMonthWithRule(onMrp) }, billRule()],
+        ['nothing stored, last month\'s rule from before the option', { previous: lastMonthWithRule(billRule()) }, billRule()],
+        ['nothing stored, last month names the final sale price', { previous: lastMonthWithRule(billRule({ base: FINAL_PRICE })) }, billRule({ base: FINAL_PRICE })],
+    ]) {
+        for (const [user, written] of [[superAdmin, billRule({ base: FINAL_PRICE })], [admin, effective]]) {
+            const db = incentiveDb(state);
+            try {
+                const reply = await saveSeptember(withBillRule(billRule()), user);
+                assert.equal(reply.status, 200, `${label} (${user.role}): ${JSON.stringify(reply.body)}`);
+                assert.deepEqual(JSON.parse(db.storedRule()), written, `${label} (${user.role})`);
+                assert.equal(db.client().at(-1).sql, 'COMMIT', label);
+                if (state.current) assert.equal(db.client().some((c) => c.params[0] === 29), false, `${label}: a month with its own plan never looks at last month`);
+            } finally { db.restore(); }
+        }
+    }
+    /* No rule is in effect: a Super admin's old page creates one, on the final sale price. (An admin cannot create a rule at all.) */
+    for (const [label, state] of [
+        ['the month has a plan and no rule', { current: withRule(null), previous: lastMonthWithRule(onMrp) }],
+        ['nothing stored anywhere', {}],
+        ['only a settings row, holding an MRP rule, and no plan last month', { current: { settings: { ...SETTINGS_ROW, kitty_bill: onMrp } }, previous: { settings: { ...SETTINGS_ROW, kitty_bill: onMrp } } }],
+    ]) {
+        const db = incentiveDb(state);
+        try {
+            const reply = await saveSeptember(withBillRule(billRule()), superAdmin);
+            assert.equal(reply.status, 200, `${label}: ${JSON.stringify(reply.body)}`);
+            assert.deepEqual(JSON.parse(db.storedRule()), billRule({ base: FINAL_PRICE }), label);
+        } finally { db.restore(); }
+    }
+
+    /* A payload that NAMES its base was loaded after the release and is never refused for this: a Super admin
+       puts an MRP month back on the final sale price, and with a complete payload last month is not even read. */
+    for (const state of [{ current: withRule(onMrp) }, { previous: lastMonthWithRule(onMrp) }]) {
+        const db = incentiveDb(state);
+        try {
+            const reply = await saveSeptember(withBillRule(billRule({ base: FINAL_PRICE })), superAdmin);
+            assert.equal(reply.status, 200, JSON.stringify(reply.body));
+            assert.deepEqual(JSON.parse(db.storedRule()), billRule({ base: FINAL_PRICE }));
+            assert.equal(db.client().some((c) => c.params[0] === 29 || c.params[0] === '2001-08-01'), false, 'a complete payload needs no look at last month');
+        } finally { db.restore(); }
+    }
+
+    /* No rule at all is not "a rule sent without its base": a null has no base to leave out, on any page. On a month
+       whose effective rule is on MRP a Super admin's null still clears the rule, and an admin's null is still the
+       change only a Super admin may make (403), never a page to load again (422). */
+    for (const [label, state] of [
+        ['the month\'s own rule is on MRP', { current: withRule(onMrp) }],
+        ['nothing stored for the month, last month on MRP', { previous: lastMonthWithRule(onMrp) }],
+    ]) {
+        let db = incentiveDb(state);
+        try {
+            const reply = await saveSeptember(withBillRule(null), superAdmin);
+            assert.equal(reply.status, 200, `${label}: ${JSON.stringify(reply.body)}`);
+            assert.equal(db.storedRule(), null, `${label}: the rule is cleared`);
+            assert.equal(db.client().at(-1).sql, 'COMMIT', label);
+        } finally { db.restore(); }
+        db = incentiveDb(state);
+        try {
+            const reply = await saveSeptember(withBillRule(null));
+            assert.deepEqual([reply.status, reply.body], [403, SUPER_ADMIN_ONLY], label);
+            assert.equal(db.client().at(-1).sql, 'ROLLBACK', `${label}: rolled back`);
+            assert.deepEqual(db.writes(), [], `${label}: nothing deleted or written`);
+        } finally { db.restore(); }
+    }
+});
+
+test('RSO incentive: "Bill value from" is part of the rule, so only a Super admin changes it - an admin\'s save that names another base is refused (403) with nothing written, and one that sends the rule back as it was shown keeps the stored rule exactly, the key neither added nor dropped (scripted database)', async () => {
+    /* Refused: the base an admin sends is not the one the month is on. */
+    for (const [label, state, sent] of [
+        ['a rule from before the option, to MRP', { current: withRule(billRule()) }, billRule({ base: MRP })],
+        ['from the final sale price to MRP', { current: withRule(billRule({ base: FINAL_PRICE })) }, billRule({ base: MRP })],
+        ['from MRP to the final sale price', { current: withRule(billRule({ base: MRP })) }, billRule({ base: FINAL_PRICE })],
+        ['a rule that is off, to MRP', { current: withRule(billRule({ enabled: false })) }, billRule({ enabled: false, base: MRP })],
+        ['last month\'s MRP changed on the first save of the month', { previous: lastMonthWithRule(billRule({ base: MRP })) }, billRule({ base: FINAL_PRICE })],
+        ['last month\'s rule from before the option moved to MRP on the first save', { previous: lastMonthWithRule(billRule()) }, billRule({ base: MRP })],
+        /* A stored base that is neither of the two cannot have come from a save: it equals nothing an admin can send. */
+        ['a stored base that is not a base, sent as the final sale price', { current: withRule(billRule({ base: 'MRP' })) }, billRule({ base: FINAL_PRICE })],
+        ['a stored base that is not a base, sent as MRP', { current: withRule(billRule({ base: 'MRP' })) }, billRule({ base: MRP })],
+        ['a stored base of null, sent without one', { current: withRule(billRule({ base: null })) }, billRule()],
+    ]) {
+        const db = incentiveDb(state);
+        try {
+            const reply = await saveSeptember(withBillRule(sent));
+            assert.deepEqual([reply.status, reply.body], [403, SUPER_ADMIN_ONLY], label);
+            const tx = db.client().map((c) => c.sql);
+            assert.equal(tx.at(-1), 'ROLLBACK', `${label}: rolled back`);
+            assert.equal(tx.filter((sql) => /FOR UPDATE/.test(sql)).length, 5, `${label}: decided on the locked before-state`);
+            assert.deepEqual(db.writes(), [], `${label}: nothing deleted or written`);
+        } finally { db.restore(); }
+    }
+
+    /* Kept: the admin's page sends the rule back as GET showed it. What is written is the stored rule itself. */
+    for (const [label, stored, sent] of [
+        ['stored without the key, sent back naming the final sale price (the page after the release)', billRule(), billRule({ base: FINAL_PRICE })],
+        ['stored without the key, sent back without it (a page from before)', billRule(), billRule()],
+        ['stored naming the final sale price, sent back the same', billRule({ base: FINAL_PRICE }), billRule({ base: FINAL_PRICE })],
+        ['stored naming the final sale price, sent back without the key', billRule({ base: FINAL_PRICE }), billRule()],
+        ['stored on MRP, sent back on MRP as typed text', billRule({ base: MRP }), billRule({ base: MRP, min_share_pct: ' 50 ', amount_diamond: '100', note: 'x' })],
+        ['stored on MRP and switched off', billRule({ base: MRP, enabled: false }), billRule({ base: MRP, enabled: false })],
+    ]) {
+        const db = incentiveDb({ current: withRule(stored), previous: lastMonthWithRule(billRule({ base: MRP, amount_diamond: 999 })) });
+        try {
+            const reply = await saveSeptember(withBillRule(sent));
+            assert.equal(reply.status, 200, `${label}: ${JSON.stringify(reply.body)}`);
+            const written = JSON.parse(db.storedRule());
+            assert.deepEqual(written, stored, `${label}: the rule is kept`);
+            assert.equal('base' in written, 'base' in stored, `${label}: the key is neither added nor dropped`);
+            assert.equal(db.client().at(-1).sql, 'COMMIT', label);
+        } finally { db.restore(); }
+    }
+
+    /* A Super admin changes it either way, and that is all the save changes on the rule. */
+    for (const [stored, sent] of [
+        [billRule(), billRule({ base: MRP })], [billRule({ base: FINAL_PRICE }), billRule({ base: MRP })], [billRule({ base: MRP }), billRule({ base: FINAL_PRICE })],
+        /* A stored base that is not a base is put right by a Super admin's save, never by an admin's. */
+        [billRule({ base: 'MRP' }), billRule({ base: MRP })],
+    ]) {
+        const db = incentiveDb({ current: withRule(stored) });
+        try {
+            const reply = await saveSeptember(withBillRule(sent), superAdmin);
+            assert.equal(reply.status, 200, JSON.stringify(reply.body));
+            assert.deepEqual(JSON.parse(db.storedRule()), sent);
+        } finally { db.restore(); }
+    }
+});
+
+test('RSO incentive: last month\'s "Bill value from" travels with last month\'s rule - GET shows it for a month with nothing saved or with only a settings row, an admin\'s first save carries it into the month unchanged, and a rule stored without the key comes back without it (scripted database)', async () => {
+    const onMrp = billRule({ base: MRP, min_share_pct: 60 });
+    const lastMonth = { slabs: [slabRow('diamond', 1, 'own_target'), slabRow('kitty', 1, 'own_target')], settings: { ...SETTINGS_ROW, kitty_bill: onMrp } };
+    const importedRow = { settings: { ...SETTINGS_ROW, kitty_periods_count: 3, kitty_bill: billRule({ base: FINAL_PRICE }) } };
+
+    const copied = await readSeptember({ previous: lastMonth });
+    assert.deepEqual([copied.source, copied.kittyBill], ['last_month', onMrp]);
+    const followed = await readSeptember({ current: importedRow, previous: lastMonth });
+    assert.deepEqual([followed.source, followed.kittyBill], ['last_month', onMrp], 'last month\'s rule, not the one on the month\'s own settings row');
+    /* GET returns a rule as it is stored: no key is made up for a rule saved before the option existed. */
+    for (const stored of [billRule(), billRule({ base: FINAL_PRICE }), onMrp]) {
+        const saved = await readSeptember({ current: withRule(stored), previous: lastMonth });
+        assert.deepEqual([saved.source, saved.kittyBill, 'base' in saved.kittyBill], ['saved', stored, 'base' in stored]);
+    }
+
+    /* The admin's page sends back what GET showed, and last month's rule, its base included, is written into the month. */
+    for (const current of [{}, importedRow]) {
+        const db = incentiveDb({ current, previous: lastMonth });
+        try {
+            const reply = await saveSeptember(withBillRule(copied.kittyBill));
+            assert.equal(reply.status, 200, JSON.stringify(reply.body));
+            assert.deepEqual(JSON.parse(db.storedRule()), onMrp);
+            assert.equal(db.client().at(-1).sql, 'COMMIT');
+        } finally { db.restore(); }
     }
 });

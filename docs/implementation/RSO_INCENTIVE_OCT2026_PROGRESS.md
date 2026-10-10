@@ -1,10 +1,57 @@
 # RSO incentive ka naya plan (October 2026): kaam kahan tak pahuncha
 
-**Aakhri update:** 09-Oct-2026, 18:58 IST
+**Aakhri update:** 10-Oct-2026, 11:06 IST
 
-**Haalat: TAYAAR.** Code, saari jaanch aur documents poore ho gaye. Ab aap jab chahein `docs/deploy/PUBLISH_STEPS_2026-10-09.md` ke steps se publish kar sakte hain. AI ne koi commit, push ya publish nahi kiya hai.
+**Haalat: TAYAAR.** Teesra daur poora ho gaya: code, saari jaanch aur documents. Ab aap `docs/deploy/PUBLISH_STEPS_2026-10-10.md` ke steps se publish kar sakte hain. AI ne koi commit, push ya publish nahi kiya hai.
 
-**Time:** 18:58 par poora hua. (Pehle 6:00 kaha tha. 4:57 se 5:50 tak AI ki limit lag gayi thi aur kaam ruka raha, isliye ek ghanta aage gaya.)
+**Time:** 11:06 par poora hua (11:30 kaha tha). Beech me 9:00 se 9:22 tak internet gaya tha.
+
+## Teesra daur (10-Oct): "Kitty on bill" me option: MRPWITHTAX ya FINALSALEPRICEWITHTAX
+
+Aapne do asli bill aur report ki line dikha kar kaha: "MRPWITHTAX kar do", aur phir: "muje aap option dedo UI me he Finalsales pricewithtxa se krna h ya MRPWITHTAX se".
+
+Isliye "Kitty on bill" me ek naya khana bana hai, **"Bill value from"**, jisme Super admin chun sakta hai:
+
+- **MRP with tax**: discount se pehle ki rakam (report ka column MRPWITHTAX)
+- **Final price with tax**: discount ke baad ki rakam (report ka column FINALSALEPRICEWITHTAX)
+
+| Bill | Final sale price par | MRP par |
+|---|---|---|
+| Aapka draw wala bill (Draw discount 70,000) | milta hai, par 677% dikhta hai | milta hai, 87% dikhega |
+| Aapka doosra bill (SLS discount 3,150) | nahi milta | nahi milta |
+| Discount price ka ek-tihai se aadhe ke beech | mil jata hai | nahi milega |
+| Poora price discount me chala jaye (customer kuch na de) | chhoot jata hai | ginega |
+
+**Dhyan:** jo rule abhi Save hai wo publish ke baad bhi Final sale price par hi chalega, jab tak aap screen par "MRP with tax" chun kar Save nahi karte. Apne aap kuch nahi badlega.
+
+Baaki sab wahi: SLSDISC + DRAWDISC, ₹25 / ₹50 / ₹100 ki table, RSO me barabar batwara.
+
+Database me koi badlav nahi hai (MRPWITHTAX pehle se aata hai), isliye is baar ka publish chhota hoga.
+
+**Publish ke baad aapko ye karna hai (Super admin):** Set RSO Incentive → October 2026 → Edit → "Kitty on bill" me "Bill value from" = **MRP with tax** → Rule **On** → "Which rate a bill gets" ki teen line dekh lena → **Save incentive**.
+
+### Aakhri jaanch ke nateeje (laptop par, nakli data par; 10:53 se 11:04)
+
+| Jaanch | Nateeja |
+|---|---|
+| Server ke test | 1,612 paas, 0 fail. 297 test chale hi nahi (unhe laptop par test database chahiye); unme se is kaam wali 4 file alag tareeke se chalayi: wahi 5 purani kami, koi nayi nahi |
+| Web ke test | 941 me 941 paas |
+| Build | Theek |
+| Browser ke test | 7 me 7 screen paas |
+| Purane mahino ka hisaab purane code se | 16 me 16 barabar (1,113 check) |
+| Naye niyam (dono option) | 3,286 check paas. Ek check jaanch ki apni kami se chal nahi paya ("koi nayi table / column nahi"); wo baat code ke badlav padh kar alag se pakki ki |
+
+**Asli data par kuch nahi chala.** Asli data me se sirf aapke bheje do bill aur report ki ek line dekhi gayi hai.
+
+### Ek baat jo jaise hai waise rakhi hai (sirf jaankari)
+
+Agar koi piece **usi bill par bik kar usi bill par wapas** ho jaye aur wapsi wali line me MRP na likha ho, to "MRP with tax" par us bill ka hisaab galat ho sakta hai (₹25 se ₹100 ka fark). Asli data me aisi koi line abhi tak dekhi nahi gayi. Aisa bill dikhe to bata dijiye.
+
+---
+
+## Pehle ke do daur (09-Oct): publish ho chuke hain
+
+Ye dono daur 09-Oct ki shaam 18:58 par poore hue the aur aapne unhe publish kar diya hai.
 
 ## Kya bana (dono daur)
 

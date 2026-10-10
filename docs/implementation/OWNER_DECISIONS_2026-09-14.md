@@ -648,6 +648,8 @@ The check of the plan against the code found two things the code could not do, a
 
 **This batch has two rounds, both on 9-Oct-2026.** The first round is recorded first, as it stood when it was reported to the owner at 13:35 IST. The owner then answered questions 11 to 23, and that second round is recorded after row 13 below. Where the second round changed a first-round row, a note in that row says so, and the first-round wording is kept as the record. The second round was built the same afternoon; like the first, it is not published.
 
+**Added on 10-Oct-2026.** The paragraph above was written on 9-Oct-2026. The owner published both rounds that evening (commit `86e945a`). **A third round followed on the morning of 10-Oct-2026** and is recorded after the second round. It changes one thing: what the bill value of "Kitty on bill" is measured on. Rows D3 and D4 carry a note that says so, and their first-round wording is kept as the record. Row D5 carries a note about something seen on the live screen the same morning, which is not a decision. The third round is built and, as this is written, not published.
+
 **The questions asked and the owner's answers, in order.** The answers are copied from the session record as they stand, spelling included.
 
 | # | Asked | The owner's answer |
@@ -667,9 +669,9 @@ The check of the plan against the code found two things the code could not do, a
 |---|---|
 | D1. What picks the Diamond / Antique slab | **The showroom's share** (answer 1): the showroom's Diamond sale ÷ the showroom's total sale, and the same for Antique. Both are actual sales of the month, not targets. The slab's % is still paid on the RSO's own Diamond / Antique sale. In such a month the RSO's own Diamond / Antique target plays no part in the slab. On Set RSO Incentive it is the choice **"Slab picked by"** on the Diamond and Antique cards: "RSO's own target %" (the old rule, and the default) or "Showroom share %". |
 | D2. From which month | **October 2026** (answer 4). September and earlier months stay on the old rule. No date is written in the code: each month follows what was saved for that month, and a month that never chose the new options is worked out as before. **Second round:** for a month whose own plan was never saved, see D11. |
-| D3. What the Kitty amount and the bill value are | Both come from the sales data (the owner: the "Tag Wise Sales Details (HO)" report) and are added up over every line of one bill (INVNO), because one INVNO can hold more than one MasterCat. **Kitty amount = SLS discount + Draw discount** (`slsdisc` + `drawdisc`). **Bill value = final sale price with tax.** |
-| D4. When a bill qualifies | **When the Kitty amount is half of the bill value or more** (answers 2, 5 and 7). The half (50%) is a value on the screen. The owner's example: bill number 1015 of ₹1,00,000 with three items, Gold Plain ₹20,000, Diamond ₹40,000 and Antique ₹40,000. Half of the bill is ₹50,000. If the Diamond item has SLS discount ₹1,000 and Draw discount ₹5,000, the Kitty amount is ₹6,000: no incentive. If the Diamond item has SLS discount ₹1,000 and the Antique item has Draw discount ₹60,000, the Kitty amount is ₹61,000, more than ₹50,000: the bill earns the incentive. |
-| D5. How much, and the mixed-bill table | **One flat amount for each qualifying bill**, by the main category on it: Gold Plain ₹25, Antique ₹50, Diamond ₹100. For a bill with more than one main category the owner gave this table (answer 7): Gold Plain + Diamond = Gold Plain; Diamond + Antique = Diamond; Gold Plain + Antique = Antique; Gold Plain + Diamond + Antique = Antique. The owner said the table may change later (Gold Plain + Diamond may have to become Diamond), so every row is a choice on the screen, and the three amounts are values on the screen. |
+| D3. What the Kitty amount and the bill value are | Both come from the sales data (the owner: the "Tag Wise Sales Details (HO)" report) and are added up over every line of one bill (INVNO), because one INVNO can hold more than one MasterCat. **Kitty amount = SLS discount + Draw discount** (`slsdisc` + `drawdisc`). **Bill value = final sale price with tax.** **Third round (10-Oct-2026):** the bill value is now a choice on the screen for each month, the bill's MRP with tax or its final sale price with tax (D22). The Kitty amount is unchanged. A rule saved before the choice existed stays on the final sale price (B13). |
+| D4. When a bill qualifies | **When the Kitty amount is half of the bill value or more** (answers 2, 5 and 7). The half (50%) is a value on the screen. The owner's example: bill number 1015 of ₹1,00,000 with three items, Gold Plain ₹20,000, Diamond ₹40,000 and Antique ₹40,000. Half of the bill is ₹50,000. If the Diamond item has SLS discount ₹1,000 and Draw discount ₹5,000, the Kitty amount is ₹6,000: no incentive. If the Diamond item has SLS discount ₹1,000 and the Antique item has Draw discount ₹60,000, the Kitty amount is ₹61,000, more than ₹50,000: the bill earns the incentive. **Third round (10-Oct-2026):** "the bill value" in this row is the value chosen in D22. This example was given on the final sale price. On "MRP with tax" the same bill is measured against its MRP, which is higher by the discount, so it needs more Kitty to qualify. |
+| D5. How much, and the mixed-bill table | **One flat amount for each qualifying bill**, by the main category on it: Gold Plain ₹25, Antique ₹50, Diamond ₹100. For a bill with more than one main category the owner gave this table (answer 7): Gold Plain + Diamond = Gold Plain; Diamond + Antique = Diamond; Gold Plain + Antique = Antique; Gold Plain + Diamond + Antique = Antique. The owner said the table may change later (Gold Plain + Diamond may have to become Diamond), so every row is a choice on the screen, and the three amounts are values on the screen. **Third round (10-Oct-2026):** on the live screen three rows of this table were saved differently from what is written here. It is recorded in the third round as an observation, not as a decision; what is saved on the screen is what is paid. |
 | D6. Others items | **Not counted** (answer 8). The rate is decided by Gold Plain, Diamond and Antique only: Diamond + Others = Diamond, and a bill of Others alone = ₹25. It stays a setting on the screen ("Others items": "Not counted" or "Count as Gold Plain"). |
 | D7. Split bills | **Ignored** (answer 3). The plan's line "all bold communication incentives  considering when bill is not splitting" is not applied by the code: a split bill is not detected, and each bill number is judged on its own. |
 | D8. Scorecard | **Like the rest of the incentive** (answer 6). The per-bill amount is inside the RSO's incentive and is multiplied by the scorecard payout %, like Kitty, Diamond and Collection. |
@@ -788,6 +790,99 @@ The owner was asked to write an example if something else was meant (for instanc
 - **Rows 3, 4, 5, 6, 12 and 13**, unchanged.
 - **Whether the owner meant something else by the 14:30 question** (no reply on record).
 
-The owner did not allow a query on real data and explained the data instead (answer 7). So it was not checked whether the SLS discount and Draw discount columns are filled on the real sale lines, how a return line carries its signs, how many bills qualify, or how often one bill carries more than one RSO. If those columns are empty in the real data, every RSO's Kitty on bill line will read "no qualifying bill".
+### Third round of the twenty-seventh batch (10-Oct-2026, morning)
 
-Nothing in this batch was checked on real data, and nothing was deployed by the AI.
+The owner committed the first two rounds as `86e945a` and published them on the evening of 9-Oct-2026. The next morning the owner looked at real bills and wrote the five messages below. Each came with a screenshot, and what the screenshot showed is written under the message. The messages are copied from the session record as they stand, spelling included. As this is written (10-Oct-2026), the third round is built and not published.
+
+**Message 1. A bill on which nothing was paid, and the owner's question.**
+
+```
+yaha apne kuch nhi kiya ye kitty bill schemen ak kyoki mene apko kya bola tha  "FINALSALEPRICEWITHTAX" me jo value h usko FINALSALEPRICEWITHTAX/2 kro jo value aa rhi h wo ye krne pr us value se agar slsdisc+Drawdisc jo jodne pr jo value aa rhi h or jodi value badi ya equal h to rso ko pese denge
+
+--------------------
+Example:
+FINALSALEPRICEWITHTAX: 1000000
+slsdisc:400000
+drawdisc:300000
+
+1000000/2:= 500000
+SLSDISC+DRAWDISC: 400000+300000: 700000
+
+500000 se badi value h 700000 to usko 50,100,25 as per cat hum pesa denge agar 500000 se kam pr nhi dete.
+
+--------------------------------------
+ab mera main sawal ye h ki finalsalespricewithtax discount ko hta k bnata h to muje lgta h ki hame "MRPWITHTAX"/2 krke krna chiaye na ki FINALSALEPRICEWITHOUTTAX/2
+aap kya bolte ho
+```
+
+(In English: you did nothing here in this Kitty bill scheme. What I had told you was: take the value in "FINALSALEPRICEWITHTAX" and halve it; if slsdisc + Drawdisc added together is bigger than or equal to that half, we pay the RSO. Example: FINALSALEPRICEWITHTAX 10,00,000, slsdisc 4,00,000, drawdisc 3,00,000. Half is 5,00,000, and the two discounts add up to 7,00,000, which is bigger, so we pay 50, 100 or 25 by category; below 5,00,000 we do not pay. Now my main question: FINALSALEPRICEWITHTAX is made after the discount is taken off, so I think we should work on "MRPWITHTAX"/2 and not on FINALSALEPRICEWITHOUTTAX/2. What do you say? The owner wrote FINALSALEPRICEWITHOUTTAX in that last line and FINALSALEPRICEWITHTAX everywhere else.)
+
+The screenshot was a printed invoice: one piece, 22-KT finger ring gents, price 80,879.00, discount 3,150.00, value after discount 77,729.00, GST 2,332.00, net 80,061.00. Its summary read "SLS Discount 3150.00", "Total Discount Value 3150.00", "Net Invoice Value 80061.00". Payment: mode CN, Doc. No. 75522, Ref. SLS-1488, 80,061.00. By: MINAKSHEE-157.
+
+**What the AI answered to message 1. It was wrong, and it was withdrawn after message 3.** It said that measuring against MRP would only make the rule stricter; that "a discount never reaches 50% of a bill", so the rule would pay almost nobody; and that the Kitty amount should perhaps be the scheme money paid on the bill (the CN) instead of the discount. It asked the owner whether the Kitty amount on this bill is 3,150 or 80,061.
+
+**Message 2. The owner's second bill.** **"iske bare me kya bolge fir kyoki yaha discount diya to bill value km ho gyi"** (then what will you say about this one, because here a discount was given, so the bill value went down).
+
+The screenshot was a printed invoice: one piece, 22-KT finger ring ladies, price 80,035.00, "Scheme Discount (Rs.)" 70,000.00, product value 10,035.00, GST 301.00, net 10,336.00. Its summary read "Loyalty Discount 70000.00", "Total Discount Value 70000.00", "Value After Discount 10035.00", "Net Invoice Value 10336.00". Payment: Cash 336.00, and CN, Doc. No. 74704, Ref. SLS-74704, 10,000.00. By: RAHUL-159.
+
+**Message 3. The report row of that second bill.** **"ye dekho"** (look at this).
+
+The screenshot was the HO report in Excel, one row: a column ending "…SC" 0, LOYALTYDISC 0, DRAWDISC 70000, DISCVOUCHER 0, TOTALDISCOUNT 70000, TAXAMOUNT 301, MRPWITHOUTTAX 80034.85, MRPWITHTAX 80335.85, FINALSALEPRICEWITHOUTTAX 10035, FINALSALEPRICEWITHTAX 10336.
+
+What this row settled. It is the only production row anyone on this work has seen.
+
+- The 70,000 is in **DRAWDISC**, which the rule already counts. The printed invoice calls it "Loyalty Discount"; that is only the print's label.
+- MRPWITHTAX = MRPWITHOUTTAX + TAXAMOUNT (80,034.85 + 301): the tax actually charged, not 3% of the MRP.
+- The final sale price is the MRP less the discount (80,034.85 − 70,000 ≈ 10,035).
+
+**What the AI answered to message 3.** The owner is right and the first answer was wrong; the idea of counting the payment on the bill was withdrawn. On the two bills both ways of measuring give the same result: the first bill does not qualify and the second does. But measured against the final sale price the second bill reads 677%, and a discount of one third of the price already passes 50%. Measured against MRP it reads 87%, and the discount must really be half. The AI said it would use MRPWITHTAX, as the owner said. **The owner was told what measuring against MRP does:**
+
+1. A bill whose discount is between one third and one half of the price no longer qualifies.
+2. The owner's own example in message 1 no longer qualifies either: a final price of 10,00,000 with discounts of 7,00,000 means an MRP of 17,00,000, and the discount is 41% of it.
+3. A bill whose whole price went into the discount (final sale price 0) is dropped today and will count.
+4. MRPWITHTAX includes the tax actually charged. On the second bill half of it is 40,168, against 40,017 without the tax: a small difference.
+
+**Message 4. The go-ahead.** **"kar do"** (do it), sent with a picture of the report's column header MRPWITHTAX.
+
+**Message 5. A few minutes later, when the work had just started.** **"muje aap option dedo UI me he Finalsales pricewithtxa se krna h ya MRPWITHTAX se"** (give me the option in the UI itself: whether to do it on FINALSALEPRICEWITHTAX or on MRPWITHTAX). The work that had started on "MRP for every month, fixed in the code" was stopped within minutes, before any file was changed, and started again on the option.
+
+| Topic | Decision |
+|---|---|
+| D22. What the 50% of Kitty on bill is measured against | **An option on the screen** (messages 4 and 5): the bill's **MRP with tax** (the report's column MRPWITHTAX) or its **final sale price with tax** (FINALSALEPRICEWITHTAX). It is saved for each month with the rest of the Kitty on bill rule. Like the rest of the rule it is for the Super admin only: that follows from D9, where the owner chose the whole Kitty on bill section, and was not asked again. Everything else about the rule stays: the Kitty amount (SLS discount + Draw discount), the 50% on the screen, the three amounts, the mixed-bill table, the Others setting, the equal sharing between the bill's RSOs, and the scorecard. On Set RSO Incentive it is the field **"Bill value from"** in the Kitty on bill section, card "Rule and amounts", directly after "Min Kitty share %", with the choices "MRP with tax" and "Final price with tax". D3's "Bill value = final sale price with tax" is now one of the two choices. |
+
+**Decided by the builder in the third round, without asking.** None of them is an owner decision, and no answer to them is on record.
+
+| Topic | What was built |
+|---|---|
+| B13. A rule that is already saved | It keeps being paid on the final sale price until a Super admin chooses "MRP with tax" on the screen and saves. A rule saved before this version says nothing about the bill value, and such a rule is read as "final sale price with tax", which is how every one of them has been paid. Nothing is converted at the publish; the choice is written into the rule the next time the rule is saved. On the screen such a rule shows "Final price with tax". Why: a new version must not move a saved month by itself. |
+| B14. A month that has no rule at all | For a Super admin the screen pre-fills "MRP with tax", the owner's "MRPWITHTAX kar do", with the other October values and the rule Off. It is a pre-fill only: nothing is saved until the Super admin saves, an untouched pre-fill is still saved as "no rule", and the payout never reads it. |
+| B15. What a line counts for on "MRP with tax" | The greater of two amounts of the line, its MRP with tax and its final sale price with tax, each taken without its sign. It counts in the direction the line counts on the final sale price: against the bill when the line is a return or its price is negative, for the bill otherwise. So a line with no MRP (blank or 0) counts exactly what it counts on the final sale price, and a returned piece takes its value back out as before. Why: MRP with tax is the price before discounts, so on a real line it is never below the final sale price. A line whose MRP is missing, 0 or below its final sale price is a gap in the data. Read as it stands, it would shrink the bill and let the bill qualify too easily, so such a line counts at its final sale price. On every normal line this changes nothing. |
+| B16. The bill's categories and sellers follow the choice | On "MRP with tax" the main categories on a bill (a category whose lines add up to more than 0) and its sellers (an emp code whose lines add up to more than 0) are read on the MRP values too. Why: so that a piece whose whole price went into the discount (final sale price 0) still has its category and its RSO. On the final sale price that bill has a value of 0, no category and no seller, and it is dropped. |
+| B17. What the payout carries | An RSO's Kitty on bill figures carry `base: "mrp_with_tax"` only in a month whose rule is on MRP. Each listed bill's value is then its value on MRP, and its % is the Kitty share of that. In a month on the final sale price, and in every month paid before this version, the figures are exactly as they were, with nothing added. Why: old months and finalized records must not change, and the Incentive (₹) page words its lines from this ("... or more of the MRP", "MRP ₹80,336 · Kitty ₹70,000 (87.13%)"). |
+| B18. A page that was opened before this version | It does not know the option and sends the rule without it. Its save is refused with "Load the saved configuration before saving." (422 `CONFIG_NOT_LOADED`), for every role and with nothing written, when the rule the month is running on (its own, or last month's while the month follows last month's plan) is on MRP. Otherwise that save would put the month back on the final sale price with nobody having chosen it. When that rule is on the final sale price, the same save is accepted. |
+| B19. A rule sent without the choice | It is read as "final sale price with tax" and stored with that written out (`base: "final_price_with_tax"`), so a rule is complete from its next save on. A choice that is sent must be one of the two; anything else is refused before anything is written (400, field `base`: "Kitty on bill: Bill value from must be final_price_with_tax or mrp_with_tax."). An Admin's save still keeps the stored rule exactly as it is (D9): the choice is neither added to it nor changed, and an Admin who sends a different choice gets "Only a Super admin can change the Kitty on bill rule." (403). |
+| B20. The names of the two choices | "MRP with tax" and "Final price with tax". The screen was first built with the report's column names in the choices: "MRP with tax (MRPWITHTAX)" and "Final sale price with tax (FINALSALEPRICEWITHTAX)". The longer one is about 291 px wide, and by the builder's measurement the closed field on a phone would cut it with "…" (no browser had been started). So the lead shortened both and gave the field one short help line: "MRP: before discounts. Final: after." The two column names are named once, in the help "How Kitty on bill works". The field is one ordinary cell of its card, like the card's other fields. |
+
+**Seen the same morning on the live screen. It is an observation, not a decision.** The owner sent the live "Kitty on bill" section and asked **"yaha kya kru?"** (what do I do here?). It showed the rule Off with its values saved (50%, ₹25 / ₹50 / ₹100, Others not counted), and three rows of "Which rate a bill gets" that differ from the table the owner dictated on 9-Oct-2026 (answer 7, D5):
+
+| Items on the bill | Paid as, on the live screen (10-Oct-2026) | Paid as, dictated on 9-Oct-2026 |
+|---|---|---|
+| Diamond + Antique | Antique · ₹50 | Diamond |
+| Gold Plain + Antique | Gold Plain · ₹25 | Antique |
+| Gold Plain + Diamond + Antique | Gold Plain · ₹25 | Antique |
+
+The owner was shown the three rows and told that what is saved on the screen is what is paid. It is a screen setting and the owner's to choose. No reply about it is on record, and by the owner's answer of 9-Oct-2026 (V6) a value set on a screen is not asked about.
+
+**A question the owner asked the same morning. It is not a decision.** The owner sent the RSO targets Excel template (columns Emp Code, RSO Name, Branch Code, Salary, Sale x, Diamond x, Antique/PJWS x, Kitty x, Collection (Rs), Kitty Periods; Kitty x 6 and Kitty Periods 3 filled, the rest blank) and asked: **"ab code me kuch change mt krna bs ye btao ki ye rso ka target tamplate h yaha oct ka target kese dalu diamond or antique ka"** (do not change anything in the code now, just tell me: this is the RSO target template, how do I enter October's Diamond and Antique target here?). The answer given: under "Showroom share %" nothing is entered there for Diamond or Antique; those two columns stay blank, and the ladder goes on Set RSO Incentive.
+
+**Still open after the third round.**
+
+- **The builder's decisions B13 to B20.** No owner answer to them is on record.
+- **Real data.** The one report row and the two printed invoices above are all that was seen. How a return line carries its MRP and its discounts in the real data is not known, and neither is whether MRPWITHTAX is filled on every real sale line. A line without it counts at its final sale price (B15).
+- **A piece sold and returned on the same bill, on "MRP with tax" (found by this round's review; left as built by the lead, not asked).** Each line is valued on its own columns. If a return line does not carry the piece's MRP, the return takes back only its final sale price, so the bill keeps the piece's discount as value. With no discount on the return line such a bill can still be paid its flat amount for a piece that came back; with the discount repeated on it, a bill that should qualify on its other pieces can fall below 50%. On "Final price with tax" neither happens. No real return line has been seen, and a sales return may be a separate document in the POS and never share a bill number with the sale. One real return line should be looked at before a month that has such bills is relied on; that needs the owner's yes for a read of the data.
+- **The three rows of "Which rate a bill gets"** on the live screen are the owner's to set.
+- **Everything listed as still open after the second round** stays open.
+
+The owner did not allow a query on real data and explained the data instead (answer 7). So it was not checked whether the SLS discount and Draw discount columns are filled on the real sale lines, how a return line carries its signs, how many bills qualify, or how often one bill carries more than one RSO. If those columns are empty in the real data, every RSO's Kitty on bill line will read "no qualifying bill". **Third round (10-Oct-2026):** the owner sent two printed invoices and one row of the HO report (above). That row shows DRAWDISC 70000 and MRPWITHTAX 80335.85 for one bill, in the report. The app's own sale lines were still not read, and the other points of this paragraph are still not checked.
+
+Nothing in this batch was checked on real data, and nothing was deployed by the AI. **Third round (10-Oct-2026):** the two printed invoices and the one report row are the only real figures seen in this batch; the owner sent them, and no query was run. The owner published the first two rounds on the evening of 9-Oct-2026 (commit `86e945a`). The third round is not published as this is written.

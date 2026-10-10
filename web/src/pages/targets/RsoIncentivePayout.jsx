@@ -128,14 +128,20 @@ const ShowroomsWorked = ({ row }) => {
 };
 
 /* "Kitty on bill" (owner 9-Oct-2026): a flat amount for each sale bill whose
-   Kitty (SLS + Draw discount) is the month's set share of the bill value or
-   more, shared equally between the RSOs who sold on the bill. An RSO's part
+   Kitty (SLS + Draw discount) is the month's set share or more of the bill's
+   value, shared equally between the RSOs who sold on the bill. An RSO's part
    can carry paise (₹25 between two is ₹12.50 each), so this card prints what
    the RSO earned to the paisa (payoutPartRs); in the whole rupees every
    other head is shown in, each half of that bill would read ₹13. The bills
    are listed on demand, in the periods block's own rows, and the rows are
    built only while the list is open: one RSO can carry 100 bills and every
-   payout row on the page stays mounted. */
+   payout row on the page stays mounted.
+   Owner 10-Oct-2026: the month's rule says which value the share is measured
+   against, the bill's MRP with tax or its final sale price with tax. The
+   head names it (base 'mrp_with_tax'; no key on the final sale price), and
+   the summary line and each bill row are worded from the head
+   (payoutBillSummary, payoutBillList), so a % is never read against the
+   wrong price. */
 const KittyBillLine = ({ label, h, rowOpen }) => {
   const [open, setOpen] = useState(false);
   const listId = useId();
