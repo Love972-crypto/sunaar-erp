@@ -24,9 +24,11 @@
    of 1d and 2b (owner 10-Oct-2026: "Bill value from", the bill's MRP with
    tax or its final sale price with tax), those of 9a and 9b (owner
    10-Oct-2026 midday: Kitty on bill by upsell, the bill's invoice amount
-   against the SLS amount paid on it), and those of 10a and 10b (owner
+   against the SLS amount paid on it), those of 10a and 10b (owner
    10-Oct-2026 afternoon: the same rule as an upsell %, and a bill as one
-   showroom code + bill number). */
+   showroom code + bill number), and those of 1e and 2c (owner 16-Oct-2026:
+   a negative Kitty cycle carries to the next cycle, "No cut, carry to next
+   cycle"). */
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -35,10 +37,10 @@ import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import * as XLSX from 'xlsx';
 import { pool } from '../src/config/db.js';
-import { getIncentive, getScoring, saveStore, saveRso, saveIncentive, saveScoring, saveStaffIncentive } from '../src/controllers/targets.controller.js';
+import { getIncentive, getScoring, saveStore, saveRso, saveIncentive, saveScoring, saveStaffIncentive, unfinalizeIncentive as undoFinalize } from '../src/controllers/targets.controller.js';
 import {
     clearScoreOverride, computeIncentive, computeStaffPayout, copyScheme, finalizeIncentive, getRsoGrid, getScoreOverrides, getScoringConfig,
-    importRsoTemplate, loadIncentivePayout, saveScoreOverride,
+    importRsoTemplate, loadIncentivePayout, saveScoreOverride, finalizeStaffPayout, loadStaffPayout, setLock,
 } from '../src/services/targets.service.js';
 import { computePeriodWindows } from '../src/services/kitty.service.js';
 import { requireDisposableUrl } from './helpers/disposableDatabase.js';
@@ -48,8 +50,8 @@ const serviceUrl = new URL('../src/services/targets.service.js', import.meta.url
 const require = createRequire(serviceUrl);
 const source = (await fs.readFile(serviceUrl, 'utf8')).replace(/^(import[^\n]+from )'([^']+)'/gm,
     (_, prefix, specifier) => `${prefix}'${specifier.startsWith('.') ? new URL(specifier, serviceUrl).href : pathToFileURL(require.resolve(specifier)).href}'`);
-const service = await import(`data:text/javascript;base64,${Buffer.from(`${source}\nexport { kittyPeriodWindows, pooledShowrooms, showroomMean, scoredTotal, showroomShare, kittyBillClass, kittyBillShares, kittyBillHead, slabBasisOf, validateRsoIncentivePayload };`).toString('base64')}`);
-const { kittyPeriodWindows, pooledShowrooms, showroomMean, scoredTotal, showroomShare, kittyBillClass, kittyBillShares, kittyBillHead, slabBasisOf, validateRsoIncentivePayload } = service;
+const service = await import(`data:text/javascript;base64,${Buffer.from(`${source}\nexport { kittyPeriodWindows, pooledShowrooms, showroomMean, scoredTotal, showroomShare, kittyBillClass, kittyBillShares, kittyBillHead, slabBasisOf, validateRsoIncentivePayload, kittyCarryWindows };`).toString('base64')}`);
+const { kittyPeriodWindows, pooledShowrooms, showroomMean, scoredTotal, showroomShare, kittyBillClass, kittyBillShares, kittyBillHead, slabBasisOf, validateRsoIncentivePayload, kittyCarryWindows } = service;
 
 /* ═════════════════ 1. The Kitty period splitter, both copies ═════════════════
    targets.service.js and kitty.service.js each hold one, and their own comments
@@ -383,6 +385,116 @@ test('the Kitty on bill head names its base only in a month whose rule is on MRP
     assert.deepEqual(Object.keys(kittyBillHead(many, OCT_BILL_RULE)), [...RELEASED_KEYS, 'list_more']);
 });
 
+/* ═════ 1e. Owner 16-Oct-2026: a negative Kitty cycle carries to the next cycle ═════
+   The owner's image, two tables, "only RSO". Salary 20,000, Kitty target
+   1,20,000 in 3 cycles of 40,000. Table 1 is today: a month on 'fixed_pct'
+   cuts a negative cycle its "Deduct % of negative" (10%), -200 and -400
+   against a third cycle paid 300, so the month is -300. Table 2 is the third
+   "Negative cut basis", "No cut, carry to next cycle" ('carry_next_period'):
+   a negative cycle pays 0, is cut nothing, and its Final Value is carried into
+   the next cycle as "Old Cycle Premature", so the third cycle is paid on
+   10,000 - 6,000 = 4,000 at 3% = 120. The owner's two answers of the same
+   day: the slab is picked by "New Value ÷ Target", exactly as today (25% and
+   30% here, not the image's Final ÷ Target), and a negative left after the
+   last cycle is "Mahine ke saath khatam": dropped, never carried into next
+   month. kittyCarryWindows is the walk; the engine hands it the windows,
+   their targets and the month's gate shift (2c runs it through the engine). */
+
+const CARRY_LADDER = [{ threshold_pct: 0, rate: 3, rate_type: 'pct' }, { threshold_pct: 100, rate: 5, rate_type: 'pct' }];   // 25% and 30% are on 3%
+const OCT_THIRDS = kittyPeriodWindows('2026-10-01', 3);
+/** The October windows with a 40,000 target each and [New Value, NET] per window. */
+const carryWindows = (data, target = 40000) => OCT_THIRDS.map((w, i) => ({ no: w.no, from: w.start, to: w.end, days: w.days, target, gross: data[i][0], net: data[i][1] }));
+/* New Value and NET (New Value - Current Cycle PreMature) of the owner's three cycles. */
+const OWNER_CYCLES = [[10000, -2000], [12000, -4000], [10000, 10000]];
+const carryRow = (no, over) => ({ no, from: OCT_THIRDS[no - 1].start, to: OCT_THIRDS[no - 1].end, days: OCT_THIRDS[no - 1].days, target: 40000, negative_cut: 0, ...over });
+
+test('carry: the owner\'s Table 2 - carried in 0, -2,000 and -6,000, Final Value -2,000, -6,000 and 4,000, paid 0, 0 and 120 at the 3% slab its New Value ÷ Target picks; nothing cut and nothing dropped', () => {
+    const walk = kittyCarryWindows(carryWindows(OWNER_CYCLES), CARRY_LADDER);
+    assert.deepEqual(walk.periods, [
+        carryRow(1, { actual: 10000, net_value: -2000, achievement_pct: 25, slab_rate: null, pay: 0, carry_in: 0, premature: 12000, final_value: -2000, total: 0 }),
+        carryRow(2, { actual: 12000, net_value: -4000, achievement_pct: 30, slab_rate: null, pay: 0, carry_in: -2000, premature: 16000, final_value: -6000, total: 0 }),
+        carryRow(3, { actual: 10000, net_value: 10000, achievement_pct: 25, slab_rate: 3, pay: 120, carry_in: -6000, premature: 0, final_value: 4000, total: 120 }),
+    ]);
+    /* The sums the head is built from: Σ New Value, Σ window NET (what the month table must reconcile to), Σ pay. */
+    assert.deepEqual([walk.gross, walk.net, walk.pay, walk.dropped], [32000, 4000, 120, 0]);
+    /* The carry starts at 0 on every call: a second RSO, or the same one again, never inherits the first one's. */
+    assert.deepEqual(kittyCarryWindows(carryWindows(OWNER_CYCLES), CARRY_LADDER), walk);
+    assert.equal(kittyCarryWindows(carryWindows([[0, -9000], [0, 0], [0, 0]]), CARRY_LADDER).dropped, -9000);
+    assert.equal(kittyCarryWindows(carryWindows(OWNER_CYCLES), CARRY_LADDER).periods[0].carry_in, 0);
+});
+
+test('carry: the slab is New Value ÷ Target even when the Final Value is small - 40,000 of 40,000 is 100% and the 5% slab, paid on the 10,000 left after the 30,000 carried in', () => {
+    const walk = kittyCarryWindows(carryWindows([[0, -30000], [40000, 40000], [0, 0]]), CARRY_LADDER);
+    assert.deepEqual(walk.periods.map((p) => [p.achievement_pct, p.carry_in, p.final_value, p.slab_rate, p.pay]), [
+        [0, 0, -30000, null, 0],
+        [100, -30000, 10000, 5, 500],      // on Final ÷ Target (25%) it would be 3% = 300
+        [0, 0, 0, 3, 0],                   // nothing carried in; a Final Value of 0 pays 0
+    ]);
+    assert.deepEqual([walk.pay, walk.dropped], [500, 0]);
+});
+
+test('carry: positive, negative, then positive but short - the first cycle is paid, the second carried, the third still negative after the carry pays 0, and the -2,000 left when the month ends is dropped', () => {
+    const walk = kittyCarryWindows(carryWindows([[10000, 10000], [5000, -5000], [3000, 3000]]), CARRY_LADDER);
+    assert.deepEqual(walk.periods.map((p) => [p.carry_in, p.final_value, p.slab_rate, p.pay, p.negative_cut, p.total]), [
+        [0, 10000, 3, 300, 0, 300],
+        [0, -5000, null, 0, 0, 0],
+        [-5000, -2000, null, 0, 0, 0],
+    ]);
+    assert.deepEqual([walk.pay, walk.dropped], [300, -2000], 'paid 300, and -2,000 is not carried into next month');
+});
+
+test('carry: a Final Value of exactly 0 pays 0 and carries nothing - the next cycle starts from 0', () => {
+    const walk = kittyCarryWindows(carryWindows([[0, -2000], [2000, 2000], [1000, 1000]]), CARRY_LADDER);
+    assert.deepEqual(walk.periods.map((p) => [p.carry_in, p.final_value, p.slab_rate, p.pay]), [
+        [0, -2000, null, 0],
+        [-2000, 0, 3, 0],
+        [0, 1000, 3, 30],
+    ]);
+    assert.deepEqual([walk.pay, walk.dropped], [30, 0]);
+});
+
+/* Real NETs are paise. The carry is never rounded on the way (a chain rounded
+   to the rupee would carry -1,000 and -1,200 and pay 114.00 below), and
+   negative or not is read on the paise a window shows, never on the float sum. */
+test('carry: the chain runs on paise - -1,000.40 then -200.35 are carried in as -1,000.40 and -1,200.75, and the third cycle is paid 3% of 5,000 - 1,200.75 = 3,799.25, 113.98', () => {
+    const walk = kittyCarryWindows(carryWindows([[2000, -1000.40], [800, -200.35], [5000, 5000]]), CARRY_LADDER);
+    assert.deepEqual(walk.periods.map((p) => [p.carry_in, p.premature, p.final_value, p.slab_rate, p.pay, p.total]), [
+        [0, 3000.4, -1000.4, null, 0, 0],
+        [-1000.4, 1000.35, -1200.75, null, 0, 0],
+        [-1200.75, 0, 3799.25, 3, 113.98, 113.98],
+    ]);
+    assert.deepEqual([Math.round(walk.pay * 100) / 100, walk.dropped], [113.98, 0]);
+});
+
+test('carry: a Final Value that is 0 to the paisa is a 0 - -100.10, -750.45 and +850.55 sum to about -1e-13 as floats, and that cycle is paid at its 3% slab (0), carries nothing and drops nothing, exactly like the exact 0 of -1,000.10, -200.20 and +1,200.30', () => {
+    for (const [nets, carriedIn] of [[[-100.10, -750.45, 850.55], -850.55], [[-1000.10, -200.20, 1200.30], -1200.3]]) {
+        const walk = kittyCarryWindows(carryWindows(nets.map((net) => [Math.max(0, net), net])), CARRY_LADDER);
+        const third = walk.periods[2];
+        assert.deepEqual([third.carry_in, third.final_value, third.slab_rate, third.pay, third.total], [carriedIn, 0, 3, 0, 0], `${nets}`);
+        assert.ok(Object.is(third.final_value, 0), `${nets}: the Final Value reads 0, never -0`);
+        assert.deepEqual([walk.pay, walk.dropped], [0, 0], `${nets}: nothing paid, nothing left to drop`);
+    }
+});
+
+test('carry: the month\'s gate shift moves every PAID cycle as today - one slab down takes 100% from 5% to 3%, one up takes 25% to 5% and never past the top rung; a negative cycle has no slab to move', () => {
+    const data = [[40000, 40000], [0, -1000], [40000, 3000]];
+    const rates = (shift) => kittyCarryWindows(carryWindows(data), CARRY_LADDER, shift).periods.map((p) => [p.slab_rate, p.pay]);
+    assert.deepEqual(rates(), [[5, 2000], [null, 0], [5, 100]]);
+    assert.deepEqual(rates({ down: 1 }), [[3, 1200], [null, 0], [3, 60]], 'the third cycle is paid on 3,000 - 1,000 = 2,000 at the demoted 3%');
+    assert.deepEqual(rates({ down: 3 }), [[3, 1200], [null, 0], [3, 60]], 'never below the floor rung');
+    assert.deepEqual(rates({ up: 2 }), [[5, 2000], [null, 0], [5, 100]], 'never past the top rung');
+    assert.deepEqual(kittyCarryWindows(carryWindows(OWNER_CYCLES), CARRY_LADDER, { up: 1 }).periods.map((p) => [p.slab_rate, p.pay]), [[null, 0], [null, 0], [5, 200]]);
+});
+
+test('carry: the slab pick is the K >= 2 one - below the lowest threshold the lowest rung still applies, a negative rate pays 0, a window with no target is 0%, and no ladder pays nothing', () => {
+    const ladder = [{ threshold_pct: 10, rate: 1 }, { threshold_pct: 50, rate: 2 }];
+    assert.deepEqual(kittyCarryWindows(carryWindows([[1000, 1000], [0, 0], [0, 0]]), ladder).periods[0].slab_rate, 1, '2.5% is under 10%, and the K >= 2 branch pays its lowest rung');
+    assert.deepEqual(kittyCarryWindows(carryWindows([[1000, 1000], [0, 0], [0, 0]]), [{ threshold_pct: 0, rate: -2 }]).periods[0], carryRow(1,
+        { actual: 1000, net_value: 1000, achievement_pct: 2.5, slab_rate: 0, pay: 0, carry_in: 0, premature: 0, final_value: 1000, total: 0 }));
+    assert.deepEqual(kittyCarryWindows(carryWindows([[1000, 1000], [0, 0], [0, 0]], 0), ladder).periods[0].achievement_pct, 0);
+    assert.deepEqual(kittyCarryWindows(carryWindows([[1000, 1000], [0, -500], [600, 600]]), []).periods.map((p) => [p.slab_rate, p.pay, p.final_value]), [[0, 0, 1000], [null, 0, -500], [0, 0, 100]]);
+});
+
 /* ═══════════════════ 2. The payout maths, on real rows ═══════════════════ */
 
 const disposable = await requireDisposableUrl('RSO_INCENTIVE_MATH_TEST_URL',
@@ -553,6 +665,11 @@ const scriptedEngine = async (fixture, fn = () => service.computeIncentive({ mon
         if (/DISTINCT ON \(q\.emp\)/.test(text)) return answer(fixture.primary);
         if (/OVER \(PARTITION BY q\.emp\)/.test(text)) return answer(fixture.spread);
         if (/slsdisc/.test(text)) return answer(fixture.bills);
+        /* Kitty (2c): the month table's NET and New Value, the stored windows and each RSO's window figures. */
+        if (/SUM\(net_value_total\)[\s\S]*FROM kitty\.monthly_performance WHERE period_month = \$1 AND rso_key IS NOT NULL GROUP BY rso_key/.test(text)) return answer(fixture.kittyNet);
+        if (/SUM\(new_value_total\)[\s\S]*FROM kitty\.monthly_performance\s+WHERE period_month = \$1\s+GROUP BY rso_key, _branch_id/.test(text)) return answer(fixture.kittyGross);
+        if (/FROM kitty\.period_performance WHERE period_month = \$1 AND period_no > 0 GROUP BY period_no/.test(text)) return answer(fixture.kittyWindows);
+        if (/FROM kitty\.period_performance\s+WHERE period_month = \$1 AND period_no > 0 AND rso_key IS NOT NULL/.test(text)) return answer(fixture.kittyPeriods);
         return answer();
     };
     console.warn = () => {};
@@ -1096,6 +1213,119 @@ test('ENGINE: a month whose own plan is not saved is worked out on last month\'s
     assert.deepEqual(withoutBillBase(inherited.payout), before.payout);
 });
 
+/* ═════ 2c. Owner 16-Oct-2026 (see 1e): "No cut, carry to next cycle" through computeIncentive, on the scripted pool ═════
+   One October in three cycles with a Kitty target of 1,20,000 for everyone
+   and the 3% / 5% ladder of 1e, read on each of the three bases. 401 has the
+   owner's three cycles; 402 a 30,000 negative under a full 100% cycle; 403
+   positive, negative, then positive but short; 404 the shape of 1e's gate
+   test in showroom 2, which made 70% of its sale target, so the month's gate
+   takes every Kitty window of theirs one slab down; 405 nothing but a -9,000.
+   A month on 'fixed_pct' or 'prev_period_slab' must give exactly the head it
+   gave before this day, so those are asserted key for key. */
+const KITTY_RSOS = Object.freeze({
+    401: [1, OWNER_CYCLES],
+    402: [1, [[0, -30000], [40000, 40000], [0, 0]]],
+    403: [1, [[10000, 10000], [5000, -5000], [3000, 3000]]],
+    404: [2, [[40000, 40000], [0, -1000], [40000, 3000]]],
+    405: [1, [[0, -9000], [0, 0], [0, 0]]],
+});
+/** The month on `basis` with K = `periods`; `stale` leaves the windows unstored, so the engine reads the month table instead. */
+const kittyFixture = (basis, { periods = 3, stale = false, rsos = KITTY_RSOS } = {}) => ({
+    month: '2026-10',
+    slabs: CARRY_LADDER.map((slab, index) => ({ head_slug: 'kitty', tier: index + 1, threshold_pct: slab.threshold_pct.toFixed(8), rate: slab.rate.toFixed(8), rate_type: 'pct', basis: 'own_target' })),
+    gates: [{ head_slug: 'kitty', gate_metric: 'store_total_sale', gate_category: null, threshold_pct: '80.00000000', slabs_down: 1, direction: 'down' }],
+    settings: { kitty_periods_count: periods, kitty_negative_basis: basis, kitty_negative_deduct_pct: '10.00000000' },
+    salaries: Object.entries(rsos).map(([code, [branch]]) => salaryRow(code, branch)),
+    rsoTargets: Object.keys(rsos).map((code) => ({ rso_key: `E:${code}`, head_slug: 'kitty', method: 'absolute', multiple: null, param: '120000.0000', resolved_value: '120000.00' })),
+    storeSale: [{ branch_id: 1, sale: 10000000, diamond: 0, antique: 0 }, { branch_id: 2, sale: 7000000, diamond: 0, antique: 0 }],
+    storeTargets: [1, 2].map((branch) => ({ branch_id: branch, head_slug: 'sale', resolved_value: '10000000.00' })),
+    kittyWindows: stale ? [] : OCT_THIRDS.map((w) => ({ period_no: w.no, s: w.start, e: w.end, n: Object.keys(rsos).length })),
+    kittyPeriods: Object.entries(rsos).flatMap(([code, [, data]]) => data.map(([gross, net], i) => ({ rso_key: `E:${code}`, period_no: i + 1, gross, net }))),
+    kittyNet: Object.entries(rsos).map(([code, [, data]]) => ({ rso_key: `E:${code}`, v: data.reduce((sum, d) => sum + d[1], 0) })),
+    kittyGross: Object.entries(rsos).map(([code, [branch, data]]) => ({ rso_key: `E:${code}`, _branch_id: branch, v: data.reduce((sum, d) => sum + d[0], 0) })),
+});
+const KITTY_GATED = { slab_down: 1, gates: ['store_total_sale < 80%'] };
+/** An achievement % as the engine rounds it, to one decimal. */
+const round1Pct = (a, t) => Math.round((a / t) * 100 * 10) / 10;
+/** A Kitty window as every month before 16-Oct-2026 has it. */
+const oldWindow = (no, [gross, net], rate, pay, cut, extra = {}) => ({ no, from: OCT_THIRDS[no - 1].start, to: OCT_THIRDS[no - 1].end, days: OCT_THIRDS[no - 1].days,
+    target: 40000, actual: gross, net_value: net, achievement_pct: round1Pct(gross, 40000), slab_rate: rate, pay, negative_cut: cut, ...extra, total: pay - cut });
+const OLD_KITTY_KEYS = ['target', 'actual', 'net_value', 'achievement_pct', 'slab_down', 'gates', 'pay', 'negative_cut', 'total', 'periods_count', 'periods'];
+const OLD_WINDOW_KEYS = ['no', 'from', 'to', 'days', 'target', 'actual', 'net_value', 'achievement_pct', 'slab_rate', 'pay', 'negative_cut', 'total'];
+
+test('ENGINE: "No cut, carry to next cycle" - the owner\'s Table 2 is paid 120, a carried 30,000 under a 100% cycle 500 at 5%, positive-negative-short 300 with -2,000 dropped, the gated showroom 1,260, a lone -9,000 nothing; no cut anywhere, and the head says which basis', async () => {
+    const { by } = await scriptedEngine(kittyFixture('carry_next_period'));
+    const head = (over) => ({ target: 120000, slab_down: 0, gates: [], negative_cut: 0, negative_basis: 'carry_next_period', carry_dropped: 0, periods_count: 3, ...over });
+    assert.deepEqual(by.get('E:401').heads.kitty, head({ actual: 32000, net_value: 4000, achievement_pct: 26.7, pay: 120, total: 120, periods: [
+        carryRow(1, { actual: 10000, net_value: -2000, achievement_pct: 25, slab_rate: null, pay: 0, carry_in: 0, premature: 12000, final_value: -2000, total: 0 }),
+        carryRow(2, { actual: 12000, net_value: -4000, achievement_pct: 30, slab_rate: null, pay: 0, carry_in: -2000, premature: 16000, final_value: -6000, total: 0 }),
+        carryRow(3, { actual: 10000, net_value: 10000, achievement_pct: 25, slab_rate: 3, pay: 120, carry_in: -6000, premature: 0, final_value: 4000, total: 120 }),
+    ] }));
+    const summary = (code) => {
+        const k = by.get(`E:${code}`).heads.kitty;
+        return [k.periods.map((p) => [p.carry_in, p.final_value, p.slab_rate, p.pay]), k.pay, k.negative_cut, k.total, k.carry_dropped, k.slab_down];
+    };
+    assert.deepEqual(summary(402), [[[0, -30000, null, 0], [-30000, 10000, 5, 500], [0, 0, 3, 0]], 500, 0, 500, 0, 0]);
+    assert.deepEqual(summary(403), [[[0, 10000, 3, 300], [0, -5000, null, 0], [-5000, -2000, null, 0]], 300, 0, 300, -2000, 0]);
+    assert.deepEqual(summary(404), [[[0, 40000, 3, 1200], [0, -1000, null, 0], [-1000, 2000, 3, 60]], 1260, 0, 1260, 0, 1]);
+    assert.deepEqual(by.get('E:404').heads.kitty.gates, KITTY_GATED.gates);
+    assert.deepEqual(summary(405), [[[0, -9000, null, 0], [-9000, -9000, null, 0], [-9000, -9000, null, 0]], 0, 0, 0, -9000, 0]);
+    /* The head is the row's whole base incentive here, and the window NETs add up to the month table's, so no reconcile note. */
+    assert.deepEqual([401, 402, 403, 404, 405].map((code) => by.get(`E:${code}`).base_incentive), [120, 500, 300, 1260, 0]);
+    for (const code of [401, 402, 403, 404, 405]) assert.equal('reconcile' in by.get(`E:${code}`).heads.kitty, false, `${code}: Σ window NET is the month NET`);
+});
+
+test('ENGINE: the same month on "fixed_pct" and on "prev_period_slab" is paid exactly as before - the owner\'s Table 1 is -300 (300 paid, 600 cut), key for key the head every earlier month has, and the carry reads nothing more', async () => {
+    const fixedRun = await scriptedEngine(kittyFixture('fixed_pct'));
+    const fixed = fixedRun.by;
+    const cut = (rate) => ({ cut_rate: rate });
+    assert.deepEqual(fixed.get('E:401').heads.kitty, { target: 120000, actual: 32000, net_value: 4000, achievement_pct: 26.7, slab_down: 0, gates: [],
+        pay: 300, negative_cut: 600, total: -300, periods_count: 3, periods: [
+            oldWindow(1, OWNER_CYCLES[0], null, 0, 200, cut(10)),
+            oldWindow(2, OWNER_CYCLES[1], null, 0, 400, cut(10)),
+            oldWindow(3, OWNER_CYCLES[2], 3, 300, 0),
+        ] });
+    assert.deepEqual([401, 402, 403, 404, 405].map((code) => fixed.get(`E:${code}`).heads.kitty.total), [-300, -1000, -110, 1190, -900]);
+    const prev = (await scriptedEngine(kittyFixture('prev_period_slab'))).by;
+    /* Nothing paid before 401's negative cycles, so the fixed 10% is the fallback and the month is -300 again. 403 and 404 are
+       cut at the 3% their first cycle was paid: 5,000 x 3% = 150 and 1,000 x 3% = 30, naming cycle 1. */
+    assert.deepEqual(prev.get('E:401').heads.kitty, fixed.get('E:401').heads.kitty);
+    assert.deepEqual([401, 402, 403, 404, 405].map((code) => prev.get(`E:${code}`).heads.kitty.total), [-300, -1000, 240, 1260, -900]);
+    assert.deepEqual(prev.get('E:403').heads.kitty.periods[1], oldWindow(2, [5000, -5000], null, 0, 150, { cut_rate: 3, cut_from_period: 1 }));
+    for (const [label, run] of [['fixed_pct', fixed], ['prev_period_slab', prev]]) {
+        for (const code of [401, 402, 403, 404, 405]) {
+            const k = run.get(`E:${code}`).heads.kitty;
+            assert.deepEqual(Object.keys(k).filter((key) => !['slab_up'].includes(key)), OLD_KITTY_KEYS, `${label} ${code}: the head as released`);
+            for (const p of k.periods) assert.deepEqual(Object.keys(p).filter((key) => !['cut_rate', 'cut_from_period'].includes(key)), OLD_WINDOW_KEYS, `${label} ${code}: window ${p.no} as released`);
+        }
+    }
+    /* What is read does not depend on the basis: the carry is worked out on the figures every basis reads. */
+    const carryRun = await scriptedEngine(kittyFixture('carry_next_period'));
+    const again = await scriptedEngine(kittyFixture('fixed_pct'));
+    assert.deepEqual([...carryRun.statements].sort(), [...again.statements].sort());
+    assert.equal(carryRun.statements.filter((sql) => /kitty\.period_performance/.test(sql)).length, 2);
+});
+
+test('ENGINE: with K = 1, or K = 3 whose windows are not stored yet, a month on "No cut, carry to next cycle" pays a negative month 0 with no cut and a positive one exactly as before, and says which basis', async () => {
+    const monthly = { 401: [1, [[32000, 4000]]], 402: [1, [[10000, -2000]]] };
+    const carry = (await scriptedEngine(kittyFixture('carry_next_period', { periods: 1, rsos: monthly }))).by;
+    const fixed = (await scriptedEngine(kittyFixture('fixed_pct', { periods: 1, rsos: monthly }))).by;
+    const head = (over) => ({ target: 120000, slab_down: 0, gates: [], ...over });
+    assert.deepEqual(fixed.get('E:401').heads.kitty, head({ actual: 32000, net_value: 4000, achievement_pct: 26.7, pay: 120, negative_cut: 0, total: 120 }));
+    assert.deepEqual(carry.get('E:401').heads.kitty, { ...fixed.get('E:401').heads.kitty, negative_basis: 'carry_next_period' }, 'a positive month is paid as before');
+    assert.deepEqual(fixed.get('E:402').heads.kitty, head({ actual: 10000, net_value: -2000, achievement_pct: 8.3, pay: 0, negative_cut: 200, total: -200 }));
+    assert.deepEqual(carry.get('E:402').heads.kitty, head({ actual: 10000, net_value: -2000, achievement_pct: 8.3, pay: 0, negative_cut: 0, total: 0, negative_basis: 'carry_next_period' }));
+    assert.deepEqual([carry.get('E:402').base_incentive, fixed.get('E:402').base_incentive], [0, -200]);
+
+    /* K = 3 with no window stored: the monthly fallback, flagged, on the month table's figures. 405's -9,000 is not cut. */
+    const stale = (await scriptedEngine(kittyFixture('carry_next_period', { stale: true }))).by;
+    const staleFixed = (await scriptedEngine(kittyFixture('fixed_pct', { stale: true }))).by;
+    assert.deepEqual(stale.get('E:405').heads.kitty, head({ actual: 0, net_value: -9000, achievement_pct: 0, pay: 0, negative_cut: 0, total: 0, negative_basis: 'carry_next_period', periods_stale: true }));
+    assert.deepEqual(staleFixed.get('E:405').heads.kitty, head({ actual: 0, net_value: -9000, achievement_pct: 0, pay: 0, negative_cut: 900, total: -900, periods_stale: true }));
+    assert.deepEqual(stale.get('E:404').heads.kitty, { ...staleFixed.get('E:404').heads.kitty, negative_basis: 'carry_next_period' });
+    assert.deepEqual([stale.get('E:404').heads.kitty.slab_down, stale.get('E:404').heads.kitty.total], [1, 1260], '42,000 x the gated 3%');
+});
+
 test('PG: the highest slab met is paid, below the lowest threshold pays nothing, a down-gate drops exactly one slab and a gate whose metric has no target does not apply', { skip }, async () => {
     const month = '2001-07';
     await ok(saveStore, { body: { month, rows: [{ branch_id: 1, head_slug: 'sale', method: 'absolute', param: 1000000 }] } });
@@ -1401,6 +1631,52 @@ test('PG: with K=3 the window targets sum to the month exactly, and a negative w
     assert.equal(c.total, -100);
 
     assert.equal(payout.grandTotal, 10 + 50 - 100);
+});
+
+test('PG: a month on "No cut, carry to next cycle" is stored, read back and paid as the owner\'s Table 2 - 120, the windows carrying -2,000 and -6,000 - and finalized as computed; the same three cycles in a month on "fixed_pct" are the owner\'s Table 1, -300', { skip }, async () => {
+    /* Owner 16-Oct-2026 (1e, 2c): salary 20,000, Kitty target 1,20,000 in three cycles of 40,000. Two 31-day months, so the
+       cycles are the image's Day 1-10, 11-20 and 21-31; one RSO each, as the basis belongs to the month. */
+    const CARRY = '2007-10', FIXED = '2007-12';
+    for (const [month, basis, code] of [[CARRY, 'carry_next_period', 501], [FIXED, 'fixed_pct', 502]]) {
+        await ok(saveRso, { body: { month, rows: [
+            { emp_code: String(code), rso_name: `Synthetic RSO ${code}`, branch_id: 1, salary: 20000, heads: [{ head_slug: 'kitty', method: 'absolute', param: 120000 }] },
+        ] } });
+        await incentive(month, { settings: { kitty_periods_count: 3, kitty_negative_basis: basis, kitty_negative_deduct_pct: 10 }, slabs: { kitty: CARRY_LADDER } });
+        await neutralScoring(month);
+        for (const w of kittyPeriodWindows(`${month}-01`, 3)) await kittyPeriod(month, w.no, w.start, w.end, code, 1, ...OWNER_CYCLES[w.no - 1]);
+        await kittyMonth(month, code, 1, 32000, 4000);
+    }
+
+    /* Stored and read back as saved, through the three-value CHECK; the Deduct % is kept for a switch back. A value
+       the save would never write is refused by the column itself. */
+    const config = await ok(getIncentive, { query: { month: CARRY } });
+    assert.deepEqual([config.source, config.settings.kitty_negative_basis, Number(config.settings.kitty_negative_deduct_pct)], ['saved', 'carry_next_period', 10]);
+    await assert.rejects(pool.query(`UPDATE targets.incentive_settings SET kitty_negative_basis = 'carry_over'
+        WHERE scheme_id = (SELECT id FROM targets.schemes WHERE period_month = $1::date)`, [`${CARRY}-01`]), { code: '23514' });
+
+    const carry = (await withEngines(() => computeIncentive({ month: CARRY, user: admin }))).rows.find((r) => r.rso_key === 'E:501');
+    const W = kittyPeriodWindows(`${CARRY}-01`, 3);
+    const at = (no, over) => ({ no, from: W[no - 1].start, to: W[no - 1].end, days: W[no - 1].days, target: 40000, negative_cut: 0, ...over });
+    assert.deepEqual(carry.heads.kitty, { target: 120000, actual: 32000, net_value: 4000, achievement_pct: 26.7, slab_down: 0, gates: [],
+        pay: 120, negative_cut: 0, total: 120, negative_basis: 'carry_next_period', carry_dropped: 0, periods_count: 3, periods: [
+            at(1, { actual: 10000, net_value: -2000, achievement_pct: 25, slab_rate: null, pay: 0, carry_in: 0, premature: 12000, final_value: -2000, total: 0 }),
+            at(2, { actual: 12000, net_value: -4000, achievement_pct: 30, slab_rate: null, pay: 0, carry_in: -2000, premature: 16000, final_value: -6000, total: 0 }),
+            at(3, { actual: 10000, net_value: 10000, achievement_pct: 25, slab_rate: 3, pay: 120, carry_in: -6000, premature: 0, final_value: 4000, total: 120 }),
+        ] });
+    assert.deepEqual([carry.base_incentive, carry.total], [120, 120], 'the neutral scorecard pays 100%');
+    headsReconcile(carry, 'E:501');
+
+    /* The month-end snapshot stores the head whole, carry figures and all, and the saved payout shows it as stored. */
+    await withEngines(() => finalizeIncentive({ month: CARRY, user: admin, reason: 'Synthetic finalize', sourceRef: 'test' }));
+    const snapshot = await loadIncentivePayout({ month: CARRY, user: admin });
+    assert.equal(snapshot.finalized, true);
+    assert.deepEqual(snapshot.rows.find((r) => r.rso_key === 'E:501').heads.kitty, carry.heads.kitty);
+
+    /* Table 1: -2,000 and -4,000 are cut 10%, 200 and 400, against 10,000 x 3% = 300. A negative incentive is recovered in full. */
+    const fixed = (await withEngines(() => computeIncentive({ month: FIXED, user: admin }))).rows.find((r) => r.rso_key === 'E:502');
+    assert.deepEqual(fixed.heads.kitty.periods.map((p) => [p.slab_rate, p.pay, p.negative_cut, p.cut_rate ?? null, p.total]), [[null, 0, 200, 10, -200], [null, 0, 400, 10, -400], [3, 300, 0, null, 300]]);
+    assert.deepEqual([fixed.heads.kitty.pay, fixed.heads.kitty.negative_cut, fixed.heads.kitty.total, fixed.total], [300, 600, -300, -300]);
+    assert.equal(['negative_basis', 'carry_dropped'].some((key) => key in fixed.heads.kitty), false, 'a fixed_pct month has the head as released');
 });
 
 /* ═════════ 3. Owner decision 24-Sep-2026: "Sort slabs by threshold on save" ═════════
@@ -3635,4 +3911,205 @@ test('PG: by upsell % the test is made on the sums of a bill\'s payment rows, ex
     assert.deepEqual(keyed(lowest.head(301))['P10@A'], paid('P10', 'A', 10336, 10000, 3.25, 'gold_plain', 'gold_plain', 25));
     assert.deepEqual(Object.keys(keyed(lowest.head(301))).sort(), [...IN_A, ...IN_CHK, 'P02@A', 'P03@A', 'P07@A', 'P10@A'].sort());
     assert.deepEqual(Object.keys(keyed(lowest.head(302))), ['P14@A']);
+});
+
+/* ═════════ 11. Owner 16-Oct-2026: a Super admin undoes a finalize ═════════
+   "galti se finaliz ho gya oct ka showroom manager ka to ab wo live nhi
+   calculate kr paa rha h": October's Showroom Manager payout was finalized
+   by mistake and a finalized month is read from its snapshot only. The undo
+   removes ONE class's snapshot of ONE month (reason required, Super admin
+   only) and records it as 'unfinalize' with the removed snapshot as its
+   before-state. Here through the real tables and the real audit CHECK: the
+   other classes, the plan and the month lock stay as they were, the month
+   reads live again, and its next Finalize is a first one. */
+const AUDIT_MIGRATION = new URL('../db/migrations/2026_09_20_entity_change_events.sql', import.meta.url);
+const configEvents = async (schemeId) => (await pool.query(
+    `SELECT action, reason, source_ref, actor_role, before_state, after_state FROM audit.entity_change_events
+      WHERE entity_type = 'incentive_config' AND entity_id = $1 ORDER BY id`, [schemeId])).rows;
+const staffSnapshot = async (schemeId, staffClass) => ({
+    run: (await pool.query('SELECT finalized_at, finalized_by, grand_total::text AS grand_total FROM targets.staff_payout_runs WHERE scheme_id=$1 AND staff_class=$2',
+        [schemeId, staffClass])).rows[0] ?? null,
+    rows: (await pool.query('SELECT subject_key, total::text AS total FROM targets.staff_payouts WHERE scheme_id=$1 AND staff_class=$2 ORDER BY subject_key',
+        [schemeId, staffClass])).rows,
+});
+const rsoSnapshot = async (schemeId) => ({
+    settings: (await pool.query('SELECT * FROM targets.incentive_settings WHERE scheme_id=$1', [schemeId])).rows,
+    rows: (await pool.query('SELECT rso_key, total::text AS total FROM targets.incentive_payouts WHERE scheme_id=$1 ORDER BY rso_key', [schemeId])).rows,
+});
+
+test('PG: undo finalize - a Super admin undoes the Showroom Manager finalize of a locked month: that class\'s snapshot and run go, the Floor Manager and RSO snapshots stay, the month reads live for the admin and the manager and finalizes again as a first finalize; the RSO undo clears the stamp and keeps the settings row and the plan; every undo is one "unfinalize" event holding the removed snapshot, and an audit CHECK from before it refuses the undo until the migration is re-run', { skip }, async () => {
+    const month = '2013-10';
+    const why = { reason: 'Finalized by mistake before the month closed' };
+    /* The Floor Manager roster also reads hr.staff, which the fixture above does not create; one Floor Manager on it. */
+    const schema = await fs.readFile(new URL('../db/schema.sql', import.meta.url), 'utf8');
+    await pool.query(schema.match(/CREATE TABLE IF NOT EXISTS hr\.staff \([\s\S]*?\n\);/)[0]);
+    await pool.query(`INSERT INTO hr.staff (emp_code, full_name, staff_role, branch_id) VALUES ('6190', 'Synthetic FM S', 'floor_manager', 1)`);
+    await ok(saveStore, { body: { month, rows: [1, 2].map((branch_id) => ({ branch_id, head_slug: 'sale', method: 'absolute', param: 100000 })) } });
+    await ok(saveRso, { body: { month, rows: [
+        { emp_code: '611', rso_name: 'Synthetic RSO 611', branch_id: 1, salary: 20000, heads: [{ head_slug: 'kitty', method: 'absolute', param: 120000 }] },
+    ] } });
+    await incentive(month, { slabs: { kitty: CARRY_LADDER } });
+    await ok(saveStaffIncentive, { query: { staff_class: 'store_manager' }, body: { month, config: { staff_class: 'store_manager',
+        slabs: { sale: [{ threshold_pct: 0, rate: 1000, rate_type: 'flat' }], diamond: [], antique: [], kitty: [] } } } });
+    await neutralScoring(month);
+    for (const branch of [1, 2]) await sale(branch, '2013-10-05', `SYNTH-61${branch}`, 'gold-plain', 25000);
+    await kittyMonth(month, 611, 1, 32000, 4000);   // 26.7% of 1,20,000 on gross: the 3% slab, paid on the net 4,000 = 120
+    const schemeId = (await pool.query('SELECT id FROM targets.schemes WHERE period_month = $1::date', [`${month}-01`])).rows[0].id;
+    await setLock(month, true, admin, { sourceRef: 'test' });   // finalize and its undo do not look at the month lock
+
+    for (const staffClass of ['store_manager', 'floor_manager']) await withEngines(() => finalizeStaffPayout({ month, staffClass, user: admin, sourceRef: 'test' }));
+    const rsoFinal = await withEngines(() => finalizeIncentive({ month, user: admin, sourceRef: 'test' }));
+    assert.deepEqual([rsoFinal.count, rsoFinal.grandTotal], [1, 120]);
+    const smFrozen = await staffSnapshot(schemeId, 'store_manager');
+    assert.deepEqual([smFrozen.run.grand_total, smFrozen.rows.length], ['2000.00', 2], 'two showroom managers, 1,000 each');
+    const fmFrozen = await staffSnapshot(schemeId, 'floor_manager');
+    assert.ok(fmFrozen.run, 'the Floor Manager class is finalized too');
+    const rsoFrozen = await rsoSnapshot(schemeId);
+    const planBefore = await ok(getIncentive, { query: { month } });
+    const smFinalizeEvent = (await configEvents(schemeId)).find((e) => e.action === 'finalize' && e.after_state.staff_class === 'store_manager');
+
+    /* An Admin, the class already undone, and a reason left out: refused, nothing written. */
+    const eventsAtStart = (await configEvents(schemeId)).length;
+    const byAdmin = await call(undoFinalize, { user: admin, body: { month, staff_class: 'store_manager', ...why } });
+    assert.deepEqual([byAdmin.status, byAdmin.body.code], [403, 'SUPER_ADMIN_ONLY']);
+    const noReason = await call(undoFinalize, { user: superAdmin, body: { month, staff_class: 'store_manager' } });
+    assert.deepEqual([noReason.status, noReason.body.code], [422, 'REASON_REQUIRED']);
+    assert.deepEqual(await staffSnapshot(schemeId, 'store_manager'), smFrozen);
+
+    /* The Showroom Manager undo. */
+    const undone = await ok(undoFinalize, { user: superAdmin, body: { month, staff_class: 'store_manager', ...why } });
+    assert.deepEqual(undone, { unfinalized: true, staff_class: 'store_manager', count: 2, grandTotal: 2000 });
+    assert.deepEqual(await staffSnapshot(schemeId, 'store_manager'), { run: null, rows: [] });
+    assert.deepEqual(await staffSnapshot(schemeId, 'floor_manager'), fmFrozen, 'the Floor Manager snapshot is untouched');
+    assert.deepEqual(await rsoSnapshot(schemeId), rsoFrozen, 'the RSO snapshot is untouched');
+    assert.equal((await pool.query('SELECT status FROM targets.schemes WHERE id=$1', [schemeId])).rows[0].status, 'locked', 'the month stays locked');
+    const events = await configEvents(schemeId);
+    assert.equal(events.length, eventsAtStart + 1, 'one event');
+    const undoEvent = events.at(-1);
+    assert.deepEqual([undoEvent.action, undoEvent.reason, undoEvent.source_ref, undoEvent.actor_role],
+        ['unfinalize', why.reason, 'POST /api/targets/incentive-unfinalize', 'super_admin']);
+    assert.deepEqual(undoEvent.before_state, smFinalizeEvent.after_state, 'the removed snapshot is exactly what the finalize stored, every row');
+    assert.deepEqual(undoEvent.after_state, { period_month: month, part: 'staff_payout_snapshot', staff_class: 'store_manager', run: null, payouts: [] });
+
+    /* Live again, for the admin and for the showroom manager themselves, with the figures the snapshot held. */
+    const live = await withEngines(() => loadStaffPayout({ month, staffClass: 'store_manager', user: admin }));
+    assert.deepEqual([live.finalized, live.finalized_at, live.grandTotal, live.rows.length], [false, null, 2000, 2]);
+    const own = await withEngines(() => loadStaffPayout({ month, staffClass: 'store_manager', user: { role: 'manager', branch_ids: [1], emp_code: '901' } }));
+    assert.deepEqual([own.finalized, own.rows.map((r) => r.emp_code)], [false, ['901']]);
+    assert.equal((await withEngines(() => loadStaffPayout({ month, staffClass: 'floor_manager', user: admin }))).finalized, true);
+    assert.equal((await loadIncentivePayout({ month, user: admin })).finalized, true);
+
+    /* Nothing left to undo. */
+    const again = await call(undoFinalize, { user: superAdmin, body: { month, staff_class: 'store_manager', ...why } });
+    assert.deepEqual([again.status, again.body], [409, { message: 'This month\'s Showroom Manager incentive is not finalized; there is nothing to undo.', code: 'NOT_FINALIZED' }]);
+    assert.equal((await configEvents(schemeId)).length, eventsAtStart + 1);
+
+    /* Finalize & Save again: a first finalize, from nothing. */
+    const refinal = await withEngines(() => finalizeStaffPayout({ month, staffClass: 'store_manager', user: admin, sourceRef: 'test' }));
+    assert.deepEqual([refinal.finalized, refinal.count, refinal.grandTotal], [true, 2, 2000]);
+    assert.deepEqual((await configEvents(schemeId)).at(-1).before_state, { period_month: month, part: 'staff_payout_snapshot', staff_class: 'store_manager', run: null, payouts: [] });
+    assert.equal((await withEngines(() => loadStaffPayout({ month, staffClass: 'store_manager', user: admin }))).finalized, true);
+
+    /* The RSO undo: no class named. The stamp is cleared and the rows go; the settings row and the plan stay. */
+    const rsoUndone = await ok(undoFinalize, { user: superAdmin, body: { month, ...why } });
+    assert.deepEqual(rsoUndone, { unfinalized: true, staff_class: 'rso', count: 1, grandTotal: 120 });
+    const rsoAfter = await rsoSnapshot(schemeId);
+    assert.equal(rsoAfter.settings.length, 1, 'the settings row is kept');
+    const { finalized_at: _at, finalized_by: _by, grand_total: _total, ...planSettings } = rsoFrozen.settings[0];
+    assert.deepEqual(rsoAfter.settings[0], { ...planSettings, finalized_at: null, finalized_by: null, grand_total: null });
+    assert.deepEqual(rsoAfter.rows, []);
+    assert.deepEqual(await ok(getIncentive, { query: { month } }), planBefore, 'the plan reads back exactly as before, config_version and all');
+    const rsoEvent = (await configEvents(schemeId)).at(-1);
+    assert.deepEqual([rsoEvent.action, rsoEvent.before_state.part, rsoEvent.before_state.run.grand_total, rsoEvent.before_state.payouts.map((p) => [p.rso_key, p.total])],
+        ['unfinalize', 'rso_payout_snapshot', '120.00', [['E:611', '120.00']]]);
+    assert.deepEqual(rsoEvent.after_state, { period_month: month, part: 'rso_payout_snapshot', run: null, payouts: [] });
+    const rsoLive = await withEngines(() => loadIncentivePayout({ month, user: admin }));
+    assert.deepEqual([rsoLive.finalized, rsoLive.finalized_at, rsoLive.grandTotal], [false, null, 120]);
+    const rsoAgain = await withEngines(() => finalizeIncentive({ month, user: admin, sourceRef: 'test' }));
+    assert.deepEqual([rsoAgain.grandTotal, rsoAgain.previousGrandTotal, rsoAgain.grandTotalChanged], [120, null, false], 'no previous total: a first finalize');
+    assert.deepEqual((await staffSnapshot(schemeId, 'floor_manager')), fmFrozen);
+
+    /* A database still on the audit CHECK from before 'unfinalize' (publish Step 5 not run): the undo is refused and
+       rolled back, the Floor Manager month stays finalized. NOT VALID keeps the events above out of the old check. */
+    await pool.query(`ALTER TABLE audit.entity_change_events DROP CONSTRAINT entity_change_events_action_check;
+        ALTER TABLE audit.entity_change_events ADD CONSTRAINT entity_change_events_action_check
+            CHECK (action IN ('create','update','delete','deactivate','lock','unlock','copy','finalize')) NOT VALID;`);
+    try {
+        const refused = await call(undoFinalize, { user: superAdmin, body: { month, staff_class: 'floor_manager', ...why } });
+        assert.deepEqual([refused.status, refused.body], [409, { code: 'ENTITY_AUDIT_NOT_CONFIGURED',
+            message: 'Undo finalize needs the database update of this release, which has not been applied yet. Nothing was changed: the month stays finalized.' }]);
+        assert.deepEqual(await staffSnapshot(schemeId, 'floor_manager'), fmFrozen, 'nothing was removed');
+    } finally {
+        await pool.query(await fs.readFile(AUDIT_MIGRATION, 'utf8'));   // the deploy's migration run widens the CHECK again
+    }
+    const check = (await pool.query(`SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname = 'entity_change_events_action_check'`)).rows;
+    assert.equal(check.length, 1);
+    assert.match(check[0].def, /'finalize'::text, 'unfinalize'::text/);
+    const fmUndone = await ok(undoFinalize, { user: superAdmin, body: { month, staff_class: 'floor_manager', ...why } });
+    assert.deepEqual([fmUndone.unfinalized, fmUndone.staff_class, fmUndone.count], [true, 'floor_manager', fmFrozen.rows.length]);
+    assert.deepEqual(await staffSnapshot(schemeId, 'floor_manager'), { run: null, rows: [] });
+    assert.equal((await withEngines(() => loadStaffPayout({ month, staffClass: 'store_manager', user: admin }))).finalized, true, 'the Showroom Manager re-finalize stays');
+});
+
+test('PG: undo finalize - an RSO month finalized with only a settings row (no plan of its own, as Finalize left it before 9-Oct-2026) keeps its snapshot until its plan is saved; a payout read that straddles an undo\'s commit gets the live payout, never a frozen ₹0', { skip }, async () => {
+    const month = '2014-03';
+    const why = { reason: 'Finalized by mistake before the month closed' };
+    await ok(saveStore, { body: { month, rows: [{ branch_id: 1, head_slug: 'sale', method: 'absolute', param: 100000 }] } });
+    await ok(saveRso, { body: { month, rows: [
+        { emp_code: '681', rso_name: 'Synthetic RSO 681', branch_id: 1, salary: 20000, heads: [{ head_slug: 'kitty', method: 'absolute', param: 120000 }] },
+    ] } });
+    const schemeId = (await pool.query('SELECT id FROM targets.schemes WHERE period_month = $1::date', [`${month}-01`])).rows[0].id;
+    await pool.query(`INSERT INTO targets.incentive_payouts (scheme_id, rso_key, emp_code, rso_name, branch_id, branch_code, total, breakdown)
+        VALUES ($1,'E:681','681','Synthetic RSO 681',1,'A',1500,'{}'::jsonb)`, [schemeId]);
+    await pool.query(`INSERT INTO targets.incentive_settings (scheme_id, finalized_at, finalized_by, grand_total) VALUES ($1, NOW(), 'admin@example.invalid', 1500)`, [schemeId]);
+    assert.equal((await ok(getIncentive, { query: { month } })).source, 'default', 'no plan of its own');
+    const frozen = await rsoSnapshot(schemeId);
+    const eventsAtStart = (await configEvents(schemeId)).length;
+
+    /* Finalize would refuse this month, so the undo does: the snapshot and its paid figures stay. */
+    const refused = await call(undoFinalize, { user: superAdmin, body: { month, ...why } });
+    assert.deepEqual([refused.status, refused.body], [409, { code: 'INCENTIVE_PLAN_NOT_SAVED',
+        message: 'Save this month\'s plan on Set RSO Incentive before undoing its finalize: without its own plan the month could not be finalized again. Nothing was changed: the month stays finalized.' }]);
+    assert.deepEqual(await rsoSnapshot(schemeId), frozen, 'nothing was removed');
+    assert.equal((await configEvents(schemeId)).length, eventsAtStart, 'no event');
+    const stillFrozen = await loadIncentivePayout({ month, user: admin });
+    assert.deepEqual([stillFrozen.finalized, stillFrozen.grandTotal], [true, 1500]);
+
+    /* With the month's own plan saved, the undo goes through and the month finalizes again. */
+    await incentive(month, { slabs: { kitty: CARRY_LADDER } });
+    assert.deepEqual(await ok(undoFinalize, { user: superAdmin, body: { month, ...why } }), { unfinalized: true, staff_class: 'rso', count: 1, grandTotal: 1500 });
+    assert.equal((await withEngines(() => loadIncentivePayout({ month, user: admin }))).finalized, false);
+    const refinal = await withEngines(() => finalizeIncentive({ month, user: admin, sourceRef: 'test' }));
+    assert.deepEqual([refinal.finalized, refinal.count], [true, 1], 'finalized again, the RSO\'s row in its snapshot');
+
+    /* The undo commits between the reader's stamp read and its rows read. */
+    await pool.query(`INSERT INTO targets.staff_payouts (scheme_id, staff_class, subject_key, emp_code, name, branch_id, branch_code, total, breakdown)
+        VALUES ($1,'store_manager','B:1','901','Synthetic manager',1,'A',1000,'{}'::jsonb)`, [schemeId]);
+    await pool.query(`INSERT INTO targets.staff_payout_runs (scheme_id, staff_class, finalized_at, finalized_by, grand_total) VALUES ($1,'store_manager',NOW(),'admin@example.invalid',1000)`, [schemeId]);
+    const straddled = async (load, body) => {
+        const query = pool.query;
+        let fired = false;
+        pool.query = async function interleaved(sql, ...rest) {
+            const out = await query.call(pool, sql, ...rest);
+            if (!fired && /^SELECT finalized_at FROM targets\.(staff_payout_runs|incentive_settings) WHERE/.test(String(sql))) {
+                fired = true;
+                const wrapped = pool.query;
+                pool.query = query;   // the undo runs on the real pool, and commits before the rows are read
+                try { await ok(undoFinalize, { user: superAdmin, body }); } finally { pool.query = wrapped; }
+            }
+            return out;
+        };
+        try {
+            const payout = await withEngines(load);
+            assert.ok(fired, 'the undo ran between the two reads');
+            return payout;
+        } finally { pool.query = query; }
+    };
+    const sm = await straddled(() => loadStaffPayout({ month, staffClass: 'store_manager', user: admin }), { month, staff_class: 'store_manager', ...why });
+    assert.deepEqual([sm.finalized, sm.finalized_at], [false, null], 'the Showroom Manager reader gets the live payout');
+    assert.ok(sm.computed_at);
+    assert.deepEqual(await staffSnapshot(schemeId, 'store_manager'), { run: null, rows: [] });
+    const rso = await straddled(() => loadIncentivePayout({ month, user: admin }), { month, ...why });
+    assert.deepEqual([rso.finalized, rso.finalized_at], [false, null], 'the RSO reader gets the live payout');
+    assert.deepEqual((await rsoSnapshot(schemeId)).rows, []);
 });

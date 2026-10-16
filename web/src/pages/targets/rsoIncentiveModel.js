@@ -15,6 +15,11 @@ const NUMBER_FIELDS = new Set(['threshold_pct', 'rate', 'tag_threshold', 'bonus_
    (showroom_share); and "Kitty on bill" pays a flat ₹ per qualifying sale
    bill, at one of three rates chosen by the items on the bill. */
 export const SLAB_BASIS_HEADS = ['diamond', 'antique'];
+/* How a negative Kitty cycle is treated, saved per month as
+   kitty_negative_basis: cut at the fixed %, cut at the previous paid
+   window's slab (31-Jul-2026), or no cut, carried to the next cycle (owner
+   16-Oct-2026). */
+export const KITTY_NEGATIVE_BASES = ['fixed_pct', 'prev_period_slab', 'carry_next_period'];
 /* The three rates, and the seven item mixes, in the order the screen lists them. */
 export const KITTY_BILL_CLASSES = ['gold_plain', 'antique', 'diamond'];
 export const KITTY_BILL_MIXES = ['gold_plain', 'diamond', 'antique', 'gold_plain+diamond', 'diamond+antique', 'gold_plain+antique', 'gold_plain+diamond+antique'];
@@ -221,7 +226,10 @@ export const seedRsoIncentive = (data, { billEditable = false } = {}) => {
     }
     const periods = Number(settings.kitty_periods_count);
     settings.kitty_periods_count = Number.isFinite(periods) && periods >= 1 ? Math.trunc(periods) : 1;
-    settings.kitty_negative_basis = settings.kitty_negative_basis === 'prev_period_slab' ? 'prev_period_slab' : 'fixed_pct';
+    /* Three bases the API stores; anything else is the default, fixed %. The
+       third, carry_next_period (owner 16-Oct-2026), cuts nothing: a negative
+       cycle carries to the next one. */
+    settings.kitty_negative_basis = KITTY_NEGATIVE_BASES.includes(settings.kitty_negative_basis) ? settings.kitty_negative_basis : 'fixed_pct';
     return {
         settings,
         slabs: Object.fromEntries(SLAB_KEYS.map((head) => [head, (data.slabs?.[head] || []).map((row) => ({ ...row }))])),
@@ -265,9 +273,13 @@ export const incentiveFingerprint = (config) => JSON.stringify(config, (key, val
  *  so the API finds the rule it holds. A draft that never held one of the two
  *  choices (slabBasis, kittyBill) does not send it: the API reads a missing
  *  key as "unchanged" and refuses the save where that would drop a saved
- *  choice, which a default sent from here would silently overwrite. */
+ *  choice, which a default sent from here would silently overwrite.
+ *  kittyNegativeBases tells the API this page knows "No cut, carry to next
+ *  cycle" (owner 16-Oct-2026): a page without it would show a carry month as
+ *  Fixed %, so the API refuses its save on such a month. */
 export const rsoIncentivePayload = (config, { billEditable = false } = {}) => {
     const { kittyBillLoaded, ...payload } = config;
+    payload.kittyNegativeBases = KITTY_NEGATIVE_BASES;
     if (config.slabBasis !== undefined) payload.slabBasis = seedSlabBasis(config.slabBasis);
     if (billEditable && config.kittyBill !== undefined) {
         const bill = kittyBillUpsellDraft(config.kittyBill);

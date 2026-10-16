@@ -374,7 +374,7 @@ mockModule('../src/services/targets.service.js', [
     'getIncentiveConfig', 'saveIncentiveConfig', 'getStaffIncentiveConfig', 'saveStaffIncentiveConfig',
     'getScoringConfig', 'saveScoringConfig', 'getScoreOverrides', 'saveScoreOverride', 'clearScoreOverride',
     'loadStaffPayout', 'loadIncentivePayout', 'finalizeStaffPayout',
-    'finalizeIncentive', 'specialTagsTemplateCsv', 'parseSpecialTags', 'buildStoreTemplate', 'buildRsoTemplate',
+    'finalizeIncentive', 'unfinalizeIncentive', 'unfinalizeStaffPayout', 'specialTagsTemplateCsv', 'parseSpecialTags', 'buildStoreTemplate', 'buildRsoTemplate',
     'importStoreTemplate', 'importRsoTemplate', 'copyScheme', 'setLock', 'clearTargets',
 ]);
 mockModule('../src/services/sales.service.js', [], {
@@ -496,6 +496,7 @@ const CASES = [
     ['targets', 'clearScoreOverride', TARGETS_FALLBACK, { body: { month: '2026-08', staff_class: 'rso', param_key: 'google_review', subject: '*' } }],
     ['targets', 'getIncentivePayout', TARGETS_FALLBACK, { query: { month: '2026-08' } }],
     ['targets', 'finalizeIncentive', TARGETS_FALLBACK, { body: { month: '2026-08' } }],
+    ['targets', 'unfinalizeIncentive', TARGETS_FALLBACK, { body: { month: '2026-08', staff_class: 'store_manager', reason: 'Synthetic reason' } }],
     ['targets', 'incentiveSpecialImport', TARGETS_FALLBACK, { file: { buffer: Buffer.from('synthetic') } }],
     ['targets', 'storeTemplate', TARGETS_FALLBACK],
     ['targets', 'rsoTemplate', TARGETS_FALLBACK, { query: { month: '2026-08' } }],
@@ -535,10 +536,10 @@ test('every catch-bearing handler in the SEC-10, targets and Kitty controllers i
             assert.ok(covered.has(key), `${key} has no error-exposure case`);
         }
     }
-    /* The second group is complete too: 33 targets exports, 10 Kitty exports. */
-    assert.equal(Object.keys(detailControllers.targets).length, 33);
+    /* The second group is complete too: 34 targets exports (undo finalize, owner 16-Oct-2026), 10 Kitty exports. */
+    assert.equal(Object.keys(detailControllers.targets).length, 34);
     assert.equal(Object.keys(detailControllers.kitty).length, 10);
-    assert.equal(CASES.filter(([controller]) => controller === 'targets').length, 32, 'every targets handler but the template');
+    assert.equal(CASES.filter(([controller]) => controller === 'targets').length, 33, 'every targets handler but the template');
     assert.equal(CASES.filter(([controller]) => controller === 'kitty').length, 9, 'every Kitty handler');
 });
 

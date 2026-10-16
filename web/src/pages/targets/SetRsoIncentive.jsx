@@ -67,13 +67,28 @@ const GATE_DIRECTIONS = [
 
 /* Negative kitty WINDOW ka cut kis rate par kate (owner 2026-07-31; periods ≥ 2
    par hi lagta hai). Fixed = purana flat %; Previous = jis pichle window me
-   actually paisa bana tha uska slab rate. */
+   actually paisa bana tha uska slab rate.
+   Carry (owner 16-Oct-2026, "only RSO"): koi cut nahi; negative cycle ₹0
+   deta hai aur uska negative agle cycle me "Old Cycle Premature" ban kar
+   ghatta hai. Aakhri cycle ka negative mahine ke saath khatam. */
 const NEG_BASIS = [
 { v: 'fixed_pct', label: 'Fixed % (below)' },
-{ v: 'prev_period_slab', label: "Previous period's slab %" }];
+{ v: 'prev_period_slab', label: "Previous period's slab %" },
+{ v: 'carry_next_period', label: 'No cut, carry to next cycle' }];
 /* The same choice as a summary-tile caption. Seven tiles share the row since
-   "Kitty on bill" joined them (9-Oct-2026), and the full label ended in "…". */
-const NEG_BASIS_SHORT = { fixed_pct: 'Fixed %', prev_period_slab: 'Previous slab %' };
+   "Kitty on bill" joined them (9-Oct-2026), and the full label ended in "…".
+   Under carry the tile reads "No cut" over "Carry forward": the saved Deduct %
+   beside a caption saying no cut read as a contradiction (16-Oct-2026); the %
+   itself still shows, as saved, in the card below. */
+const NEG_BASIS_SHORT = { fixed_pct: 'Fixed %', prev_period_slab: 'Previous slab %', carry_next_period: 'Carry forward' };
+/* The "Deduct % of negative" hint follows the basis. Under carry the % is
+   kept (a switch back finds it) but nothing is cut with it. One line each,
+   so the hint never pushes a neighbour (owner 24-Sep-2026). */
+const NEG_CUT_HELP = {
+  fixed_pct: '% of a negative kitty value',
+  prev_period_slab: 'Fallback only, when no earlier window paid',
+  carry_next_period: 'Not used: a negative cycle carries to the next'
+};
 
 /* Diamond and Antique only (owner 9-Oct-2026): what a slab threshold is a % of.
    Own target = the RSO's own sale ÷ own target, as always. Showroom share =
@@ -436,7 +451,7 @@ function RsoIncentiveEditor({ month, actorKey, onMonthChange }) {
     } finally {finish();}
     return true;
   };
-  const isPrevSlabBasis = cfg?.settings?.kitty_negative_basis === 'prev_period_slab';
+  const negCutHelp = NEG_CUT_HELP[cfg?.settings?.kitty_negative_basis] || NEG_CUT_HELP.fixed_pct;
   const sourceLabel = source === 'saved' ? null : source === 'last_month' ?
   `Pre-filled from ${prettyMonth(month)}'s previous month — review & Save` : 'Default template (owner spec) — review & Save';
 
@@ -558,7 +573,7 @@ function RsoIncentiveEditor({ month, actorKey, onMonthChange }) {
           label={`RSO incentive summary · ${prettyMonth(month)}`}
           items={[
           { key: 'periods', label: 'Kitty periods', value: isBlankValue(cfg.settings.kitty_periods_count) ? null : plainNumber(cfg.settings.kitty_periods_count), missing: isBlankValue(cfg.settings.kitty_periods_count) ? MISSING.target : undefined, caption: Number(cfg.settings.kitty_periods_count) > 1 ? 'windows a month' : 'whole month' },
-          { key: 'cut', label: 'Negative cut', value: isBlankValue(cfg.settings.kitty_negative_deduct_pct) ? null : pctText(cfg.settings.kitty_negative_deduct_pct), missing: isBlankValue(cfg.settings.kitty_negative_deduct_pct) ? MISSING.target : undefined, caption: NEG_BASIS_SHORT[cfg.settings.kitty_negative_basis] || NEG_BASIS_SHORT.fixed_pct },
+          { key: 'cut', label: 'Negative cut', value: cfg.settings.kitty_negative_basis === 'carry_next_period' ? 'No cut' : isBlankValue(cfg.settings.kitty_negative_deduct_pct) ? null : pctText(cfg.settings.kitty_negative_deduct_pct), missing: cfg.settings.kitty_negative_basis !== 'carry_next_period' && isBlankValue(cfg.settings.kitty_negative_deduct_pct) ? MISSING.target : undefined, caption: NEG_BASIS_SHORT[cfg.settings.kitty_negative_basis] || NEG_BASIS_SHORT.fixed_pct },
           { key: 'slabs', label: 'Slabs', value: String(slabCount), caption: `over ${SLAB_HEADS.length} heads` },
           { key: 'bonus', label: 'Tag bonuses', value: String(cfg.tagBonuses.length) },
           { key: 'gates', label: 'Gates', value: String(cfg.gates.length) },
@@ -600,7 +615,7 @@ function RsoIncentiveEditor({ month, actorKey, onMonthChange }) {
                     {editing ?
                   <div className="tgs-fields">
                         {selectField('Negative cut basis', cfg.settings.kitty_negative_basis || 'fixed_pct', NEG_BASIS.map((item) => ({ value: item.v, label: item.label })), (value) => setSetting({ kitty_negative_basis: value }))}
-                        {numberField('inc-negative-cut', 'Deduct % of negative', cfg.settings.kitty_negative_deduct_pct, (value) => setSetting({ kitty_negative_deduct_pct: value }), { min: 0, help: isPrevSlabBasis ? 'Fallback only, when no earlier window paid' : '% of a negative kitty value' })}
+                        {numberField('inc-negative-cut', 'Deduct % of negative', cfg.settings.kitty_negative_deduct_pct, (value) => setSetting({ kitty_negative_deduct_pct: value }), { min: 0, help: negCutHelp })}
                         {numberField('inc-periods', 'Kitty periods', cfg.settings.kitty_periods_count, (value) => setSetting({ kitty_periods_count: value }), { step: 1, min: 1, max: 10, help: '1 = whole month' })}
                       </div> :
                   <div className="tgs-fields">
@@ -626,6 +641,13 @@ function RsoIncentiveEditor({ month, actorKey, onMonthChange }) {
                       actually paid</strong> — e.g. 1–10 earned 8%, then 11–20 goes ₹−84,000 → cut = 8% (not the fixed %). A window that
                       paid ₹0 (no business) is skipped, and if no earlier window paid at all (e.g. 1–10 itself is negative) the fixed % above
                       is used. Same month only — no carry-over from the previous month. Needs periods ≥ 2.
+                      <br />
+                      <em>No cut, carry to next cycle</em> = nothing is cut and the Deduct % is not used. A window whose
+                      <strong> Final Value</strong> (New Value − PreMature + Old Cycle Premature) is negative pays ₹0, and that
+                      negative becomes the next window's <strong>Old Cycle Premature</strong>. A positive Final Value is paid at the
+                      slab its New Value ÷ window target reaches. E.g. 1–10 ends at ₹−2,000 → ₹0; 11–20 is ₹12,000 − ₹16,000 − ₹2,000
+                      = ₹−6,000 → ₹0; 21–31 is ₹10,000 − ₹0 − ₹6,000 = ₹4,000 → paid at its slab. A negative left after the last
+                      window ends with the month; the next month starts from 0. With 1 period a negative month pays ₹0, no cut.
                     </p></details>
                   </div>
                 </div>

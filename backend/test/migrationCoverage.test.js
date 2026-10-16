@@ -181,3 +181,22 @@ test('every ON CONFLICT target used against inventory.stock_snapshots is created
     assert.ok(targets.has(normalise('snapshot_date, _tag_id, _branch_id')),
         'the widened showroom-scoped stock key is the one the import writes against');
 });
+
+/* Owner 16-Oct-2026: "No cut, carry to next cycle" is a third value of
+ * targets.incentive_settings.kitty_negative_basis. A fresh build gets it from
+ * the inline CHECK in targets-schema.sql; an older database only from the
+ * widen, which needs the table that file creates, so it runs after it. */
+test('the Kitty negative-basis widen is registered after targets-schema.sql, guarded and transactional, and lists the same three values as a fresh build', () => {
+    const widen = 'migrations/2026_10_16_kitty_carry_next_period.sql';
+    assert.ok(files.indexOf('targets-schema.sql') >= 0, 'targets-schema.sql must be registered');
+    assert.ok(files.indexOf(widen) > files.indexOf('targets-schema.sql'), `${widen} must follow targets-schema.sql`);
+    const strip = (raw) => raw.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/--.*$/gm, ' ');
+    const sql = strip(fs.readFileSync(path.join(DB_DIR, widen), 'utf8'));
+    assert.match(sql, /\bBEGIN;/);
+    assert.match(sql, /\bCOMMIT;/);
+    assert.match(sql, /to_regclass\('targets\.incentive_settings'\) IS NULL/, 'a database without the table is left untouched');
+    assert.doesNotMatch(sql, /\b(DROP TABLE|TRUNCATE|DELETE|UPDATE|INSERT)\b/i, 'the widen changes no row');
+    const three = /CHECK \(kitty_negative_basis IN \('fixed_pct','prev_period_slab','carry_next_period'\)\)/;
+    assert.match(sql, three);
+    assert.match(strip(fs.readFileSync(path.join(DB_DIR, 'targets-schema.sql'), 'utf8')), three);
+});

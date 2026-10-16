@@ -758,6 +758,41 @@ test('a save that stores the bill rule as an upsell %, or changes only its minim
     }
 });
 
+/* Owner 16-Oct-2026: the third "Negative cut basis", "No cut, carry to next
+   cycle" ('carry_next_period'), moves pay like the other two, so a save that
+   changes only that is an edit on the month's history, with both values as
+   stored. */
+test('a save that changes only the Negative cut basis to "No cut, carry to next cycle" writes it as sent and is recorded with both values as stored', async () => {
+    const slab = { head_slug: 'kitty', tier: 1, threshold_pct: '0.00000000', rate: '3.00000000', rate_type: 'pct', basis: 'own_target', note: null };
+    const prior = { slabs: [slab], settings: { ...PRIOR_INCENTIVE.settings, kitty_periods_count: 3, kitty_bill: null } };
+    const saved = { slabs: [slab], settings: { ...prior.settings, kitty_negative_basis: 'carry_next_period' } };
+    const db = stubDb((sql) => {
+        if (/CREATE TABLE|ALTER TABLE|DO \$/.test(sql)) return { rows: [] };
+        if (/FROM targets\.schemes WHERE period_month/.test(sql)) return { rows: [{ id: 42, status: 'draft', period_month: '2001-03-01' }] };
+        if (/INSERT INTO audit\.entity_change_events/.test(sql)) return { rows: [{ id: '1' }] };
+        const state = /FOR UPDATE/.test(sql) ? prior : saved;
+        if (/FROM targets\.incentive_slabs/.test(sql)) return { rows: state.slabs };
+        if (/FROM targets\.incentive_settings/.test(sql)) return { rows: [state.settings] };
+        return undefined;
+    });
+    try {
+        const { kitty_bill: _rule, ...settings } = saved.settings;
+        const reply = await call(saveIncentive, { body: { month: '2001-03', reason: 'Carry, no cut', config: {
+            settings, slabs: { kitty: [{ threshold_pct: 0, rate: 3, rate_type: 'pct' }] }, tagBonuses: [], gates: [], specialTags: [],
+            slabBasis: { diamond: 'own_target', antique: 'own_target' }, kittyBill: null,
+        } } });
+        assert.equal(reply.status, 200, JSON.stringify(reply.body));
+        const settingsInsert = db.calls.find((c) => /INSERT INTO targets\.incentive_settings/.test(c.sql));
+        assert.equal(settingsInsert.params[6], 'carry_next_period', 'written as sent');
+        const inserts = auditInserts(db.calls);
+        assert.equal(inserts.length, 1, 'nothing else changed, and it is still an edit');
+        const event = auditRow(inserts[0]);
+        assert.deepEqual([event.before.settings.kitty_negative_basis, event.after.settings.kitty_negative_basis], ['fixed_pct', 'carry_next_period']);
+        assert.deepEqual({ ...event.after, settings: prior.settings }, event.before, 'the basis is the whole difference');
+        assert.equal(reply.body.settings.kitty_negative_basis, 'carry_next_period', 'the save answers with the stored value');
+    } finally { db.restore(); }
+});
+
 test('clearRso with a reason deletes inside one transaction and keeps the deleted rows as the before-state', async () => {
     const deletedSalary = [{ rso_key: 'E:102', branch_id: 7, rso_name: 'B', emp_code: '102', salary: '18000.00' },
         { rso_key: 'E:101', branch_id: 7, rso_name: 'A', emp_code: '101', salary: '20000.00' }];
@@ -1002,6 +1037,257 @@ test('finalizing a staff class payout is recorded as finalize on the incentive_c
         assert.equal(written[0].after.run.grand_total, '0.00');
         assert.equal(db.calls.filter((c) => c.via === 'client').at(-1).sql, 'COMMIT');
     } finally { db.restore(); }
+});
+
+/* ─── Undo finalize (owner 16-Oct-2026) ──────────────────────────────────
+   "Super Admin ko Right chaiye ki incentive finalize hone ke baad wo unko
+   undo kr paye": a Super admin removes one class's snapshot of one month,
+   with a reason, recorded as 'unfinalize' with the removed snapshot as the
+   before-state. The route guard is in targetsAuthorization.test.js. */
+const OWNER = Object.freeze({ sub: 1, account_type: 'admin', role: 'super_admin', full_name: 'Synthetic owner' });
+const DESK_ADMIN = Object.freeze({ sub: 2, account_type: 'admin', role: 'admin', full_name: 'Synthetic admin' });
+const UNDO_REF = 'POST /api/targets/incentive-unfinalize';
+const SM_RUN = Object.freeze({ finalized_at: '2001-08-31T12:00:00.000Z', finalized_by: 'admin@example.invalid', grand_total: '900.00' });
+const SM_PAYOUTS = Object.freeze([
+    { subject_key: 'B:7', emp_code: '901', name: 'Synthetic manager', branch_id: 7, branch_code: 'TST', total: '600.00', breakdown: { v: 2, heads: { sale: { total: 600 } } } },
+    { subject_key: 'B:8', emp_code: '902', name: 'Synthetic manager two', branch_id: 8, branch_code: 'OLD', total: '300.00', breakdown: { v: 2, heads: {} } },
+]);
+/** The month's own RSO plan: one Kitty slab row, by default. */
+const RSO_PLAN = Object.freeze({ incentive_slabs: [{ head_slug: 'kitty', tier: 1, threshold_pct: '0', rate: '3', rate_type: 'pct', basis: 'own_target' }] });
+/** The snapshot tables as a finalized month holds them until the DELETE, then empty; scheme 78 is August 2001. */
+const finalizedMonthDb = ({ staffRun = SM_RUN, staffPayouts = SM_PAYOUTS, rsoRun = null, rsoPayouts = [], rsoPlan = RSO_PLAN, scheme = { id: 78, status: 'locked' }, auditFailure = null } = {}) => {
+    let removed = false;
+    const db = stubDb((sql) => {
+        if (/FROM targets\.schemes WHERE period_month/.test(sql)) return { rows: scheme ? [scheme] : [] };
+        const planList = /FROM targets\.(incentive_slabs|incentive_tag_bonuses|incentive_gates|incentive_special_tags) /.exec(sql);
+        if (planList) return { rows: rsoPlan[planList[1]] || [] };
+        if (/^DELETE FROM targets\.(staff_payouts|staff_payout_runs|incentive_payouts)/.test(sql) || /^UPDATE targets\.incentive_settings SET finalized_at = NULL/.test(sql)) { removed = true; return { rows: [], rowCount: 1 }; }
+        if (/INSERT INTO audit\.entity_change_events/.test(sql)) { if (auditFailure) throw auditFailure; return { rows: [{ id: '1' }] }; }
+        if (/FROM targets\.staff_payout_runs/.test(sql)) return { rows: !removed && staffRun ? [staffRun] : [] };
+        if (/FROM targets\.staff_payouts/.test(sql)) return { rows: removed ? [] : staffPayouts };
+        if (/SELECT finalized_at, finalized_by, grand_total FROM targets\.incentive_settings/.test(sql)) {
+            return { rows: [!removed && rsoRun ? rsoRun : { finalized_at: null, finalized_by: null, grand_total: null }] };
+        }
+        if (/FROM targets\.incentive_payouts/.test(sql)) return { rows: removed ? [] : rsoPayouts };
+        return undefined;
+    });
+    return db;
+};
+const undo = async (body, user = OWNER) => {
+    const { unfinalizeIncentive } = await import('../src/controllers/targets.controller.js');
+    return quietly(() => call(unfinalizeIncentive, { user, body }));
+};
+/** What the transaction sent, in order. */
+const txOf = (db) => db.calls.filter((c) => c.via === 'client');
+/** Every statement but the memoised table DDL, which may run first and is not part of an undo. */
+const sentOf = (db) => db.calls.filter((c) => !/CREATE TABLE IF NOT EXISTS/.test(c.sql));
+
+test('undo finalize: a Super admin only, a named month, a known class and a reason of 3-500 characters, every one checked before any database call', async () => {
+    const calls = await withoutDatabase(async () => {
+        for (const staff_class of [undefined, 'rso', 'store_manager', 'floor_manager', 'other_staff']) {
+            const admin = await undo({ month: '2001-08', staff_class, reason: 'Finalized by mistake' }, DESK_ADMIN);
+            assert.deepEqual([admin.status, admin.body], [403, { message: 'Only a Super admin can undo a finalize.', code: 'SUPER_ADMIN_ONLY' }], String(staff_class));
+            for (const reason of [undefined, null, '', '   ', 'no', 42]) {
+                const reply = await undo({ month: '2001-08', staff_class, reason });
+                assert.deepEqual([reply.status, reply.body], [422, { message: 'Give a reason to undo this finalize (at least 3 characters).', code: 'REASON_REQUIRED' }],
+                    `${staff_class} ${JSON.stringify(reason)}`);
+            }
+            const long = await undo({ month: '2001-08', staff_class, reason: 'x'.repeat(501) });
+            assert.deepEqual([long.status, long.body.code], [422, 'REASON_TOO_LONG']);
+        }
+        for (const body of [{ reason: 'Finalized by mistake' }, { month: '', reason: 'Finalized by mistake' }, { month: '2001-13', reason: 'Finalized by mistake' },
+            { month: '2001-08-15x', staff_class: 'store_manager', reason: 'Finalized by mistake' }]) {
+            const reply = await undo(body);
+            assert.deepEqual([reply.status, reply.body], [400, { message: 'Choose a valid month.', code: 'INVALID_MONTH' }], JSON.stringify(body));
+        }
+        /* A blank or unknown class is refused, never read as the RSO payout. */
+        for (const staff_class of ['', 'manager', 'RSO', ['store_manager'], 7]) {
+            const reply = await undo({ month: '2001-08', staff_class, reason: 'Finalized by mistake' });
+            assert.deepEqual([reply.status, reply.body.message], [400, 'Invalid staff class.'], JSON.stringify(staff_class));
+        }
+        /* A role string alone is not an account: never recorded as anonymous. */
+        const anonymous = await undo({ month: '2001-08', staff_class: 'store_manager', reason: 'Finalized by mistake' }, { role: 'super_admin' });
+        assert.deepEqual([anonymous.status, anonymous.body.code], [401, 'ENTITY_ACTOR_REQUIRED']);
+    });
+    assert.equal(calls, 0);
+});
+
+test('undoing a Showroom Manager finalize removes that class\'s snapshot rows and run, under the lock its finalize takes, in one transaction, and records unfinalize with the whole snapshot before and nothing after', async () => {
+    const db = finalizedMonthDb();
+    try {
+        const reply = await undo({ month: '2001-08', staff_class: 'store_manager', reason: 'Finalized by mistake, October SM' });
+        assert.deepEqual([reply.status, reply.body], [200, { unfinalized: true, staff_class: 'store_manager', count: 2, grandTotal: 900 }]);
+        const tx = txOf(db);
+        const ORDER = [
+            /^BEGIN$/,
+            /^SELECT pg_advisory_xact_lock\(hashtext\(\$1\), \$2\)$/,
+            /^SELECT finalized_at, finalized_by, grand_total FROM targets\.staff_payout_runs\s+WHERE scheme_id=\$1 AND staff_class=\$2 FOR UPDATE$/,
+            /^SELECT subject_key, [\s\S]+ FROM targets\.staff_payouts\s+WHERE scheme_id=\$1 AND staff_class=\$2 ORDER BY subject_key FOR UPDATE$/,
+            /^DELETE FROM targets\.staff_payouts WHERE scheme_id=\$1 AND staff_class=\$2$/,
+            /^DELETE FROM targets\.staff_payout_runs WHERE scheme_id=\$1 AND staff_class=\$2$/,
+            /^SELECT finalized_at, finalized_by, grand_total FROM targets\.staff_payout_runs\s+WHERE scheme_id=\$1 AND staff_class=\$2$/,
+            /^SELECT subject_key, [\s\S]+ FROM targets\.staff_payouts\s+WHERE scheme_id=\$1 AND staff_class=\$2 ORDER BY subject_key$/,
+            /^INSERT INTO audit\.entity_change_events/,
+            /^COMMIT$/,
+        ];
+        assert.equal(tx.length, ORDER.length, tx.map((c) => c.sql).join('\n'));
+        ORDER.forEach((pattern, index) => assert.match(tx[index].sql, pattern, `statement ${index}`));
+        assert.deepEqual(tx[1].params, ['targets.staff_payout:store_manager', 78], 'the lock store_manager\'s finalize takes');
+        for (const index of [2, 3, 4, 5, 6, 7]) assert.deepEqual(tx[index].params, [78, 'store_manager'], `statement ${index} is store_manager's of scheme 78 only`);
+        assert.equal(sentOf(db).some((c) => /incentive_payouts|incentive_settings|incentive_slabs|UPDATE targets/.test(c.sql)), false,
+            'the RSO snapshot, the plan and the month row are not touched');
+        const [event, ...more] = auditInserts(db.calls).map(auditRow);
+        assert.equal(more.length, 0, 'one event');
+        assert.deepEqual([event.entity_type, event.entity_id, event.action, event.actor_type, event.actor_id, event.actor_role, event.reason, event.source_ref],
+            ['incentive_config', 78, 'unfinalize', 'admin', 1, 'super_admin', 'Finalized by mistake, October SM', UNDO_REF]);
+        assert.deepEqual(event.before, { period_month: '2001-08', part: 'staff_payout_snapshot', staff_class: 'store_manager', run: SM_RUN, payouts: SM_PAYOUTS },
+            'the removed snapshot, every row with its breakdown, stays in Change history');
+        assert.deepEqual(event.after, { period_month: '2001-08', part: 'staff_payout_snapshot', staff_class: 'store_manager', run: null, payouts: [] });
+        assert.equal(db.calls.at(-1).sql, 'RELEASE');
+        assert.equal(db.calls.at(-1).params[0], undefined, 'the connection goes back to the pool');
+    } finally { db.restore(); }
+});
+
+test('undoing the RSO finalize clears the stamp and removes the snapshot rows but keeps the settings row, which holds the month\'s plan settings; no class and "rso" are the same undo', async () => {
+    const RSO_RUN = { finalized_at: '2001-08-31T12:00:00.000Z', finalized_by: 'admin@example.invalid', grand_total: '1500.00' };
+    const RSO_PAYOUTS = [{ rso_key: 'E:101', emp_code: '101', rso_name: 'A', branch_id: 7, branch_code: 'TST', total: '1500.00', breakdown: { v: 2, heads: {} } }];
+    for (const staff_class of [undefined, 'rso']) {
+        const db = finalizedMonthDb({ scheme: { id: 77, status: 'draft' }, rsoRun: RSO_RUN, rsoPayouts: RSO_PAYOUTS });
+        try {
+            const reply = await undo({ month: '2001-08', staff_class, reason: 'Finalized before the Kitty fix' });
+            assert.deepEqual([reply.status, reply.body], [200, { unfinalized: true, staff_class: 'rso', count: 1, grandTotal: 1500 }]);
+            const tx = txOf(db);
+            assert.deepEqual(tx[1].params, ['targets.rso_payout', 77], 'the lock the RSO finalize takes');
+            const writes = tx.filter((c) => /^\s*(INSERT|UPDATE|DELETE)\b/i.test(c.sql)).map((c) => [c.sql, c.params]);
+            assert.deepEqual(writes.slice(0, 2), [
+                ['DELETE FROM targets.incentive_payouts WHERE scheme_id=$1', [77]],
+                ['UPDATE targets.incentive_settings SET finalized_at = NULL, finalized_by = NULL, grand_total = NULL WHERE scheme_id = $1', [77]],
+            ]);
+            assert.equal(writes.length, 3, 'and the audit event: the settings row is never deleted and nothing else is written');
+            assert.equal(sentOf(db).some((c) => /staff_payout/.test(c.sql)), false, 'the staff snapshots are not read or touched');
+            /* The plan is read (is it the month's own?) in the transaction, after the locked stamp and before the first DELETE, and only read. */
+            const planReads = tx.map((c, index) => [c.sql, index]).filter(([sql]) => /incentive_slabs|incentive_gates|incentive_tag_bonuses|incentive_special_tags|kitty_negative_basis/.test(sql));
+            assert.equal(planReads.length, 5, 'the five plan reads');
+            assert.ok(planReads.every(([sql, index]) => /^SELECT /.test(sql) && index > sqlIndex(tx, /FOR UPDATE/) && index < sqlIndex(tx, /^DELETE /)));
+            assert.ok(planReads.every(([, index]) => tx[index].params.length === 1 && tx[index].params[0] === 77), 'scheme 77\'s plan');
+            assert.equal(sentOf(db).filter((c) => c.via === 'pool').some((c) => /incentive_slabs/.test(c.sql)), false, 'not outside the transaction');
+            const [event] = auditInserts(db.calls).map(auditRow);
+            assert.deepEqual([event.entity_id, event.action, event.reason, event.source_ref], [77, 'unfinalize', 'Finalized before the Kitty fix', UNDO_REF]);
+            assert.deepEqual(event.before, { period_month: '2001-08', part: 'rso_payout_snapshot', run: RSO_RUN, payouts: RSO_PAYOUTS });
+            assert.deepEqual(event.after, { period_month: '2001-08', part: 'rso_payout_snapshot', run: null, payouts: [] });
+            assert.equal(tx.at(-1).sql, 'COMMIT');
+        } finally { db.restore(); }
+    }
+});
+
+test('undo finalize of a class that is not finalized is 409 NOT_FINALIZED, naming the class, and writes nothing: no month row opens no transaction, a month without a stamp rolls back', async () => {
+    const NOT = (label) => ({ message: `This month's ${label} incentive is not finalized; there is nothing to undo.`, code: 'NOT_FINALIZED' });
+    /* No month row at all: nothing was ever finalized, and no month row is created. */
+    for (const [staff_class, label] of [[undefined, 'RSO'], ['store_manager', 'Showroom Manager']]) {
+        const db = finalizedMonthDb({ scheme: null });
+        try {
+            const reply = await undo({ month: '2001-08', staff_class, reason: 'Finalized by mistake' });
+            assert.deepEqual([reply.status, reply.body], [409, NOT(label)]);
+            assert.deepEqual(txOf(db), [], 'no transaction is opened');
+            assert.equal(sentOf(db).some((c) => /^\s*(INSERT|UPDATE|DELETE)\b/i.test(c.sql)), false, 'not even a month row');
+        } finally { db.restore(); }
+    }
+    /* A month row whose class has no stamp: another class finalized, or this one undone already.
+       The RSO case is a month whose plan is saved (settings row) and was never finalized. */
+    for (const [staff_class, label] of [[undefined, 'RSO'], ['rso', 'RSO'], ['store_manager', 'Showroom Manager'], ['floor_manager', 'Floor Manager'], ['other_staff', 'Other Staff']]) {
+        const db = finalizedMonthDb({ staffRun: null, staffPayouts: [], rsoRun: null });
+        try {
+            const reply = await undo({ month: '2001-08', staff_class, reason: 'Finalized by mistake' });
+            assert.deepEqual([reply.status, reply.body], [409, NOT(label)], label);
+            const tx = txOf(db).map((c) => c.sql);
+            assert.equal(tx[0], 'BEGIN');
+            assert.ok(tx.some((sql) => /FOR UPDATE/.test(sql)), 'the stamp was read under the lock');
+            assert.equal(tx.at(-1), 'ROLLBACK');
+            assert.equal(tx.some((sql) => /^\s*(INSERT|UPDATE|DELETE)\b/i.test(sql) || sql === 'COMMIT'), false, `${label}: nothing is written`);
+        } finally { db.restore(); }
+    }
+});
+
+test('undo finalize on a database whose audit CHECK has no \'unfinalize\' yet (publish Step 5 not run) is 409 ENTITY_AUDIT_NOT_CONFIGURED in plain words, and rolls back: the month stays finalized', async () => {
+    const outdated = Object.assign(new Error('new row violates check constraint'), { code: '23514', constraint: 'entity_change_events_action_check' });
+    const db = finalizedMonthDb({ auditFailure: outdated });
+    try {
+        const reply = await undo({ month: '2001-08', staff_class: 'store_manager', reason: 'Finalized by mistake' });
+        assert.deepEqual([reply.status, reply.body], [409, { code: 'ENTITY_AUDIT_NOT_CONFIGURED',
+            message: 'Undo finalize needs the database update of this release, which has not been applied yet. Nothing was changed: the month stays finalized.' }]);
+        const tx = txOf(db).map((c) => c.sql);
+        assert.equal(tx.at(-1), 'ROLLBACK', 'the two DELETEs are rolled back with the refused event');
+        assert.equal(tx.includes('COMMIT'), false);
+    } finally { db.restore(); }
+    /* Any other failure keeps the shared contract: a fixed 500, the SQL text never shown. */
+    const broken = finalizedMonthDb({ auditFailure: Object.assign(new Error('relation "secret_table" exploded'), { code: 'XX000' }) });
+    try {
+        const reply = await undo({ month: '2001-08', staff_class: 'store_manager', reason: 'Finalized by mistake' });
+        assert.equal(reply.status, 500);
+        assert.doesNotMatch(JSON.stringify(reply.body), /secret_table/);
+        assert.equal(txOf(broken).at(-1).sql, 'ROLLBACK');
+    } finally { broken.restore(); }
+});
+
+test('undoing the RSO finalize of a month with no plan of its own (only a settings row, as Finalize left it before 9-Oct-2026) is 409 INCENTIVE_PLAN_NOT_SAVED and rolls back: Finalize would refuse that month, so its snapshot stays', async () => {
+    const RSO_RUN = { finalized_at: '2001-08-31T12:00:00.000Z', finalized_by: 'admin@example.invalid', grand_total: '1500.00' };
+    const RSO_PAYOUTS = [{ rso_key: 'E:101', emp_code: '101', rso_name: 'A', branch_id: 7, branch_code: 'TST', total: '1500.00', breakdown: {} }];
+    for (const staff_class of [undefined, 'rso']) {
+        const db = finalizedMonthDb({ scheme: { id: 77, status: 'locked' }, rsoRun: RSO_RUN, rsoPayouts: RSO_PAYOUTS, rsoPlan: {} });
+        try {
+            const reply = await undo({ month: '2001-08', staff_class, reason: 'Finalized before the Kitty fix' });
+            assert.deepEqual([reply.status, reply.body], [409, { code: 'INCENTIVE_PLAN_NOT_SAVED',
+                message: 'Save this month\'s plan on Set RSO Incentive before undoing its finalize: without its own plan the month could not be finalized again. Nothing was changed: the month stays finalized.' }]);
+            const tx = txOf(db).map((c) => c.sql);
+            assert.equal(tx.at(-1), 'ROLLBACK');
+            assert.equal(tx.some((sql) => /^\s*(INSERT|UPDATE|DELETE)\b/i.test(sql) || sql === 'COMMIT'), false, 'nothing is removed and no event is written');
+            assert.ok(sqlIndex(txOf(db), /incentive_slabs/) > sqlIndex(txOf(db), /FOR UPDATE/), 'the plan is looked at once the stamp is found');
+        } finally { db.restore(); }
+    }
+    /* Any one list row of the month's own is a saved plan, the test getIncentiveConfig and Finalize use. */
+    for (const list of ['incentive_slabs', 'incentive_tag_bonuses', 'incentive_gates', 'incentive_special_tags']) {
+        const row = { incentive_slabs: RSO_PLAN.incentive_slabs[0], incentive_tag_bonuses: { head_slug: 'sale', main_category: 'GOLD', tag_threshold: '1', bonus_pct: '1', min_tier: 1 },
+            incentive_gates: { head_slug: 'sale', gate_metric: 'kitty', gate_category: null, threshold_pct: '50', slabs_down: 1, direction: 'down' },
+            incentive_special_tags: { main_category: 'GOLD', tag_id: 'T1', rate: '1', rate_type: 'pct' } }[list];
+        const db = finalizedMonthDb({ scheme: { id: 77, status: 'draft' }, rsoRun: RSO_RUN, rsoPayouts: RSO_PAYOUTS, rsoPlan: { [list]: [row] } });
+        try {
+            const reply = await undo({ month: '2001-08', reason: 'Finalized before the Kitty fix' });
+            assert.deepEqual([reply.status, reply.body.unfinalized], [200, true], list);
+        } finally { db.restore(); }
+    }
+});
+
+/* An undo removes a class's rows and its stamp in one commit, while the
+   payout page reads the stamp and then the rows. A reader whose two reads
+   straddle that commit must get the live payout, never a frozen ₹0. */
+test('a payout read that finds the stamp but no snapshot rows reads the stamp again: gone (an undo committed in between) is the live payout, still there is a finalized month with no rows', async () => {
+    const { loadStaffPayout, loadIncentivePayout } = await import('../src/services/targets.service.js');
+    const STAMP = new Date('2001-08-31T12:00:00Z');
+    const readerDb = ({ table, stampReads }) => {
+        let reads = 0;
+        return stubDb((sql) => {
+            if (/FROM targets\.schemes WHERE period_month/.test(sql)) return { rows: [{ id: 78, period_month: '2001-08-01', status: 'open' }] };
+            if (sql.startsWith(`SELECT finalized_at FROM targets.${table} WHERE`)) { reads += 1; return { rows: reads <= stampReads ? [{ finalized_at: STAMP }] : [] }; }
+            return undefined;   // every snapshot row is gone, and the live engine reads an empty month
+        });
+    };
+    for (const [label, table, load] of [
+        ['Showroom Manager', 'staff_payout_runs', () => loadStaffPayout({ month: '2001-08', staffClass: 'store_manager', user: OWNER })],
+        ['RSO', 'incentive_settings', () => loadIncentivePayout({ month: '2001-08', user: OWNER })],
+    ]) {
+        const straddled = readerDb({ table, stampReads: 1 });
+        try {
+            const payout = await quietly(load);
+            assert.deepEqual([payout.finalized, payout.finalized_at], [false, null], `${label}: live, as after the undo`);
+            assert.ok(payout.computed_at, `${label}: worked out live`);
+            assert.equal(straddled.calls.filter((c) => c.sql.startsWith(`SELECT finalized_at FROM targets.${table} WHERE`)).length, 2);
+        } finally { straddled.restore(); }
+        const empty = readerDb({ table, stampReads: 2 });
+        try {
+            const payout = await quietly(load);
+            assert.deepEqual([payout.finalized, payout.finalized_at, payout.rows, payout.grandTotal], [true, STAMP, [], 0], `${label}: finalized with no rows stays finalized`);
+        } finally { empty.restore(); }
+    }
 });
 
 test('RSO alert hide/restore (U165): 422 without a reason before any database call; one event after the locked before-state; none when unchanged', async () => {

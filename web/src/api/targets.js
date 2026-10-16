@@ -54,6 +54,11 @@ export const targetsApi = {
 
     incentivePayout: (month, live, staffClass) => api.get(`/targets/incentive-payout${qs({ month: monthParam(month), live: live ? 1 : undefined, staff_class: staffClass && staffClass !== 'rso' ? staffClass : undefined })}`, { timeout: 60_000 }).then(r => r.data),
     finalizeIncentive: (month, staffClass) => api.post('/targets/incentive-finalize', { month: monthParam(month), staff_class: staffClass && staffClass !== 'rso' ? staffClass : undefined }, { timeout: 60_000 }).then(r => r.data),
+    /* Owner 16-Oct-2026: a Super admin undoes one class's finalize of a month, so it is worked out live again.
+       The reason (3-500 characters) is required and recorded in the change history (else 422 REASON_REQUIRED /
+       REASON_TOO_LONG); 409 NOT_FINALIZED when that class's month holds no snapshot; 403 for anyone else.
+       The class is sent exactly as Finalize sends it (the RSO payout names none). */
+    unfinalizeIncentive: (month, staffClass, reason) => api.post('/targets/incentive-unfinalize', { month: monthParam(month), staff_class: staffClass && staffClass !== 'rso' ? staffClass : undefined, reason }, { timeout: 60_000 }).then(r => r.data),
     incentive:     (month)         => api.get(`/targets/incentive${qs({ month: monthParam(month) })}`).then(r => r.data),
     saveIncentive: (month, config) => api.put('/targets/incentive', { month: monthParam(month), config }).then(r => r.data),
     /* staff incentive config — SM / FM / Other Staff (Sale/Diamond/Antique/Kitty slabs) */

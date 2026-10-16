@@ -70,6 +70,26 @@ test('target route permissions retain own-capable grid reads, manager status cha
     assert.equal(check('/rso','get','user').allowed, true);
 });
 
+/* Owner 16-Oct-2026: undoing a finalize is a Super admin's alone. An Admin,
+   who may finalize, is refused at the route, as is every other role. */
+test('undo finalize is a Super admin route; an Admin and every other role get 403, while finalize keeps both admins', () => {
+    const check = (path, role) => {
+        const layer = targetRoutes.stack.find((entry) => entry.route?.path === path && entry.route.methods.post);
+        assert.ok(layer, `POST ${path} route`);
+        const reply = response(); let allowed = false;
+        layer.route.stack[0].handle(role === undefined ? {} : { user: { role } }, reply.res, () => { allowed = true; });
+        return { allowed, status: reply.state.status, body: reply.state.body };
+    };
+    assert.equal(check('/incentive-unfinalize', 'super_admin').allowed, true);
+    for (const role of ['admin', 'branch_manager', 'manager', 'floor_manager', 'user', 'other_staff', 'greeter', 'inventory', 'vendor']) {
+        assert.deepEqual(check('/incentive-unfinalize', role),
+            { allowed: false, status: 403, body: { message: 'You do not have permission to access this resource.' } }, role);
+    }
+    assert.equal(check('/incentive-unfinalize', undefined).status, 401, 'and nobody who is not signed in');
+    for (const role of ['super_admin', 'admin']) assert.equal(check('/incentive-finalize', role).allowed, true, role);
+    assert.equal(check('/incentive-finalize', 'branch_manager').status, 403);
+});
+
 test('copy rejects normalized same-month aliases before any database access', async () => {
     const query = pool.query, connect = pool.connect;
     let calls = 0;

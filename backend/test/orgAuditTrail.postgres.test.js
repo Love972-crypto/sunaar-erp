@@ -223,8 +223,8 @@ test('the migration is idempotent, schema-qualified, registered in migrate.js an
     assert.deepEqual(checkList(sql, 'entity_change_events_entity_type_check'), [...ENTITY_TYPES]);
     assert.ok(ENTITY_TYPES.includes('rso_alert_status'), 'RSO alert hide/restore is an audited entity (owner decision U165)');
     assert.deepEqual(checkList(sql, 'entity_change_events_action_check'), [...ENTITY_ACTIONS]);
-    assert.deepEqual([...ENTITY_ACTIONS], ['create', 'update', 'delete', 'deactivate', 'lock', 'unlock', 'copy', 'finalize'],
-        'target lock, unlock, copy and finalize have their own actions (U167)');
+    assert.deepEqual([...ENTITY_ACTIONS], ['create', 'update', 'delete', 'deactivate', 'lock', 'unlock', 'copy', 'finalize', 'unfinalize'],
+        'target lock, unlock, copy and finalize have their own actions (U167), and so does a Super admin\'s undo of a finalize (owner 16-Oct-2026)');
     assert.deepEqual(checkList(sql, 'entity_change_events_actor_type_check'), [...ACTOR_TYPES]);
     const code = sql.replace(/--.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
     assert.match(code, /CREATE TABLE IF NOT EXISTS audit\.entity_change_events \(/);

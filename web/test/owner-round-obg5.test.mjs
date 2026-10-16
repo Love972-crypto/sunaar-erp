@@ -30,7 +30,7 @@ import {
 } from '../src/utils/permissions.js';
 import { userRoleOptions } from '../src/pages/org/userModel.js';
 import {
-    HISTORY_ROW_KEY_FIELDS, NOT_AVAILABLE, NOT_RECORDED, historyActorAccount, historyActorName, historyActorRole,
+    HISTORY_ACTION_WORDS, HISTORY_ROW_KEY_FIELDS, NOT_AVAILABLE, NOT_RECORDED, historyAction, historyActorAccount, historyActorName, historyActorRole,
     historyChangedFields, historyChanges, historyEntityId, historyListChange, historyReason, historyScopeFields,
     historyScopeText, historySource, historySummary, historyValueText, historyWhen, kittyCutoffEntityId,
     maySeeEntityHistory,
@@ -1045,6 +1045,54 @@ test('OB-28 lists, drawn: the fact keeps one line and the rows are spelt out und
     /* The panel still only narrows a screen: an admin gets nothing on an admin account. */
     assert.equal((await drawHistory([], { role: 'admin', entityType: 'admin' })).html, '');
     assert.equal((await drawHistory([], { role: 'branch_manager' })).html, '');
+});
+
+test('owner 16-Oct-2026: an undone finalize reads "Finalize undone"; every other action reads as stored', () => {
+    assert.equal(historyAction({ action: 'unfinalize' }), 'Finalize undone');
+    for (const action of ['create', 'update', 'delete', 'deactivate', 'lock', 'unlock', 'copy', 'finalize']) {
+        assert.equal(historyAction({ action }), action, `${action} is printed as stored`);
+    }
+    assert.deepEqual(HISTORY_ACTION_WORDS, { unfinalize: 'Finalize undone' });
+    /* An action the panel does not know is still printed as stored, and none at all is a fact, not a blank. */
+    assert.equal(historyAction({ action: 'archive' }), 'archive');
+    assert.equal(historyAction({ action: 'toString' }), 'toString');
+    for (const missing of [{}, { action: '' }, { action: '  ' }, { action: null }, null, undefined]) assert.equal(historyAction(missing), NOT_AVAILABLE);
+    /* What it did: the snapshot (its run stamp and its payout rows) was removed, as a delete reads. */
+    assert.equal(historySummary({ action: 'unfinalize',
+        before_state: { period_month: '2026-10', part: 'staff_payout_snapshot', staff_class: 'store_manager', run: { grand_total: '8080.00' }, payouts: [{ subject_key: 'store_manager:QA-9' }] },
+        after_state: { period_month: '2026-10', part: 'staff_payout_snapshot', staff_class: 'store_manager', run: null, payouts: [] } }), 'Removed: run, payouts');
+    assert.equal(historySummary({ action: 'finalize', before_state: { run: null, payouts: [] }, after_state: { run: { grand_total: '1' }, payouts: [] } }), 'run',
+        'a finalize reads as it did');
+    const panel = read('src/pages/org/EntityHistoryPanel.jsx');
+    assert.match(panel, /meta: historyAction\(row\),/, 'the card head prints the action through the model');
+});
+
+test('owner 16-Oct-2026, drawn: an undone Showroom Manager finalize names its record, its reason and every figure it removed', async () => {
+    const run = jsonb({ finalized_at: '2026-10-09T04:18:00.000Z', finalized_by: 'admin@example.invalid', grand_total: '8080.00' });
+    const managerRow = jsonb({ subject_key: 'store_manager:QA-9', emp_code: 'QA-9', name: 'Synthetic QA-9', branch_id: 1, branch_code: 'QA1', total: '8080.00',
+        breakdown: { v: 2, heads: { sale: { total: 5000 } } } });
+    /* As the writer stores it (backend targets.service.js runUnfinalize): before is the whole snapshot, after the state left. */
+    const state = (rest) => jsonb({ period_month: '2026-10', part: 'staff_payout_snapshot', staff_class: 'store_manager', ...rest });
+    const { html, cards } = await drawHistory([
+        { action: 'unfinalize', reason: 'Finalized by mistake', source_ref: 'POST /api/targets/incentive-unfinalize',
+            before_state: state({ run, payouts: [managerRow] }), after_state: state({ run: null, payouts: [] }) },
+        { action: 'finalize', source_ref: 'POST /api/targets/incentive-finalize',
+            before_state: state({ run: null, payouts: [] }), after_state: state({ run, payouts: [managerRow] }) },
+    ]);
+    assert.equal(cards.length, 2);
+    assert.match(cards[0], /<span class="ax-list-meta">Finalize undone<\/span>/);
+    assert.match(cards[1], /<span class="ax-list-meta">finalize<\/span>/, 'the finalize before it reads as stored');
+    assert.equal(factOf(cards[0], 'Record'), 'period_month 2026-10 · part staff_payout_snapshot · staff_class store_manager');
+    assert.equal(factOf(cards[0], 'Reason'), 'Finalized by mistake');
+    assert.equal(factOf(cards[0], 'Source'), 'POST /api/targets/incentive-unfinalize');
+    assert.equal(factOf(cards[0], 'payouts'), '1 row → No rows · 1 removed');
+    assert.ok(cards[0].includes('Removed: run, payouts'), cards[0]);
+    /* The removed figures stay on the screen: the run stamp, and the person's row with its total. */
+    assert.equal(factOf(cards[0], 'run'), '{&quot;grand_total&quot;:&quot;8080.00&quot;,&quot;finalized_at&quot;:&quot;2026-10-09T04:18:00.000Z&quot;,'
+        + '&quot;finalized_by&quot;:&quot;admin@example.invalid&quot;} → Not recorded');
+    assert.ok(cards[0].includes('<span class="ax-muted">Removed row · subject_key store_manager:QA-9 · name Synthetic QA-9</span>'), cards[0]);
+    assert.ok(cards[0].includes('<span>total 8080.00 · emp_code QA-9 · branch_id 1 · branch_code QA1 · breakdown.v 2 · breakdown.heads.sale.total 5000</span>'), cards[0]);
+    assert.doesNotMatch(html, /undefined|NaN|\[object|>unfinalize</);
 });
 
 test('OB-28: a record id the endpoint would refuse means no panel at all', () => {

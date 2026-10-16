@@ -16,6 +16,7 @@ import {
   ResponsiveGrid } from
 '../../components/shared/index.js';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
+import { ConfirmWithReasonDialog } from '../../components/ui/ConfirmWithReasonDialog.jsx';
 import { IconChevR, IconChevD, IconRupee, IconUsers, IconCoins, IconAward, IconChartBars, IconStore } from '../../components/ui/Icons.jsx';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import { useAuth } from '../../context/AuthContext.jsx';
@@ -24,7 +25,8 @@ import { downloadCsv } from '../../utils/csv.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import {
   TargetLoadFailure, TargetLoadingState, istDateTime, istTime, notRsoRoleLabel, payoutBillList, payoutBillRule, payoutBillSummary, payoutBreakdownGap,
-  payoutHeadNotes, payoutPartRs, payoutPlanNote, payoutReportCsv, payoutShareHeads, payoutShareText, payoutShowroomRows, payoutTargetText } from
+  payoutCarryWindowText, payoutHeadNotes, payoutKittyCarries, payoutPartRs, payoutPlanNote, payoutReportCsv, payoutShareHeads, payoutShareText,
+  payoutShowroomRows, payoutTargetText, payoutUndoFinalizeText, reasonRefusal, TARGET_REASON_MAX } from
 './targetEditorModel.js';
 import { TargetMonthFilter } from './TargetMonthFilter.jsx';
 import { payoutRowFace } from './payoutRowFace.js';
@@ -46,6 +48,9 @@ const TABS = [
 { v: 'store_manager', label: 'Showroom Manager', unit: 'manager' },
 { v: 'floor_manager', label: 'Floor Manager', unit: 'floor mgr' },
 { v: 'other_staff', label: 'Other Staff', unit: 'staff' }];
+
+/* The snapshot note's last sentence for a Super admin (owner 16-Oct-2026), after the admin's. */
+const UNDO_HINT = ' “Undo finalize” removes this snapshot, so the month is worked out live again for everyone until it is finalized again.';
 
 
 /* Incentive-head tones — theme tokens, never literal colours, and every bar
@@ -212,17 +217,24 @@ const KittyBillLine = ({ label, h, rowOpen }) => {
    showroom's share of its total sale. Such a head (basis 'showroom_share')
    has no target or achievement % of its own, so its line reads from the
    share; a head without that key, which is every other head and every
-   snapshot finalized earlier, takes the lines below exactly as before. */
+   snapshot finalized earlier, takes the lines below exactly as before.
+   Owner 16-Oct-2026: a Kitty head of a month on "No cut, carry to next
+   cycle" (negative_basis 'carry_next_period') cuts nothing, so it names no
+   cut, and each window reads in the owner's column words in full rupees
+   (payoutCarryWindowText). Its pay is worked cycle by cycle on each Final
+   Value, so the month's net is not "paid on this" when it has windows. */
 const HeadLine = ({ label, h, showrooms, headKey, rowOpen }) => {
   if (!h) return null;
   if (headKey === 'kitty_bill') return <KittyBillLine label={label} h={h} rowOpen={rowOpen} />;
   const share = h.basis === 'showroom_share';
+  const carry = payoutKittyCarries(h);
   const bits = [];
   if (h.slab_pay) bits.push(`slab ${rs(h.slab_pay)}${h.slab_rate != null ? ` @${h.slab_rate}%` : ''}`);
   if (h.tag_bonus_pay) bits.push(`tag bonus +${rs(h.tag_bonus_pay)}`);
   if (h.special_pay) bits.push(`special ${rs(h.special_pay)}`);
-  if (h.negative_cut) bits.push(`pay ${rs(h.pay)} − cut ${rs(h.negative_cut)}`);
+  if (h.negative_cut && !carry) bits.push(`pay ${rs(h.pay)} − cut ${rs(h.negative_cut)}`);
   const netDiffers = known(h.net_value) && Number(h.net_value) !== Number(h.actual);
+  const paidByCycle = carry && h.periods?.length > 0;
   return (
     <div className="tva-mini">
             <div className="tva-mini__top">
@@ -241,7 +253,7 @@ const HeadLine = ({ label, h, showrooms, headKey, rowOpen }) => {
         <>
                         target {payoutTargetText(h, compactRs)} · achieved {known(h.actual) ? compactRs(h.actual) : 'not reported'}
                         {h.achievement_pct != null && <> ({h.achievement_pct}%)</>}
-                        {netDiffers && <> · net {compactRs(h.net_value)} ← paid on this</>}
+                        {netDiffers && <> · net {compactRs(h.net_value)}{paidByCycle ? null : ' ← paid on this'}</>}
                     </>
         }
                 {!share && h.target == null && h.actual != null && <>value {known(h.actual) ? compactRs(h.actual) : 'not reported'}</>}
@@ -261,7 +273,16 @@ const HeadLine = ({ label, h, showrooms, headKey, rowOpen }) => {
       }
             {h.periods?.length > 0 &&
       <div className="tva-mini__periods">
-                    {h.periods.map((p) => {
+                    {h.periods.map((p, i) => {
+          if (carry) {
+            return (
+              <div className="tva-mini__prow tva-mini__prow--carry" key={p.no}>
+                                    <span className="tva-mini__pwin">P{p.no} · {fmtWin(p.from, p.to)}</span>
+                                    <span className="tva-mini__pmid">{payoutCarryWindowText(p, h.periods[i + 1]?.no ?? null, rs, { keepGroups: true })}</span>
+                                    <span className="ax-list-meta">{rs(p.total)}</span>
+                                </div>);
+
+          }
           const pNetDiffers = known(p.net_value) && Number(p.net_value) !== Number(p.actual);
           return (
             <div className="tva-mini__prow" key={p.no}>
@@ -698,6 +719,8 @@ export default function RsoIncentivePayout() {
 
   const { user } = useAuth();
   const isAdmin = ['super_admin', 'admin'].includes(user?.role);
+  /* Undo finalize is a Super admin's alone (owner 16-Oct-2026); the API refuses anyone else (403). */
+  const isSuperAdmin = user?.role === 'super_admin';
   /* RSO see only their own RSO incentive; staff tabs are for managers/admins.
      An Other Staff login (owner 1-Oct-2026) sees the Other Staff tab alone,
      and the server sends only its own row. */
@@ -723,6 +746,14 @@ export default function RsoIncentivePayout() {
   const [totalChange, setTotalChange] = useState(null);
   const finalizePending = useRef(false);
   const finalizeRef = useRef(null);
+  /* Undo finalize (owner 16-Oct-2026): its reason dialog, the run, a refused
+     reason (kept on the dialog's field), and where focus goes once the month
+     reads live again: the Undo button it was opened from is gone by then. */
+  const [confirmUndo, setConfirmUndo] = useState(false);
+  const [undoing, setUndoing] = useState(false);
+  const [undoRefusal, setUndoRefusal] = useState('');
+  const undoPending = useRef(false);
+  const focusAfterUndo = useRef(false);
   const tabRefs = useRef({});
   const [shPage, setShPage] = useState(1);
 
@@ -782,6 +813,55 @@ export default function RsoIncentivePayout() {
     } catch (e) {setFinalizeFailure(getApiErrorMessage(e, `Could not finalize ${label} incentive.`));} finally
     {finalizePending.current = false;setFinalizing(false);setConfirmFinalize(false);}
   };
+
+  /* Owner 16-Oct-2026 ("galti se finaliz ho gya oct ka showroom manager ka"):
+     a Super admin removes this class's snapshot of the month, so the month is
+     worked out live again for everyone and "Finalize & Save" freezes it anew.
+     Runs from the reason dialog; the ref blocks a second activation, as
+     finalize's does. A refused reason stays on the dialog's field. Any other
+     failure is shown where a Finalize failure is; when the month holds no
+     snapshot any more (409 NOT_FINALIZED, undone meanwhile) the payout is read
+     again, so the page shows what the server holds. A grand-total notice of an
+     earlier re-finalize of this class and month is about a snapshot that is
+     gone, so it goes too.
+     Either way the snapshot on screen is one the server no longer holds, and
+     the live figures are the slow path: a plain refetch kept "✓ Finalized",
+     Re-finalize and Undo finalize live until they came back, and kept the
+     snapshot for good if that read failed. So it is dropped from the cache:
+     the tab reads "Computing payout", then the live month, or the load
+     failure with Try again (owner 16-Oct-2026, review). */
+  const dropSnapshot = () => queryClient.resetQueries({ queryKey: payoutKey, exact: true });
+  const undoFinalize = async (reason) => {
+    if (undoPending.current || !isSuperAdmin) return;
+    undoPending.current = true;
+    setUndoing(true);setUndoRefusal('');setFinalizeFailure('');
+    const label = tabDef.label;
+    let keepOpen = false;
+    try {
+      await targetsApi.unfinalizeIncentive(month, tab, reason);
+      toast.success(`Finalize undone — ${label} incentive for ${prettyMonth(month)} is live again.`);
+      setTotalChange((change) => change && change.month === month && change.tab === tab ? null : change);
+      focusAfterUndo.current = true;
+      setLive(false);dropSnapshot();
+    } catch (e) {
+      const refused = reasonRefusal(e);
+      if (refused) {keepOpen = true;setUndoRefusal(refused);} else
+      {
+        setFinalizeFailure(getApiErrorMessage(e, `Could not undo the finalize of ${label} incentive.`));
+        if (e?.response?.data?.code === 'NOT_FINALIZED') {focusAfterUndo.current = true;dropSnapshot();}
+      }
+    } finally
+    {undoPending.current = false;setUndoing(false);if (!keepOpen) setConfirmUndo(false);}
+  };
+  /* Once the month reads live, focus goes to "Finalize & Save", the next step:
+     on the class and month undone only. A switch of tab or month first (say
+     after the live read failed) leaves focus where the viewer put it. */
+  useEffect(() => {focusAfterUndo.current = false;}, [month, tab]);
+  useEffect(() => {
+    if (!focusAfterUndo.current || !data || data.finalized) return;
+    focusAfterUndo.current = false;
+    finalizeRef.current?.querySelector('button')?.focus({ preventScroll: true });
+  }, [data]);
 
   const toggle = (k) => setOpenKeys((s) => {const n = new Set(s);n.has(k) ? n.delete(k) : n.add(k);return n;});
   const toggleShroom = (c) => setOpenShrooms((s) => {const n = new Set(s);n.has(c) ? n.delete(c) : n.add(c);return n;});
@@ -880,6 +960,10 @@ export default function RsoIncentivePayout() {
 
   const topEarner = allRows.length ? allRows.reduce((b, r) => r.total > (b?.total || 0) ? r : b, null) : null;
 
+  /* What the Undo finalize dialog says: the snapshot on screen, its people and its total. */
+  const undoText = payoutUndoFinalizeText({ classLabel: tabDef.label, unit: tabDef.unit, monthLabel: prettyMonth(month),
+    count: allRows.length, total: data?.grandTotal, isRso }, rs);
+
   /* CSV (SEC-19): the report block names the month, class, view and as-of
      time, then one row per person; emp and showroom codes are text columns. */
   const download = () => {
@@ -976,6 +1060,11 @@ export default function RsoIncentivePayout() {
                         <Button label="Refresh" variant="ghost" size="sm" onClick={load} disabled={payoutQ.isFetching} />
                         {isAdmin && data?.finalized && <Button label={
             live ? 'View saved' : 'View live'} variant="ghost" size="sm" onClick={() => setLive((v) => !v)} />
+            }
+                        {/* Owner 16-Oct-2026: a Super admin, on a class's finalized snapshot, may undo it. */}
+                        {isSuperAdmin && data?.finalized && !live && <Button label="Undo finalize" variant="ghost" size="sm"
+            onClick={() => {if (!undoPending.current) {setUndoRefusal('');setFinalizeFailure('');setConfirmUndo(true);}}}
+            disabled={Boolean(error) || finalizing || undoing} />
             }
                         {isAdmin && <Button label={
 
@@ -1249,10 +1338,10 @@ export default function RsoIncentivePayout() {
                         <p className="tva-card__hint">
                             {isRso ?
               data?.finalized && !live ?
-              <>Saved snapshot — finalized payout for {prettyMonth(month)} (frozen). {isAdmin && '“Re-finalize” recomputes and saves again; “View live” shows current numbers.'}</> :
+              <>Saved snapshot — finalized payout for {prettyMonth(month)} (frozen). {isAdmin && '“Re-finalize” recomputes and saves again; “View live” shows current numbers.'}{isSuperAdmin && UNDO_HINT}</> :
               <>Live — RSO incentive config (slabs + gates + tag bonus + special tags + kitty negative cut{billRule ? ' + Kitty on bill' : ''}) × actual sales/kitty/collection.{shareHeads.length > 0 ? ` ${shareHeads.join(' and ')} slab${shareHeads.length === 1 ? ' is' : 's are'} picked by showroom share.` : ''} {isAdmin && '“Finalize & Save” freezes the month’s payout.'}</> :
               data?.finalized && !live ?
-              <>Saved snapshot — finalized {tabDef.label} payout for {prettyMonth(month)} (frozen). {isAdmin && '“Re-finalize” recomputes and saves again; “View live” shows current numbers.'}</> :
+              <>Saved snapshot — finalized {tabDef.label} payout for {prettyMonth(month)} (frozen). {isAdmin && '“Re-finalize” recomputes and saves again; “View live” shows current numbers.'}{isSuperAdmin && UNDO_HINT}</> :
               <>Live — each {tabDef.unit} earns on their showroom’s performance: Sale ach%, Diamond/Antique (% of total sale), Kitty ach% × Staff incentive config slabs. Gate: store sale &lt; 80% → Diamond &amp; Antique drop one slab. {isAdmin && '“Finalize & Save” freezes the month; edit slabs via “Staff config”.'}</>}
                         </p>
                     </Section>
@@ -1270,7 +1359,22 @@ export default function RsoIncentivePayout() {
         fallbackFocusRef={finalizeRef}
         onCancel={() => {if (!finalizePending.current) setConfirmFinalize(false);}}
         onConfirm={finalize} />
-      
+
+            {/* Owner 16-Oct-2026: Undo finalize asks for a reason, as Unlock does; it is recorded with the removed snapshot. */}
+            <ConfirmWithReasonDialog
+        open={confirmUndo}
+        tone="danger"
+        title={undoText.title}
+        message={undoText.message}
+        confirmLabel="Undo finalize"
+        reasonLabel="Reason (required)"
+        placeholder="Recorded with your name in the change history."
+        maxLength={TARGET_REASON_MAX}
+        error={undoRefusal || undefined}
+        busy={undoing}
+        onCancel={() => {if (!undoPending.current) setConfirmUndo(false);}}
+        onConfirm={undoFinalize} />
+
         </Surface>);
 
 }

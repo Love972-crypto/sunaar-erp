@@ -216,10 +216,149 @@ Incentive → "Negative cut basis":
   - **same month only** — no carry-over from the previous month's last window;
   - no cap: the cut can exceed the month's kitty pay and leave the head
     negative, exactly as before.
+- `carry_next_period` (owner 16-Oct-2026; on the screen "No cut, carry to
+  next cycle") — nothing is cut: a negative window pays 0 and its negative
+  is carried into the next window of the same month. It is the only basis
+  that also changes K = 1. The rule in full is the next block.
 - K = 1 (monthly) and SM/FM/Other are **unchanged** — no "previous period"
-  exists there, so they always use `kitty_negative_deduct_pct`.
+  exists there, so they always use `kitty_negative_deduct_pct`. (16-Oct-2026:
+  except an RSO month on `carry_next_period`, where a negative K = 1 month
+  pays 0 and is cut nothing. SM/FM/Other never read the basis.)
 - Payout rows carry `cut_rate` and `cut_from_period` per window so the
   Incentive Payout screen can show `cut −₹6,720 @8% (P1 slab)`.
+
+**Kitty — "No cut, carry to next cycle" (owner 16-Oct-2026, RSO only;
+OWNER_DECISIONS batch 28):** the third value of `kitty_negative_basis`,
+`carry_next_period`, chosen per month on Set RSO Incentive → "Kitty —
+negative cut & periods" → "Negative cut basis" → "No cut, carry to next
+cycle" (on it the summary tile "Negative cut" reads "No cut", caption
+"Carry forward"). The owner sent an image of
+two tables for one RSO (salary ₹20,000, Kitty target ₹1,20,000, 3 cycles of
+₹40,000): Table 1 is how the Kitty is paid today, Table 2 how it is to be
+paid, and the message ends "only RSO". `fixed_pct` stays the default and
+`fixed_pct` / `prev_period_slab` are not touched, so a month saved on
+either, every older month and every stored snapshot pays what it paid. A
+month moves only when it is saved on the new basis.
+- **K ≥ 2, period data not stale.** The windows, their targets (monthly ÷ K,
+  the last absorbing the paise) and the month-level gates are the ones
+  above. The windows are walked in order with a carry that starts at 0 for
+  every RSO:
+  - **Old Cycle Premature** (`carry_in`) = what the window before carried,
+    0 or negative; 0 on P1, and never anything from last month;
+  - **Final Value** = the window's NET (New Value − its own PreMature) + its
+    Old Cycle Premature;
+  - Final Value **below 0** → the window pays 0, nothing is cut, and the
+    Final Value becomes the next window's Old Cycle Premature;
+  - Final Value **0 or more** → the window pays Final Value × its slab rate
+    and carries nothing on (exactly 0 pays 0 and carries nothing);
+  - the slab is still picked by the window's own **New Value ÷ its target**
+    (the GROSS ach % above; owner's answer 1, "New Value ÷ Target"), with the
+    month's gate shift on every paid window, the index clamped to the ladder
+    and the rate floored at 0, exactly as the K ≥ 2 path picks it. The
+    image's "Ach %" column (Final Value ÷ Target) does not pick the slab;
+  - a negative still left after the **last** window is dropped (owner's
+    answer 2, "Mahine ke saath khatam"): it is not cut and does not reach
+    next month, which starts from 0;
+  - `kitty_negative_deduct_pct` stays stored and editable, so a switch back
+    to a cut finds it, but nothing is cut with it.
+- **Worked example, the owner's Table 2** (the October 2026 Kitty ladder:
+  below target 3%, 100% → 5%):
+
+  | Cycle | Target | New Value | Old Cycle Premature | PreMature | Final Value | New ÷ Target | Slab | Pay |
+  |---|---|---|---|---|---|---|---|---|
+  | 1–10 | 40,000 | 10,000 | 0 | 12,000 | −2,000 | 25% | none (negative) | 0 |
+  | 11–20 | 40,000 | 12,000 | −2,000 | 16,000 | −6,000 | 30% | none (negative) | 0 |
+  | 21–31 | 40,000 | 10,000 | −6,000 | 0 | 4,000 | 25% | 3% | 120 |
+
+  Kitty head = 0 + 0 + ₹120 = **₹120**: nothing cut, nothing dropped. The
+  same RSO on `fixed_pct` at 10% (Table 1, the rule until now): pay 10,000 ×
+  3% = ₹300, cut 200 + 400 = ₹600, head **−₹300**. The image's own Ach %
+  column reads −5% / −15% / 10% (Final ÷ Target); it is not shown or used.
+- **Slab by New Value even when the Final Value is small** (the point of
+  answer 1): P1 net −30,000 pays 0 and carries; P2 New Value 40,000, no
+  PreMature → Final Value 10,000. 40,000 ÷ 40,000 = 100% → 5% → **₹500**
+  (Final ÷ Target, 25%, would have picked 3% and ₹300).
+- **Month end** (answer 2): P1 +10,000 is paid; P2 net −5,000 pays 0 and
+  carries; P3 net 3,000 → Final Value −2,000 → 0, and the −2,000 is dropped
+  (`carry_dropped` −2,000). November's P1 starts from 0.
+- **Gates** stay month-level and shift every paid window together, as
+  above. They are worked out for every RSO, so the "−1 slab" badge and the
+  gate notes can show on a head whose windows were all negative and paid 0.
+- **K = 1, or K ≥ 2 while the stored windows are stale** (the monthly
+  fallback with `periods_stale`): the month is one cycle and there is no
+  next cycle inside it. A negative month net pays 0 with **no cut**; a
+  positive month is paid exactly as it is today. Nothing is carried.
+- **Live figures mid-month.** A window that has not started yet reads New
+  Value 0 and PreMature 0, so its Final Value is only what it carried in.
+  On the last window that reads "→ not carried (month ends)" until business
+  comes in; only what is left when the month is over is really dropped.
+- **RSO only.** SM / FM / Other staff Kitty stays monthly and reads neither
+  the basis nor the deduct %. Kitty on bill, the other heads, the scorecard
+  payout % on the RSO total and finalized snapshots (a stored snapshot is
+  shown as stored) are untouched.
+- **Payout fields.** A Kitty head on this basis carries
+  `negative_basis: 'carry_next_period'`, `negative_cut` 0 and `total` =
+  `pay`. On K ≥ 2: `actual` = Σ window New Value, `net_value` = Σ window NET
+  (so the `reconcile` self-check is the same one), `pay` = Σ window pay, and
+  `carry_dropped` = the negative left after the last window (0 when none,
+  never carried into next month). Each window carries today's fields
+  (`no, from, to, days, target, actual, net_value, achievement_pct,
+  slab_rate, pay, negative_cut` = 0, `total` = `pay`) plus `carry_in`,
+  `premature` (New Value − NET) and `final_value`; `slab_rate` is null
+  exactly when the Final Value is below 0; there is no `cut_rate` /
+  `cut_from_period`. K = 1 and the stale fallback add only `negative_basis`
+  to today's head (no `carry_dropped`). A head without `negative_basis`
+  (every other month and every older snapshot) is byte-for-byte as before,
+  which a comparison of 224 old-basis cases against the released engine
+  confirmed. Neither a Σ Final Value (Table 2's −4,000) nor the image's
+  Final ÷ Target % is emitted.
+- **On Incentive (₹)** each window of such a head reads in the owner's
+  column words and in full rupees, for example "P2 · 11–20 Oct · target
+  ₹40,000 · New Value ₹12,000 (30%) · Old Cycle Premature −₹2,000 ·
+  PreMature ₹16,000 · Final Value −₹6,000 → carried to P3" with ₹0 beside
+  it; a paid window ends "→ slab 3%", a negative last window "→ not carried
+  (month ends)". "PreMature" is the sheet's "Current Cycle PreMature Value".
+  No cut is named, and the head line drops "← paid on this" after the
+  month's net when the head has windows (pay is worked out per window on
+  its Final Value). `carry_dropped` is not shown. The CSV prints only the
+  Kitty head total (Table 2: 120); it has no cut column.
+- **On Set RSO Incentive** the "Deduct % of negative" field stays (required,
+  as before) and its hint reads "Not used: a negative cycle carries to the
+  next". The tile "Negative cut" reads "No cut" with the caption "Carry
+  forward" (`NEG_BASIS_SHORT`); on `fixed_pct` / `prev_period_slab` it still
+  shows the % with "Fixed %" / "Previous slab %". The saved % shows exactly
+  as saved in the card ("Deduct % of negative: 10%"). "How negative cuts and
+  periods work" gains a paragraph that works through Table 2.
+- **Storage.** The CHECK on `targets.incentive_settings.kitty_negative_basis`
+  allows `fixed_pct`, `prev_period_slab` and `carry_next_period`. A database
+  built before 16-Oct-2026 has the two-value CHECK, which
+  `migrations/2026_10_16_kitty_carry_next_period.sql` (in `migrate.js` right
+  after `targets-schema.sql`) widens; it changes no row. Until it is applied
+  a save on this basis violates that CHECK: the save is rolled back and the
+  API answers 409 `STORAGE_NOT_CONFIGURED`, `"No cut, carry to next cycle"
+  cannot be saved yet: the database update for it has not been applied.
+  Nothing was saved.`, with nothing written; every other save and every
+  payout read work as before. A column added by the runtime `ALTER TABLE …
+  ADD COLUMN IF NOT EXISTS` (`ensureIncentive`) has no CHECK at all: there a
+  save on this basis works before the migration, and the migration adds
+  `incentive_settings_kitty_negative_basis_check` with the three values,
+  which every stored row passes because a save writes only those three. Any
+  other value sent is saved as `fixed_pct`, as before.
+- **A page loaded before this basis existed** (a tab left open over the
+  publish, or the installed Android app until a new APK is installed) shows
+  a month on it as "Fixed % (below)" and sends `fixed_pct` back with any
+  save. The page now sends `kittyNegativeBases` (the three values) with
+  every save. A payload whose `kittyNegativeBases` does not list
+  `carry_next_period`, and which does not send that basis itself, is refused
+  with 422 `CONFIG_NOT_LOADED` ("Load the saved configuration before
+  saving.") wherever the month's effective basis is `carry_next_period`: its
+  own stored plan, else last month's when the month has none, else
+  `fixed_pct`. It is refused whoever sends it, before the Kitty on bill 403
+  and with nothing written; refreshing the page is the fix. On a month on
+  `fixed_pct` or `prev_period_slab` such a payload saves as before, and a
+  page that sends the list moves a month off `carry_next_period` normally.
+- Status (16-Oct-2026): built and tested locally on synthetic rows only
+  (PostgreSQL parts on PGlite); not published; nothing checked on real data.
 
 **Diamond (% of diamond sale value):** < target→0.25% · 50%→0.50% · 100%→1%
 - **+0.50%** extra if tag < 40000
@@ -272,7 +411,9 @@ sent by the owner. The fifth round saw no new real figure.
   below target→3% · 100%→5% · 175%→8.5% · 300%→10%
   - Kitty below 80% of the store Kitty target → one slab down; 100% → one slab up
   - collection target below 75% → one slab down; 90% → one slab up
-  - negative Kitty → flat 10% deduction
+  - negative Kitty → flat 10% deduction (16-Oct-2026: the owner replaced
+    this with "No cut, carry to next cycle" from the moment October is
+    saved on it; see "Kitty — No cut, carry to next cycle" above)
 - **Diamond** (% of the RSO's own diamond sale; slab picked by **showroom share**):
   flat→0.25% · 9%→0.40% · 10%→0.80% · 11%→1% · 12%→1.25%
   - **+0.50%** extra on tag numbers up to 70000, tag 70000 included, on every
@@ -1288,6 +1429,101 @@ with ≤ (owner 2026-06-28); "tag < 40000" above is the plan's wording. Set RSO
 Incentive now says "Tag number up to" where it said "Tag value below ₹". With
 70000 typed, tag 70000 itself earns the extra. The calculation did not change.
 
+**Undo finalize (owner 16-Oct-2026, Super admin only; OWNER_DECISIONS batch
+29):** "Super Admin ko Right chaiye ki incentive finalizz hone ke baad wo
+unko undu kr paye": October's Showroom Manager payout was finalized by
+mistake, and a finalized month is read from its snapshot, never live again.
+- **Finalize, as before.** "Finalize & Save" on Sales → Incentive (₹)
+  (Admin and Super admin; `POST /api/targets/incentive-finalize`) stores one
+  class's payout of the month: RSO in `targets.incentive_payouts` plus the
+  stamp `finalized_at` / `finalized_by` / `grand_total` on
+  `targets.incentive_settings` (`finalizeIncentive`); Showroom Manager,
+  Floor Manager and Other Staff in `targets.staff_payouts` plus one
+  `targets.staff_payout_runs` row per class (`finalizeStaffPayout`). From
+  then on `loadIncentivePayout` / `loadStaffPayout` return the snapshot to
+  every reader; only an Admin or a Super admin can read live (`?live=1`,
+  "View live"), for themselves. "Re-finalize" stores a new snapshot.
+- **The undo.** `POST /api/targets/incentive-unfinalize`, guarded by
+  `requireRole('super_admin')` (an Admin is 403), body `{ month: 'YYYY-MM',
+  staff_class?, reason }`. No `staff_class`, or `'rso'`, is the RSO class;
+  any other value must be one of `STAFF_CLASSES` (`store_manager`,
+  `floor_manager`, `other_staff`), so `''` is 400 "Invalid staff class.". The
+  month is required (400 `INVALID_MONTH`; an undo never falls back to the
+  current month). The service checks the role again (403
+  `SUPER_ADMIN_ONLY`) and the reason (3–500 characters, 422
+  `REASON_REQUIRED` / `REASON_TOO_LONG`, as Unlock) before any database work.
+  `unfinalizeIncentive` (RSO) and `unfinalizeStaffPayout` share one helper,
+  `runUnfinalize`: one transaction, under the advisory lock its class's
+  finalize takes (`targets.rso_payout` / `targets.staff_payout:<class>`),
+  the snapshot read as audited with its rows locked
+  (`readRsoPayoutState` / `readStaffPayoutState`).
+  - **Not finalized** (no stamp, or no month row at all) → 409
+    `NOT_FINALIZED`, "This month's Showroom Manager incentive is not
+    finalized; there is nothing to undo." (class words RSO / Showroom Manager
+    / Floor Manager / Other Staff); nothing written, and no month row is
+    created. RSO counts as finalized exactly when `finalized_at` is set,
+    which is what `loadIncentivePayout` reads.
+  - **Staff class:** that class's `staff_payouts` rows and its
+    `staff_payout_runs` row are deleted; the other classes keep theirs.
+  - **RSO:** the month's `incentive_payouts` rows are deleted and
+    `finalized_at`, `finalized_by`, `grand_total` set to NULL. The
+    `incentive_settings` row stays: it holds the month's plan. A month
+    without a plan of its own (Finalize would refuse it again,
+    `INCENTIVE_PLAN_NOT_SAVED`) is refused with 409
+    `INCENTIVE_PLAN_NOT_SAVED` before anything is removed: "Save this month's plan on Set RSO Incentive before undoing its finalize: without its own plan the month could not be finalized again. Nothing was changed: the month stays finalized."
+  - **Untouched:** the other classes of the month, its targets, plan, scores
+    and lock. Finalize does not look at the month lock, so the undo does not
+    either; a locked month stays locked. No dashboard cache is cleared
+    (finalize clears none; the payout read is not cached).
+  - **Reply:** `{ unfinalized: true, staff_class, count, grandTotal }`, the
+    row count and stored grand total of the removed snapshot (all
+    showrooms).
+- **Audit.** One `audit.entity_change_events` row, entity `incentive_config`
+  (the month's scheme id), the new action **`unfinalize`**, source_ref
+  `POST /api/targets/incentive-unfinalize`, the reason. `before_state` is the
+  whole removed snapshot (`part: 'staff_payout_snapshot'` with
+  `staff_class`, or `'rso_payout_snapshot'`; `run` and every `payouts` row);
+  `after_state` has `run: null, payouts: []`. `unfinalize` is in
+  `ENTITY_ACTIONS` and in the action CHECK of
+  `migrations/2026_09_20_entity_change_events.sql`, which `migrate.js`
+  re-applies on every run (the file drops and re-adds the CHECK). Until it
+  is re-run, the CHECK refuses the row (23514 on
+  `entity_change_events_action_check`, caught by `OUTDATED_LIST_CHECKS`), the
+  undo rolls back and answers 409 `ENTITY_AUDIT_NOT_CONFIGURED`, "Undo
+  finalize needs the database update of this release, which has not been
+  applied yet. Nothing was changed: the month stays finalized."
+- **After the undo** the class reads live for every role that can see it,
+  exactly as before its first finalize, with today's data and roles. The
+  next finalize is a first one: the audit before-state has `run: null`, and
+  for RSO `previousGrandTotal` is null and `grandTotalChanged` false. The
+  RSO finalize still needs the month's saved plan (above).
+- **Screen.** On Incentive (₹), for a Super admin on a finalized snapshot
+  (not on "View live"), the ghost button "Undo finalize" right after "View
+  live" (`#payout-more-actions`; behind "More actions" on a phone), on every
+  tab. It opens `ConfirmWithReasonDialog` (tone danger): "Undo finalize —
+  Showroom Manager incentive, Oct 2026?", "The saved Showroom Manager
+  snapshot for Oct 2026 (N managers, ₹total) is removed. Everyone sees the
+  live figures again until it is finalized again. The removed snapshot stays
+  in the Change history on Set Staff Incentive." (Set RSO Incentive for RSO;
+  `payoutUndoFinalizeText`), "Reason (required)", confirm "Undo finalize".
+  Success: toast "Finalize undone — Showroom Manager incentive for Oct 2026
+  is live again.", the payout is read again live, focus on "Finalize &
+  Save". A 422 stays on the reason field; any other refusal shows in the
+  failure line where Finalize failures show, and 409 `NOT_FINALIZED` also
+  reads the payout again. The Super admin's snapshot note ends "“Undo
+  finalize” removes this snapshot, so the month is worked out live again for
+  everyone until it is finalized again."
+- **Change history** (Set Staff Incentive and Set RSO Incentive, both on the
+  month's `incentive_config`) shows the action as "Finalize undone"
+  (`historyAction`; every other action still reads as stored), the summary
+  "Removed: run, payouts", and each removed row with its total.
+- **Going back to older code after an undo:** the undone class stays live
+  (its rows are gone) and the older history prints `unfinalize`. Re-running
+  an older `2026_09_20_entity_change_events.sql` fails on the stored
+  `unfinalize` row and `npm run migrate` stops there.
+- Status (16-Oct-2026): built and tested locally on synthetic rows only
+  (PostgreSQL parts on PGlite); not published; nothing checked on real data.
+
 ### 5d. Modifier types the engine must support
 1. `slab_down_if` — gate on another metric (store sale <80%, kitty <80% of store, collection <75%)
 2. `tag_value_bonus` — extra % (of the line-item's final sale price) when the line-item's TAG ID ≤ threshold (40000)
@@ -1321,6 +1557,7 @@ All in `targets` schema (never `public`). DDL → `backend/db/targets-schema.sql
 - **SET:** admin/super_admin → all · branch_manager/manager → own branch(es) · user → no · vendor → no
 - **VIEW:** admin → all · branch_manager → whole branch · user → own figures in full plus their showroom's total, labelled "Showroom total" (OQ-13); never other showrooms or other RSOs · vendor → no
 - **Update (15-Sep-2026, owner decision OQ-13):** a `user` (RSO) sees their own figures in full plus their showroom's total, labelled "Showroom total" (the dashboard payload labels it "Showroom total (all RSOs)"). They never see other showrooms or other RSOs. Target actuals are always the whole showroom (`storeScope.scope = 'showroom_total'`).
+- **FINALIZE / UNDO a payout month:** Finalize & Save and Re-finalize → admin/super_admin · **Undo finalize → super_admin only** (owner 16-Oct-2026; an admin is 403 and sees no button; §5c, "Undo finalize").
 - Reuse `requireRole`, `seesAllBranches()`, `user.branch_ids[]`, `ProtectedRoute`, Sidebar `rolesOnly`.
 
 ---
@@ -1336,7 +1573,7 @@ All in `targets` schema (never `public`). DDL → `backend/db/targets-schema.sql
 - **Branch comes from the employee/user record** (`hr.employees.branch_id`) — RSO shown only under their assigned branch; the Set-RSO grid is driven by `hr.employees` (created users), not sales names.
 - **Achievement is summed by emp code across ALL branches** (RSO may move showroom mid-month) — `rsoAchievement` is not branch-scoped; row visibility is enforced by the assigned branch.
 - **Moved mid-month (owner, 1-Oct-2026):** an RSO who SOLD in two or more showrooms that month (`rsoShowroomSpread`, from sales only) also has the showroom-level checks read across all of them. The store gates (store sale, showroom Kitty, store category sale) and the scorecard's store target are pooled (sales summed ÷ targets summed), and manual scores are averaged. A pre-matured Kitty or an instalment paid at an old showroom does not count as working there. The payout row lists the showrooms with their dates. Store inputs are read for every showroom, so a manager who sees one of them still sees the figure Finalize saves.
-- **Paid by role (owner, 1-Oct-2026):** until a month is finalized, its payout follows each person's role as it is now (`currentRoles`). The owner's rule: "finalize karne se pehle pehle hona chahiye, finalize ke baad hua to change nahi hoga". A finalized month is a frozen snapshot that a later role change never touches; only an admin's Re-finalize recomputes it, with the roles of that moment. A saved RSO target counts only for an RSO (`role='user'`). A key with no login and no staff record is an imported RSO and still counts. Anyone else leaves the RSO side, target and all. They are left off the RSO payout, RSO dashboard and scoring, and the payout lists them in `not_rso`. Set RSO Targets no longer shows them, and Copy last month does not copy their RSO salary or targets. The Showroom Manager, Floor Manager and Other Staff rosters read today's `hr.employees` and `hr.staff`. A **greeter** is paid as Other Staff.
+- **Paid by role (owner, 1-Oct-2026):** until a month is finalized, its payout follows each person's role as it is now (`currentRoles`). The owner's rule: "finalize karne se pehle pehle hona chahiye, finalize ke baad hua to change nahi hoga". A finalized month is a frozen snapshot that a later role change never touches; only an admin's Re-finalize recomputes it, with the roles of that moment (16-Oct-2026: or a Super admin's "Undo finalize" removes the class's snapshot, and the month follows today's roles again until it is finalized again; §5c, "Undo finalize"). A saved RSO target counts only for an RSO (`role='user'`). A key with no login and no staff record is an imported RSO and still counts. Anyone else leaves the RSO side, target and all. They are left off the RSO payout, RSO dashboard and scoring, and the payout lists them in `not_rso`. Set RSO Targets no longer shows them, and Copy last month does not copy their RSO salary or targets. The Showroom Manager, Floor Manager and Other Staff rosters read today's `hr.employees` and `hr.staff`. A **greeter** is paid as Other Staff.
 - **Other Staff is a Users role (owner, 1-Oct-2026):** `hr.employees.role = 'other_staff'`, one showroom, and the only role that may have no email (then no password and no sign-in; `employees_login_check`). With an email and a password they sign in to Training and their own incentive: the payout route admits them for `staff_class=other_staff` only, and the service keeps only the row with their own emp code. Branch Manager and Manager may add and edit them; Floor Manager may not. Org → Staff → **Move Other Staff to Users** moves every active Other Staff record across once, audited both ways: same emp code, name and showroom, no email. An emp code that already has a login is never duplicated. An **inventory or branch-manager** login can carry `other_staff_branch_id` ("Count in Other Staff incentive", one of its own showrooms), which pays it as that showroom's Other Staff and nowhere else; the move sets this for such a login when the Staff showroom is one of its own (Shubham Saini, 36, at DLK). Finalized months are snapshots and do not move.
 - **No emp code → can't track.** Such sales RSOs are surfaced in the missing-emp-code alert so ops fixes the POS name.
 - Excel: backend (`xlsx` dep) generates templates + parses uploads (`multer` memory) → routes through the same `saveStoreTargets`/`saveRsoTargets` validators.

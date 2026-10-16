@@ -80,8 +80,8 @@ const bustDashboard = () => bustNamespace('targets:dashboard');
    account (req.user), the reason from the body and the route, which the
    service stores with the before/after state in audit.entity_change_events.
    The service decides whether a reason is required (clear, unlock, copy,
-   RSO alert hide/restore: 422 REASON_REQUIRED without one) and validates it
-   before any database work. */
+   undo finalize, RSO alert hide/restore: 422 REASON_REQUIRED without one)
+   and validates it before any database work. */
 const auditOf = (req, sourceRef) => ({ reason: req.body?.reason ?? null, sourceRef });
 
 /* ─── meta ─────────────────────────────────────────────────────────── */
@@ -290,6 +290,24 @@ export const finalizeIncentive = async (req, res) => {
             return ok(res, await svc.finalizeStaffPayout({ month: monthOf(req), staffClass, user: req.user, ...audit }));
         }
         ok(res, await svc.finalizeIncentive({ month: monthOf(req), user: req.user, ...audit }));
+    } catch (e) { fail(res, e); }
+};
+/* Owner 16-Oct-2026: a Super admin undoes ONE class's finalize of ONE month
+   (route-guarded; the service checks the role again and needs a reason).
+   The month must be named, because an undo never falls back to the current
+   month. No class, or 'rso', is the RSO payout; any other value must be a
+   staff class, so a blank one is refused rather than read as RSO. */
+export const unfinalizeIncentive = async (req, res) => {
+    try {
+        const named = req.query?.month || req.body?.month;
+        if (named === undefined || named === null || named === '') throw httpError(400, 'Choose a valid month.', 'INVALID_MONTH');
+        const month = monthOf(req);
+        const staffClass = req.body?.staff_class ?? req.query?.staff_class;
+        const audit = auditOf(req, 'POST /api/targets/incentive-unfinalize');
+        if (staffClass === undefined || staffClass === null || staffClass === 'rso') {
+            return ok(res, await svc.unfinalizeIncentive({ month, user: req.user, ...audit }));
+        }
+        ok(res, await svc.unfinalizeStaffPayout({ month, staffClass, user: req.user, ...audit }));
     } catch (e) { fail(res, e); }
 };
 export const incentiveSpecialTemplate = (_req, res) => {

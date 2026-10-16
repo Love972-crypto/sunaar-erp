@@ -91,6 +91,19 @@ export const historyActorAccount = (row) => {
     return `${type || NOT_AVAILABLE}${id === null ? '' : ` #${id}`}`;
 };
 
+/* What each stored action is shown as. Every action reads as stored
+   ('update', 'deactivate', 'finalize'), except one whose stored word is not a
+   word: owner 16-Oct-2026, a Super admin's undo of a month's finalize is
+   stored as 'unfinalize' and reads "Finalize undone". */
+export const HISTORY_ACTION_WORDS = Object.freeze({ unfinalize: 'Finalize undone' });
+
+/** The action of the change in words, or "Not available" when none was stored. */
+export const historyAction = (row) => {
+    const action = typeof row?.action === 'string' ? row.action.trim() : '';
+    if (!action) return NOT_AVAILABLE;
+    return Object.prototype.hasOwnProperty.call(HISTORY_ACTION_WORDS, action) ? HISTORY_ACTION_WORDS[action] : action;
+};
+
 /** The reason typed with the change. A reason is optional on most changes
  *  (required on a few target commands), so "Not recorded" is the fact. */
 export const historyReason = (row) => {
@@ -553,11 +566,13 @@ function scopeValueText(value) {
 
 /** What the event did, in one line: the stored field keys it touched. An
  *  event whose states recorded nothing reads "Not recorded" rather than an
- *  empty cell. */
+ *  empty cell. An undone finalize (owner 16-Oct-2026) removed the month's
+ *  snapshot of one class (its run stamp and its payout rows, the before
+ *  state), so it reads as removed, as a delete does. */
 export const historySummary = (row) => {
     const changed = historyChangedFields(row).map((change) => change.field);
     if (!changed.length) return NOT_RECORDED;
     if (row?.action === 'create') return `Recorded: ${changed.join(', ')}`;
-    if (row?.action === 'delete') return `Removed: ${changed.join(', ')}`;
+    if (row?.action === 'delete' || row?.action === 'unfinalize') return `Removed: ${changed.join(', ')}`;
     return changed.join(', ');
 };

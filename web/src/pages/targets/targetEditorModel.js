@@ -967,6 +967,56 @@ export const payoutShareText = (head, label, format, codes = '') => {
     return `${share} · own sale ${payoutAmount(head?.actual, format)}`;
 };
 
+/* ─── Kitty: a negative cycle carries to the next (owner 16-Oct-2026) ───
+   The owner's Table 2, "only RSO". A month whose "Negative cut basis" is
+   'carry_next_period' cuts nothing: a cycle whose Final Value is negative
+   pays ₹0 and that negative is taken off the next cycle as "Old Cycle
+   Premature"; a negative left after the last cycle ends with the month. The
+   slab is still picked by New Value ÷ the cycle's target (owner's answer 1).
+   The engine marks such a Kitty head with negative_basis and gives each
+   window carry_in (≤ 0), premature and final_value besides today's figures.
+   A head without the key (every other month, every snapshot finalized
+   before it) reads exactly as before. */
+export const KITTY_CARRY_BASIS = 'carry_next_period';
+export const payoutKittyCarries = (head) => head?.negative_basis === KITTY_CARRY_BASIS;
+
+/** One cycle's line of a carry month, in the owner's own column words and in
+ *  full rupees (`format` is the page's whole-rupee format), so it reads the
+ *  way the owner's sheet does:
+ *    target ₹40,000 · New Value ₹12,000 (30%) · Old Cycle Premature −₹2,000 ·
+ *    PreMature ₹16,000 · Final Value −₹6,000 → carried to P3
+ *  A negative Final Value says where it went: to the next cycle `nextNo`, or,
+ *  on the last cycle (nextNo null), nowhere ("not carried (month ends)").
+ *  A paid or ₹0 Final Value names its slab. No cut is named: there is none.
+ *  A figure the engine did not send is a word, never ₹0. `keepGroups` (the
+ *  page) puts no-break spaces inside each column word and its figure, so on
+ *  a phone the line breaks at a " · " or before the arrow, never inside
+ *  "Old Cycle Premature −₹2,000". Pure. */
+export const payoutCarryWindowText = (window, nextNo, format, { keepGroups = false } = {}) => {
+    const signed = (value, missing = 'not reported') => {
+        if (!payoutFigure(value)) return missing;
+        const number = Number(value) || 0;
+        /* The sign goes with the figure as shown: −0, and a negative under half
+           a rupee (−0.40), read ₹0, never "−₹0"; −0.50 shows as −₹1. */
+        const shown = format(Math.abs(number));
+        return number < 0 && shown !== format(0) ? `−${shown}` : shown;
+    };
+    const group = (text) => (keepGroups ? text.replace(/ /g, '\u00a0') : text);
+    const ach = payoutFigure(window?.achievement_pct) ? ` (${window.achievement_pct}%)` : '';
+    /* The engine leaves the slab out (null) exactly when the Final Value is negative. */
+    const negative = window?.slab_rate == null || Number(window?.final_value) < 0;
+    const outcome = negative
+        ? (nextNo != null ? `→ carried to P${nextNo}` : '→ not carried (month ends)')
+        : `→ slab ${window.slab_rate}%`;
+    return `${[
+        `target ${signed(window?.target, 'not set')}`,
+        `New Value ${signed(window?.actual)}${ach}`,
+        `Old Cycle Premature ${signed(window?.carry_in)}`,
+        `PreMature ${signed(window?.premature)}`,
+        `Final Value ${signed(window?.final_value)}`,
+    ].map(group).join(' · ')} ${group(outcome)}`;
+};
+
 /* The three rate classes of a bill, highest rate first in the owner's plan
    (₹100 / ₹50 / ₹25). A class this page does not know is named as sent. */
 const BILL_CLASS_LABELS = { diamond: 'Diamond', antique: 'Antique', gold_plain: 'Gold Plain' };
@@ -1197,6 +1247,26 @@ export const payoutHeadNotes = (rows, headDefs) => {
 export const payoutPlanNote = (planSource) => {
     const basis = planSource === 'last_month' ? 'last month\'s plan' : planSource === 'default' ? 'the built-in template' : null;
     return basis ? `This month's incentive plan is not saved yet. It is worked out on ${basis} until it is saved on Set RSO Incentive.` : null;
+};
+
+/** The words of a Super admin's "Undo finalize" on Incentive (₹). Owner
+ *  16-Oct-2026: October's Showroom Manager payout was finalized by mistake,
+ *  so it was no longer worked out live, and there was no way back. One class
+ *  of one month at a time: the title names the class and the month, the
+ *  message the snapshot that goes (how many people, its total, as the page
+ *  shows them), that everyone sees the live figures until it is finalized
+ *  again, and where the removed snapshot can still be read. Every
+ *  incentive_config event of the month is listed on both Set RSO Incentive
+ *  and Set Staff Incentive; the message names the one that edits this class.
+ *  `format` prints the total (the page's whole rupees, "—" when unknown). */
+export const payoutUndoFinalizeText = ({ classLabel, unit, monthLabel, count, total, isRso }, format) => {
+    const people = `${count} ${unit}${count === 1 ? '' : 's'}`;
+    return {
+        title: `Undo finalize — ${classLabel} incentive, ${monthLabel}?`,
+        message: `The saved ${classLabel} snapshot for ${monthLabel} (${people}, ${format(total)}) is removed. `
+            + 'Everyone sees the live figures again until it is finalized again. '
+            + `The removed snapshot stays in the Change history on ${isRso ? 'Set RSO Incentive' : 'Set Staff Incentive'}.`,
+    };
 };
 
 /** CSV for the payout list: the report block (month, class, view, as-of,

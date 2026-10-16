@@ -134,6 +134,20 @@
    words of midday; and bill 6085 of CHK and bill 6085 of DLK are two rows
    of one RSO's list (the owner: "chk me bhi bill number 6085 hoga to dlk
    me bhi").
+   Owner 16-Oct-2026 ("galti se finaliz ho gya oct ka showroom manager ka"):
+   a Super admin undoes a class's finalize on Incentive (₹). On a finalized
+   snapshot (RSO tab and Showroom Manager tab) "Undo finalize" sits beside
+   View live, in line with the toolbar's other controls at 1440 / 768 / 390 /
+   360; it asks for a reason in the reason dialog (its words, a reason of 3
+   characters or more, axe at 360 and 1440); the POST carries the month, the
+   class and the reason; the tab then reads live with a first "Finalize &
+   Save" and the live figures, while the RSO tab keeps its snapshot; while
+   the live figures are read (held) the removed snapshot is gone from the
+   screen and nothing on it can be pressed; an RSO undo names no class, and
+   when its live read fails the tab shows the failure, not the snapshot; a
+   month undone meanwhile is answered 409 NOT_FINALIZED in the server's words
+   and read again. An Admin sees no Undo finalize. The mock answers as the API:
+   403 for anyone but a Super admin, 422 without a reason, 409 NOT_FINALIZED.
    Evidence goes to helpers/evidenceDir.mjs
    (SUNAAR_QA_EVIDENCE_DIR; default: the canonical evidence folder).
    Run from the repo root against a local Vite server:
@@ -250,8 +264,14 @@ let lastSave = null;
 /* Payout scenarios (UIA-14) are served only while `payout` is set; otherwise
    /targets/incentive-payout stays "unrelated data", like every other endpoint. */
 let payout = null; let payoutFail = false;
+/* While set, every payout GET waits for it before it is answered, as the slow live recompute does (owner 16-Oct-2026, review). */
+let payoutHold = null;
 /* The payout of a staff class (the Showroom Manager tab asks with staff_class); served only while set. */
 let staffPayout = null;
+/* The class names the API puts in its Undo finalize refusal (owner 16-Oct-2026). */
+const PAYOUT_CLASS_LABELS = { rso: 'RSO', store_manager: 'Showroom Manager', floor_manager: 'Floor Manager', other_staff: 'Other Staff' };
+/* What a class's payout reads live once its finalize is undone (the engine works it out again), by class. */
+let liveAfterUndo = {};
 /* Owner 9-Oct-2026: a month whose plan was never saved on Set RSO Incentive is worked out on last month's plan or
    on the built-in template. The live RSO payout names which (plan_source), the page says so above the list, and
    the API refuses to finalize it. Both texts as the product words them: the page's note, and the API's refusal. */
@@ -318,6 +338,8 @@ const refusedSave = (config) => {
     if (sent != null && sent.method === undefined && isUpsell(data.kittyBill)) return notLoaded;
     if (sent != null && sent.method === undefined && !('base' in sent) && data.kittyBill?.base === 'mrp_with_tax') return notLoaded;
     if (sent != null && sent.method !== undefined && sent.min_upsell_pct === undefined && data.kittyBill != null && shapeOf(data.kittyBill) === 'C') return notLoaded;
+    /* Owner 16-Oct-2026: as the API, a page that does not list "carry_next_period" in kittyNegativeBases may not save over a carry month. */
+    if (!(config.kittyNegativeBases || []).includes('carry_next_period') && config.settings?.kitty_negative_basis !== 'carry_next_period' && data.settings?.kitty_negative_basis === 'carry_next_period') return notLoaded;
     if (sessionUser.role !== 'super_admin' && sent !== undefined && !sameBillRule(sent, data.kittyBill ?? null)) {
         return { status: 403, json: { code: 'KITTY_BILL_SUPER_ADMIN_ONLY', message: 'Only a Super admin can change the Kitty on bill rule.' } };
     }
@@ -344,7 +366,9 @@ const report = { fixtureOnly: true, checks: [], pageErrors: [], writes: [], targ
        `notes` is the note of a month whose stored rule is still on the old method, as it is drawn. */
     ruleCardLayout: { problems: [], measured: [], notes: [] },
     /* What the mock of the save answered to the requests put to it directly (spec 13.3). */
-    mockAnswers: [], headTones: [], observations: [] };
+    mockAnswers: [], headTones: [], observations: [],
+    /* Owner 16-Oct-2026: every POST /targets/incentive-unfinalize, who sent it, its body and what the mock answered. */
+    unfinalize: { requests: [], toolbarRows: [] } };
 await assertFixtureServer(base);
 const browser = await chromium.launch({ channel: 'chrome', headless: true }); let page; let clockPage;
 try {
@@ -362,8 +386,29 @@ try {
         if (endpoint === '/auth/me') return route.fulfill({ json: { user: sessionUser } });
         if (endpoint === '/targets/branches') return route.fulfill({ json: roster });
         /* The RSO tab asks with no staff_class; a staff tab names its class and gets that class's payout. */
+        if (endpoint === '/targets/incentive-payout' && payoutHold) await payoutHold;
         const served = endpoint === '/targets/incentive-payout' ? (address.searchParams.get('staff_class') ? staffPayout : payout) : null;
         if (served) return payoutFail ? route.fulfill({ status: 500, json: { message: 'Synthetic payout failure' } }) : route.fulfill({ json: served });
+        /* Owner 16-Oct-2026: Undo finalize, answered as the API answers it (targets.routes.js, targets.controller.js
+           unfinalizeIncentive, targets.service.js runUnfinalize). Anyone but a Super admin: 403 from the route guard
+           (requireRole('super_admin'), its words and no code), before anything else.
+           A reason of fewer than 3 or more than 500 characters: 422. A class whose payout served here holds no
+           snapshot: 409 NOT_FINALIZED, in the API's words. Otherwise that class's snapshot goes: its payout is served
+           live from then on (the class's payload in liveAfterUndo, or the snapshot's own rows marked not finalized),
+           every other class keeps what it holds, and the answer names what was removed. */
+        if (endpoint === '/targets/incentive-unfinalize') {
+            const body = request.postDataJSON(); const staffClass = body?.staff_class ?? 'rso';
+            const answered = (status, json) => { report.unfinalize.requests.push({ role: sessionUser.role, body, status, code: json.code ?? null }); return route.fulfill({ status, json }); };
+            if (sessionUser.role !== 'super_admin') return answered(403, { message: 'You do not have permission to access this resource.' });
+            const why = typeof body?.reason === 'string' ? body.reason.trim() : '';
+            if (why.length < 3) return answered(422, { code: 'REASON_REQUIRED', message: 'Give a reason to undo this finalize (at least 3 characters).' });
+            if (why.length > 500) return answered(422, { code: 'REASON_TOO_LONG', message: 'Keep the reason within 500 characters.' });
+            const held = staffClass === 'rso' ? payout : staffPayout;
+            if (!held?.finalized) return answered(409, { code: 'NOT_FINALIZED', message: `This month's ${PAYOUT_CLASS_LABELS[staffClass]} incentive is not finalized; there is nothing to undo.` });
+            const now = { ...(liveAfterUndo[staffClass] || held), finalized: false, finalized_at: null, computed_at: '2026-10-16T05:00:00.000Z' };
+            if (staffClass === 'rso') payout = now; else staffPayout = now;
+            return answered(200, { unfinalized: true, staff_class: staffClass, count: held.rows.length, grandTotal: held.grandTotal });
+        }
         /* Finalize of the RSO payout of a month whose plan is not saved: refused as the API refuses it (409, its own
            words), before anything is written. Any other Finalize is not this fixture's subject and stays unanswered. */
         if (endpoint === '/targets/incentive-finalize' && payout?.plan_source && !request.postDataJSON()?.staff_class) {
@@ -2088,6 +2133,89 @@ try {
         adminSaveKeepsRuleWithoutBase: 'pass', adminSaveKeepsRuleOnMrp: 'pass', adminSaveKeepsRuleSavedAsAMultiple: 'pass', adminSaveKeepsRuleByUpsellPct: 'pass', mockRefusesAdminsChangedRule: 403,
         mockAsksAdminToLoadBeforeItRefuses: 422, mockNeverTakesAMultipleOf2ForAnUpsellOf50: 403 });
 
+    /* ── Owner 16-Oct-2026 ("only RSO", their Table 2): the third Negative cut basis, "No cut, carry to next cycle".
+       Chosen and saved, it is stored as carry_next_period and read back by its label; the Deduct % is kept as it was
+       (a switch back finds it) and its hint says it is not used. The row's controls keep one top edge and one
+       height with the longest label and hint, the hint lies clear of every control and the select shows its whole
+       value (owner 24-Sep-2026); in read mode the row's labels and values line up. ── */
+    const negCutRow = () => page.locator('#tgx-inc-negcut .tgs-fields').evaluate((grid) => {
+        const box = (el) => { const r = el.getBoundingClientRect(); return { top: Math.round(r.top * 10) / 10, height: Math.round(r.height * 10) / 10, left: r.left, right: r.right, bottom: r.bottom }; };
+        const cells = [...grid.children].map((cell) => ({ cell: box(cell), control: cell.querySelector('.ax-field-input') && box(cell.querySelector('.ax-field-input')),
+            label: cell.querySelector('.ax-field-label, .tgs-read__label') && box(cell.querySelector('.ax-field-label, .tgs-read__label')),
+            value: cell.querySelector('.tgs-read__value') && box(cell.querySelector('.tgs-read__value')),
+            help: cell.querySelector('.ax-field-help') && { ...box(cell.querySelector('.ax-field-help')), text: cell.querySelector('.ax-field-help').textContent.trim() },
+            cut: [...cell.querySelectorAll('.ax-select-value')].some((el) => el.scrollWidth > el.clientWidth + 1) }));
+        return cells;
+    });
+    const negCutProblems = (cells, at) => {
+        const problems = [];
+        const lines = [];
+        for (const cell of cells) {
+            const line = lines.find((candidate) => Math.abs(candidate[0].cell.top - cell.cell.top) <= 1);
+            if (line) line.push(cell); else lines.push([cell]);
+        }
+        for (const line of lines.filter((items) => items.length > 1)) {
+            for (const part of ['control', 'label', 'value']) {
+                const boxes = line.map((item) => item[part]).filter(Boolean);
+                if (boxes.length && boxes.length !== line.length) problems.push(`${at}: ${boxes.length} of ${line.length} cells on one row have a ${part}`);
+                if (boxes.length > 1 && (Math.max(...boxes.map((b) => b.top)) - Math.min(...boxes.map((b) => b.top)) > 1 || Math.max(...boxes.map((b) => b.height)) - Math.min(...boxes.map((b) => b.height)) > 1)) {
+                    problems.push(`${at}: the ${part}s of one row differ: ${JSON.stringify(boxes.map((b) => [b.top, b.height]))}`);
+                }
+            }
+        }
+        for (const cell of cells.filter((item) => item.help)) {
+            for (const other of cells.filter((item) => item.control)) {
+                const c = other.control; const h = cell.help;
+                if (Math.min(h.right, c.right) - Math.max(h.left, c.left) > 1 && Math.min(h.bottom, c.bottom) - Math.max(h.top, c.top) > 1) problems.push(`${at}: the hint "${h.text}" lies over a control`);
+            }
+        }
+        if (cells.some((item) => item.cut)) problems.push(`${at}: a select cuts its value off`);
+        return problems;
+    };
+    const carryLayout = [];
+    for (const width of [1440, 360]) {
+        data = seed(); await page.setViewportSize({ width, height: 900 }); await page.goto(url); await edit().waitFor();
+        assert.deepEqual(await tile('Negative cut'), ['10%', 'Previous slab %']);
+        await edit().click();
+        await choose('Negative cut basis', 'No cut, carry to next cycle');
+        const deduct = page.locator('#inc-negative-cut');
+        assert.equal(await helpOf(deduct), 'Not used: a negative cycle carries to the next');
+        assert.equal(await deduct.inputValue(), '10', 'the Deduct % is kept under carry');
+        assert.equal((await page.getByRole('combobox', { name: 'Negative cut basis', exact: true }).locator('.ax-select-value').innerText()).trim(), 'No cut, carry to next cycle');
+        const editing = await negCutRow();
+        carryLayout.push({ width, mode: 'edit', cells: editing });
+        assert.deepEqual(negCutProblems(editing, `edit ${width}`), []);
+        await page.locator('#tgx-inc-negcut').screenshot({ path: path.join(output, `rso-incentive-carry-basis-edit-${width}.png`) });
+        const before = saves();
+        await save().click(); await edit().waitFor();
+        assert.equal(saves(), before + 1);
+        assert.equal(lastSave.config.settings.kitty_negative_basis, 'carry_next_period');
+        assert.equal(Number(lastSave.config.settings.kitty_negative_deduct_pct), 10);
+        assert.equal(data.settings.kitty_negative_basis, 'carry_next_period');
+        /* Read back, after a fresh load of what was stored. */
+        await page.goto(url); await edit().waitFor();
+        const readBack = Object.fromEntries(await readValues(page.locator('#tgx-inc-negcut')));
+        assert.equal(readBack['Negative cut basis'], 'No cut, carry to next cycle');
+        assert.equal(readBack['Deduct % of negative'], '10%');
+        assert.deepEqual(await tile('Negative cut'), ['No cut', 'Carry forward']);
+        const reading = await negCutRow();
+        carryLayout.push({ width, mode: 'read', cells: reading });
+        assert.deepEqual(negCutProblems(reading, `read ${width}`), []);
+        if (width === 360) await page.locator('#tgx-inc-negcut').screenshot({ path: path.join(output, 'rso-incentive-carry-basis-360.png') });
+        if (width === 1440) await page.locator('#tgx-inc-negcut').screenshot({ path: path.join(output, 'rso-incentive-carry-basis-1440.png') });
+        /* A switch back from carry is taken: the page lists the third basis in kittyNegativeBases. */
+        await edit().click();
+        await choose('Negative cut basis', 'Fixed % (below)');
+        const beforeBack = saves();
+        await save().click(); await edit().waitFor();
+        assert.equal(saves(), beforeBack + 1);
+        assert.deepEqual(lastSave.config.kittyNegativeBases, ['fixed_pct', 'prev_period_slab', 'carry_next_period']);
+        assert.equal(data.settings.kitty_negative_basis, 'fixed_pct');
+        assert.deepEqual(await tile('Negative cut'), ['10%', 'Fixed %']);
+    }
+    report.carryBasisLayout = carryLayout;
+    report.checks.push({ carryBasisOffered: 'No cut, carry to next cycle', carryBasisSaved: 'carry_next_period', carryBasisReadBack: 'pass', carryDeductKept: '10%', carryHint: 'pass', carryTile: ['No cut', 'Carry forward'], carryRowAligned: [1440, 360] });
+
     /* ── Owner 9-Oct-2026, Incentive (₹). A month without the options reads as before: the old Diamond line, and
        no word about showroom share or Kitty on bill anywhere. A month with them: a share-basis head reads from
        the showroom share (never a target), a share that could not be worked out is said in words, an RSO who
@@ -2279,6 +2407,46 @@ try {
     assert.deepEqual(await headBars('#tgx-by-head'), [['Diamond', '₹2,100', '93.3%'], ['Antique / PJWS', '₹150', '6.7%']]);
     assert.equal(/showroom share|kitty on bill/i.test(await page.locator('#payout-panel').innerText()), false, 'a month without the options gained a word about them');
     assert.equal(await planNote().count(), 0, 'a saved month is told its plan is not saved');
+
+    /* Owner 16-Oct-2026: a month on "No cut, carry to next cycle" (the owner's Table 2, ₹0 + ₹0 + ₹120). Each window
+       of the Kitty card reads in the owner's column words, in full rupees, and nothing on the card names a cut; at
+       360 every amount still sits whole at the right end of its line. */
+    const carryWindow = (no, from, to, figures) => ({ no, from: `${month}-${from}`, to: `${month}-${to}`, days: Number(to) - Number(from) + 1, target: 40000, negative_cut: 0, ...figures });
+    const carryKitty = { target: 120000, actual: 32000, net_value: 4000, achievement_pct: 26.7, slab_down: 0, gates: [], pay: 120, negative_cut: 0, total: 120, periods_count: 3,
+        negative_basis: 'carry_next_period', carry_dropped: 0, periods: [
+            carryWindow(1, '01', '10', { actual: 10000, net_value: -2000, achievement_pct: 25, slab_rate: null, pay: 0, total: 0, carry_in: 0, premature: 12000, final_value: -2000 }),
+            carryWindow(2, '11', '20', { actual: 12000, net_value: -4000, achievement_pct: 30, slab_rate: null, pay: 0, total: 0, carry_in: -2000, premature: 16000, final_value: -6000 }),
+            carryWindow(3, '21', '28', { actual: 10000, net_value: 10000, achievement_pct: 25, slab_rate: 3, pay: 120, total: 120, carry_in: -6000, premature: 0, final_value: 4000 })] };
+    payout = { scheme: { status: 'draft' }, locked: false, finalized: false, grandTotal: 120, computed_at: '2026-10-16T04:18:00.000Z',
+        rows: [{ ...payoutRow('QA-1', 1, 'QA1', 120), heads: { kitty: carryKitty } }] };
+    /* Each window: [its name, its figures, its amount]. The figures keep each column word with its figure by
+       no-break spaces, read here as plain spaces; `own` is whether the name has a line of its own (a phone). */
+    const carryWindows = (region) => headLine(region, 'Kitty').locator('.tva-mini__periods .tva-mini__prow').evaluateAll((lines) => lines.map((line) => {
+        const [name, mid, amount] = ['.tva-mini__pwin', '.tva-mini__pmid', '.ax-list-meta'].map((part) => line.querySelector(part));
+        return [name.textContent.trim(), mid.textContent.replace(/\s+/g, ' ').trim(), amount.textContent.trim(), mid.getBoundingClientRect().top >= name.getBoundingClientRect().bottom - 1];
+    }));
+    const carryEvidence = [];
+    for (const width of [1440, 360]) {
+        await page.setViewportSize({ width, height: 900 }); await page.goto(payoutUrl);
+        const carryRow = await openRow('QA-1');
+        const lines = await carryWindows(carryRow);
+        assert.deepEqual(lines.map(([, , , own]) => own), [width === 360, width === 360, width === 360], 'a window name has a line of its own on a phone only');
+        assert.deepEqual(lines.map(([, mid, amount]) => [mid, amount]), [
+            ['target ₹40,000 · New Value ₹10,000 (25%) · Old Cycle Premature ₹0 · PreMature ₹12,000 · Final Value −₹2,000 → carried to P2', '₹0'],
+            ['target ₹40,000 · New Value ₹12,000 (30%) · Old Cycle Premature −₹2,000 · PreMature ₹16,000 · Final Value −₹6,000 → carried to P3', '₹0'],
+            ['target ₹40,000 · New Value ₹10,000 (25%) · Old Cycle Premature −₹6,000 · PreMature ₹0 · Final Value ₹4,000 → slab 3%', '₹120']]);
+        assert.match(lines[1][0], /^P2 · 11–20 \S+$/);
+        const card = (await headLine(carryRow, 'Kitty').innerText()).replace(/\s+/g, ' ').trim();
+        assert.equal(/\bcut\b|paid on this/.test(card), false, `the carry card names a cut: ${card}`);
+        assert.equal((await headLine(carryRow, 'Kitty').locator('.tva-mini__amount').innerText()).trim(), '₹120');
+        const fits = await rowFits(carryRow, `carry Kitty card ${width}`);
+        carryEvidence.push({ width, lines, card, amounts: fits.amounts });
+        if (width === 360) await carryRow.screenshot({ path: path.join(output, 'rso-incentive-payout-carry-360.png') });
+        if (width === 1440) await carryRow.screenshot({ path: path.join(output, 'rso-incentive-payout-carry-1440.png') });
+    }
+    report.carryPayout = carryEvidence;
+    await page.setViewportSize({ width: 1440, height: 900 });
+    report.checks.push({ payoutCarryWindowLines: 'owner column words, full rupees', payoutCarryNoCutWords: 'pass', payoutCarryRowFits: [1440, 360] });
 
     payout = octoberPayout(); await page.goto(payoutUrl);
     /* The panel of this saved month before anything is opened: what an unsaved month is compared with further down. */
@@ -2777,6 +2945,221 @@ try {
         payoutByUpsellPctSplitWording: '(upsell 50%) · … · ₹25 split between 2 RSOs', payoutByUpsellPctCsvNote: 'pass', payoutByUpsellPctNoBill: 'pass', payoutByUpsellPctRowFits: [1440, 390], payoutByUpsellPctAxe: [1440, 390],
         payoutSameBillNumberInTwoShowroomsIsTwoRows: ['Bill 6085 · CHK', 'Bill 6085 · DLK'], payoutBillRowKeysCarryShowroomAndBillNumber: pctRowKeys[0].keys,
         payoutSavedAsAMultipleKeepsTheWordsOfMidday: 'pass' });
+
+    /* ── Owner 16-Oct-2026 ("Super Admin ko Right chaiye ki incentive finalize hone ke baad wo unko undo kr paye"):
+       October's Showroom Manager payout was finalized by mistake, so it no longer worked out live. A Super admin on
+       a class's finalized snapshot gets "Undo finalize" beside View live, on the RSO tab and on a staff tab alike.
+       It asks first, in the reason dialog Unlock uses (the class, the month, the snapshot's people and total, that
+       everyone sees the live figures again, where the removed snapshot can still be read; Confirm needs a reason of
+       3 characters or more). Confirmed, the POST names the month, the class and the reason, the toast says so, the
+       tab reads live with a first "Finalize & Save" and the live figures, focus is on that button, and the RSO tab
+       keeps its own snapshot. A month undone meanwhile by someone else is answered 409 NOT_FINALIZED: the server's
+       words where a Finalize failure is shown, and the page reads the month again. An Admin on the same month has
+       no such button and no such words, and the mock refuses an Admin's request (403) the way the API does. The
+       toolbar's controls keep one top edge and one height per row at 1440 / 768 / 390 / 360 (on a phone behind
+       "More actions"), and the dialog passes axe at 1440 and 360. ── */
+    const monthName = `${monthShort} ${month.slice(0, 4)}`;
+    const finalizedAt = '2026-10-09T04:18:00.000Z';
+    /* The snapshot froze ₹7,900; worked out live again the same manager earns ₹8,080 (managerPayout). */
+    const managerSnapshot = () => {
+        const { computed_at: _computed, ...rest } = managerPayout();
+        return { ...rest, finalized: true, finalized_at: finalizedAt, grandTotal: 7900, rows: [{ ...rest.rows[0], total: 7900, base_incentive: 7900 }] };
+    };
+    const rsoSnapshot = () => { const { computed_at: _computed, ...rest } = octoberPayout(); return { ...rest, finalized: true, finalized_at: finalizedAt }; };
+    const undoButton = () => page.getByRole('button', { name: 'Undo finalize', exact: true });
+    const undoHint = '“Undo finalize” removes this snapshot, so the month is worked out live again for everyone until it is finalized again.';
+    const snapshotNote = () => page.locator('#tgx-payout-list .tva-card__hint');
+    const openStaffTab = async (name = 'Showroom Manager') => {
+        await page.getByRole('tab', { name, exact: true }).click();
+        await page.locator('#tgx-payout-list').getByText(`Payout by ${name}`, { exact: true }).waitFor();
+    };
+    /* The toolbar's buttons, row by row (a row is the buttons whose boxes share a line), each with its top and height. */
+    const toolbarRows = () => page.locator('.tva-toolbar').evaluate((bar) => {
+        const boxes = [...bar.querySelectorAll('button')].filter((button) => !button.closest('.tgx-month-filter') && button.getClientRects().length > 0)
+            .map((button) => { const box = button.getBoundingClientRect(); return { label: button.textContent.trim(), top: Math.round(box.top * 10) / 10, height: Math.round(box.height * 10) / 10, bottom: box.bottom }; })
+            .sort((a, b) => a.top - b.top);
+        const rows = [];
+        for (const box of boxes) {
+            const row = rows.find((line) => box.top < line.bottom - 1 && box.bottom > line.top + 1);
+            if (row) { row.items.push(box); row.bottom = Math.max(row.bottom, box.bottom); } else rows.push({ top: box.top, bottom: box.bottom, items: [box] });
+        }
+        return rows.map((line) => line.items.map(({ label, top, height }) => ({ label, top, height })));
+    });
+    const assertAligned = (rows, at) => {
+        for (const row of rows) {
+            const [first] = row;
+            assert.ok(row.every((item) => Math.abs(item.top - first.top) <= 0.5 && Math.abs(item.height - first.height) <= 0.5), `${at}: a toolbar row's controls differ in top or height: ${JSON.stringify(row)}`);
+        }
+    };
+    const moreActions = () => page.getByRole('button', { name: 'More actions', exact: true });
+    const openMoreActions = async () => { if (await page.locator('#payout-more-actions.is-collapsed').count()) await moreActions().click(); };
+
+    /* A Super admin: both tabs finalized; the RSO tab first, as the page opens. */
+    payout = rsoSnapshot(); staffPayout = managerSnapshot(); liveAfterUndo = { store_manager: managerPayout() };
+    await page.setViewportSize({ width: 1440, height: 900 }); await page.goto(payoutUrl);
+    await page.getByRole('button', { name: 'Re-finalize', exact: true }).waitFor();
+    assert.equal(await undoButton().isVisible(), true, 'a Super admin on a finalized RSO month has no Undo finalize');
+    assert.ok((await snapshotNote().innerText()).replace(/\s+/g, ' ').trim().endsWith(undoHint), 'the RSO snapshot note does not say what Undo finalize does');
+    await openStaffTab();
+    await page.getByText(/✓ Finalized/).first().waitFor();
+    assert.equal(await undoButton().isVisible(), true, 'a Super admin on a finalized Showroom Manager month has no Undo finalize');
+    assert.equal((await snapshotNote().innerText()).replace(/\s+/g, ' ').trim(),
+        `Saved snapshot — finalized Showroom Manager payout for ${monthName} (frozen). “Re-finalize” recomputes and saves again; “View live” shows current numbers. ${undoHint}`);
+    assert.ok((await page.locator('#payout-panel').innerText()).includes('₹7,900'), 'the snapshot total is not on the page');
+    /* Beside View live, in the same group. */
+    const group = await page.locator('#payout-more-actions').evaluate((el) => [...el.querySelectorAll('button')].map((button) => button.textContent.trim()));
+    assert.deepEqual(group.slice(group.indexOf('View live'), group.indexOf('View live') + 2), ['View live', 'Undo finalize'], `the group reads ${JSON.stringify(group)}`);
+    for (const width of [1440, 768, 390, 360]) {
+        await page.setViewportSize({ width, height: 900 });
+        if (width < 768) await openMoreActions();
+        await undoButton().waitFor();
+        const rows = await toolbarRows();
+        report.unfinalize.toolbarRows.push({ width, rows });
+        assert.ok(rows.flat().some((item) => item.label === 'Undo finalize'), `${width}: Undo finalize is not in the toolbar`);
+        assertAligned(rows, `toolbar ${width}`);
+        await noOverflow(`Undo finalize toolbar overflow ${width}`);
+        if (width === 1440 || width === 360) await page.locator('.tva-toolbar').screenshot({ path: path.join(output, `rso-incentive-payout-undo-toolbar-${width}.png`), animations: 'disabled' });
+    }
+
+    /* The dialog: its words, a required reason, axe at 360 and 1440. */
+    const undoDialog = () => page.getByRole('alertdialog');
+    const confirmUndo = () => undoDialog().getByRole('button', { name: 'Undo finalize', exact: true });
+    for (const width of [360, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        if (width < 768) await openMoreActions();
+        await undoButton().click(); await undoDialog().waitFor();
+        assert.equal((await undoDialog().locator('.ax-modal-title').innerText()).trim(), `Undo finalize — Showroom Manager incentive, ${monthName}?`);
+        assert.equal((await undoDialog().locator('.ax-confirm-message').innerText()).replace(/\s+/g, ' ').trim(),
+            `The saved Showroom Manager snapshot for ${monthName} (1 manager, ₹7,900) is removed. Everyone sees the live figures again until it is finalized again. `
+            + 'The removed snapshot stays in the Change history on Set Staff Incentive.');
+        assert.equal(await confirmUndo().isEnabled(), false, `${width}: Undo finalize can be confirmed without a reason`);
+        await undoDialog().getByRole('textbox').fill('no');
+        assert.equal(await confirmUndo().isEnabled(), false, `${width}: a two-character reason is accepted`);
+        await checkAccessibility(page, `payout Undo finalize dialog ${width}`, report.accessibility);
+        await page.screenshot({ path: path.join(output, `rso-incentive-payout-undo-dialog-${width}.png`), animations: 'disabled' });
+        await undoDialog().getByRole('button', { name: 'Cancel', exact: true }).click(); await undoDialog().waitFor({ state: 'detached' });
+    }
+    assert.deepEqual(report.unfinalize.requests, [], 'something was sent before Undo finalize was confirmed');
+
+    /* Confirmed, with the owner's reason. */
+    const reason = 'Finalized by mistake — October SM still to be worked out live';
+    await undoButton().click(); await undoDialog().waitFor();
+    await undoDialog().getByRole('textbox').fill(reason);
+    /* Review, 16-Oct-2026: the live figures are the slow path, so the read after the undo is held here. Meanwhile
+       the removed snapshot is not on screen: the tab reads "Computing payout", nothing says Finalized, neither
+       Re-finalize nor Undo finalize can be pressed again, and Finalize & Save waits for the live month. */
+    let releasePayout; payoutHold = new Promise((resolve) => { releasePayout = resolve; });
+    const computing = () => page.getByRole('status', { name: 'Computing payout', exact: true });
+    try {
+        await confirmUndo().click();
+        await undoDialog().waitFor({ state: 'detached' });
+        await page.getByText(`Finalize undone — Showroom Manager incentive for ${monthName} is live again.`, { exact: true }).waitFor();
+        await computing().waitFor();
+        assert.equal(await page.getByText(/✓ Finalized/).count(), 0, 'the removed snapshot still says Finalized while the live month is read');
+        assert.equal(await page.getByRole('button', { name: 'Re-finalize', exact: true }).count(), 0, 'Re-finalize can be pressed while the live month is read');
+        assert.equal(await undoButton().count(), 0, 'Undo finalize can be pressed again while the live month is read');
+        assert.equal(await finalizeButton().isDisabled(), true, 'Finalize & Save can be pressed before the live month is read');
+        assert.ok(!(await page.locator('#payout-panel').innerText()).includes('₹7,900'), 'the removed snapshot total is still on screen');
+    } finally { payoutHold = null; releasePayout(); }
+    await computing().waitFor({ state: 'detached' });
+    await finalizeButton().waitFor();
+    assert.deepEqual(report.unfinalize.requests.map(({ role, body, status }) => ({ role, body, status })),
+        [{ role: 'super_admin', body: { month, staff_class: 'store_manager', reason }, status: 200 }], 'the Undo finalize request');
+    assert.equal(await page.getByRole('button', { name: 'Re-finalize', exact: true }).count(), 0, 'the month still reads as finalized');
+    assert.equal(await undoButton().count(), 0, 'Undo finalize is still offered on a live month');
+    assert.equal(await page.getByText(/✓ Finalized/).count(), 0, 'something still says Finalized');
+    assert.equal(await page.getByText('Live · config-driven', { exact: true }).count(), 1, 'the tab does not say it is live');
+    const livePanel = await page.locator('#payout-panel').innerText();
+    assert.ok(livePanel.includes('₹8,080') && !livePanel.includes('₹7,900'), 'the tab does not show the live figures');
+    assert.ok(!(await snapshotNote().innerText()).includes('Undo finalize'), 'the live note names Undo finalize');
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent.trim()), 'Finalize & Save', 'focus is not on Finalize & Save once the month reads live');
+    assert.equal(await finalizeAlert().count(), 0, 'a failure line after a successful undo');
+    await page.evaluate(() => scrollTo(0, 0));
+    await page.screenshot({ path: path.join(output, 'rso-incentive-payout-undo-done-1440.png'), animations: 'disabled' });
+    /* The RSO tab keeps its own snapshot. */
+    await page.getByRole('tab', { name: 'RSO', exact: true }).click();
+    await page.getByRole('button', { name: 'Re-finalize', exact: true }).waitFor();
+    assert.equal(await undoButton().isVisible(), true, 'the RSO snapshot went with the Showroom Manager one');
+    assert.equal(payout.finalized, true);
+
+    /* Review, 16-Oct-2026: the RSO tab's own undo (its request names no class), whose live read then fails. The removed
+       snapshot is not kept on screen as Finalized: the tab says it could not load, with Try again. A switch to another
+       tab first leaves focus on that tab (focus moves to Finalize & Save only on the class undone), and the RSO tab,
+       read again, is live with a first Finalize & Save. The RSO snapshot is put back for the cases below. */
+    payoutFail = true;
+    try {
+        await undoButton().click(); await undoDialog().waitFor();
+        await undoDialog().getByRole('textbox').fill(reason);
+        await confirmUndo().click(); await undoDialog().waitFor({ state: 'detached' });
+        await page.getByRole('alert').filter({ hasText: 'Could not load RSO incentive' }).waitFor();
+    } finally { payoutFail = false; }
+    assert.deepEqual(report.unfinalize.requests.slice(-1).map(({ role, body, status }) => ({ role, body, status })),
+        [{ role: 'super_admin', body: { month, reason }, status: 200 }], 'the RSO Undo finalize request');
+    assert.equal(payout.finalized, false, 'the mock kept the RSO snapshot');
+    assert.equal(await page.getByText(/✓ Finalized/).count(), 0, 'after a failed live read the removed snapshot still says Finalized');
+    assert.equal(await page.getByRole('button', { name: 'Re-finalize', exact: true }).count(), 0, 'after a failed live read Re-finalize is offered');
+    assert.equal(await undoButton().count(), 0, 'after a failed live read Undo finalize is offered');
+    assert.equal(await page.getByRole('button', { name: 'Try again', exact: true }).isVisible(), true, 'a failed live read offers no Try again');
+    await openStaffTab();
+    assert.equal(await page.evaluate(() => `${document.activeElement?.getAttribute('role')}:${document.activeElement?.textContent.trim()}`), 'tab:Showroom Manager',
+        'focus left the tab that was opened after the RSO undo');
+    await page.getByRole('tab', { name: 'RSO', exact: true }).click();
+    await page.locator('#tgx-payout-list').getByText('Payout by RSO', { exact: true }).waitFor();
+    assert.equal(await finalizeButton().isEnabled(), true, 'the RSO tab read again offers no first Finalize & Save');
+    assert.equal(await page.getByText(/✓ Finalized/).count(), 0, 'the RSO tab read again still says Finalized');
+    payout = rsoSnapshot();
+
+    /* Undone meanwhile by someone else: the page still shows the snapshot, the server holds none (409 NOT_FINALIZED). */
+    staffPayout = managerSnapshot(); await page.goto(payoutUrl); await openStaffTab();
+    await undoButton().click(); await undoDialog().waitFor();
+    await undoDialog().getByRole('textbox').fill(reason);
+    staffPayout = managerPayout();
+    await confirmUndo().click();
+    await finalizeAlert().waitFor(); await undoDialog().waitFor({ state: 'detached' });
+    assert.equal((await finalizeAlert().innerText()).trim(), 'This month\'s Showroom Manager incentive is not finalized; there is nothing to undo.');
+    await finalizeButton().waitFor();
+    assert.equal(await undoButton().count(), 0, 'after a 409 the page still offers Undo finalize');
+    assert.equal(report.unfinalize.requests.at(-1).status, 409);
+    /* The mock is put to the test once directly, as the API would be: a blank reason is 422, and nothing changes. */
+    const unfinalizeDirectly = (body, on = page) => on.evaluate(async (sent) => {
+        const response = await fetch('/api/targets/incentive-unfinalize', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(sent) });
+        return { status: response.status, json: await response.json().catch(() => null) };
+    }, body);
+    staffPayout = managerSnapshot();
+    const blank = await unfinalizeDirectly({ month, staff_class: 'store_manager', reason: '  ' });
+    assert.deepEqual([blank.status, blank.json?.code], [422, 'REASON_REQUIRED']);
+    assert.equal(staffPayout.finalized, true, 'the mock: a refused undo removed the snapshot');
+
+    /* An Admin: the same finalized month has Re-finalize and View live, and no Undo finalize in any word. */
+    const superPayoutPage = page; const superSession = sessionUser;
+    sessionUser = { id: 999998, role: 'admin', account_type: 'admin', full_name: 'Synthetic Admin', branch_ids: [] };
+    const undoAdminContext = await browser.newContext();
+    try {
+        await undoAdminContext.addInitScript(seedSession, sessionUser); await undoAdminContext.route('**/*', answer);
+        page = await undoAdminContext.newPage(); page.setDefaultTimeout(15000); page.setDefaultNavigationTimeout(60000);
+        page.on('pageerror', (error) => report.pageErrors.push(error.message));
+        await page.setViewportSize({ width: 1440, height: 900 }); await page.goto(payoutUrl);
+        await page.getByRole('button', { name: 'Re-finalize', exact: true }).waitFor();
+        assert.equal(await undoButton().count(), 0, 'an Admin on a finalized RSO month is offered Undo finalize');
+        await openStaffTab();
+        await page.getByText(/✓ Finalized/).first().waitFor();
+        assert.equal(await page.getByRole('button', { name: 'View live', exact: true }).isVisible(), true);
+        assert.equal(await undoButton().count(), 0, 'an Admin on a finalized Showroom Manager month is offered Undo finalize');
+        assert.equal(await page.getByText(/Undo finalize/).count(), 0, 'an Admin reads about Undo finalize');
+        await page.evaluate(() => scrollTo(0, 0));
+        await page.screenshot({ path: path.join(output, 'rso-incentive-payout-undo-admin-1440.png'), animations: 'disabled' });
+        const refused = await unfinalizeDirectly({ month, staff_class: 'store_manager', reason }, page);
+        assert.deepEqual([refused.status, refused.json?.message], [403, 'You do not have permission to access this resource.'], 'the mock let an Admin undo a finalize');
+        assert.equal(staffPayout.finalized, true, 'the mock: an Admin\'s refused undo removed the snapshot');
+    } finally {
+        await undoAdminContext.close(); page = superPayoutPage; sessionUser = superSession;
+    }
+    payout = null; staffPayout = null; liveAfterUndo = {};
+    report.checks.push({ undoFinalizeSuperAdminOnly: 'pass', undoFinalizeOnRsoAndStaffTabs: ['RSO', 'Showroom Manager'], undoFinalizeBesideViewLive: 'pass', undoFinalizeHint: undoHint,
+        undoFinalizeDialogWords: 'pass', undoFinalizeReasonRequired: 'pass', undoFinalizePostBody: { month, staff_class: 'store_manager', reason }, undoFinalizeMonthLive: 'pass',
+        undoFinalizeFocusOnFinalize: 'pass', undoFinalizeOtherClassKept: 'RSO', undoFinalizeNotFinalized409: 'pass', undoFinalizeAdminSeesNone: 'pass', mockRefusesAdminUndo: 403,
+        undoFinalizeSnapshotGoneWhileLiveIsRead: 'pass', undoFinalizeRsoBodyNamesNoClass: { month, reason }, undoFinalizeFailedLiveReadShowsFailure: 'pass', undoFinalizeFocusStaysOnOtherTab: 'pass',
+        mockRefusesBlankReason: 422, undoFinalizeToolbarAligned: [1440, 768, 390, 360], undoFinalizeDialogAxe: [360, 1440] });
 
     /* Phone layout (owner 24-Sep-2026): the incentive editor (read and edit)
        and the payout page on a touch phone at 360 / 390 / 430. */

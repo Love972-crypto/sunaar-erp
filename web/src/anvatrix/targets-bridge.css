@@ -774,6 +774,13 @@
 }
 .tgx .tva-mini__pwin { flex: 0 0 auto; min-width: var(--space-16); font-weight: var(--font-weight-label); color: var(--ink-muted); }
 .tgx .tva-mini__pmid { flex: 1 1 var(--space-24); min-width: 0; overflow-wrap: anywhere; }
+/* Owner 16-Oct-2026: a window of a carry month reads in the owner's five
+   column words, a long line. On a phone the window's name takes a line of
+   its own, so the figures get the card's width and the amount stays at the
+   right end of theirs. */
+@media (max-width: 599px) {
+    .tgx .tva-mini__prow--carry > .tva-mini__pwin { flex-basis: 100%; }
+}
 .tgx .tva-mini__note { margin-top: var(--space-1-5); font-size: var(--fs-label); color: var(--ink-muted); }
 .tgx .tva-mini__note--warn { color: var(--warning); }
 

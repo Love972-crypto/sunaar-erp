@@ -6,7 +6,7 @@ import {
     TARGET_REASON_MAX, buildStoreRows, fieldId, isMonthKey, isStaleSave, kittyFieldForServerError, kittyFingerprint, monthSpan, previousMonthKey,
     payoutBreakdownGap, payoutReportCsv, payoutShowroomRows, payoutTargetText,
     payoutBillList, payoutBillRule, payoutBillSummary, payoutHeadNotes, payoutPartRs, payoutPlanNote, payoutShareHeads, payoutShareText,
-    reasonRefusal, reviewRsoRows, reviewScoring, reviewStaffIncentive, reviewStoreTargets, rsoDraftKey, rsoFieldForServerError, rsoRowFingerprint,
+    payoutUndoFinalizeText, reasonRefusal, reviewRsoRows, reviewScoring, reviewStaffIncentive, reviewStoreTargets, rsoDraftKey, rsoFieldForServerError, rsoRowFingerprint,
     scoringFieldForServerError, scoringFingerprint, seedKittyCutoffs, seedRsoRow, seedScoring, seedStaffIncentive, seedStoreTargets,
     staffFieldForServerError, staffFingerprint, storeFieldForServerError, storeFingerprint, validateBackfillRange, validateKittyCutoffs,
     rsoActualsFrom, rsoHeadRupees, rsoTotals, sameMonthLastYear, storeActualsFrom, storeEntryChanged, storeHeadRupees, storeTierRupees,
@@ -670,6 +670,21 @@ test('owner 9-Oct-2026: the RSO payout lists Kitty on bill after Kitty, the staf
     const olderLines = payoutReportCsv({ rows: older, headDefs: RSO_HEADS, meta: { ...meta, notes: payoutHeadNotes(older, RSO_HEADS) } }).csv.split('\n');
     assert.equal(olderLines.some((line) => /^# (Showroom share|Kitty on bill),/.test(line)), false);
     assert.ok(olderLines.includes('"=""0012""",Synthetic A,QA1,2000,0,0,0,0,0,2000'));
+});
+
+test('owner 16-Oct-2026: a month whose negative Kitty cycle carries prints the Kitty head as paid, with no cut column and no new note', () => {
+    /* The owner's Table 2: ₹0 + ₹0 + ₹120. The file's Kitty column is the head's total, as for every month;
+       it has no cut or negative column, so a carry month cannot print a cut it did not make. */
+    const kitty = { target: 120000, actual: 32000, net_value: 4000, achievement_pct: 26.7, pay: 120, negative_cut: 0, total: 120, periods_count: 3, negative_basis: 'carry_next_period', carry_dropped: 0,
+        periods: [{ no: 1, total: 0, final_value: -2000 }, { no: 2, total: 0, final_value: -6000 }, { no: 3, total: 120, final_value: 4000 }] };
+    const rows = [{ emp_code: '0012', name: 'Synthetic A', branch_code: 'QA1', branch_id: 1, total: 120, heads: { kitty } }];
+    const meta = { report: 'RSO incentive payout', generatedAt: '2026-10-16T04:18:00.000Z', coverage: '1 RSO' };
+    const lines = payoutReportCsv({ rows, headDefs: RSO_HEADS, meta: { ...meta, notes: payoutHeadNotes(rows, RSO_HEADS) } }).csv.split('\n');
+    const header = lines.indexOf('Emp Code,Name,Showroom,Diamond (₹),Antique / PJWS (₹),Kitty (₹),Kitty on bill (₹),Collection (₹),Special (other) (₹),Incentive Total (₹)');
+    assert.ok(header > 0, 'the columns are the released columns');
+    assert.equal(lines[header + 1], '"=""0012""",Synthetic A,QA1,0,0,120,0,0,0,120');
+    assert.deepEqual(payoutHeadNotes(rows, RSO_HEADS), []);
+    assert.equal(lines.some((line) => /cut|carr/i.test(line)), false);
 });
 
 test('owner 9-Oct-2026: Kitty on bill joins each showroom split and the breakdown still adds up to the grand total', () => {
@@ -1504,6 +1519,42 @@ test('owner 9-Oct-2026: a month whose plan is not saved says so above the RSO pa
         assert.equal(getApiErrorMessage(refusal, 'Could not finalize RSO incentive.'), message);
     }
     assert.ok(payoutPageSource.includes('catch (e) {setFinalizeFailure(getApiErrorMessage(e, `Could not finalize ${label} incentive.`));}'), 'a failed Finalize no longer shows the server\'s message');
+});
+
+test('owner 16-Oct-2026: the Undo finalize dialog names the class, the month and the snapshot that goes, and where it can still be read', () => {
+    const rupees = (n) => (n == null ? '—' : `₹${Number(n).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`);
+    /* The owner's case: October's Showroom Manager payout, finalized by mistake. */
+    assert.deepEqual(payoutUndoFinalizeText({ classLabel: 'Showroom Manager', unit: 'manager', monthLabel: 'Oct 2026', count: 12, total: 184500, isRso: false }, rupees), {
+        title: 'Undo finalize — Showroom Manager incentive, Oct 2026?',
+        message: 'The saved Showroom Manager snapshot for Oct 2026 (12 managers, ₹1,84,500) is removed. '
+            + 'Everyone sees the live figures again until it is finalized again. '
+            + 'The removed snapshot stays in the Change history on Set Staff Incentive.',
+    });
+    /* One person reads in the singular; the RSO payout is edited, and its history read, on Set RSO Incentive. */
+    assert.equal(payoutUndoFinalizeText({ classLabel: 'RSO', unit: 'RSO', monthLabel: 'Oct 2026', count: 1, total: 120, isRso: true }, rupees).message,
+        'The saved RSO snapshot for Oct 2026 (1 RSO, ₹120) is removed. Everyone sees the live figures again until it is finalized again. '
+        + 'The removed snapshot stays in the Change history on Set RSO Incentive.');
+    assert.equal(payoutUndoFinalizeText({ classLabel: 'Floor Manager', unit: 'floor mgr', monthLabel: 'Sep 2026', count: 0, total: 0, isRso: false }, rupees).message,
+        'The saved Floor Manager snapshot for Sep 2026 (0 floor mgrs, ₹0) is removed. Everyone sees the live figures again until it is finalized again. '
+        + 'The removed snapshot stays in the Change history on Set Staff Incentive.');
+    /* A total the page does not have is printed as the page prints it, never as ₹0. */
+    assert.match(payoutUndoFinalizeText({ classLabel: 'Other Staff', unit: 'staff', monthLabel: 'Oct 2026', count: 3, total: null, isRso: false }, rupees).message, /\(3 staffs, —\)/);
+
+    /* The page: a Super admin alone, on a finalized snapshot (not "View live"), beside View live; the reason dialog the
+       target unlock uses (required, 3-500 characters, refused reasons kept on its field), never a native confirm. */
+    assert.match(payoutPageSource, /const isSuperAdmin = user\?\.role === 'super_admin';/);
+    assert.match(payoutPageSource, /\{isSuperAdmin && data\?\.finalized && !live && <Button label="Undo finalize" variant="ghost" size="sm"/);
+    assert.ok(payoutPageSource.indexOf('label="Undo finalize"') > payoutPageSource.indexOf("live ? 'View saved' : 'View live'"), 'Undo finalize is not beside View live');
+    assert.match(payoutPageSource, /await targetsApi\.unfinalizeIncentive\(month, tab, reason\);/);
+    assert.match(payoutPageSource, /<ConfirmWithReasonDialog\s+open=\{confirmUndo\}/);
+    assert.match(payoutPageSource, /confirmLabel="Undo finalize"/);
+    assert.match(payoutPageSource, /maxLength=\{TARGET_REASON_MAX\}/);
+    assert.match(payoutPageSource, /const refused = reasonRefusal\(e\);/);
+    assert.equal(TARGET_REASON_MAX, 500);
+    assert.doesNotMatch(payoutPageSource, /window\.(confirm|alert|prompt)\(/);
+    /* The snapshot note says what the button does, to a Super admin only, on both kinds of tab. */
+    assert.equal(payoutPageSource.split('{isSuperAdmin && UNDO_HINT}').length - 1, 2);
+    assert.match(payoutPageSource, /const UNDO_HINT = ' “Undo finalize” removes this snapshot, so the month is worked out live again for everyone until it is finalized again\.';/);
 });
 
 test('the special-tag download carries a report block and keeps tag IDs as text above the four import columns', () => {

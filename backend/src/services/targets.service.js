@@ -41,7 +41,7 @@ import { reportingSelection as reportingSelectionAll, normalizeReportingBranches
 const reportingSelection = (user, branchCode, branchCodes, opts = {}) =>
     reportingSelectionAll(user, branchCode, branchCodes, { ...opts, sellingOnly: true });
 import { withReportingSnapshot } from './reportingSnapshot.service.js';
-import { writeEntityChangeTx, requireEntityActor } from './entityChange.service.js';
+import { writeEntityChangeTx, requireEntityActor, isEntityAuditUnavailable } from './entityChange.service.js';
 import { appendReportInfoSheet, REPORT_INFO_SHEET } from '../utils/exportMeta.js';
 
 /* ─── role / scope helpers ─────────────────────────────────────────── */
@@ -168,11 +168,14 @@ const configNotLoaded = () => httpError(422, 'Load the saved configuration befor
    'finalize' on its incentive_config (RSO or staff payout snapshot). Each
    is always recorded, even when it changed no audited field; source_ref
    still names the route. Saves and clears stay 'update' / 'delete'.
+   A Super admin's undo of a finalize is 'unfinalize' on the same
+   incentive_config (owner 16-Oct-2026), with the removed snapshot as its
+   before-state and a required reason.
 
    Reasons: required (3-500 characters, else 422 REASON_REQUIRED) to clear
-   targets, unlock a month, copy a month and hide or restore an RSO in the
-   "no target set" alert (owner decision U165, entity 'rso_alert_status');
-   optional on every other save. */
+   targets, unlock a month, copy a month, undo a finalize and hide or
+   restore an RSO in the "no target set" alert (owner decision U165, entity
+   'rso_alert_status'); optional on every other save. */
 export const CHANGE_REASON_MIN = 3;
 export const CHANGE_REASON_MAX = 500;
 
@@ -1211,6 +1214,10 @@ const ensureIncentive = async () => {
             ALTER TABLE targets.incentive_settings ADD COLUMN IF NOT EXISTS kitty_negative_deduct_pct NUMERIC(12,8) NOT NULL DEFAULT 0;
             ALTER TABLE targets.incentive_settings ADD COLUMN IF NOT EXISTS kitty_periods_count SMALLINT NOT NULL DEFAULT 1;
             ALTER TABLE targets.incentive_settings ADD COLUMN IF NOT EXISTS kitty_negative_basis TEXT NOT NULL DEFAULT 'fixed_pct';
+            /* Its CHECK ('fixed_pct', 'prev_period_slab', 'carry_next_period',
+               owner 16-Oct-2026) is db/targets-schema.sql's, widened on an
+               older database by migrations/2026_10_16_kitty_carry_next_period.sql.
+               Nothing here adds or drops one: the save writes only those three. */
             /* The month's "Kitty on bill" rule (owner 9-Oct-2026), whole, as
                the save normalised it. NULL = never set for this month. */
             ALTER TABLE targets.incentive_settings ADD COLUMN IF NOT EXISTS kitty_bill JSONB;
@@ -1709,7 +1716,11 @@ const sameKittyBillRule = (sent, stored) => {
  *  kittyBill always names one, and kittyBillBaseSent says whether the payload
  *  did. The rule's method (10-Oct-2026 midday) needs no such flag: kittyBill
  *  names a method only when the payload did. Nor does its minimum upsell %
- *  (10-Oct-2026 afternoon): kittyBill holds one only when the payload did. */
+ *  (10-Oct-2026 afternoon): kittyBill holds one only when the payload did.
+ *  The Kitty "Negative cut basis" does need one (owner 16-Oct-2026): a page
+ *  loaded before "No cut, carry to next cycle" existed sends 'fixed_pct' for
+ *  a month on it, so a page that knows the third basis lists it in
+ *  kittyNegativeBases, and carryBasisKnown says whether the payload did. */
 const validateRsoIncentivePayload = (payload) => {
     if (!isPlainObject(payload) || !isPlainObject(payload.slabs) || !isPlainObject(payload.settings)
         || !['tagBonuses', 'gates', 'specialTags'].every((key) => Array.isArray(payload[key]))
@@ -1764,11 +1775,15 @@ const validateRsoIncentivePayload = (payload) => {
         /* K clamp 1..10: 1 = monthly (legacy); a fat-fingered 31/999 would
            multiply SP sync calls — 10 is already far beyond the owner's 1-4. */
         kitty_periods_count: Math.min(10, Math.max(1, Math.trunc(numberInput(s.kitty_periods_count, { field: 'kitty_periods_count', fieldLabel: 'kitty periods', where, blank: 1 }) || 1))),
-        kitty_negative_basis: s.kitty_negative_basis === 'prev_period_slab' ? 'prev_period_slab' : 'fixed_pct',
+        /* 'carry_next_period' (owner 16-Oct-2026): no cut, a negative cycle
+           carries to the next one (kittyCarryWindows). Anything else is the
+           default flat %. */
+        kitty_negative_basis: ['prev_period_slab', 'carry_next_period'].includes(s.kitty_negative_basis) ? s.kitty_negative_basis : 'fixed_pct',
     };
     return { slabs, tagBonuses, gates, specialTags, settings, skipped,
         slabBasis: slabBasisInput(payload.slabBasis), kittyBill: kittyBillInput(payload.kittyBill),
-        kittyBillBaseSent: isPlainObject(payload.kittyBill) && kittyBillHasBase(payload.kittyBill) };
+        kittyBillBaseSent: isPlainObject(payload.kittyBill) && kittyBillHasBase(payload.kittyBill),
+        carryBasisKnown: Array.isArray(payload.kittyNegativeBases) && payload.kittyNegativeBases.includes('carry_next_period') };
 };
 
 /** The RSO incentive config of a scheme as audited: every list a save
@@ -1847,6 +1862,17 @@ const readRsoIncentiveState = async (client, schemeId, periodMonth, { lock = fal
  *  rule by upsell % is in effect: on the discount share, on a multiple, or
  *  with no rule.
  *
+ *  And so is the Kitty "Negative cut basis" (owner 16-Oct-2026). A page
+ *  loaded before "No cut, carry to next cycle" existed (a tab left open over
+ *  the publish, or the installed app, which only a new APK updates) shows a
+ *  month on it as "Fixed % (below)" and sends 'fixed_pct' back with any save,
+ *  even of one slab: every negative cycle of the month would be cut again,
+ *  with nobody having chosen to. A page that knows the third basis lists it
+ *  in kittyNegativeBases. A payload that does not, and that does not send
+ *  'carry_next_period' itself, is refused (422) wherever the month's
+ *  effective basis is 'carry_next_period', whoever sends it and before the
+ *  403. On a month on 'fixed_pct' or 'prev_period_slab' it saves as before.
+ *
  *  Owner 9-Oct-2026 ("25,50,100 ye amount bhi m dal pau Super admin only",
  *  then "the whole Kitty on bill section"): only a Super admin sets,
  *  changes, switches on or off, or clears the bill rule. For anyone else the
@@ -1860,14 +1886,19 @@ const resolveIncentiveChoices = async (client, { input, before, month, user }) =
     const methodNotSent = isPlainObject(input.kittyBill) && !kittyBillHasMethod(input.kittyBill);
     const baseNotSent = methodNotSent && !input.kittyBillBaseSent;
     const upsellPctNotSent = isPlainObject(input.kittyBill) && kittyBillHasMethod(input.kittyBill) && !kittyBillHasUpsellPct(input.kittyBill);
+    const carryNotKnown = !input.carryBasisKnown && input.settings.kitty_negative_basis !== 'carry_next_period';
     let effective = null;
-    if (ruleIsKept || input.kittyBill === undefined || methodNotSent || upsellPctNotSent || SLAB_BASIS_HEADS.some((head) => sent[head] === undefined)) {
+    if (ruleIsKept || input.kittyBill === undefined || methodNotSent || upsellPctNotSent || carryNotKnown || SLAB_BASIS_HEADS.some((head) => sent[head] === undefined)) {
         const stored = planHasRows(before.slabs, before.tag_bonuses, before.gates, before.special_tags);
-        if (stored) effective = { slabBasis: slabBasisOf(before.slabs), kittyBill: before.settings?.kitty_bill ?? null };
+        /* The basis as GET showed it: the plan's own settings, or the
+           template's 'fixed_pct' when the plan has no settings row. */
+        if (stored) effective = { slabBasis: slabBasisOf(before.slabs), kittyBill: before.settings?.kitty_bill ?? null,
+            negativeBasis: before.settings?.kitty_negative_basis ?? 'fixed_pct' };
         else {
             const previous = await getScheme(prevMonthKey(month), client);
             const raw = previous ? await loadIncentiveFor(previous.id, client) : null;
-            effective = raw?.hasRows ? { slabBasis: raw.slabBasis, kittyBill: raw.kittyBill } : { slabBasis: defaultSlabBasis(), kittyBill: null };
+            effective = raw?.hasRows ? { slabBasis: raw.slabBasis, kittyBill: raw.kittyBill, negativeBasis: raw.settings?.kitty_negative_basis ?? 'fixed_pct' }
+                : { slabBasis: defaultSlabBasis(), kittyBill: null, negativeBasis: 'fixed_pct' };
         }
     }
     const slabBasis = {};
@@ -1877,12 +1908,13 @@ const resolveIncentiveChoices = async (client, { input, before, month, user }) =
     }
     if (input.kittyBill === undefined && effective.kittyBill !== null) throw configNotLoaded();
     /* Before the 403 below on purpose: an admin's page that never saw the
-       method, the base or the upsell % must be told to load the
-       configuration, not that it changed a rule. */
+       method, the base, the upsell % or the third Negative cut basis must be
+       told to load the configuration, not that it changed a rule. */
     if (methodNotSent && isPlainObject(effective.kittyBill) && effective.kittyBill.method === KITTY_BILL_UPSELL) throw configNotLoaded();
     if (baseNotSent && isPlainObject(effective.kittyBill) && effective.kittyBill.base === 'mrp_with_tax') throw configNotLoaded();
     if (upsellPctNotSent && isPlainObject(effective.kittyBill) && effective.kittyBill.method === KITTY_BILL_UPSELL
         && kittyBillHasUpsellPct(effective.kittyBill)) throw configNotLoaded();
+    if (carryNotKnown && effective.negativeBasis === 'carry_next_period') throw configNotLoaded();
     if (!ruleIsKept) return { slabBasis, kittyBill: input.kittyBill ?? null };
     /* The rule GET showed this caller: an object, or none. */
     const kept = isPlainObject(effective.kittyBill) ? effective.kittyBill : null;
@@ -1892,13 +1924,24 @@ const resolveIncentiveChoices = async (client, { input, before, month, user }) =
     return { slabBasis, kittyBill: kept };
 };
 
+/* The save writes only the three Negative cut bases (validateRsoIncentivePayload),
+   so a violation of the column's CHECK means this database still has the
+   older two-value one: migrations/2026_10_16_kitty_carry_next_period.sql has
+   not run (owner 16-Oct-2026). The whole save is rolled back, and "Try again"
+   would never help, so the admin is told what is missing. */
+const NEGATIVE_BASIS_CHECK = 'incentive_settings_kitty_negative_basis_check';
+const negativeBasisNotMigrated = () => httpError(409,
+    '"No cut, carry to next cycle" cannot be saved yet: the database update for it has not been applied. Nothing was saved.',
+    { code: 'STORAGE_NOT_CONFIGURED' });
+
 /** Replace the whole incentive config for a month (admin). Creates the
  *  scheme if absent; admins may amend a locked scheme (assertEditable).
  *  The payload is validated in full before the first DELETE. The replaced
  *  config (locked FOR UPDATE) and the saved one are audited together.
  *  slabBasis and kittyBill are optional in the payload; see
  *  resolveIncentiveChoices for what a save without them does, and for who
- *  may change the bill rule. */
+ *  may change the bill rule. A database whose Negative cut basis CHECK
+ *  predates 16-Oct-2026 answers a carry save with 409 STORAGE_NOT_CONFIGURED. */
 export const saveIncentiveConfig = async ({ month, payload, user, reason = null, sourceRef = null }) => {
     const periodMonth = normMonth(month).slice(0, 7);
     const input = validateRsoIncentivePayload(payload);
@@ -1968,6 +2011,7 @@ export const saveIncentiveConfig = async ({ month, payload, user, reason = null,
         await client.query('COMMIT');
     } catch (e) {
         broken = await rollback(client);
+        if (e?.code === '23514' && e?.constraint === NEGATIVE_BASIS_CHECK) throw negativeBasisNotMigrated();
         throw e;
     } finally {
         client.release(broken);
@@ -2410,21 +2454,110 @@ export const finalizeStaffPayout = async ({ month, staffClass, user, reason = nu
     return { finalized: true, count: computed.rows.length, grandTotal: computed.grandTotal };
 };
 
+/* ─── Undo finalize (owner 16-Oct-2026) ──────────────────────────────────
+   "Super Admin ko Right chaiye ki incentive finalize hone ke baad wo unko
+   undo kr paye": October's Showroom Manager payout was finalized by
+   mistake, and a finalized month is read from its snapshot, never live
+   again. A Super admin, and nobody else (the route is guarded as well),
+   removes ONE class's snapshot of ONE month and gives a reason. In one
+   transaction, under the lock that class's finalize takes, the snapshot
+   is read as audited with its rows locked. A class that is not finalized
+   is 409 NOT_FINALIZED and nothing is written. Otherwise the class's
+   snapshot rows and its run stamp go, and one 'unfinalize' event keeps
+   the whole removed snapshot as its before-state, so its figures stay in
+   Change history. The month is then live for everyone, exactly as before
+   its first finalize, and its next Finalize is a first one. Other classes
+   of the month, its plan, targets, scores and lock are not touched; like
+   finalize, the undo does not look at the month lock. */
+const PAYOUT_CLASS_LABELS = Object.freeze({ rso: 'RSO', store_manager: 'Showroom Manager', floor_manager: 'Floor Manager', other_staff: 'Other Staff' });
+const requireUnfinalizer = (user) => {
+    if (user?.role !== 'super_admin') throw httpError(403, 'Only a Super admin can undo a finalize.', { code: 'SUPER_ADMIN_ONLY' });
+    requireEntityActor(user);   // a real signed-in account, before any database work
+};
+const notFinalized = (staffClass) => httpError(409,
+    `This month's ${PAYOUT_CLASS_LABELS[staffClass]} incentive is not finalized; there is nothing to undo.`, { code: 'NOT_FINALIZED' });
+/* The writer's 409 (an audit CHECK without 'unfinalize': publish Step 5 not
+   run), in words a Super admin can act on. The transaction has rolled back. */
+const UNFINALIZE_AUDIT_MISSING = 'Undo finalize needs the database update of this release, which has not been applied yet. '
+    + 'Nothing was changed: the month stays finalized.';
+
+/** One class's undo in one transaction: lock → locked snapshot → refuse or
+ *  remove → audit → commit. `readState(client, { lock })` is the class's
+ *  audited snapshot reader, `remove(client)` deletes its rows and stamp.
+ *  `refuse(client)`, when given, may throw a class's own refusal once the
+ *  class is known to be finalized, before anything is removed. */
+const runUnfinalize = async ({ lockKey, schemeId, staffClass, readState, refuse = null, remove, user, why, sourceRef }) => {
+    let broken, before;
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        await lockConfig(client, lockKey, schemeId);
+        before = await readState(client, { lock: true });
+        if (!before.run) throw notFinalized(staffClass);
+        if (refuse) await refuse(client);
+        await remove(client);
+        await writeTargetsChange(client, {
+            entityType: 'incentive_config', schemeId, action: 'unfinalize', user, before,
+            after: await readState(client),
+            reason: why, sourceRef,
+        });
+        await client.query('COMMIT');
+    } catch (e) {
+        broken = await rollback(client);   // a connection that could not roll back is discarded (W1-08)
+        if (isEntityAuditUnavailable(e)) throw httpError(409, UNFINALIZE_AUDIT_MISSING, { code: 'ENTITY_AUDIT_NOT_CONFIGURED' });
+        throw e;
+    } finally {
+        client.release(broken);
+    }
+    return { unfinalized: true, staff_class: staffClass, count: before.payouts.length,
+        grandTotal: before.run.grand_total == null ? null : Number(before.run.grand_total) };
+};
+
+/** Undo a staff class's finalize (Super admin, reason required): its
+ *  staff_payouts rows and its staff_payout_runs row go; every other class
+ *  keeps its snapshot. */
+export const unfinalizeStaffPayout = async ({ month, staffClass, user, reason = null, sourceRef = null }) => {
+    requireUnfinalizer(user);
+    if (!STAFF_CLASSES.includes(staffClass)) throw Object.assign(new Error('Invalid staff class.'), { status: 400 });
+    const periodMonth = normMonth(month).slice(0, 7);
+    const why = requireChangeReason(reason, 'undo this finalize');
+    await ensureIncentive();
+    const scheme = await getScheme(month);
+    if (!scheme) throw notFinalized(staffClass);   // no month row: nothing was ever finalized
+    return runUnfinalize({
+        lockKey: `targets.staff_payout:${staffClass}`, schemeId: scheme.id, staffClass, user, why, sourceRef,
+        readState: (client, options) => readStaffPayoutState(client, scheme.id, periodMonth, staffClass, options),
+        remove: async (client) => {
+            await client.query('DELETE FROM targets.staff_payouts WHERE scheme_id=$1 AND staff_class=$2', [scheme.id, staffClass]);
+            await client.query('DELETE FROM targets.staff_payout_runs WHERE scheme_id=$1 AND staff_class=$2', [scheme.id, staffClass]);
+        },
+    });
+};
+
 /** Staff payout for the page: saved (finalized) snapshot if it exists and the
  *  caller didn't ask for live — else a live compute. Both role-scoped. */
 export const loadStaffPayout = async ({ month, staffClass, user, live = false }) => {
     if (!STAFF_CLASSES.includes(staffClass)) throw Object.assign(new Error('Invalid staff class.'), { status: 400 });
     await ensureIncentive();
     const scheme = await getScheme(month);
-    let finalizedAt = null;
-    if (scheme) {
+    const stampOf = async () => {
         const s = await pool.query('SELECT finalized_at FROM targets.staff_payout_runs WHERE scheme_id=$1 AND staff_class=$2', [scheme.id, staffClass]);
-        finalizedAt = s.rows[0]?.finalized_at || null;
-    }
+        return s.rows[0]?.finalized_at || null;
+    };
+    let finalizedAt = scheme ? await stampOf() : null;
+    let snapshot = null;
     if (scheme && finalizedAt && !live) {
-        const { rows } = await pool.query(
-            'SELECT subject_key, emp_code, name, branch_id, branch_code, total, breakdown FROM targets.staff_payouts WHERE scheme_id=$1 AND staff_class=$2', [scheme.id, staffClass]);
-        let mapped = rows.map((r) => ({
+        ({ rows: snapshot } = await pool.query(
+            'SELECT subject_key, emp_code, name, branch_id, branch_code, total, breakdown FROM targets.staff_payouts WHERE scheme_id=$1 AND staff_class=$2', [scheme.id, staffClass]));
+        /* Undo finalize (owner 16-Oct-2026) removes the rows and the stamp in
+           one commit, and the stamp and the rows are two reads here. A reader
+           whose reads straddle that commit finds the stamp and no rows: an
+           empty snapshot reads the stamp once more, and when it is gone the
+           page gets the live payout, never a frozen ₹0. */
+        if (!snapshot.length) finalizedAt = await stampOf();
+    }
+    if (snapshot && finalizedAt) {
+        let mapped = snapshot.map((r) => ({
             rso_key: r.subject_key, emp_code: r.emp_code, name: r.name, branch_code: r.branch_code, branch_id: r.branch_id,
             total: Number(r.total), ...unpackPayoutBreakdown(r.breakdown),
         }));
@@ -4776,6 +4909,54 @@ const showroomMean = (branchIds, valueOf) => {
  *  is recovered in full; scoring never shrinks or grows it. */
 const scoredTotal = (base, payoutPct) => r2(base < 0 ? base : base * payoutPct / 100);
 
+/** The RSO Kitty windows of a K ≥ 2 month whose "Negative cut basis" is "No
+ *  cut, carry to next cycle" (kitty_negative_basis 'carry_next_period', owner
+ *  16-Oct-2026, the second table of the owner's image). The windows run in
+ *  order with a carry that starts at 0 for every RSO, never from last month.
+ *  A window's Final Value is its NET (New Value − its own PreMature) plus what
+ *  the window before it carried in ("Old Cycle Premature", 0 or negative).
+ *  Below 0 (to the paisa) it pays 0, is cut nothing and is carried into the
+ *  next window; 0 or more is paid Final Value × the slab rate and carries
+ *  nothing. The slab is still picked by the window's own New Value ÷ its target (owner's answer 1:
+ *  "New Value ÷ Target"), with the month's gate shift, the index clamped to
+ *  the ladder and the rate floored at 0, exactly as the K ≥ 2 branch of
+ *  computeIncentive picks it. Whatever is still negative after the last
+ *  window is dropped and returned as `dropped` (owner's answer 2: "Mahine ke
+ *  saath khatam"): next month starts from 0. The carry runs on raw numbers;
+ *  only the window figures are rounded, and gross, net and pay come back as
+ *  raw sums. `windows` are [{ no, from, to, days, target, gross, net }] in
+ *  order and `slabs` the Kitty ladder sorted by threshold. */
+const kittyCarryWindows = (windows, slabs, { down = 0, up = 0 } = {}) => {
+    let carry = 0;   // never from last month
+    let gross = 0, net = 0, pay = 0;
+    const periods = windows.map((w) => {
+        const wGross = Number(w.gross) || 0, wNet = Number(w.net) || 0;
+        const ach = w.target > 0 ? (wGross / w.target) * 100 : 0;   // New Value ÷ Target, as pctOf
+        const carryIn = carry;
+        const final = wNet + carryIn;
+        /* Negative or not is read on the paise the window shows, never on the
+           raw float: NETs are paise, and their sum can leave a Final Value that
+           is ₹0 at about −1e-13 (−100.10, −750.45, +850.55). Such a window is a
+           ₹0 one, paid at its slab like any other, and carries nothing. */
+        const finalValue = r2(final) || 0;   // −0 reads 0
+        let rate = null, wPay = 0;
+        if (finalValue < 0) carry = final;
+        else {
+            let idx = -1;
+            for (let k = 0; k < slabs.length; k++) if (ach >= Number(slabs[k].threshold_pct)) idx = k;   // as pickIdx
+            const slab = slabs[Math.min(slabs.length - 1, Math.max(0, idx - down + up))] || slabs[0];
+            rate = Math.max(0, Number(slab?.rate || 0));   // floored — a slab can never pay negative
+            wPay = Math.max(0, final) * rate / 100;   // nor can a Final Value under half a paisa below 0
+            carry = 0;
+        }
+        gross += wGross; net += wNet; pay += wPay;
+        return { no: w.no, from: w.from, to: w.to, days: w.days, target: w.target, actual: r2(wGross),
+            net_value: r2(wNet), achievement_pct: round1(ach), slab_rate: rate, pay: r2(wPay), negative_cut: 0,
+            carry_in: r2(carryIn), premature: r2(wGross - wNet), final_value: finalValue, total: r2(wPay) };
+    });
+    return { periods, gross, net, pay, dropped: carry };
+};
+
 export const computeIncentive = async ({ month, user }) => {
     const cfg = await getIncentiveConfig({ month });
     const schemeId = cfg.scheme?.id || null;
@@ -4858,6 +5039,9 @@ export const computeIncentive = async ({ month, user }) => {
        the computed split (K just changed / first sync pending) → fall back to
        the monthly path for now and flag it; the 10-min sync self-heals. */
     const kPeriods = Math.max(1, Math.trunc(Number(cfg.settings?.kitty_periods_count) || 1));
+    /* "No cut, carry to next cycle" (owner 16-Oct-2026): the month's negative
+       Kitty is carried, never cut. Every other basis reads as it always did. */
+    const kittyCarry = cfg.settings?.kitty_negative_basis === 'carry_next_period';
     let periodWindows = null, periodData = new Map(), periodsStale = false;
     if (kPeriods > 1) {
         const [storedWin, byRso] = await Promise.all([
@@ -5018,7 +5202,34 @@ export const computeIncentive = async ({ month, user }) => {
         if (otherSpecial > 0) { total += otherSpecial; heads.special_other = { special_pay: r2(otherSpecial), total: r2(otherSpecial) }; }
 
         if (slabsSorted.kitty?.length) {
-            if (kPeriods > 1 && !periodsStale) {
+            if (kPeriods > 1 && !periodsStale && kittyCarry) {
+                /* ── K ≥ 2 on "No cut, carry to next cycle" (owner 16-Oct-2026).
+                   The same windows, targets and month-level gates as the branch
+                   below; the walk itself is kittyCarryWindows: a negative Final
+                   Value pays 0 with NO cut and carries into the next window, the
+                   slab is still New Value ÷ Target (owner's answer 1), and what
+                   is left after the last window is dropped, never carried into
+                   next month (owner's answer 2). net_value stays Σ window NET,
+                   so the self-check against the month table is the same one. */
+                const target = Number(tgt.kitty || 0);
+                // collection gate only applies if the RSO HAS a collection target
+                const { down, up, gateNotes } = gateShift('kitty', (g) => g.gate_metric === 'collection'
+                    ? (Number(tgt.collection) > 0 ? pctOf(Number(collAct.get(rk) || 0), Number(tgt.collection)) : null)
+                    : storeMetric(gateBranches, g.gate_metric, 'kitty'));
+                const perRso = periodData.get(rk);
+                const baseTarget = r2(target / kPeriods);
+                const carried = kittyCarryWindows(periodWindows.map((w, i) => {
+                    const d = perRso?.get(w.no) || { gross: 0, net: 0 };
+                    return { no: w.no, from: w.start, to: w.end, days: w.days, gross: d.gross, net: d.net,
+                        target: i === periodWindows.length - 1 ? r2(target - baseTarget * (kPeriods - 1)) : baseTarget };
+                }), slabsSorted.kitty, { down, up });
+                total += carried.pay;
+                heads.kitty = { target, ...blankTarget('kitty'), actual: r2(carried.gross), net_value: r2(carried.net), achievement_pct: round1(pctOf(carried.gross, target)),
+                    slab_down: down, ...(up ? { slab_up: up } : {}), gates: gateNotes, pay: r2(carried.pay), negative_cut: 0, total: r2(carried.pay),
+                    negative_basis: 'carry_next_period', carry_dropped: r2(carried.dropped), periods_count: kPeriods, periods: carried.periods };
+                const monthNet = Number(kittyNet.get(rk) || 0);
+                if (Math.abs(carried.net - monthNet) > 1) heads.kitty.reconcile = { periods_net: r2(carried.net), month_net: r2(monthNet) };
+            } else if (kPeriods > 1 && !periodsStale) {
                 /* ── K ≥ 2: dynamic periods (owner 2026-07-05). Monthly target ÷ K
                    equal parts (last absorbs paise rounding so Σ = monthly); each
                    window's own GROSS ach% picks from the SAME ladder; the month-
@@ -5083,7 +5294,11 @@ export const computeIncentive = async ({ month, user }) => {
             const ach = pctOf(gross, target);                    // GROSS ach % → drives slab (matches dashboard)
             let kittyPay = 0, negCut = 0, down = 0, up = 0; let gateNotes = [];
             if (net < 0) {
-                negCut = Math.abs(net) * Number(cfg.settings?.kitty_negative_deduct_pct || 0) / 100;
+                /* On "No cut, carry to next cycle" (owner 16-Oct-2026) a negative
+                   month pays 0 and is cut nothing: the month is one cycle here
+                   (K = 1, or the monthly fallback while the windows resync),
+                   there is no next cycle inside it, and nothing crosses a month. */
+                if (!kittyCarry) negCut = Math.abs(net) * Number(cfg.settings?.kitty_negative_deduct_pct || 0) / 100;
             } else {
                 const idx = pickIdx(slabsSorted.kitty, ach);
                 // collection gate only applies if the RSO HAS a collection target
@@ -5095,7 +5310,8 @@ export const computeIncentive = async ({ month, user }) => {
                 kittyPay = net * Math.max(0, Number(slab?.rate || 0)) / 100;   // floor = identity for valid (≥0) rates — negative-leak rule
             }
             total += kittyPay - negCut;
-            heads.kitty = { target, ...blankTarget('kitty'), actual: r2(gross), net_value: r2(net), achievement_pct: round1(ach), slab_down: down, ...(up ? { slab_up: up } : {}), gates: gateNotes, pay: r2(kittyPay), negative_cut: r2(negCut), total: r2(kittyPay - negCut) };
+            heads.kitty = { target, ...blankTarget('kitty'), actual: r2(gross), net_value: r2(net), achievement_pct: round1(ach), slab_down: down, ...(up ? { slab_up: up } : {}), gates: gateNotes, pay: r2(kittyPay), negative_cut: r2(negCut), total: r2(kittyPay - negCut),
+                ...(kittyCarry ? { negative_basis: 'carry_next_period' } : {}) };
             if (kPeriods > 1 && periodsStale) heads.kitty.periods_stale = true;   // period data resyncing → monthly fallback shown
             }
         }
@@ -5279,20 +5495,62 @@ export const finalizeIncentive = async ({ month, user, reason = null, sourceRef 
     return { finalized: true, count: computed.rows.length, grandTotal: computed.grandTotal, previousGrandTotal, grandTotalChanged: changed };
 };
 
+const UNFINALIZE_PLAN_MISSING = 'Save this month\'s plan on Set RSO Incentive before undoing its finalize: '
+    + 'without its own plan the month could not be finalized again. Nothing was changed: the month stays finalized.';
+
+/** Undo the RSO finalize (Super admin, reason required; owner 16-Oct-2026,
+ *  see runUnfinalize): the incentive_payouts rows go and the stamp on the
+ *  settings row is cleared. The settings row itself stays: it holds the
+ *  month's plan settings. With grand_total cleared, the next Finalize has
+ *  no previous total, as a first one.
+ *  Refused (409 INCENTIVE_PLAN_NOT_SAVED) while the month has no plan of
+ *  its own: Finalize refuses such a month (planNotSaved), so the undone
+ *  month could never be frozen again, and its paid figures would be
+ *  replaced by last month's plan or the template. A month finalized before
+ *  the 9-Oct-2026 rule can have only a settings row. The snapshot stays
+ *  until the plan is saved (owner 16-Oct-2026, review). */
+export const unfinalizeIncentive = async ({ month, user, reason = null, sourceRef = null }) => {
+    requireUnfinalizer(user);
+    const periodMonth = normMonth(month).slice(0, 7);
+    const why = requireChangeReason(reason, 'undo this finalize');
+    await ensureIncentive();
+    const scheme = await getScheme(month);
+    if (!scheme) throw notFinalized('rso');   // no month row: nothing was ever finalized
+    return runUnfinalize({
+        lockKey: 'targets.rso_payout', schemeId: scheme.id, staffClass: 'rso', user, why, sourceRef,
+        readState: (client, options) => readRsoPayoutState(client, scheme.id, periodMonth, options),
+        /* getIncentiveConfig's own test for 'saved' (a list row of the month's
+           own, planHasRows), read in this transaction once the stamp is found. */
+        refuse: async (client) => {
+            if (!(await loadIncentiveFor(scheme.id, client)).hasRows) throw httpError(409, UNFINALIZE_PLAN_MISSING, { code: 'INCENTIVE_PLAN_NOT_SAVED' });
+        },
+        remove: async (client) => {
+            await client.query('DELETE FROM targets.incentive_payouts WHERE scheme_id=$1', [scheme.id]);
+            await client.query('UPDATE targets.incentive_settings SET finalized_at = NULL, finalized_by = NULL, grand_total = NULL WHERE scheme_id = $1',
+                [scheme.id]);
+        },
+    });
+};
+
 /** Payout for the page: the saved (finalized) snapshot if it exists and the
  *  caller didn't ask for live — else a live computation. Both role-scoped. */
 export const loadIncentivePayout = async ({ month, user, live = false }) => {
     await ensureIncentive();
     const scheme = await getScheme(month);
-    let finalizedAt = null;
-    if (scheme) {
+    const stampOf = async () => {
         const s = await pool.query('SELECT finalized_at FROM targets.incentive_settings WHERE scheme_id=$1', [scheme.id]);
-        finalizedAt = s.rows[0]?.finalized_at || null;
-    }
+        return s.rows[0]?.finalized_at || null;
+    };
+    let finalizedAt = scheme ? await stampOf() : null;
+    let snapshot = null;
     if (scheme && finalizedAt && !live) {
-        const { rows } = await pool.query(
-            'SELECT rso_key, emp_code, rso_name, branch_id, branch_code, total, breakdown FROM targets.incentive_payouts WHERE scheme_id=$1', [scheme.id]);
-        let mapped = rows.map((r) => ({
+        ({ rows: snapshot } = await pool.query(
+            'SELECT rso_key, emp_code, rso_name, branch_id, branch_code, total, breakdown FROM targets.incentive_payouts WHERE scheme_id=$1', [scheme.id]));
+        /* An undo that commits between the two reads: see loadStaffPayout. */
+        if (!snapshot.length) finalizedAt = await stampOf();
+    }
+    if (snapshot && finalizedAt) {
+        let mapped = snapshot.map((r) => ({
             rso_key: r.rso_key, emp_code: r.emp_code, name: r.rso_name, branch_code: r.branch_code, branch_id: r.branch_id,
             total: Number(r.total), ...unpackPayoutBreakdown(r.breakdown),
         }));

@@ -8,6 +8,10 @@ Plain-language notes for the owner and staff about what changes on screen. Nothi
 
 **Note of 10-Oct-2026, late afternoon.** These notes now end with three parts dated 10-Oct-2026. The owner committed the second of them, "10-Oct-2026 (second publish): Kitty on bill by upsell", as `faca49e` and pushed it at about 15:00 IST. The last part, "10-Oct-2026 (third publish): Kitty on bill, the rule as an upsell %, and a bill is one showroom code + bill number", is not published yet. It pays the same bills as the second part at the owner's 50%; it changes how the rule is written and how a bill is identified. The owner had asked why bill 6802 of showroom CHK was not in the list: the reason is not known, and the last part is not a known fix for it.
 
+**Note of 16-Oct-2026.** The owner committed "10-Oct-2026 (third publish)" as `a1af44c`; whether it is on the server is not recorded here. These notes now end with "16-Oct-2026: RSO Kitty, a negative cycle carries to the next cycle", which is not published yet. It adds a choice for how a negative Kitty cycle is treated; a month moves only when it is saved on that choice. After review on 16-Oct-2026, three things in that part were changed before the publish: what the "Negative cut" tile reads on the new choice, the message when the database update has not been run, and a save from a page left open from before the publish, which is now refused on a month on the new choice.
+
+**Note of 16-Oct-2026, later the same morning.** These notes now end with a second part of 16-Oct-2026, "16-Oct-2026 (same publish): a Super admin can undo a finalize". It goes out in the same publish as the part before it, and is not published yet either. It changes no payout by itself: a finalized month stays finalized until a Super admin undoes it.
+
 ## Scheme Calling is simpler (owner request, 2-Oct-2026)
 
 Staff said the Scheme Calling screen was too complex for calling. It now shows only what a caller needs.
@@ -310,7 +314,7 @@ On the afternoon of 10-Oct-2026, after the part above was pushed, the owner aske
 
 **Where this stands**
 
-- **Implemented:** yes, on 10-Oct-2026, on the laptop. It has not been committed or sent to the server.
+- **Implemented:** yes, on 10-Oct-2026, on the laptop. It has not been committed or sent to the server. [16-Oct-2026: committed by the owner as `a1af44c`.]
 - **Tested locally:** on the laptop, with invented bills and with the owner's ten rows typed in as test bills. The results of the final check are the lead's to record in the implementation log (entry of 10 October 2026, late afternoon).
 - **Verified in production:** no. Nothing of this was checked on the live system or on real data. No new real figure was seen for this part.
 - **Bill 6802 of CHK:** why it was not in the list is not known. The live data was not read, and the bill's report lines were not seen. This part is not a known fix for that bill.
@@ -374,3 +378,130 @@ The steps in full are in `docs/deploy/PUBLISH_STEPS_2026-10-10c.md`.
 - The phone app, as before.
 
 Sources: `backend/src/services/targets.service.js` (the test as an upsell %, the showroom code + bill number of a bill, the check of the saved rule, the refusal of an old page, what the payout carries), `web/src/pages/targets/SetRsoIncentive.jsx` and `rsoIncentiveModel.js` (the form, the notes and what Edit does), `web/src/pages/targets/targetEditorModel.js` (the Incentive page words and the CSV note). The rules in full: `docs/target-vs-achievement.md` §5c, "Kitty on bill by upsell %: the rules as they are now". Owner decisions: `OWNER_DECISIONS_2026-09-14.md`, batch 27, fifth round.
+
+## 16-Oct-2026: RSO Kitty, a negative cycle carries to the next cycle
+
+The owner sent an image of two tables for one RSO, Table 1 (how the Kitty is paid today) and Table 2 (how it is to be paid), and wrote "only RSO". In Table 2 a negative Kitty cycle is not cut: it pays ₹0, and its negative is taken off the next cycle. This is built as a choice for the month. It is not published yet.
+
+**Where this stands**
+
+- **Implemented:** yes, on 16-Oct-2026, on the laptop. It has not been committed or sent to the server.
+- **Tested locally:** on the laptop, with invented figures, the owner's two tables among them. The whole backend suite and the web tests pass, and the screens were checked in a browser at desktop and phone width. The database parts ran on an in-process copy of PostgreSQL, not on a database server.
+- **Verified in production:** no. Nothing of this was checked on the live system or on real data. The image's two tables are the only figures seen.
+
+**The new choice**
+
+- **Where:** Set Targets → Set RSO Incentive → card "Kitty — negative cut & periods" → "Negative cut basis". **Name:** "No cut, carry to next cycle". On it the tile "Negative cut" on top reads "No cut", with the caption "Carry forward".
+- It is saved for the month, like the other two choices ("Fixed % (below)" and "Previous period's slab %"). An Admin or a Super admin can set it.
+
+**What it does**
+
+- **A cycle whose Final Value is negative pays ₹0 and is cut nothing.** Its negative becomes the next cycle's **Old Cycle Premature**. Final Value = New Value − PreMature + Old Cycle Premature.
+- **A cycle whose Final Value is 0 or more is paid Final Value × its slab %.**
+- **The slab is picked by New Value ÷ the cycle's target**, as today. This is the owner's answer: "New Value ÷ Target = 100%". The image's "Ach %" column (Final Value ÷ Target) does not pick the slab. The month's gates (collection target, showroom Kitty) move the slab as before.
+- **A negative left after the last cycle ends with the month.** The owner's answer: "Mahine ke saath khatam". Next month starts from 0.
+- **The owner's Table 2** (3 cycles of ₹40,000, October's slabs):
+
+  | Cycle | New Value | Old Cycle Premature | PreMature | Final Value | Slab | Incentive |
+  |---|---|---|---|---|---|---|
+  | 1–10 | ₹10,000 | ₹0 | ₹12,000 | −₹2,000 | none | ₹0 |
+  | 11–20 | ₹12,000 | −₹2,000 | ₹16,000 | −₹6,000 | none | ₹0 |
+  | 21–31 | ₹10,000 | −₹6,000 | ₹0 | ₹4,000 | 3% | ₹120 |
+
+  Kitty: **₹120**. On today's "Fixed %" at 10% (Table 1) the same RSO's Kitty is **−₹300**.
+- **With 1 Kitty period** the month is one cycle: a negative month pays ₹0 with no cut, and a positive month is paid as today. The same holds while a month of several periods is "syncing" and shown as one monthly figure.
+- **Only RSO.** The Showroom Manager, Floor Manager and Other Staff Kitty does not change. Kitty on bill, Diamond, Antique and the scorecard work as before.
+
+**Nothing changes by itself when this is published**
+
+- **Every month stays on the choice it is saved on.** "Fixed %" and "Previous period's slab %" are worked out exactly as before, so July to September, and October until it is saved on the new choice, pay what they pay today.
+- **A month whose plan is not saved follows last month's plan**, as before. Once October is saved on the new choice, November and later follow it until their own plan is saved.
+- **A finalized month** keeps its saved figures. It takes the new choice only if it is saved on it and "Re-finalize" is pressed.
+- **The database gets one change:** the check on the stored choice is widened so that the third value can be saved (a new migration). No table, no column and no stored row changes. If the migration is not run and the database still has the old two-value check, a save on the new choice is refused with the message "“No cut, carry to next cycle” cannot be saved yet: the database update for it has not been applied. Nothing was saved."; nothing is saved, and everything else works as before. If the database has no such check at all, that save works even before the migration, and the migration adds the three-value check.
+
+**What the Super admin or the Admin does after the publish**
+
+1. Refresh the page. Open Set Targets → Set RSO Incentive and choose October 2026.
+2. Press **Edit**. In "Kitty — negative cut & periods" set **"Negative cut basis"** to **"No cut, carry to next cycle"**. Leave "Deduct % of negative" as it is: its hint now reads "Not used: a negative cycle carries to the next". Leave "Kitty periods" as it is.
+3. Press **Save incentive**.
+
+The steps in full, with the server steps, are in `docs/deploy/PUBLISH_STEPS_2026-10-16.md`.
+
+**What the screens show after that save**
+
+- **Set RSO Incentive:** "Negative cut basis" reads "No cut, carry to next cycle". The tile "Negative cut" reads "No cut", with the caption "Carry forward". The saved Deduct % still shows exactly as saved in the card ("Deduct % of negative: 10%", for example); nothing is cut with it. "How negative cuts and periods work" explains the new choice with Table 2 as its example.
+- **Incentive (₹):** on an RSO's Kitty line each cycle reads in the owner's column words and in full rupees, for example "P2 · 11–20 Oct · target ₹40,000 · New Value ₹12,000 (30%) · Old Cycle Premature −₹2,000 · PreMature ₹16,000 · Final Value −₹6,000 → carried to P3", with ₹0 beside it. "PreMature" is the sheet's "Current Cycle PreMature Value", and the % after New Value is New Value ÷ Target. A paid cycle ends "→ slab 3%". A negative last cycle ends "→ not carried (month ends)". No "cut" appears. The month's net on the Kitty line no longer says "← paid on this", because the pay is worked out cycle by cycle.
+- **Download CSV:** unchanged. The Kitty column is the Kitty total (Table 2: 120).
+- **Mid-month:** a cycle that has not started has New Value ₹0. If the cycle before it is negative, the last cycle can read "→ not carried (month ends)" before the month is over. That is a live figure; it changes as the cycle's business comes in.
+
+**A page left open from before the publish**
+
+- **Set RSO Incentive:** such a page does not know the new choice. It shows a month saved on it as "Fixed % (below)", but it can no longer put that month back on "Fixed %". On a month whose choice in effect (its own saved plan, else last month's plan) is the new one, a save from such a page is refused with "Load the saved configuration before saving.", and nothing is saved. Refresh the page and make the change again. On a month on "Fixed %" or "Previous period's slab %" a save from it works as before. From the refreshed page a month on the new choice can be switched back to "Fixed %" as usual. Refresh every open page after the publish all the same.
+- **The installed Android app** is such a page until a new app (APK) is installed: save a month on the new choice from the browser.
+- **Incentive (₹):** such a page shows a month on the new choice with the older words ("cut −₹0" on a negative cycle) until it is refreshed. The rupees on it are right.
+
+**Decided while building and not asked of the owner** (batch 28 has the list): the choice is per month and old months do not move; with 1 period (or while the cycles sync) a negative month pays ₹0 with no cut; a Final Value of exactly 0 pays ₹0 and carries nothing; the month's gates are shown even on a Kitty line whose cycles all paid ₹0; the Deduct % stays on the screen and is kept, unused; the negative dropped at the month end is not shown as a figure; the downloaded file is unchanged.
+
+**Not checked yet**
+
+- Anything on the live system or on real data: whether October's real cycles read as the owner's sheet expects is first seen after the publish and the save.
+- The migration on the real database. It was run on six kinds of test database on the laptop.
+- Going back to the older version after a month is saved on the new choice. By its code the older version would cut that month at its Deduct % again, as in Table 1. Not tried.
+- The phone app, as before.
+
+Sources: `backend/src/services/targets.service.js` (the walk through the cycles, `kittyCarryWindows`, the monthly case, the saved choice, the refusal of an old page and the message when the migration has not run), `backend/db/targets-schema.sql` and `backend/db/migrations/2026_10_16_kitty_carry_next_period.sql` (the widened check), `backend/db/migrate.js` (the migration's place), `web/src/pages/targets/SetRsoIncentive.jsx` and `rsoIncentiveModel.js` (the choice, its hint and its help), `web/src/pages/targets/RsoIncentivePayout.jsx` and `targetEditorModel.js` (the cycle rows), `web/src/anvatrix/targets-bridge.css` (the phone layout). The rules in full: `docs/target-vs-achievement.md` §5c, "Kitty — No cut, carry to next cycle". Owner decisions: `OWNER_DECISIONS_2026-09-14.md`, batch 28.
+
+## 16-Oct-2026 (same publish): a Super admin can undo a finalize
+
+The owner wrote that a Super admin needs the right to undo an incentive after it is finalized, because October's Showroom Manager incentive was finalized by mistake and no longer calculates live: "ek yaar Super Admin ko Right chaiye ki incentive finalizz hone ke baad wo unko undu kr paye galti se finaliz ho gya oct ka showroom manager ka to ab wo live nhi claculte kr paa rha h". This is built. It is not published yet; it goes out with the part above.
+
+**Where this stands**
+
+- **Implemented:** yes, on 16-Oct-2026, on the laptop. It has not been committed or sent to the server.
+- **Tested locally:** on the laptop, with invented data. The whole backend suite and the web tests pass, and the payout page was checked in a browser at desktop and phone width: a Super admin undoes a finalized Showroom Manager month, the RSO tab of the same month stays finalized, and an Admin sees no button. The database parts ran on an in-process copy of PostgreSQL, not on a database server.
+- **Verified in production:** no. Nothing of this was checked on the live system or on real data.
+
+**What changes**
+
+- **A new button, "Undo finalize",** on Sales → Incentive (₹), on every tab (RSO, Showroom Manager, Floor Manager, Other Staff). It shows only to a **Super admin**, only on a tab that is finalized, and only on its saved figures (not while "View live" is on). It sits right after "View live"; on a phone it is behind "More actions".
+- **It removes that tab's saved figures (the snapshot) for that month.** After it the tab is worked out live again, for everyone who can see it, exactly as before it was first finalized. "Finalize & Save" shows again where "Re-finalize" was, and it works as a first finalize.
+- **A reason is required** (3 to 500 characters), as for Unlock. It is recorded with the Super admin's name.
+- **The removed figures stay on record.** The change history keeps the whole removed snapshot, every person's amount and the total, as "Finalize undone": on Set Staff Incentive for Showroom Manager, Floor Manager and Other Staff, on Set RSO Incentive for RSO.
+- **One month and one tab per undo.** Undoing October's Showroom Manager does not touch October's RSO, Floor Manager or Other Staff figures, nor the month's targets, plan, scores or lock. A locked month can be undone, as it can be finalized, and stays locked.
+- **An Admin cannot undo.** The button is not shown to an Admin, and the server refuses an Admin too. Finalize and Re-finalize stay with Admin and Super admin, as before.
+
+**What changes by itself when this is published, and what does not**
+
+- **Nothing moves by itself.** Every finalized month and tab stays finalized until a Super admin presses "Undo finalize" on it.
+- **RSO tab only:** a month whose RSO plan was never saved for that month itself cannot be undone (Finalize refuses such a month, so it could never be finalized again). The page says: "Save this month's plan on Set RSO Incentive before undoing its finalize: without its own plan the month could not be finalized again. Nothing was changed: the month stays finalized." Save the month's plan on Set RSO Incentive first.
+- **The database gets one change:** the change history's list of allowed actions gains `unfinalize`. It is in a file the publish already runs every time (Step 5); no table, no column and no stored row changes. If Step 5 is not run, "Undo finalize" is refused with "Undo finalize needs the database update of this release, which has not been applied yet. Nothing was changed: the month stays finalized." Nothing is removed; run Step 5 and press it again (no restart needed). Everything else works as before.
+
+**What the Super admin does after the publish**
+
+1. Refresh the page. Open Sales → Incentive (₹), choose October 2026 and the **Showroom Manager** tab. It shows "✓ Finalized".
+2. If the button reads "View saved", press it first. Then press **"Undo finalize"**.
+3. The dialog reads "Undo finalize — Showroom Manager incentive, Oct 2026?" and names how many managers and how many rupees are removed. Type the reason in "Reason (required)" and press the red **"Undo finalize"**.
+
+The steps in full are in `docs/deploy/PUBLISH_STEPS_2026-10-16.md`, "Publish ke baad, kaam 1".
+
+**What the screens show after the undo**
+
+- **Incentive (₹):** the message "Finalize undone — Showroom Manager incentive for Oct 2026 is live again." The tab reads "Live · config-driven" instead of "✓ Finalized", with "Finalize & Save" instead of "Re-finalize", and the live figures. They can differ from the removed ones, because the live figures read today's data and each person's role of today. The RSO, Floor Manager and Other Staff tabs read as before.
+- **Set Staff Incentive → October 2026 → Change history:** a new entry "Finalize undone" with the Super admin's name and reason, "Removed: run, payouts", and each removed row with its amount.
+- **On a finalized tab, the note "Saved snapshot — finalized …"** gains one sentence for a Super admin: "“Undo finalize” removes this snapshot, so the month is worked out live again for everyone until it is finalized again."
+
+**A page left open from before the publish**
+
+- **Incentive (₹):** such a page has no "Undo finalize". Refresh it.
+- **The installed Android app** has no "Undo finalize" until a new app (APK) is installed: undo from the browser.
+
+**Decided while building and not asked of the owner** (batch 29 has the list): the undo works on all four tabs, not only Showroom Manager; a reason is required; the RSO tab keeps the month's plan when its snapshot is removed; the change history records it under its own action, "Finalize undone", with the removed figures; the undo ignores the month lock, as finalize does; the button is shown only on the saved figures; a tab that is not finalized is refused with "This month's … incentive is not finalized; there is nothing to undo."
+
+**Not checked yet**
+
+- Anything on the live system or on real data: whether October's Showroom Manager tab reads live after the undo is first seen after the publish.
+- The widened list on the real database. It was run on the laptop, on an in-process copy of PostgreSQL, with the old list and the new one.
+- Going back to the older version after an undo: the undone tab stays live, and the older change history shows the entry as `unfinalize`. After an undo, the older version's `npm run migrate` stops at the change history file; the way back does not run it. Read from the code and tried on the laptop copy only.
+- The phone app, as before.
+
+Sources: `backend/src/services/targets.service.js` (`unfinalizeIncentive`, `unfinalizeStaffPayout` and their shared helper), `backend/src/controllers/targets.controller.js` and `backend/src/routes/targets.routes.js` (the route `POST /api/targets/incentive-unfinalize`, Super admin only), `backend/src/services/entityChange.service.js` and `backend/db/migrations/2026_09_20_entity_change_events.sql` (the action `unfinalize`), `web/src/pages/targets/RsoIncentivePayout.jsx` and `targetEditorModel.js` (the button, the dialog and the note), `web/src/pages/org/entityHistoryModel.js` and `EntityHistoryPanel.jsx` ("Finalize undone"), `web/src/api/targets.js`. The rules in full: `docs/target-vs-achievement.md` §5c, "Undo finalize". Owner decisions: `OWNER_DECISIONS_2026-09-14.md`, batch 29.

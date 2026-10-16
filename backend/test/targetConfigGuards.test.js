@@ -1654,6 +1654,136 @@ test('RSO incentive: a month with nothing but a settings row is not saved - GET 
     }
 });
 
+/* ── Owner 16-Oct-2026: "Negative cut basis" has a third value ──
+   'carry_next_period', "No cut, carry to next cycle": a negative Kitty cycle
+   pays 0, is cut nothing and carries into the next cycle of the month. A save
+   writes it, and 'prev_period_slab', as sent; anything else is the default
+   'fixed_pct', as it always was. GET returns the stored value unchanged, from
+   the month or from last month's plan. */
+test('RSO incentive: "Negative cut basis" keeps its third value - a save writes carry_next_period and prev_period_slab as sent and anything else as fixed_pct; GET returns it as stored, from the month or from last month\'s plan with the month\'s own periods count (scripted database)', async () => {
+    const written = async (value) => {
+        const db = incentiveDb({ current: { slabs: [slabRow('diamond', 1, 'own_target')], settings: SETTINGS_ROW } });
+        try {
+            const settings = { kitty_basis: 'gross', kitty_periods_count: 3, ...(value === undefined ? {} : { kitty_negative_basis: value }) };
+            const reply = await saveSeptember({ ...OLD_PAYLOAD, settings });
+            assert.equal(reply.status, 200, JSON.stringify(reply.body));
+            assert.equal(db.client().at(-1).sql, 'COMMIT');
+            return db.client().find((c) => /INSERT INTO targets\.incentive_settings/.test(c.sql)).params[6];
+        } finally { db.restore(); }
+    };
+    assert.equal(await written('carry_next_period'), 'carry_next_period');
+    assert.equal(await written('prev_period_slab'), 'prev_period_slab');
+    for (const value of ['fixed_pct', undefined, null, '', 'carry', 'Carry_Next_Period', ' carry_next_period', 1, ['carry_next_period'], { v: 'carry_next_period' }]) {
+        assert.equal(await written(value), 'fixed_pct', `${JSON.stringify(value) ?? 'not sent'} is the default`);
+    }
+
+    const carryRow = { ...SETTINGS_ROW, kitty_periods_count: 3, kitty_negative_basis: 'carry_next_period' };
+    const saved = await readSeptember({ current: { slabs: [slabRow('kitty', 1, 'own_target')], settings: carryRow } });
+    assert.deepEqual([saved.source, saved.settings.kitty_negative_basis, saved.settings.kitty_negative_deduct_pct], ['saved', 'carry_next_period', '10.00000000'],
+        'the Deduct % is kept beside it, for a switch back');
+    const copied = await readSeptember({ current: { settings: { ...SETTINGS_ROW, kitty_periods_count: 2 } }, previous: { slabs: [slabRow('kitty', 1, 'own_target')], settings: carryRow } });
+    assert.deepEqual([copied.source, copied.settings.kitty_negative_basis, copied.settings.kitty_periods_count], ['last_month', 'carry_next_period', 2]);
+});
+
+/* What a page that knows "No cut, carry to next cycle" sends with every save
+   (owner 16-Oct-2026). OLD_PAYLOAD, a page from before, sends nothing of the
+   kind, and such a page shows a month on carry as "Fixed % (below)". */
+const KNOWS_CARRY = Object.freeze({ kittyNegativeBases: ['fixed_pct', 'prev_period_slab', 'carry_next_period'] });
+
+test('RSO incentive: a page loaded before "No cut, carry to next cycle" existed - a tab left open over the publish, or the installed app - is refused (422) inside the transaction wherever the month\'s effective basis is carry_next_period, for a Super admin and an admin alike, whatever basis it sends; a page that lists the third basis moves the month off it, and a month on fixed_pct or prev_period_slab saves as before (scripted database)', async () => {
+    const carrySettings = { ...SETTINGS_ROW, kitty_periods_count: 3, kitty_negative_basis: 'carry_next_period' };
+    const onCarry = { slabs: [slabRow('kitty', 1, 'own_target')], settings: carrySettings };
+    const page = (basis, extra = {}) => ({ ...OLD_PAYLOAD, slabBasis: BASIS_OWN, kittyBill: null, ...extra,
+        settings: { kitty_basis: 'gross', kitty_periods_count: 3, ...(basis === undefined ? {} : { kitty_negative_basis: basis }) } });
+    const basisWritten = (db) => db.client().find((c) => /INSERT INTO targets\.incentive_settings/.test(c.sql)).params[6];
+
+    /* The month's own plan on carry, or last month's plan on carry as GET showed it (nothing saved in the month, or
+       only the settings row the RSO targets import leaves): every negative cycle would be cut again. */
+    for (const [label, state] of [
+        ['the month\'s own plan', { current: onCarry, previous: { slabs: [slabRow('kitty', 1, 'own_target')], settings: SETTINGS_ROW } }],
+        ['last month\'s plan, nothing saved in the month', { previous: onCarry }],
+        ['last month\'s plan, only a settings row in the month', { current: { settings: { ...SETTINGS_ROW, kitty_periods_count: 3 } }, previous: onCarry }],
+    ]) {
+        for (const user of [admin, superAdmin]) {
+            for (const basis of ['fixed_pct', undefined, 'prev_period_slab']) {
+                const what = `${label}, ${user.role}, ${basis ?? 'no basis'} sent`;
+                const db = incentiveDb(state);
+                try {
+                    const reply = await saveSeptember(page(basis), user);
+                    assert.deepEqual([reply.status, reply.body], [422, NOT_LOADED], what);
+                    assert.deepEqual(db.writes(), [], `${what}: nothing deleted or written`);
+                    assert.equal(db.client().at(-1).sql, 'ROLLBACK', `${what}: rolled back`);
+                    if (state.current?.slabs) assert.equal(db.calls.some((c) => c.params[0] === 29 || c.params[0] === '2001-08-01'), false, `${what}: a month with its own plan never looks at last month`);
+                } finally { db.restore(); }
+            }
+        }
+    }
+
+    /* A page that lists the third basis saves the month on any of the three, and a payload that sends
+       carry_next_period itself knows it, listed or not. */
+    for (const [basis, extra] of [['fixed_pct', KNOWS_CARRY], ['prev_period_slab', KNOWS_CARRY], ['carry_next_period', KNOWS_CARRY], ['carry_next_period', {}]]) {
+        for (const state of [{ current: onCarry }, { previous: onCarry }]) {
+            const db = incentiveDb(state);
+            try {
+                const reply = await saveSeptember(page(basis, extra));
+                assert.equal(reply.status, 200, JSON.stringify(reply.body));
+                assert.equal(basisWritten(db), basis, `${basis} is written as sent`);
+                assert.equal(db.client().at(-1).sql, 'COMMIT');
+            } finally { db.restore(); }
+        }
+    }
+
+    /* As before, without the list: wherever the month's effective basis is fixed_pct or prev_period_slab, the old
+       page's save is taken. The month's own plan decides over last month's carry, and last month's carry beside no
+       plan of its own is not what GET showed (the template's fixed_pct is). */
+    for (const [label, state, basis] of [
+        ['own plan on fixed_pct, last month on carry', { current: { slabs: [slabRow('kitty', 1, 'own_target')], settings: SETTINGS_ROW }, previous: onCarry }, 'fixed_pct'],
+        ['own plan on prev_period_slab', { current: { slabs: [slabRow('kitty', 1, 'own_target')], settings: { ...SETTINGS_ROW, kitty_negative_basis: 'prev_period_slab' } } }, 'prev_period_slab'],
+        ['own plan with no settings row, last month on carry', { current: { slabs: [slabRow('kitty', 1, 'own_target')] }, previous: onCarry }, 'fixed_pct'],
+        ['last month on carry in a settings row only', { previous: { settings: carrySettings } }, 'fixed_pct'],
+        ['no last month', {}, 'fixed_pct'],
+    ]) {
+        const db = incentiveDb(state);
+        try {
+            const reply = await saveSeptember(page(basis));
+            assert.equal(reply.status, 200, `${label}: ${JSON.stringify(reply.body)}`);
+            assert.equal(basisWritten(db), basis, label);
+        } finally { db.restore(); }
+    }
+});
+
+test('RSO incentive: on a database whose Negative cut basis CHECK still lists only the two older values (the 16-Oct-2026 migration not run), a save on "No cut, carry to next cycle" is rolled back and answered 409 STORAGE_NOT_CONFIGURED saying what is missing, not "Try again"; any other CHECK is still the fixed 500 (scripted database)', async () => {
+    const violation = (constraint) => Object.assign(new Error(`new row for relation "incentive_settings" violates check constraint "${constraint}"`), { code: '23514', constraint });
+    for (const [constraint, status, body] of [
+        ['incentive_settings_kitty_negative_basis_check', 409,
+            { message: '"No cut, carry to next cycle" cannot be saved yet: the database update for it has not been applied. Nothing was saved.', code: 'STORAGE_NOT_CONFIGURED' }],
+        ['incentive_settings_kitty_basis_check', 500, { message: 'Targets operation failed. Try again.' }],
+    ]) {
+        const db = incentiveDb({ current: { slabs: [slabRow('kitty', 1, 'own_target')], settings: SETTINGS_ROW } });
+        const scripted = pool.connect;
+        pool.connect = async () => {
+            const client = await scripted();
+            return { ...client, query: async (sql, params) => {
+                if (/INSERT INTO targets\.incentive_settings/.test(String(sql))) throw violation(constraint);
+                return client.query(sql, params);
+            } };
+        };
+        const logged = [];
+        const log = console.error;
+        console.error = (...args) => { logged.push(args.join(' ')); };
+        try {
+            const reply = await saveSeptember({ ...OLD_PAYLOAD, slabBasis: BASIS_OWN, kittyBill: null, ...KNOWS_CARRY,
+                settings: { kitty_basis: 'gross', kitty_periods_count: 3, kitty_negative_basis: 'carry_next_period' } });
+            assert.deepEqual([reply.status, reply.body], [status, body], constraint);
+            assert.equal(db.client().at(-1).sql, 'ROLLBACK', `${constraint}: rolled back`);
+            assert.equal(db.client().some((c) => c.sql === 'COMMIT'), false, `${constraint}: never committed`);
+            assert.deepEqual(db.calls.filter((c) => c.via === 'release').map((c) => c.params), [[undefined]], `${constraint}: the connection goes back to the pool`);
+            assert.deepEqual(logged.map((line) => line.split(' ').slice(0, 2).join(' ')), status === 500 ? ['[targets-controller] 23514'] : [],
+                `${constraint}: only the 500 is logged, as tag and code`);
+        } finally { console.error = log; db.restore(); }
+    }
+});
+
 test('RSO incentive: the first save of a month that has only a settings row goes by last month\'s choices, as GET showed them - an admin carries last month\'s rule into the month and cannot drop it, and a save that never saw them is refused (scripted database)', async () => {
     const lastRule = billRule({ min_share_pct: 60, amount_gold_plain: 30 });
     const SHARE = { diamond: 'showroom_share', antique: 'own_target' };
@@ -1715,8 +1845,9 @@ test('RSO incentive: the first save of a month that has only a settings row goes
 
 /* ── Owner 10-Oct-2026: "Bill value from", the base of the bill rule (see the PG test above) ── */
 
-/** A complete payload around this bill rule, as the page sends it. */
-const withBillRule = (kittyBill) => ({ ...OLD_PAYLOAD, slabBasis: BASIS_OWN, kittyBill });
+/** A complete payload around this bill rule, as the page sends it: since
+ *  16-Oct-2026 that includes the Negative cut bases it knows. */
+const withBillRule = (kittyBill) => ({ ...OLD_PAYLOAD, slabBasis: BASIS_OWN, kittyBill, ...KNOWS_CARRY });
 /** Last month's saved plan (scheme 29) holding this bill rule. */
 const lastMonthWithRule = (kitty_bill) => ({ slabs: [slabRow('kitty', 1, 'own_target')], settings: { ...SETTINGS_ROW, kitty_bill } });
 

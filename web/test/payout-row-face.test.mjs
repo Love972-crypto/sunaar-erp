@@ -10,6 +10,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import { payoutRowFace, payoutRs, PAYOUT_ON_HOLD_NOTE, scorecardUnreadable } from '../src/pages/targets/payoutRowFace.js';
+import { payoutCarryWindowText, payoutKittyCarries } from '../src/pages/targets/targetEditorModel.js';
 
 test('an unreadable scorecard: every amount column is "—", never the pre-scoring ₹, and the row says the payout is on hold', () => {
     /* The engine's shape (targets.service.js): total null, base_incentive kept under its own name. */
@@ -632,6 +633,92 @@ test('owner 9-Oct-2026: an opened row lists Kitty on bill after Kitty; a row or 
     assert.match(moverNote({ diamond: OWN_TARGET }), /the showroom checks \(store sale, showroom Kitty, manual scores\) use these showrooms together\./);
 });
 
+/* ── Owner 16-Oct-2026: a negative Kitty cycle carries to the next ─────────
+ * The owner's Table 2 ("only RSO"): salary 20,000, Kitty target 1,20,000, 3
+ * cycles of 40,000. The windows as the engine sends them on a month whose
+ * Negative cut basis is carry_next_period: today's figures plus carry_in,
+ * premature and final_value; slab_rate null where the Final Value is
+ * negative. The slab is picked by New Value ÷ target (25% and 30% → 3%). */
+const carryWindow = (no, from, to, figures) => ({ no, from: `2026-10-${from}`, to: `2026-10-${to}`, days: Number(to) - Number(from) + 1, target: 40000, negative_cut: 0, ...figures });
+const TABLE_2 = [
+    carryWindow(1, '01', '10', { actual: 10000, net_value: -2000, achievement_pct: 25, slab_rate: null, pay: 0, total: 0, carry_in: 0, premature: 12000, final_value: -2000 }),
+    carryWindow(2, '11', '20', { actual: 12000, net_value: -4000, achievement_pct: 30, slab_rate: null, pay: 0, total: 0, carry_in: -2000, premature: 16000, final_value: -6000 }),
+    carryWindow(3, '21', '31', { actual: 10000, net_value: 10000, achievement_pct: 25, slab_rate: 3, pay: 120, total: 120, carry_in: -6000, premature: 0, final_value: 4000 }),
+];
+const CARRY_KITTY = { target: 120000, actual: 32000, net_value: 4000, achievement_pct: 26.7, slab_down: 0, gates: [], pay: 120, negative_cut: 0, total: 120,
+    periods_count: 3, periods: TABLE_2, negative_basis: 'carry_next_period', carry_dropped: 0 };
+
+test('owner 16-Oct-2026: each cycle of a carry month reads in the owner\'s column words, in full rupees, and says where a negative went', () => {
+    const line = (window, next) => payoutCarryWindowText(window, next, payoutRs);
+    assert.deepEqual(TABLE_2.map((window, index) => line(window, TABLE_2[index + 1]?.no ?? null)), [
+        'target ₹40,000 · New Value ₹10,000 (25%) · Old Cycle Premature ₹0 · PreMature ₹12,000 · Final Value −₹2,000 → carried to P2',
+        'target ₹40,000 · New Value ₹12,000 (30%) · Old Cycle Premature −₹2,000 · PreMature ₹16,000 · Final Value −₹6,000 → carried to P3',
+        'target ₹40,000 · New Value ₹10,000 (25%) · Old Cycle Premature −₹6,000 · PreMature ₹0 · Final Value ₹4,000 → slab 3%',
+    ]);
+    /* A negative left after the last cycle ends with the month (owner's answer 2): it is not carried anywhere. */
+    const short = carryWindow(3, '21', '31', { actual: 3000, net_value: 3000, achievement_pct: 7.5, slab_rate: null, pay: 0, total: 0, carry_in: -5000, premature: 0, final_value: -2000 });
+    assert.equal(line(short, null), 'target ₹40,000 · New Value ₹3,000 (7.5%) · Old Cycle Premature −₹5,000 · PreMature ₹0 · Final Value −₹2,000 → not carried (month ends)');
+    /* A Final Value of exactly 0 pays ₹0 at its slab and carries nothing. */
+    const even = carryWindow(2, '11', '20', { actual: 20000, net_value: 5000, achievement_pct: 50, slab_rate: 3, pay: 0, total: 0, carry_in: -5000, premature: 15000, final_value: 0 });
+    assert.equal(line(even, 3), 'target ₹40,000 · New Value ₹20,000 (50%) · Old Cycle Premature −₹5,000 · PreMature ₹15,000 · Final Value ₹0 → slab 3%');
+    /* No cut is named on any of them: there is none. A −0 is ₹0, and a figure the engine did not send is a word, never ₹0. */
+    for (const text of [...TABLE_2.map((window) => line(window, 9)), line(short, null), line(even, 3)]) assert.doesNotMatch(text, /cut|₹-|−₹0\b/i);
+    assert.equal(line({ no: 1, target: null, actual: undefined, achievement_pct: null, slab_rate: null, carry_in: -0, premature: '', final_value: null }, 2),
+        'target not set · New Value not reported · Old Cycle Premature ₹0 · PreMature not reported · Final Value not reported → carried to P2');
+    /* Paise in the net: the minus goes with the whole-rupee figure shown. −0.40 reads ₹0 (still carried: the engine
+       sent no slab), and −0.50 rounds to −₹1 with its sign. */
+    const paise = carryWindow(1, '01', '10', { actual: 10000, net_value: -0.4, achievement_pct: 25, slab_rate: null, pay: 0, total: 0, carry_in: 0, premature: 10000.4, final_value: -0.4 });
+    assert.equal(line(paise, 2), 'target ₹40,000 · New Value ₹10,000 (25%) · Old Cycle Premature ₹0 · PreMature ₹10,000 · Final Value ₹0 → carried to P2');
+    assert.equal(line({ ...paise, no: 2, net_value: 5000.4, slab_rate: 3, carry_in: -0.4, final_value: 5000 }, 3),
+        'target ₹40,000 · New Value ₹10,000 (25%) · Old Cycle Premature ₹0 · PreMature ₹10,000 · Final Value ₹5,000 → slab 3%');
+    assert.equal(line({ ...paise, carry_in: -0.6, final_value: -0.5 }, 2),
+        'target ₹40,000 · New Value ₹10,000 (25%) · Old Cycle Premature −₹1 · PreMature ₹10,000 · Final Value −₹1 → carried to P2');
+    /* On the page each column word stays with its figure (no-break spaces inside a group): a phone breaks the line
+       only at a " · " or before the arrow. The words are the same. */
+    const kept = payoutCarryWindowText(TABLE_2[1], 3, payoutRs, { keepGroups: true });
+    assert.deepEqual(kept.split(' · '), ['target ₹40,000', 'New Value ₹12,000 (30%)', 'Old Cycle Premature −₹2,000', 'PreMature ₹16,000', 'Final Value −₹6,000 → carried to P3']
+        .map((part) => part.replace(/ (?!→)/g, String.fromCharCode(160))));
+    assert.equal(kept.replace(/\s+/g, ' '), line(TABLE_2[1], 3));
+    assert.match(renderHead({ headKey: 'kitty', label: 'Kitty', h: CARRY_KITTY, rowOpen: true }), /<div class="tva-mini__prow tva-mini__prow--carry"><span class="tva-mini__pwin">P2 · 11–20 Oct<\/span>/);
+    assert.equal(payoutKittyCarries(CARRY_KITTY), true);
+    for (const head of [KITTY, { ...KITTY, negative_basis: 'fixed_pct' }, { ...KITTY, negative_basis: 'prev_period_slab' }, null, undefined]) assert.equal(payoutKittyCarries(head), false);
+});
+
+test('owner 16-Oct-2026: a carry month\'s Kitty card names no cut; its head line is not "paid on" the month net; every other month reads as before', () => {
+    const text = textOf(renderHead({ headKey: 'kitty', label: 'Kitty', h: CARRY_KITTY, rowOpen: true }));
+    assert.equal(text, 'Kitty ₹120 target ₹1.2 L · achieved ₹32k (26.7%) · net ₹4k'
+        + ' P1 · 1–10 Oct target ₹40,000 · New Value ₹10,000 (25%) · Old Cycle Premature ₹0 · PreMature ₹12,000 · Final Value −₹2,000 → carried to P2 ₹0'
+        + ' P2 · 11–20 Oct target ₹40,000 · New Value ₹12,000 (30%) · Old Cycle Premature −₹2,000 · PreMature ₹16,000 · Final Value −₹6,000 → carried to P3 ₹0'
+        + ' P3 · 21–31 Oct target ₹40,000 · New Value ₹10,000 (25%) · Old Cycle Premature −₹6,000 · PreMature ₹0 · Final Value ₹4,000 → slab 3% ₹120');
+    assert.doesNotMatch(text, /cut|paid on this/);
+    /* A last cycle left negative: its line says so, and its amount is ₹0. */
+    const lastShort = textOf(renderHead({ headKey: 'kitty', label: 'Kitty', rowOpen: true, h: { ...CARRY_KITTY, pay: 0, total: 0, carry_dropped: -2000, periods: [
+        TABLE_2[0], TABLE_2[1], { ...TABLE_2[2], actual: 4000, net_value: 4000, achievement_pct: 10, slab_rate: null, pay: 0, total: 0, final_value: -2000 }] } }));
+    assert.match(lastShort, / P3 · 21–31 Oct target ₹40,000 · New Value ₹4,000 \(10%\) · Old Cycle Premature −₹6,000 · PreMature ₹0 · Final Value −₹2,000 → not carried \(month ends\) ₹0$/);
+    assert.doesNotMatch(lastShort, /cut/);
+    /* One cycle (or the monthly fallback while period data syncs): a negative month pays ₹0 and names no cut. */
+    assert.equal(textOf(renderHead({ headKey: 'kitty', label: 'Kitty', rowOpen: true, h: { target: 120000, actual: 10000, net_value: -2000, achievement_pct: 8.3, slab_down: 0, gates: [],
+        pay: 0, negative_cut: 0, total: 0, negative_basis: 'carry_next_period' } })), 'Kitty ₹0 target ₹1.2 L · achieved ₹10k (8.3%) · net ₹-2k ← paid on this');
+
+    /* The owner's Table 1, as paid today (fixed 10%): the same card, word for word and tag for tag, with the key or without it. */
+    const TABLE_1 = { target: 120000, actual: 32000, net_value: 4000, achievement_pct: 26.7, slab_down: 0, gates: [], pay: 300, negative_cut: 600, total: -300, periods_count: 3, periods: [
+        { ...TABLE_2[0], slab_rate: null, negative_cut: 200, cut_rate: 10, total: -200 },
+        { ...TABLE_2[1], net_value: -4000, slab_rate: null, negative_cut: 400, cut_rate: 10, total: -400 },
+        { ...TABLE_2[2], slab_rate: 3, pay: 300, total: 300 },
+    ].map(({ carry_in: _in, premature: _pre, final_value: _final, ...window }) => window) };
+    const today = renderHead({ headKey: 'kitty', label: 'Kitty', h: TABLE_1, rowOpen: true });
+    assert.equal(textOf(today), 'Kitty ₹-300 target ₹1.2 L · achieved ₹32k (26.7%) · net ₹4k ← paid on this · pay ₹300 − cut ₹600'
+        + ' P1 · 1–10 Oct target ₹40k · achieved ₹10k (25%) · net ₹-2k · cut −₹200 @10% ₹-200'
+        + ' P2 · 11–20 Oct target ₹40k · achieved ₹12k (30%) · net ₹-4k · cut −₹400 @10% ₹-400'
+        + ' P3 · 21–31 Oct target ₹40k · achieved ₹10k (25%) → slab 3% ₹300');
+    for (const negative_basis of ['fixed_pct', 'prev_period_slab']) {
+        assert.equal(renderHead({ headKey: 'kitty', label: 'Kitty', h: { ...TABLE_1, negative_basis }, rowOpen: true }), today, negative_basis);
+    }
+    /* A snapshot from before the key that happens to hold the carry figures is still read the old way. */
+    const { negative_basis: _basis, carry_dropped: _dropped, ...stored } = CARRY_KITTY;
+    assert.doesNotMatch(textOf(renderHead({ headKey: 'kitty', label: 'Kitty', h: stored, rowOpen: true })), /New Value|Old Cycle Premature|Final Value/);
+});
+
 /* ── The page drawn (owner 9-Oct-2026, round 2) ────────────────────────────
  * Three things only the whole page decides: which tab carries the "plan is
  * not saved" notice, where a refused Finalize is shown, and which rupee format
@@ -646,14 +733,22 @@ test('owner 9-Oct-2026: an opened row lists Kitty on bill after Kitty; a row or 
  * Built on first use. */
 const PAGE_PATH = '/src/pages/targets/RsoIncentivePayout.jsx';
 /* Replaced for the page's own imports only; every other module keeps the real one. */
-const PAGE_ONLY = { '/src/anvatrix/Button.jsx': 'button-for-the-page', '/src/utils/csv.js': 'csv-for-the-page' };
+const PAGE_ONLY = { '/src/anvatrix/Button.jsx': 'button-for-the-page', '/src/utils/csv.js': 'csv-for-the-page', '/src/api/queryClient.js': 'query-client-for-the-page' };
 const STAND_INS = {
+    /* A payout dropped from the cache (owner 16-Oct-2026, Undo finalize) reads as one being worked out: no data, loading. */
     '/src/hooks/useApiQuery.js': `export const useApiQuery = (key) => ({ data: key[1] === 'branches' ? globalThis.__payoutPage.branches : globalThis.__payoutPage.payout,
-        loading: false, error: null, backgroundError: null, isFetching: false, updatedAt: null, refetch() {} });`,
+        loading: key[1] !== 'branches' && globalThis.__payoutPage.payout == null, error: null, backgroundError: null, isFetching: false, updatedAt: null,
+        refetch() { globalThis.__payoutPage.refetches.push(key); } });`,
+    /* The page's cache: what it drops is noted, and its payout is gone until the test serves the next one. */
+    'query-client-for-the-page': `export const queryClient = { getQueryState: () => undefined,
+        resetQueries: (filters) => { globalThis.__payoutPage.resets.push(filters); globalThis.__payoutPage.payout = null; return Promise.resolve(); } };`,
     '/src/context/AuthContext.jsx': 'export const useAuth = () => ({ user: globalThis.__payoutPage.user });',
     '/src/pages/targets/TargetMonthFilter.jsx': 'export const TargetMonthFilter = () => null;',
-    '/src/api/targets.js': 'export const targetsApi = { finalizeIncentive: (...sent) => globalThis.__payoutPage.finalize(...sent) };',
+    '/src/api/targets.js': `export const targetsApi = { finalizeIncentive: (...sent) => globalThis.__payoutPage.finalize(...sent),
+        unfinalizeIncentive: (...sent) => globalThis.__payoutPage.unfinalize(...sent) };`,
     '/src/components/ui/ConfirmDialog.jsx': 'export const ConfirmDialog = (props) => { globalThis.__payoutPage.dialog = props; return null; };',
+    /* The reason dialog (owner 16-Oct-2026, Undo finalize) draws through a portal too: noted, never drawn. */
+    '/src/components/ui/ConfirmWithReasonDialog.jsx': 'export const ConfirmWithReasonDialog = (props) => { globalThis.__payoutPage.reasonDialog = props; return null; }; export default ConfirmWithReasonDialog;',
     'button-for-the-page': `
         import { createElement } from 'react';
         import { Button as PageButton } from './src/anvatrix/Button.jsx';
@@ -724,13 +819,15 @@ const PAGE_BRANCHES = [{ id: 1, code: 'QA1', name: 'Synthetic One' }, { id: 2, c
  *  it). draw() is the page's markup as it now stands; press(label) presses one
  *  of the page's own buttons as last drawn; state holds what the page handed
  *  to the dialog, the Finalize call, the download and the toast. A Finalize
- *  is answered with `refusal`. */
-const openPayoutPage = async ({ role, payout, refusal }) => {
+ *  is answered with `refusal`. An Undo finalize (owner 16-Oct-2026) is
+ *  answered with `undo`: { reply } or { refusal }. */
+const openPayoutPage = async ({ role, payout, refusal, undo = { reply: { unfinalized: true } } }) => {
     const { renderPage, pageHooks } = await loadPage();
     const state = {
         user: { id: 990001, role }, branches: PAGE_BRANCHES, payout,
-        buttons: new Map(), dialog: null, finalizeCalls: [], downloads: [], toasts: [],
+        buttons: new Map(), dialog: null, reasonDialog: null, finalizeCalls: [], unfinalizeCalls: [], downloads: [], toasts: [], refetches: [], resets: [],
         finalize: (...sent) => { state.finalizeCalls.push(sent); return Promise.reject(refusal); },
+        unfinalize: (...sent) => { state.unfinalizeCalls.push(sent); return 'refusal' in undo ? Promise.reject(undo.refusal) : Promise.resolve(undo.reply); },
     };
     globalThis.__payoutPage = state;
     pageHooks.newPage();
@@ -1059,4 +1156,105 @@ test('owner 9-Oct-2026, the page drawn: the "plan is not saved" notice is on the
     const otherStaffPage = otherStaff.draw();
     assert.deepEqual([...otherStaff.state.buttons.keys()].filter((label) => ['RSO', 'Showroom Manager', 'Floor Manager', 'Other Staff'].includes(label)), ['Other Staff']);
     assert.deepEqual(noticesOf(otherStaffPage), []);
+});
+
+test('owner 16-Oct-2026, the page drawn: a Super admin undoes a finalize from its snapshot with a reason; nobody else, no live month and no "View live" offers it', async () => {
+    const snapshot = pagePayout([ROW_ONE, ROW_TWO], { finalized: true, finalized_at: '2026-10-09T04:18:00.000Z' });
+    const hint = '“Undo finalize” removes this snapshot, so the month is worked out live again for everyone until it is finalized again.';
+    const page = await openPayoutPage({ role: 'super_admin', payout: snapshot });
+    let html = page.draw();
+    /* Every tab has it: the RSO tab first, then the owner's case, the Showroom Manager tab. */
+    assert.ok(page.state.buttons.has('Undo finalize') && page.state.buttons.has('Re-finalize') && page.state.buttons.has('View live'));
+    assert.ok(textOf(html).includes(`Saved snapshot — finalized payout for Oct 2026 (frozen). “Re-finalize” recomputes and saves again; “View live” shows current numbers. ${hint}`), textOf(html));
+    page.press('Showroom Manager');
+    html = page.draw();
+    assert.ok(page.state.buttons.has('Undo finalize'));
+    assert.ok(textOf(html).includes(`Saved snapshot — finalized Showroom Manager payout for Oct 2026 (frozen). “Re-finalize” recomputes and saves again; “View live” shows current numbers. ${hint}`));
+    assert.equal(page.state.reasonDialog.open, false, 'the reason dialog is open before it was asked for');
+
+    /* It asks first, in the reason dialog Unlock uses: the class, the month, the snapshot that goes, and a reason. */
+    page.press('Undo finalize');
+    page.draw();
+    const ask = page.state.reasonDialog;
+    assert.equal(ask.open, true);
+    assert.equal(ask.title, 'Undo finalize — Showroom Manager incentive, Oct 2026?');
+    assert.equal(ask.message, 'The saved Showroom Manager snapshot for Oct 2026 (2 managers, ₹3,875) is removed. '
+        + 'Everyone sees the live figures again until it is finalized again. The removed snapshot stays in the Change history on Set Staff Incentive.');
+    assert.equal(ask.confirmLabel, 'Undo finalize');
+    assert.equal(ask.reasonLabel, 'Reason (required)');
+    assert.notEqual(ask.reasonRequired, false, 'the reason is optional');
+    assert.equal(ask.maxLength, 500);
+    assert.equal(ask.tone, 'danger');
+    assert.deepEqual(page.state.unfinalizeCalls, [], 'it was sent before it was confirmed');
+
+    /* Confirmed: the month, the class and the reason are sent, the toast says so, the dialog closes. */
+    await ask.onConfirm('Finalized by mistake');
+    html = page.draw();
+    assert.deepEqual(page.state.unfinalizeCalls, [[PAGE_MONTH, 'store_manager', 'Finalized by mistake']]);
+    assert.deepEqual(page.state.toasts, ['Finalize undone — Showroom Manager incentive for Oct 2026 is live again.']);
+    assert.equal(page.state.reasonDialog.open, false);
+    assert.deepEqual(finalizeErrorsOf(html), []);
+    assert.deepEqual(page.state.finalizeCalls, [], 'an undo finalized something');
+    /* The removed snapshot is dropped, not refetched in place (review, 16-Oct-2026): while the slow live figures are
+       worked out the tab reads "Computing payout", with no "✓ Finalized", no Re-finalize and no Undo finalize to press
+       again, and Finalize & Save waits for the live month. A failed read then shows its failure, never the snapshot. */
+    assert.deepEqual(page.state.resets, [{ queryKey: ['targets', 'incentive-payout', { month: PAGE_MONTH, live: false, tab: 'store_manager' }], exact: true }]);
+    assert.deepEqual(page.state.refetches, [], 'the snapshot was refetched in place');
+    assert.match(html, /role="status" aria-label="Computing payout"/);
+    assert.doesNotMatch(textOf(html), /✓ Finalized|Saved snapshot|₹3,875/);
+    for (const gone of ['Re-finalize', 'Undo finalize', 'View live']) assert.equal(page.state.buttons.has(gone), false, `${gone} while the live month is read`);
+    assert.equal(page.state.buttons.get('Finalize & Save')?.disabled, true, 'Finalize & Save before the live month is read');
+    /* What the page reads next is the live month: a first "Finalize & Save", no undo, no snapshot note. */
+    page.state.payout = pagePayout([ROW_ONE, ROW_TWO], { finalized_at: '2026-10-09T04:18:00.000Z' });
+    html = page.draw();
+    assert.ok(page.state.buttons.has('Finalize & Save'));
+    for (const gone of ['Re-finalize', 'Undo finalize', 'View live']) assert.equal(page.state.buttons.has(gone), false, gone);
+    assert.doesNotMatch(textOf(html), /Saved snapshot|Undo finalize|✓ Finalized/);
+
+    /* A refused reason (422 REASON_*) stays on the dialog's field; nothing is said anywhere else. */
+    const why = 'Give a reason to undo this finalize (at least 3 characters).';
+    const short = await openPayoutPage({ role: 'super_admin', payout: snapshot, undo: { refusal: { response: { status: 422, data: { code: 'REASON_REQUIRED', message: why } } } } });
+    short.draw(); short.press('Undo finalize'); short.draw();
+    await short.state.reasonDialog.onConfirm('no');
+    html = short.draw();
+    assert.deepEqual(short.state.unfinalizeCalls, [[PAGE_MONTH, 'rso', 'no']]);
+    assert.equal(short.state.reasonDialog.open, true, 'a refused reason closed the dialog');
+    assert.equal(short.state.reasonDialog.error, why);
+    assert.deepEqual(finalizeErrorsOf(html), []);
+    assert.deepEqual(short.state.toasts, []);
+    assert.deepEqual(short.state.resets, [], 'a refused reason dropped the snapshot it kept');
+
+    /* Nothing to undo any more (409 NOT_FINALIZED: undone meanwhile): the server's words where a Finalize error is. */
+    const nothing = 'This month\'s Showroom Manager incentive is not finalized; there is nothing to undo.';
+    const late = await openPayoutPage({ role: 'super_admin', payout: snapshot, undo: { refusal: { response: { status: 409, data: { code: 'NOT_FINALIZED', message: nothing } } } } });
+    late.draw(); late.press('Showroom Manager'); late.draw(); late.press('Undo finalize'); late.draw();
+    await late.state.reasonDialog.onConfirm('Finalized by mistake');
+    html = late.draw();
+    assert.deepEqual(finalizeErrorsOf(html), [nothing]);
+    assert.equal(late.state.reasonDialog.open, false);
+    assert.deepEqual(late.state.toasts, []);
+    /* The snapshot it still showed is gone on the server too: dropped, so nothing on it can be pressed again meanwhile. */
+    assert.deepEqual(late.state.resets, [{ queryKey: ['targets', 'incentive-payout', { month: PAGE_MONTH, live: false, tab: 'store_manager' }], exact: true }]);
+    assert.doesNotMatch(textOf(html), /✓ Finalized/);
+    for (const gone of ['Re-finalize', 'Undo finalize']) assert.equal(late.state.buttons.has(gone), false, `${gone} after a 409`);
+
+    /* An Admin re-finalizes and looks at the live figures, but is offered no undo, in no words; nor is a manager. */
+    for (const role of ['admin', 'branch_manager']) {
+        const other = await openPayoutPage({ role, payout: snapshot });
+        html = other.draw();
+        assert.equal(other.state.buttons.has('Undo finalize'), false, role);
+        assert.equal(textOf(html).includes('Undo finalize'), false, role);
+        if (role === 'admin') assert.ok(other.state.buttons.has('Re-finalize') && other.state.buttons.has('View live'));
+        other.press('Showroom Manager');
+        assert.equal(textOf(other.draw()).includes('Undo finalize'), false, role);
+    }
+    /* A Super admin is offered it only on a finalized snapshot: not on a live month, and not while viewing live. */
+    const liveMonth = await openPayoutPage({ role: 'super_admin', payout: pagePayout([ROW_ONE]) });
+    liveMonth.draw();
+    assert.equal(liveMonth.state.buttons.has('Undo finalize'), false);
+    const peek = await openPayoutPage({ role: 'super_admin', payout: snapshot });
+    peek.draw(); peek.press('View live');
+    html = peek.draw();
+    assert.ok(peek.state.buttons.has('View saved'));
+    assert.equal(peek.state.buttons.has('Undo finalize'), false, 'offered while viewing live');
 });

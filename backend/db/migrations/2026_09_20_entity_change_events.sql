@@ -24,6 +24,11 @@
 -- or payout finalize fails closed with 409 ENTITY_AUDIT_NOT_CONFIGURED.
 -- Rows already written as 'update' stay valid and are not rewritten.
 --
+-- Owner 16-Oct-2026 adds 'unfinalize': a Super admin's undo of a payout
+-- finalize, whose before-state is the removed snapshot. Until this file is
+-- re-run, an undo fails closed the same way (409 ENTITY_AUDIT_NOT_CONFIGURED)
+-- and the month stays finalized.
+--
 -- Secrets never enter a state. The writer in
 -- src/services/entityChange.service.js drops password hashes and records
 -- password_changed:true instead; the CHECK below refuses a top-level
@@ -72,7 +77,7 @@ ALTER TABLE audit.entity_change_events ADD CONSTRAINT entity_change_events_entit
 ALTER TABLE audit.entity_change_events DROP CONSTRAINT IF EXISTS entity_change_events_action_check;
 ALTER TABLE audit.entity_change_events ADD CONSTRAINT entity_change_events_action_check
     CHECK (action IN ('create','update','delete','deactivate',
-                      'lock','unlock','copy','finalize'));
+                      'lock','unlock','copy','finalize','unfinalize'));
 ALTER TABLE audit.entity_change_events DROP CONSTRAINT IF EXISTS entity_change_events_actor_type_check;
 ALTER TABLE audit.entity_change_events ADD CONSTRAINT entity_change_events_actor_type_check
     CHECK (actor_type IN ('admin','employee'));

@@ -4,7 +4,7 @@ import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import {
-    NOT_AVAILABLE, historyActorAccount, historyActorName, historyActorRole, historyChanges,
+    NOT_AVAILABLE, historyAction, historyActorAccount, historyActorName, historyActorRole, historyChanges,
     historyEntityId, historyReason, historyScopeText, historySource, historySummary,
     historyWhen, maySeeEntityHistory,
 } from './entityHistoryModel.js';
@@ -80,7 +80,7 @@ function EntityHistory({
         return {
             id: String(row.id),
             title: historyWhen(row),
-            meta: row.action || NOT_AVAILABLE,
+            meta: historyAction(row),
             figure: historyActorName(row),
             facts: [
                 { k: 'Who', v: `${historyActorName(row)} · ${historyActorRole(row)}` },

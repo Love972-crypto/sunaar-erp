@@ -38,10 +38,11 @@ export const ENTITY_TYPES = Object.freeze([
 /* lock, unlock, copy and finalize (U167) are a month's target commands
    (W9-01): each is recorded under its own name, and always, because it is
    an explicit command, not a form save. Only an 'update' that changed no
-   audited field is skipped. */
+   audited field is skipped. 'unfinalize' is a Super admin's undo of a
+   finalize (owner 16-Oct-2026): the removed snapshot is its before-state. */
 export const ENTITY_ACTIONS = Object.freeze([
     'create', 'update', 'delete', 'deactivate',
-    'lock', 'unlock', 'copy', 'finalize',
+    'lock', 'unlock', 'copy', 'finalize', 'unfinalize',
 ]);
 export const ACTOR_TYPES = Object.freeze(['admin', 'employee']);
 

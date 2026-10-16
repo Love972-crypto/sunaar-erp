@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import {
-    KITTY_BILL_BASES, KITTY_BILL_CLASSES, KITTY_BILL_MIXES, KITTY_BILL_SHAPES, KITTY_BILL_UPSELL, SLAB_BASIS_HEADS, defaultKittyBill, isKittyBillUpsell, kittyBillBase,
+    KITTY_BILL_BASES, KITTY_BILL_CLASSES, KITTY_BILL_MIXES, KITTY_BILL_SHAPES, KITTY_BILL_UPSELL, KITTY_NEGATIVE_BASES, SLAB_BASIS_HEADS, defaultKittyBill, isKittyBillUpsell, kittyBillBase,
     kittyBillShape, kittyBillUpsellDraft, seedRsoIncentive, incentiveFingerprint,
     reviewRsoIncentive, rsoIncentivePayload, validateRsoIncentive, specialTagCsv,
 } from '../src/pages/targets/rsoIncentiveModel.js';
@@ -23,6 +23,28 @@ test('normalization preserves period basis, ordered ladders, upward gates and le
     const typed = structuredClone(config); typed.slabs.kitty[0].rate = '2.00';
     assert.equal(incentiveFingerprint(typed), incentiveFingerprint(config));
     typed.slabs.kitty[0].rate = '2.5'; assert.notEqual(incentiveFingerprint(typed), incentiveFingerprint(config));
+});
+
+test('owner 16-Oct-2026: the third negative cut basis, "No cut, carry to next cycle", is kept as saved and sent back as it is', () => {
+    assert.deepEqual(KITTY_NEGATIVE_BASES, ['fixed_pct', 'prev_period_slab', 'carry_next_period']);
+    const reply = (kitty_negative_basis) => ({ settings: { kitty_negative_deduct_pct: '10.0000', kitty_periods_count: '3', kitty_negative_basis }, slabs: {}, tagBonuses: [], gates: [], specialTags: [] });
+    for (const basis of KITTY_NEGATIVE_BASES) {
+        const config = seedRsoIncentive(reply(basis));
+        assert.equal(config.settings.kitty_negative_basis, basis);
+        /* The Deduct % is kept under every basis: a switch back to a cut finds it. */
+        assert.equal(config.settings.kitty_negative_deduct_pct, 10);
+        assert.equal(rsoIncentivePayload(config).settings.kitty_negative_basis, basis);
+        /* Every save says the page knows the third basis, so the API takes a switch away from it. */
+        assert.deepEqual(rsoIncentivePayload(config).kittyNegativeBases, KITTY_NEGATIVE_BASES);
+        assert.deepEqual(rsoIncentivePayload(config, SUPER).kittyNegativeBases, KITTY_NEGATIVE_BASES);
+        assert.deepEqual(validateRsoIncentive(config), {});
+    }
+    /* Anything the API does not store is the default, as before. */
+    for (const basis of [undefined, null, '', 'carry', 'CARRY_NEXT_PERIOD', 'prev_period']) assert.equal(seedRsoIncentive(reply(basis)).settings.kitty_negative_basis, 'fixed_pct', String(basis));
+    /* A change of basis is a change. */
+    const carry = seedRsoIncentive(reply('carry_next_period'));
+    assert.notEqual(incentiveFingerprint(carry), incentiveFingerprint(seedRsoIncentive(reply('fixed_pct'))));
+    assert.notEqual(incentiveFingerprint(carry), incentiveFingerprint(seedRsoIncentive(reply('prev_period_slab'))));
 });
 
 test('validation prevents silent omitted rows and invalid period counts without inventing a rate ceiling', () => {
@@ -85,8 +107,9 @@ test('CSV uses canonical escaping, preserves zero IDs and numeric rates, and neu
    again. The screen's pre-fill and its form are shape C only. */
 
 const SUPER = { billEditable: true };
-/* The config keys PUT /targets/incentive knows. */
-const API_KEYS = ['gates', 'kittyBill', 'settings', 'slabBasis', 'slabs', 'specialTags', 'tagBonuses'];
+/* The config keys PUT /targets/incentive knows. kittyNegativeBases is the
+   page's own marker (owner 16-Oct-2026), sent with every save, never loaded. */
+const API_KEYS = ['gates', 'kittyBill', 'kittyNegativeBases', 'settings', 'slabBasis', 'slabs', 'specialTags', 'tagBonuses'];
 /* The owner's October values as a rule on the OLD method, on MRP: what the
    screen of 10-Oct-2026 morning pre-filled, and so a rule a month may hold. */
 const OCTOBER_RULE = {
@@ -365,7 +388,7 @@ test('saved payload (Super admin): both slab heads, the rule on the new method w
     for (const key of ['settings', 'slabs', 'tagBonuses', 'gates', 'specialTags']) assert.equal(payload[key], fresh[key], key);
     /* Only the keys the API knows: the draft's own kittyBillLoaded note stays on the screen. */
     assert.deepEqual(Object.keys(payload).sort(), API_KEYS);
-    assert.deepEqual(Object.keys(fresh).sort(), [...API_KEYS, 'kittyBillLoaded'].sort());
+    assert.deepEqual(Object.keys(fresh).sort(), [...API_KEYS.filter((key) => key !== 'kittyNegativeBases'), 'kittyBillLoaded'].sort());
 
     /* Retyping the same figures is still untouched. */
     const retyped = structuredClone(fresh);
@@ -1457,9 +1480,10 @@ const loadScreen = () => (screenBundle ||= (async () => {
 
 /* The month the page opens on: its own "current month" (IST). */
 const screenMonth = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date()).slice(0, 7);
-const screenReply = (kittyBill) => ({
+/* `settings` overrides the month's Kitty settings (owner 16-Oct-2026: the negative cut basis). */
+const screenReply = (kittyBill, settings = {}) => ({
     source: 'saved', scheme: { id: 1, status: 'draft' },
-    settings: { kitty_basis: 'net_after_refund', kitty_from_instalment: 6, premature_on_net: true, kitty_negative_deduct_pct: 10, kitty_periods_count: 1, kitty_negative_basis: 'fixed_pct' },
+    settings: { kitty_basis: 'net_after_refund', kitty_from_instalment: 6, premature_on_net: true, kitty_negative_deduct_pct: 10, kitty_periods_count: 1, kitty_negative_basis: 'fixed_pct', ...settings },
     slabs: { diamond: [{ threshold_pct: 0, rate: 0.25, rate_type: 'pct' }, { threshold_pct: 9, rate: 0.4, rate_type: 'pct' }] },
     tagBonuses: [], gates: [], specialTags: [],
     slabBasis: { diamond: 'showroom_share', antique: 'own_target' }, kittyBill,
@@ -1487,11 +1511,11 @@ let screenViewers = 0;
  *  failed. `loaded(rule)` is a fetch coming back with `rule`, that one or a
  *  later one that finds the month changed: the page's own effects then run
  *  on the reply, as they do in a browser after a render. */
-const openScreen = async ({ role, kittyBill, editing = false, replyLost = false }) => {
+const openScreen = async ({ role, kittyBill, editing = false, replyLost = false, settings }) => {
     const { renderPage, queryClient, pageHooks } = await loadScreen();
     /* A new viewer each time: no draft of an earlier one is restored. */
     const user = { id: 990000 + (screenViewers += 1), account_type: 'admin', role };
-    const reply = screenReply(kittyBill);
+    const reply = screenReply(kittyBill, settings);
     const selects = [], inputs = [], buttons = [];
     const state = { user, reply, selects, inputs, buttons, confirm: null };
     globalThis.__rsoIncentiveScreen = state;
@@ -1529,7 +1553,7 @@ const openScreen = async ({ role, kittyBill, editing = false, replyLost = false 
             found[0].onChange(value);
             return drawn(draw());
         };
-        const loaded = (rule) => { state.reply = screenReply(rule); draw(); pageHooks.runEffects(); return drawn(draw()); };
+        const loaded = (rule) => { state.reply = screenReply(rule, settings); draw(); pageHooks.runEffects(); return drawn(draw()); };
         return { html, section, cards, tile: { value: tile[2], missing: Boolean(tile[1]), caption: tile[3] ?? null },
             editing: /class="tgx-savebar__state">/.test(html), ...held, redraw: () => drawn(draw()), press, type, loaded };
     };
@@ -1543,6 +1567,58 @@ const BILL_NOTE = 'Only a Super admin can change this section.';
 const BILL_NOT_SET_UP = 'Not set up. A Super admin sets this rule.';
 const BILL_OFF = 'Off — no per-bill Kitty incentive this month.';
 const occurrences = (text, part) => text.split(part).length - 1;
+
+/* Owner 16-Oct-2026: the "Kitty — negative cut & periods" card and the "Negative cut" tile, as drawn. */
+const negCutCard = (html) => {
+    const start = html.indexOf('id="tgx-inc-negcut"');
+    assert.ok(start > 0, 'the page drew its negative cut section');
+    return html.slice(start, html.indexOf('<details', start));
+};
+const negCutTile = (html) => {
+    const tile = /Negative cut<\/div><div class="ax-stat-value( ax-stat-missing)?">([^<]*)<\/div>(?:<div class="ax-stat-foot"><span>([^<]*)<\/span>)?/.exec(html);
+    assert.ok(tile, 'the summary strip has a Negative cut tile');
+    return { value: tile[2], caption: tile[3] ?? null };
+};
+const NEG_CUT_HELP_TEXT = { fixed_pct: '% of a negative kitty value', prev_period_slab: 'Fallback only, when no earlier window paid', carry_next_period: 'Not used: a negative cycle carries to the next' };
+const NEG_BASIS_LABEL = { fixed_pct: 'Fixed % (below)', prev_period_slab: 'Previous period&#x27;s slab %', carry_next_period: 'No cut, carry to next cycle' };
+
+test('owner 16-Oct-2026 on screen: "No cut, carry to next cycle" is offered, read back as saved, and the Deduct % says it is not used', async () => {
+    const settings = { kitty_periods_count: 3, kitty_negative_basis: 'carry_next_period' };
+    /* Read mode: the saved choice by its label, the Deduct % exactly as saved (it is kept for a switch back). */
+    const read = await openScreen({ role: 'admin', kittyBill: null, settings });
+    assert.equal(read.editing, false);
+    const readCard = negCutCard(read.html);
+    assert.ok(readCard.includes('<span class="tgs-read__label">Negative cut basis</span><span class="tgs-read__value">No cut, carry to next cycle</span>'), readCard);
+    assert.ok(readCard.includes('<span id="inc-negative-cut">10%</span>'), readCard);
+    assert.deepEqual(negCutTile(read.html), { value: 'No cut', caption: 'Carry forward' });
+    /* The help says what the basis does, in the owner's column words. */
+    assert.match(read.html, /<em>No cut, carry to next cycle<\/em> = nothing is cut and the Deduct % is not used\./);
+    assert.match(read.html, /becomes the next window&#x27;s <strong>Old Cycle Premature<\/strong>/);
+
+    /* Edit: three choices, the saved one shown; the Deduct % field stays, its hint says it is not used. */
+    const edit = await openScreen({ role: 'admin', kittyBill: null, settings, editing: true });
+    const basis = edit.selects.find((select) => select.name === 'Negative cut basis');
+    assert.deepEqual(basis.options.map((option) => option.value), ['fixed_pct', 'prev_period_slab', 'carry_next_period']);
+    assert.deepEqual(basis.options.map((option) => option.label), ['Fixed % (below)', "Previous period's slab %", 'No cut, carry to next cycle']);
+    assert.equal(basis.value, 'carry_next_period');
+    const editCard = negCutCard(edit.html);
+    assert.match(editCard, /role="combobox"[^>]*aria-label="Negative cut basis"[^>]*><span class="ax-select-value">No cut, carry to next cycle<\/span>/);
+    assert.match(editCard, /<input[^>]*id="inc-negative-cut"[^>]*value="10"/);
+    assert.ok(editCard.includes(`<div class="ax-field-help" id="inc-negative-cut-help">${NEG_CUT_HELP_TEXT.carry_next_period}</div>`), editCard);
+
+    /* Each basis has its own one-line hint, and the two old ones read exactly as released. Choosing one moves the hint. */
+    for (const from of ['fixed_pct', 'prev_period_slab']) {
+        const page = await openScreen({ role: 'admin', kittyBill: null, settings: { kitty_periods_count: 3, kitty_negative_basis: from }, editing: true });
+        assert.ok(negCutCard(page.html).includes(`<div class="ax-field-help" id="inc-negative-cut-help">${NEG_CUT_HELP_TEXT[from]}</div>`), from);
+        assert.ok(negCutCard(page.html).includes(`aria-label="Negative cut basis"><span class="ax-select-value">${NEG_BASIS_LABEL[from]}</span>`), from);
+        assert.deepEqual(negCutTile(page.html).caption, { fixed_pct: 'Fixed %', prev_period_slab: 'Previous slab %' }[from]);
+        page.selects.find((select) => select.name === 'Negative cut basis').onChange('carry_next_period');
+        const chosen = page.redraw();
+        assert.match(negCutCard(chosen.html), /aria-label="Negative cut basis"[^>]*><span class="ax-select-value">No cut, carry to next cycle<\/span>/);
+        assert.ok(negCutCard(chosen.html).includes(`<div class="ax-field-help" id="inc-negative-cut-help">${NEG_CUT_HELP_TEXT.carry_next_period}</div>`), from);
+        assert.deepEqual(negCutTile(chosen.html), { value: 'No cut', caption: 'Carry forward' });
+    }
+});
 
 test('section 6 on screen: while an admin edits the page, Kitty on bill stays text under one note; a Super admin gets its fields', async () => {
     const rule = savedRule();   // On: share 60, ₹30 / ₹75 / ₹150, Gold Plain + Diamond paid as Diamond, others counted
