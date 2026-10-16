@@ -685,6 +685,17 @@ test('owner 16-Oct-2026: a month whose negative Kitty cycle carries prints the K
     assert.equal(lines[header + 1], '"=""0012""",Synthetic A,QA1,0,0,120,0,0,0,120');
     assert.deepEqual(payoutHeadNotes(rows, RSO_HEADS), []);
     assert.equal(lines.some((line) => /cut|carr/i.test(line)), false);
+    /* Owner 16-Oct-2026, 09:05: the last cycle's negative is cut at the Deduct % (their −9,000 → −₹900). The Kitty
+       column is still the head's total, as a Fixed % cut prints it, and the file gains no column or note. */
+    const cut = { ...kitty, actual: 24000, net_value: -9000, achievement_pct: 20, pay: 0, negative_cut: 900, total: -900, carry_dropped: -9000,
+        periods: [{ no: 1, total: 0, final_value: -2000 }, { no: 2, total: 0, final_value: -6000 }, { no: 3, negative_cut: 900, cut_rate: 10, total: -900, final_value: -9000 }] };
+    const cutRows = [...rows, { emp_code: '0013', name: 'Synthetic B', branch_code: 'QA1', branch_id: 1, total: -900, heads: { kitty: cut } }];
+    const cutLines = payoutReportCsv({ rows: cutRows, headDefs: RSO_HEADS, meta: { ...meta, notes: payoutHeadNotes(cutRows, RSO_HEADS) } }).csv.split('\n');
+    const { negative_basis: _basis, carry_dropped: _dropped, ...fixed } = cut;
+    const fixedRows = [...rows, { emp_code: '0013', name: 'Synthetic B', branch_code: 'QA1', branch_id: 1, total: -900, heads: { kitty: fixed } }];
+    assert.deepEqual(cutLines, payoutReportCsv({ rows: fixedRows, headDefs: RSO_HEADS, meta: { ...meta, notes: payoutHeadNotes(fixedRows, RSO_HEADS) } }).csv.split('\n'));
+    assert.equal(cutLines[cutLines.indexOf(lines[header]) + 2], '"=""0013""",Synthetic B,QA1,0,0,-900,0,0,0,-900');
+    assert.deepEqual(payoutHeadNotes(cutRows, RSO_HEADS), []);
 });
 
 test('owner 9-Oct-2026: Kitty on bill joins each showroom split and the breakdown still adds up to the grand total', () => {

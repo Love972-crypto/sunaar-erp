@@ -1718,8 +1718,8 @@ const sameKittyBillRule = (sent, stored) => {
  *  names a method only when the payload did. Nor does its minimum upsell %
  *  (10-Oct-2026 afternoon): kittyBill holds one only when the payload did.
  *  The Kitty "Negative cut basis" does need one (owner 16-Oct-2026): a page
- *  loaded before "No cut, carry to next cycle" existed sends 'fixed_pct' for
- *  a month on it, so a page that knows the third basis lists it in
+ *  loaded before the third basis ('carry_next_period') existed sends
+ *  'fixed_pct' for a month on it, so a page that knows the third basis lists it in
  *  kittyNegativeBases, and carryBasisKnown says whether the payload did. */
 const validateRsoIncentivePayload = (payload) => {
     if (!isPlainObject(payload) || !isPlainObject(payload.slabs) || !isPlainObject(payload.settings)
@@ -1775,9 +1775,9 @@ const validateRsoIncentivePayload = (payload) => {
         /* K clamp 1..10: 1 = monthly (legacy); a fat-fingered 31/999 would
            multiply SP sync calls — 10 is already far beyond the owner's 1-4. */
         kitty_periods_count: Math.min(10, Math.max(1, Math.trunc(numberInput(s.kitty_periods_count, { field: 'kitty_periods_count', fieldLabel: 'kitty periods', where, blank: 1 }) || 1))),
-        /* 'carry_next_period' (owner 16-Oct-2026): no cut, a negative cycle
-           carries to the next one (kittyCarryWindows). Anything else is the
-           default flat %. */
+        /* 'carry_next_period' (owner 16-Oct-2026): a negative cycle carries
+           to the next one, and only the last cycle's negative is cut at the
+           Deduct % (kittyCarryWindows). Anything else is the default flat %. */
         kitty_negative_basis: ['prev_period_slab', 'carry_next_period'].includes(s.kitty_negative_basis) ? s.kitty_negative_basis : 'fixed_pct',
     };
     return { slabs, tagBonuses, gates, specialTags, settings, skipped,
@@ -1863,11 +1863,11 @@ const readRsoIncentiveState = async (client, schemeId, periodMonth, { lock = fal
  *  with no rule.
  *
  *  And so is the Kitty "Negative cut basis" (owner 16-Oct-2026). A page
- *  loaded before "No cut, carry to next cycle" existed (a tab left open over
- *  the publish, or the installed app, which only a new APK updates) shows a
- *  month on it as "Fixed % (below)" and sends 'fixed_pct' back with any save,
- *  even of one slab: every negative cycle of the month would be cut again,
- *  with nobody having chosen to. A page that knows the third basis lists it
+ *  loaded before the third basis ('carry_next_period') existed (a tab left
+ *  open over the publish, or the installed app, which only a new APK
+ *  updates) shows a month on it as "Fixed % (below)" and sends 'fixed_pct'
+ *  back with any save, even of one slab: every negative cycle of the month
+ *  would be cut again, with nobody having chosen to. A page that knows the third basis lists it
  *  in kittyNegativeBases. A payload that does not, and that does not send
  *  'carry_next_period' itself, is refused (422) wherever the month's
  *  effective basis is 'carry_next_period', whoever sends it and before the
@@ -1931,7 +1931,7 @@ const resolveIncentiveChoices = async (client, { input, before, month, user }) =
    would never help, so the admin is told what is missing. */
 const NEGATIVE_BASIS_CHECK = 'incentive_settings_kitty_negative_basis_check';
 const negativeBasisNotMigrated = () => httpError(409,
-    '"No cut, carry to next cycle" cannot be saved yet: the database update for it has not been applied. Nothing was saved.',
+    '"Carry to next cycle, cut on last" cannot be saved yet: the database update for it has not been applied. Nothing was saved.',
     { code: 'STORAGE_NOT_CONFIGURED' });
 
 /** Replace the whole incentive config for a month (admin). Creates the
@@ -3793,11 +3793,17 @@ const ratioTargetsInSql = async ({ targets, saleTotals, client = pool }) => {
     return new Map(rows.map((row) => [row.key, dashboardNumber(row.target)]));
 };
 
+/** Today's business date in IST, 'YYYY-MM-DD': the one "today" of this file,
+ *  the same rule as kitty.service.js's istYmd. The dashboard's actuals
+ *  window reads it, and so does the Kitty carry (owner 16-Oct-2026: a cycle
+ *  that has not started is not computed, kittyCarryWindows). */
+const istTodayYmd = (now = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(now);
+
 /** The sales window behind a target month's actuals: the 1st through the month
  *  end, or through today (IST) while the month is running. A month that has
  *  not started has no window and no actuals. The month end is built with
  *  setUTCFullYear because Date.UTC maps years 0-99 to 1900-1999. */
-const dashboardActualWindow = (month, today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date())) => {
+const dashboardActualWindow = (month, today = istTodayYmd()) => {
     const from = normMonth(month);
     const [year, monthNumber] = from.split('-').map(Number);
     const end = new Date(0);
@@ -4909,39 +4915,77 @@ const showroomMean = (branchIds, valueOf) => {
  *  is recovered in full; scoring never shrinks or grows it. */
 const scoredTotal = (base, payoutPct) => r2(base < 0 ? base : base * payoutPct / 100);
 
-/** The RSO Kitty windows of a K ≥ 2 month whose "Negative cut basis" is "No
- *  cut, carry to next cycle" (kitty_negative_basis 'carry_next_period', owner
- *  16-Oct-2026, the second table of the owner's image). The windows run in
- *  order with a carry that starts at 0 for every RSO, never from last month.
- *  A window's Final Value is its NET (New Value − its own PreMature) plus what
- *  the window before it carried in ("Old Cycle Premature", 0 or negative).
- *  Below 0 (to the paisa) it pays 0, is cut nothing and is carried into the
- *  next window; 0 or more is paid Final Value × the slab rate and carries
- *  nothing. The slab is still picked by the window's own New Value ÷ its target (owner's answer 1:
- *  "New Value ÷ Target"), with the month's gate shift, the index clamped to
- *  the ladder and the rate floored at 0, exactly as the K ≥ 2 branch of
- *  computeIncentive picks it. Whatever is still negative after the last
- *  window is dropped and returned as `dropped` (owner's answer 2: "Mahine ke
- *  saath khatam"): next month starts from 0. The carry runs on raw numbers;
- *  only the window figures are rounded, and gross, net and pay come back as
- *  raw sums. `windows` are [{ no, from, to, days, target, gross, net }] in
- *  order and `slabs` the Kitty ladder sorted by threshold. */
-const kittyCarryWindows = (windows, slabs, { down = 0, up = 0 } = {}) => {
+/** The RSO Kitty windows of a K ≥ 2 month whose "Negative cut basis" is
+ *  "Carry to next cycle, cut on last" (kitty_negative_basis
+ *  'carry_next_period', owner 16-Oct-2026, the second table of the owner's
+ *  image). The windows run in order with a carry that starts at 0 for every
+ *  RSO, never from last month. A window's Final Value is its NET (New Value −
+ *  its own PreMature) plus what the window before it carried in ("Old Cycle
+ *  Premature", 0 or negative). Below 0 (to the paisa) it pays 0 and is
+ *  carried into the next window, cut nothing; 0 or more is paid Final Value ×
+ *  the slab rate and carries nothing. The slab is still picked by the
+ *  window's own New Value ÷ its target (owner's answer 1: "New Value ÷
+ *  Target"), with the month's gate shift, the index clamped to the ladder and
+ *  the rate floored at 0, exactly as the K ≥ 2 branch of computeIncentive
+ *  picks it. The LAST window has no next cycle to carry into (owner
+ *  16-Oct-2026, 09:05: "last wale me to cut krna he hame", "% cut hona
+ *  chaiye"): below 0 it pays 0 and is cut `cutPct` (the month's "Deduct % of
+ *  negative", as the settings hold it) of its whole Final Value, the negative
+ *  it carried in included (the owner's −2,000 and −4,000 carried into a cycle
+ *  of its own −3,000 is a Final Value of −9,000, cut 10% = −₹900). A Deduct %
+ *  of 0 cuts nothing. That negative is still returned as `dropped`: it is
+ *  what the cut was taken on, and it never crosses into next month, which
+ *  starts from 0. A window that has not started is not computed (owner
+ *  16-Oct-2026, 09:45: "jab tak cyce start na ho tab tak prematur value us
+ *  cycle me mt dikana na he uski clauclation"): its start date (`from`) is
+ *  after `today`, the IST date the caller passes as 'YYYY-MM-DD', and no
+ *  window after it has started either. Such a window is `not_started`: no
+ *  slab, no pay, no cut, nothing carried into it (carry_in 0) and no Final
+ *  Value (null); its New Value, NET and PreMature are shown as the data
+ *  holds them. The window before it still reads its own negative Final
+ *  Value, and the month leaves nothing `dropped` until its last window has
+ *  started; on the start day the carry applies at once, the last cycle's
+ *  cut included. No `today` (or one that is not a 'YYYY-MM-DD') is a month
+ *  whose every window has started, which is also what a past month is. The
+ *  carry runs on raw numbers; only the window figures are rounded (the cut
+ *  is taken in paise), gross, net and pay come back as raw sums and cut as
+ *  the last window's cut. `windows` are [{ no, from, to, days, target,
+ *  gross, net }] in order and `slabs` the Kitty ladder sorted by threshold. */
+const kittyCarryWindows = (windows, slabs, { down = 0, up = 0, cutPct = 0, today = null } = {}) => {
+    const cutRate = Number(cutPct) || 0;
+    const asOf = typeof today === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(today) ? today : null;
     let carry = 0;   // never from last month
-    let gross = 0, net = 0, pay = 0;
-    const periods = windows.map((w) => {
+    let gross = 0, net = 0, pay = 0, cut = 0, started = true;
+    const periods = windows.map((w, i) => {
         const wGross = Number(w.gross) || 0, wNet = Number(w.net) || 0;
         const ach = w.target > 0 ? (wGross / w.target) * 100 : 0;   // New Value ÷ Target, as pctOf
+        /* Not started yet: the carry waits for the start day, and so does the
+           last cycle's cut; the windows run in order, so none after it has
+           started either. Its figures still count in gross and net, which the
+           month table reconciles against. */
+        if (started && asOf && String(w.from) > asOf) started = false;
+        if (!started) {
+            gross += wGross; net += wNet;
+            return { no: w.no, from: w.from, to: w.to, days: w.days, target: w.target, actual: r2(wGross),
+                net_value: r2(wNet), achievement_pct: round1(ach), slab_rate: null, pay: 0, negative_cut: 0,
+                not_started: true, carry_in: 0, premature: r2(wGross - wNet), final_value: null, total: 0 };
+        }
         const carryIn = carry;
         const final = wNet + carryIn;
         /* Negative or not is read on the paise the window shows, never on the
            raw float: NETs are paise, and their sum can leave a Final Value that
            is ₹0 at about −1e-13 (−100.10, −750.45, +850.55). Such a window is a
-           ₹0 one, paid at its slab like any other, and carries nothing. */
+           ₹0 one, paid at its slab like any other, carries nothing and is cut
+           nothing, the last one included. */
         const finalValue = r2(final) || 0;   // −0 reads 0
-        let rate = null, wPay = 0;
-        if (finalValue < 0) carry = final;
-        else {
+        const cutOnLast = finalValue < 0 && i === windows.length - 1;
+        let rate = null, wPay = 0, wCut = 0;
+        if (finalValue < 0) {
+            carry = final;
+            /* No next cycle: cut at the Deduct %, in paise, so the window's
+               total is exactly −its cut and the head's cut is this one. */
+            if (cutOnLast) wCut = r2(Math.abs(final) * cutRate / 100);
+        } else {
             let idx = -1;
             for (let k = 0; k < slabs.length; k++) if (ach >= Number(slabs[k].threshold_pct)) idx = k;   // as pickIdx
             const slab = slabs[Math.min(slabs.length - 1, Math.max(0, idx - down + up))] || slabs[0];
@@ -4949,15 +4993,20 @@ const kittyCarryWindows = (windows, slabs, { down = 0, up = 0 } = {}) => {
             wPay = Math.max(0, final) * rate / 100;   // nor can a Final Value under half a paisa below 0
             carry = 0;
         }
-        gross += wGross; net += wNet; pay += wPay;
+        gross += wGross; net += wNet; pay += wPay; cut += wCut;
         return { no: w.no, from: w.from, to: w.to, days: w.days, target: w.target, actual: r2(wGross),
-            net_value: r2(wNet), achievement_pct: round1(ach), slab_rate: rate, pay: r2(wPay), negative_cut: 0,
-            carry_in: r2(carryIn), premature: r2(wGross - wNet), final_value: finalValue, total: r2(wPay) };
+            net_value: r2(wNet), achievement_pct: round1(ach), slab_rate: rate, pay: r2(wPay), negative_cut: wCut,
+            ...(cutOnLast ? { cut_rate: cutRate } : {}),
+            carry_in: r2(carryIn), premature: r2(wGross - wNet), final_value: finalValue, total: r2(wPay - wCut) };
     });
-    return { periods, gross, net, pay, dropped: carry };
+    return { periods, gross, net, pay, cut, dropped: started ? carry : 0 };
 };
 
-export const computeIncentive = async ({ month, user }) => {
+/** `today` is the IST date the Kitty carry reads to tell a cycle that has
+ *  started from one that has not (owner 16-Oct-2026, kittyCarryWindows); it
+ *  is the real IST date (istTodayYmd) unless a test passes one. Nothing else
+ *  reads it: every other basis and head is computed as it always was. */
+export const computeIncentive = async ({ month, user, today = istTodayYmd() }) => {
     const cfg = await getIncentiveConfig({ month });
     const schemeId = cfg.scheme?.id || null;
     /* Per-head tag-id threshold, keyed by the head's main_category — each rule
@@ -5039,8 +5088,9 @@ export const computeIncentive = async ({ month, user }) => {
        the computed split (K just changed / first sync pending) → fall back to
        the monthly path for now and flag it; the 10-min sync self-heals. */
     const kPeriods = Math.max(1, Math.trunc(Number(cfg.settings?.kitty_periods_count) || 1));
-    /* "No cut, carry to next cycle" (owner 16-Oct-2026): the month's negative
-       Kitty is carried, never cut. Every other basis reads as it always did. */
+    /* "Carry to next cycle, cut on last" (owner 16-Oct-2026): a negative Kitty
+       cycle is carried to the next one, and only the last cycle's negative is
+       cut at the Deduct %. Every other basis reads as it always did. */
     const kittyCarry = cfg.settings?.kitty_negative_basis === 'carry_next_period';
     let periodWindows = null, periodData = new Map(), periodsStale = false;
     if (kPeriods > 1) {
@@ -5203,14 +5253,21 @@ export const computeIncentive = async ({ month, user }) => {
 
         if (slabsSorted.kitty?.length) {
             if (kPeriods > 1 && !periodsStale && kittyCarry) {
-                /* ── K ≥ 2 on "No cut, carry to next cycle" (owner 16-Oct-2026).
-                   The same windows, targets and month-level gates as the branch
-                   below; the walk itself is kittyCarryWindows: a negative Final
-                   Value pays 0 with NO cut and carries into the next window, the
-                   slab is still New Value ÷ Target (owner's answer 1), and what
-                   is left after the last window is dropped, never carried into
-                   next month (owner's answer 2). net_value stays Σ window NET,
-                   so the self-check against the month table is the same one. */
+                /* ── K ≥ 2 on "Carry to next cycle, cut on last" (owner
+                   16-Oct-2026). The same windows, targets and month-level gates
+                   as the branch below; the walk itself is kittyCarryWindows: a
+                   negative Final Value pays 0 with no cut and carries into the
+                   next window, the slab is still New Value ÷ Target (owner's
+                   answer 1), and the LAST window's negative Final Value, the
+                   carried negative included, is cut at the month's "Deduct % of
+                   negative" (owner 16-Oct-2026, 09:05: "last wale me to cut krna
+                   he hame"); it is never carried into next month. The head is
+                   pay − that cut, uncapped like fixed_pct's. A cycle that has
+                   not started by today (IST) is not computed and nothing is
+                   carried into it or cut (owner 16-Oct-2026, 09:45: "jab tak
+                   cyce start na ho"), so the head counts only the cycles that
+                   have. net_value stays Σ window NET, so the self-check against
+                   the month table is the same one. */
                 const target = Number(tgt.kitty || 0);
                 // collection gate only applies if the RSO HAS a collection target
                 const { down, up, gateNotes } = gateShift('kitty', (g) => g.gate_metric === 'collection'
@@ -5222,10 +5279,10 @@ export const computeIncentive = async ({ month, user }) => {
                     const d = perRso?.get(w.no) || { gross: 0, net: 0 };
                     return { no: w.no, from: w.start, to: w.end, days: w.days, gross: d.gross, net: d.net,
                         target: i === periodWindows.length - 1 ? r2(target - baseTarget * (kPeriods - 1)) : baseTarget };
-                }), slabsSorted.kitty, { down, up });
-                total += carried.pay;
+                }), slabsSorted.kitty, { down, up, cutPct: Number(cfg.settings?.kitty_negative_deduct_pct || 0), today });
+                total += carried.pay - carried.cut;
                 heads.kitty = { target, ...blankTarget('kitty'), actual: r2(carried.gross), net_value: r2(carried.net), achievement_pct: round1(pctOf(carried.gross, target)),
-                    slab_down: down, ...(up ? { slab_up: up } : {}), gates: gateNotes, pay: r2(carried.pay), negative_cut: 0, total: r2(carried.pay),
+                    slab_down: down, ...(up ? { slab_up: up } : {}), gates: gateNotes, pay: r2(carried.pay), negative_cut: r2(carried.cut), total: r2(carried.pay - carried.cut),
                     negative_basis: 'carry_next_period', carry_dropped: r2(carried.dropped), periods_count: kPeriods, periods: carried.periods };
                 const monthNet = Number(kittyNet.get(rk) || 0);
                 if (Math.abs(carried.net - monthNet) > 1) heads.kitty.reconcile = { periods_net: r2(carried.net), month_net: r2(monthNet) };
@@ -5294,11 +5351,14 @@ export const computeIncentive = async ({ month, user }) => {
             const ach = pctOf(gross, target);                    // GROSS ach % → drives slab (matches dashboard)
             let kittyPay = 0, negCut = 0, down = 0, up = 0; let gateNotes = [];
             if (net < 0) {
-                /* On "No cut, carry to next cycle" (owner 16-Oct-2026) a negative
-                   month pays 0 and is cut nothing: the month is one cycle here
-                   (K = 1, or the monthly fallback while the windows resync),
-                   there is no next cycle inside it, and nothing crosses a month. */
-                if (!kittyCarry) negCut = Math.abs(net) * Number(cfg.settings?.kitty_negative_deduct_pct || 0) / 100;
+                /* On "Carry to next cycle, cut on last" (owner 16-Oct-2026,
+                   09:05) the month is one cycle here (K = 1, or the monthly
+                   fallback while the windows resync), and that cycle is the
+                   last: a negative month is cut at the Deduct % exactly as
+                   fixed_pct cuts it, and nothing crosses a month. That one
+                   cycle starts on the 1st, so it has started once the month
+                   has any figure: `today` is not read here. */
+                negCut = Math.abs(net) * Number(cfg.settings?.kitty_negative_deduct_pct || 0) / 100;
             } else {
                 const idx = pickIdx(slabsSorted.kitty, ach);
                 // collection gate only applies if the RSO HAS a collection target

@@ -758,11 +758,11 @@ test('a save that stores the bill rule as an upsell %, or changes only its minim
     }
 });
 
-/* Owner 16-Oct-2026: the third "Negative cut basis", "No cut, carry to next
-   cycle" ('carry_next_period'), moves pay like the other two, so a save that
+/* Owner 16-Oct-2026: the third "Negative cut basis", "Carry to next cycle,
+   cut on last" ('carry_next_period'), moves pay like the other two, so a save that
    changes only that is an edit on the month's history, with both values as
    stored. */
-test('a save that changes only the Negative cut basis to "No cut, carry to next cycle" writes it as sent and is recorded with both values as stored', async () => {
+test('a save that changes only the Negative cut basis to "Carry to next cycle, cut on last" writes it as sent and is recorded with both values as stored', async () => {
     const slab = { head_slug: 'kitty', tier: 1, threshold_pct: '0.00000000', rate: '3.00000000', rate_type: 'pct', basis: 'own_target', note: null };
     const prior = { slabs: [slab], settings: { ...PRIOR_INCENTIVE.settings, kitty_periods_count: 3, kitty_bill: null } };
     const saved = { slabs: [slab], settings: { ...prior.settings, kitty_negative_basis: 'carry_next_period' } };
@@ -777,7 +777,7 @@ test('a save that changes only the Negative cut basis to "No cut, carry to next 
     });
     try {
         const { kitty_bill: _rule, ...settings } = saved.settings;
-        const reply = await call(saveIncentive, { body: { month: '2001-03', reason: 'Carry, no cut', config: {
+        const reply = await call(saveIncentive, { body: { month: '2001-03', reason: 'Carry, cut on last', config: {
             settings, slabs: { kitty: [{ threshold_pct: 0, rate: 3, rate_type: 'pct' }] }, tagBonuses: [], gates: [], specialTags: [],
             slabBasis: { diamond: 'own_target', antique: 'own_target' }, kittyBill: null,
         } } });

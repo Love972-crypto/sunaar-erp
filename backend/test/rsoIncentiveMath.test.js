@@ -27,8 +27,9 @@
    against the SLS amount paid on it), those of 10a and 10b (owner
    10-Oct-2026 afternoon: the same rule as an upsell %, and a bill as one
    showroom code + bill number), and those of 1e and 2c (owner 16-Oct-2026:
-   a negative Kitty cycle carries to the next cycle, "No cut, carry to next
-   cycle"). */
+   a negative Kitty cycle carries to the next cycle, "Carry to next cycle,
+   cut on last", and since 09:05 the last cycle's negative is cut at the
+   Deduct %). */
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -390,15 +391,29 @@ test('the Kitty on bill head names its base only in a month whose rule is on MRP
    1,20,000 in 3 cycles of 40,000. Table 1 is today: a month on 'fixed_pct'
    cuts a negative cycle its "Deduct % of negative" (10%), -200 and -400
    against a third cycle paid 300, so the month is -300. Table 2 is the third
-   "Negative cut basis", "No cut, carry to next cycle" ('carry_next_period'):
-   a negative cycle pays 0, is cut nothing, and its Final Value is carried into
-   the next cycle as "Old Cycle Premature", so the third cycle is paid on
-   10,000 - 6,000 = 4,000 at 3% = 120. The owner's two answers of the same
-   day: the slab is picked by "New Value ÷ Target", exactly as today (25% and
-   30% here, not the image's Final ÷ Target), and a negative left after the
-   last cycle is "Mahine ke saath khatam": dropped, never carried into next
-   month. kittyCarryWindows is the walk; the engine hands it the windows,
-   their targets and the month's gate shift (2c runs it through the engine). */
+   "Negative cut basis", "Carry to next cycle, cut on last"
+   ('carry_next_period'): a negative cycle before the last pays 0, is cut
+   nothing, and its Final Value is carried into the next cycle as "Old Cycle
+   Premature", so the third cycle is paid on 10,000 - 6,000 = 4,000 at 3% =
+   120. The owner's answer of the same day: the slab is picked by "New Value
+   ÷ Target", exactly as today (25% and 30% here, not the image's Final ÷
+   Target). The LAST cycle has no next cycle to carry into (owner
+   16-Oct-2026, 09:05, replacing the morning's "Mahine ke saath khatam",
+   dropped with no cut: "last wale me to cut krna he hame", "% cut hona
+   chaiye"): a negative Final Value there pays 0 and is cut the month's
+   "Deduct % of negative" as the settings hold it, the negative it carried
+   in included. The owner's worked example: -2,000 and -4,000 carried into a
+   cycle of its own -3,000 is a Final Value of -9,000, cut 10% = -900 ("Final
+   Value par: -₹900"), not its own -300 and not nothing. It is still never
+   carried into next month. And a cycle that has not started is not computed
+   (owner 16-Oct-2026, 09:45: "jab tak cyce start na ho tab tak prematur value
+   us cycle me mt dikana na he uski clauclation . esa na ho ki cyclce 11-20 me
+   -1000 h wo cycle me 21 se 31 me bhi dikha di"): until its start day (IST)
+   nothing is carried into it and nothing is cut; from that day it is. The
+   walk is called without a date here unless a test says otherwise, which is
+   a month whose every cycle has started. kittyCarryWindows is the walk; the
+   engine hands it the windows, their targets, the month's gate shift, the
+   Deduct % and today's IST date (2c runs it through the engine). */
 
 const CARRY_LADDER = [{ threshold_pct: 0, rate: 3, rate_type: 'pct' }, { threshold_pct: 100, rate: 5, rate_type: 'pct' }];   // 25% and 30% are on 3%
 const OCT_THIRDS = kittyPeriodWindows('2026-10-01', 3);
@@ -407,20 +422,66 @@ const carryWindows = (data, target = 40000) => OCT_THIRDS.map((w, i) => ({ no: w
 /* New Value and NET (New Value - Current Cycle PreMature) of the owner's three cycles. */
 const OWNER_CYCLES = [[10000, -2000], [12000, -4000], [10000, 10000]];
 const carryRow = (no, over) => ({ no, from: OCT_THIRDS[no - 1].start, to: OCT_THIRDS[no - 1].end, days: OCT_THIRDS[no - 1].days, target: 40000, negative_cut: 0, ...over });
+/* The owner's "Deduct % of negative" of the image, 10%, as the engine hands it over. */
+const DEDUCT_10 = Object.freeze({ cutPct: 10 });
+/* The owner's worked example of 09:05: the image's first two cycles, then a third of New Value 2,000 and PreMature 5,000. */
+const OWNER_LAST_NEGATIVE = [[10000, -2000], [12000, -4000], [2000, -3000]];
 
-test('carry: the owner\'s Table 2 - carried in 0, -2,000 and -6,000, Final Value -2,000, -6,000 and 4,000, paid 0, 0 and 120 at the 3% slab its New Value ÷ Target picks; nothing cut and nothing dropped', () => {
-    const walk = kittyCarryWindows(carryWindows(OWNER_CYCLES), CARRY_LADDER);
+test('carry: the owner\'s Table 2 - carried in 0, -2,000 and -6,000, Final Value -2,000, -6,000 and 4,000, paid 0, 0 and 120 at the 3% slab its New Value ÷ Target picks; with a Deduct % of 10 nothing is cut (the last cycle is positive) and nothing dropped', () => {
+    const walk = kittyCarryWindows(carryWindows(OWNER_CYCLES), CARRY_LADDER, DEDUCT_10);
     assert.deepEqual(walk.periods, [
         carryRow(1, { actual: 10000, net_value: -2000, achievement_pct: 25, slab_rate: null, pay: 0, carry_in: 0, premature: 12000, final_value: -2000, total: 0 }),
         carryRow(2, { actual: 12000, net_value: -4000, achievement_pct: 30, slab_rate: null, pay: 0, carry_in: -2000, premature: 16000, final_value: -6000, total: 0 }),
         carryRow(3, { actual: 10000, net_value: 10000, achievement_pct: 25, slab_rate: 3, pay: 120, carry_in: -6000, premature: 0, final_value: 4000, total: 120 }),
     ]);
-    /* The sums the head is built from: Σ New Value, Σ window NET (what the month table must reconcile to), Σ pay. */
-    assert.deepEqual([walk.gross, walk.net, walk.pay, walk.dropped], [32000, 4000, 120, 0]);
+    /* The sums the head is built from: Σ New Value, Σ window NET (what the month table must reconcile to), Σ pay, the last cycle's cut. */
+    assert.deepEqual([walk.gross, walk.net, walk.pay, walk.cut, walk.dropped], [32000, 4000, 120, 0, 0]);
     /* The carry starts at 0 on every call: a second RSO, or the same one again, never inherits the first one's. */
-    assert.deepEqual(kittyCarryWindows(carryWindows(OWNER_CYCLES), CARRY_LADDER), walk);
-    assert.equal(kittyCarryWindows(carryWindows([[0, -9000], [0, 0], [0, 0]]), CARRY_LADDER).dropped, -9000);
-    assert.equal(kittyCarryWindows(carryWindows(OWNER_CYCLES), CARRY_LADDER).periods[0].carry_in, 0);
+    assert.deepEqual(kittyCarryWindows(carryWindows(OWNER_CYCLES), CARRY_LADDER, DEDUCT_10), walk);
+    assert.equal(kittyCarryWindows(carryWindows([[0, -9000], [0, 0], [0, 0]]), CARRY_LADDER, DEDUCT_10).dropped, -9000);
+    assert.equal(kittyCarryWindows(carryWindows(OWNER_CYCLES), CARRY_LADDER, DEDUCT_10).periods[0].carry_in, 0);
+    /* The Deduct % moves nothing here: no cycle before the last is ever cut. */
+    assert.deepEqual(kittyCarryWindows(carryWindows(OWNER_CYCLES), CARRY_LADDER, { cutPct: 50 }), walk);
+});
+
+test('carry: the owner\'s worked example of 09:05 - -2,000 and -4,000 carried into a last cycle of its own -3,000 (New Value 2,000, PreMature 5,000) is a Final Value of -9,000, paid 0 and cut 10% of the whole -9,000, 900 ("Final Value par: -₹900"), not only its own -300; the earlier cycles are cut nothing', () => {
+    const walk = kittyCarryWindows(carryWindows(OWNER_LAST_NEGATIVE), CARRY_LADDER, DEDUCT_10);
+    assert.deepEqual(walk.periods, [
+        carryRow(1, { actual: 10000, net_value: -2000, achievement_pct: 25, slab_rate: null, pay: 0, carry_in: 0, premature: 12000, final_value: -2000, total: 0 }),
+        carryRow(2, { actual: 12000, net_value: -4000, achievement_pct: 30, slab_rate: null, pay: 0, carry_in: -2000, premature: 16000, final_value: -6000, total: 0 }),
+        carryRow(3, { actual: 2000, net_value: -3000, achievement_pct: 5, slab_rate: null, pay: 0, negative_cut: 900, cut_rate: 10, carry_in: -6000, premature: 5000, final_value: -9000, total: -900 }),
+    ]);
+    /* Nothing paid, 900 cut: the head is pay - cut = -900. The -9,000 it was taken on still never reaches next month. */
+    assert.deepEqual([walk.gross, walk.net, walk.pay, walk.cut, walk.dropped], [24000, -9000, 0, 900, -9000]);
+    /* Only the last cycle has cut_rate: the cycles before it carried, they were not cut at 0%. */
+    assert.deepEqual(walk.periods.map((p) => 'cut_rate' in p), [false, false, true]);
+    /* "yaha jitna likha ho utna samje": the rate is whatever the field holds, as a %, a fraction included. */
+    const at12 = kittyCarryWindows(carryWindows(OWNER_LAST_NEGATIVE), CARRY_LADDER, { cutPct: 12.5 });
+    assert.deepEqual([at12.periods[2].negative_cut, at12.periods[2].cut_rate, at12.periods[2].total, at12.cut], [1125, 12.5, -1125, 1125]);
+    /* A lone -9,000 in the first cycle carried through two empty ones is the same -9,000 at the end, cut the same 900. */
+    const lone = kittyCarryWindows(carryWindows([[0, -9000], [0, 0], [0, 0]]), CARRY_LADDER, DEDUCT_10);
+    assert.deepEqual(lone.periods.map((p) => [p.carry_in, p.final_value, p.negative_cut, p.total]), [[0, -9000, 0, 0], [-9000, -9000, 0, 0], [-9000, -9000, 900, -900]]);
+    assert.deepEqual([lone.pay, lone.cut, lone.dropped], [0, 900, -9000]);
+});
+
+test('carry: only the LAST cycle is cut, whatever K is - two cycles of -1,000 are cut 100 on the second only, four are cut 400 on the fourth only (Final Value -4,000), and a negative cycle before the last is never cut', () => {
+    for (const [k, nets, lastFinal, lastCut] of [[2, [-1000, -1000], -2000, 200], [4, [-1000, -1000, -1000, -1000], -4000, 400], [2, [-1000, 500], -500, 50]]) {
+        const windows = kittyPeriodWindows('2026-10-01', k).map((w, i) => ({ no: w.no, from: w.start, to: w.end, days: w.days, target: 40000, gross: 0, net: nets[i] }));
+        const walk = kittyCarryWindows(windows, CARRY_LADDER, DEDUCT_10);
+        assert.deepEqual(walk.periods.map((p) => p.negative_cut), [...Array(k - 1).fill(0), lastCut], `K = ${k}`);
+        assert.deepEqual([walk.periods[k - 1].final_value, walk.periods[k - 1].total, walk.cut, walk.dropped], [lastFinal, -lastCut, lastCut, lastFinal], `K = ${k}`);
+    }
+});
+
+test('carry: a Deduct % of 0 cuts nothing - the last cycle\'s negative Final Value pays 0, is cut 0 at a cut_rate of 0, and is still what the month leaves behind; a Deduct % left out is 0', () => {
+    for (const option of [{ cutPct: 0 }, { cutPct: '0.00000000' }, {}, { cutPct: null }, { cutPct: undefined }]) {
+        const walk = kittyCarryWindows(carryWindows(OWNER_LAST_NEGATIVE), CARRY_LADDER, option);
+        assert.deepEqual(walk.periods[2], carryRow(3, { actual: 2000, net_value: -3000, achievement_pct: 5, slab_rate: null, pay: 0, negative_cut: 0, cut_rate: 0, carry_in: -6000, premature: 5000, final_value: -9000, total: 0 }), JSON.stringify(option));
+        assert.ok(Object.is(walk.periods[2].total, 0) && Object.is(walk.periods[2].negative_cut, 0), `${JSON.stringify(option)}: 0, never -0`);
+        assert.deepEqual([walk.pay, walk.cut, walk.dropped], [0, 0, -9000], JSON.stringify(option));
+    }
+    /* The settings hold NUMERIC as text: '10.00000000' is 10. */
+    assert.equal(kittyCarryWindows(carryWindows(OWNER_LAST_NEGATIVE), CARRY_LADDER, { cutPct: '10.00000000' }).cut, 900);
 });
 
 test('carry: the slab is New Value ÷ Target even when the Final Value is small - 40,000 of 40,000 is 100% and the 5% slab, paid on the 10,000 left after the 30,000 carried in', () => {
@@ -433,24 +494,29 @@ test('carry: the slab is New Value ÷ Target even when the Final Value is small 
     assert.deepEqual([walk.pay, walk.dropped], [500, 0]);
 });
 
-test('carry: positive, negative, then positive but short - the first cycle is paid, the second carried, the third still negative after the carry pays 0, and the -2,000 left when the month ends is dropped', () => {
-    const walk = kittyCarryWindows(carryWindows([[10000, 10000], [5000, -5000], [3000, 3000]]), CARRY_LADDER);
-    assert.deepEqual(walk.periods.map((p) => [p.carry_in, p.final_value, p.slab_rate, p.pay, p.negative_cut, p.total]), [
-        [0, 10000, 3, 300, 0, 300],
-        [0, -5000, null, 0, 0, 0],
-        [-5000, -2000, null, 0, 0, 0],
+test('carry: positive, negative, then positive but short - the first cycle is paid 300, the second carried, the third still negative after the carry pays 0 and, being the last, is cut 10% of its -2,000 Final Value, 200: the month is 300 - 200 = 100', () => {
+    const walk = kittyCarryWindows(carryWindows([[10000, 10000], [5000, -5000], [3000, 3000]]), CARRY_LADDER, DEDUCT_10);
+    assert.deepEqual(walk.periods.map((p) => [p.carry_in, p.final_value, p.slab_rate, p.pay, p.negative_cut, p.cut_rate ?? null, p.total]), [
+        [0, 10000, 3, 300, 0, null, 300],
+        [0, -5000, null, 0, 0, null, 0],
+        [-5000, -2000, null, 0, 200, 10, -200],
     ]);
-    assert.deepEqual([walk.pay, walk.dropped], [300, -2000], 'paid 300, and -2,000 is not carried into next month');
+    assert.deepEqual([walk.pay, walk.cut, walk.pay - walk.cut, walk.dropped], [300, 200, 100, -2000], 'paid 300, cut 200, and the -2,000 is not carried into next month');
+    /* The cut is the last cycle's, never capped by what the month paid: with nothing paid before it the month is -200. */
+    const unpaid = kittyCarryWindows(carryWindows([[0, 0], [5000, -5000], [3000, 3000]]), CARRY_LADDER, DEDUCT_10);
+    assert.deepEqual([unpaid.pay, unpaid.cut, unpaid.periods[2].total], [0, 200, -200]);
 });
 
-test('carry: a Final Value of exactly 0 pays 0 and carries nothing - the next cycle starts from 0', () => {
-    const walk = kittyCarryWindows(carryWindows([[0, -2000], [2000, 2000], [1000, 1000]]), CARRY_LADDER);
+test('carry: a Final Value of exactly 0 pays 0 and carries nothing - the next cycle starts from 0; a last cycle of exactly 0 is cut nothing', () => {
+    const walk = kittyCarryWindows(carryWindows([[0, -2000], [2000, 2000], [1000, 1000]]), CARRY_LADDER, DEDUCT_10);
     assert.deepEqual(walk.periods.map((p) => [p.carry_in, p.final_value, p.slab_rate, p.pay]), [
         [0, -2000, null, 0],
         [-2000, 0, 3, 0],
         [0, 1000, 3, 30],
     ]);
-    assert.deepEqual([walk.pay, walk.dropped], [30, 0]);
+    assert.deepEqual([walk.pay, walk.cut, walk.dropped], [30, 0, 0]);
+    const lastZero = kittyCarryWindows(carryWindows([[0, 0], [0, -2000], [2000, 2000]]), CARRY_LADDER, DEDUCT_10);
+    assert.deepEqual([lastZero.periods[2].final_value, lastZero.periods[2].slab_rate, lastZero.periods[2].negative_cut, 'cut_rate' in lastZero.periods[2], lastZero.cut, lastZero.dropped], [0, 3, 0, false, 0, 0]);
 });
 
 /* Real NETs are paise. The carry is never rounded on the way (a chain rounded
@@ -464,15 +530,20 @@ test('carry: the chain runs on paise - -1,000.40 then -200.35 are carried in as 
         [-1200.75, 0, 3799.25, 3, 113.98, 113.98],
     ]);
     assert.deepEqual([Math.round(walk.pay * 100) / 100, walk.dropped], [113.98, 0]);
+    /* The same two cycles with an empty last one: the -1,200.75 left is cut in paise, 10% = 120.075 → 120.08, and the cycle's
+       total is exactly -120.08, the head's cut. */
+    const cut = kittyCarryWindows(carryWindows([[2000, -1000.40], [800, -200.35], [0, 0]]), CARRY_LADDER, DEDUCT_10);
+    assert.deepEqual([cut.periods[2].carry_in, cut.periods[2].final_value, cut.periods[2].negative_cut, cut.periods[2].total, cut.cut, cut.pay], [-1200.75, -1200.75, 120.08, -120.08, 120.08, 0]);
 });
 
-test('carry: a Final Value that is 0 to the paisa is a 0 - -100.10, -750.45 and +850.55 sum to about -1e-13 as floats, and that cycle is paid at its 3% slab (0), carries nothing and drops nothing, exactly like the exact 0 of -1,000.10, -200.20 and +1,200.30', () => {
+test('carry: a Final Value that is 0 to the paisa is a 0 - -100.10, -750.45 and +850.55 sum to about -1e-13 as floats, and that cycle is paid at its 3% slab (0), carries nothing, drops nothing and, though it is the last, is cut nothing, exactly like the exact 0 of -1,000.10, -200.20 and +1,200.30', () => {
     for (const [nets, carriedIn] of [[[-100.10, -750.45, 850.55], -850.55], [[-1000.10, -200.20, 1200.30], -1200.3]]) {
-        const walk = kittyCarryWindows(carryWindows(nets.map((net) => [Math.max(0, net), net])), CARRY_LADDER);
+        const walk = kittyCarryWindows(carryWindows(nets.map((net) => [Math.max(0, net), net])), CARRY_LADDER, DEDUCT_10);
         const third = walk.periods[2];
-        assert.deepEqual([third.carry_in, third.final_value, third.slab_rate, third.pay, third.total], [carriedIn, 0, 3, 0, 0], `${nets}`);
+        assert.deepEqual([third.carry_in, third.final_value, third.slab_rate, third.pay, third.negative_cut, third.total], [carriedIn, 0, 3, 0, 0, 0], `${nets}`);
         assert.ok(Object.is(third.final_value, 0), `${nets}: the Final Value reads 0, never -0`);
-        assert.deepEqual([walk.pay, walk.dropped], [0, 0], `${nets}: nothing paid, nothing left to drop`);
+        assert.equal('cut_rate' in third, false, `${nets}: a ₹0 last cycle is not a cut one`);
+        assert.deepEqual([walk.pay, walk.cut, walk.dropped], [0, 0, 0], `${nets}: nothing paid, nothing cut, nothing left to drop`);
     }
 });
 
@@ -484,6 +555,13 @@ test('carry: the month\'s gate shift moves every PAID cycle as today - one slab 
     assert.deepEqual(rates({ down: 3 }), [[3, 1200], [null, 0], [3, 60]], 'never below the floor rung');
     assert.deepEqual(rates({ up: 2 }), [[5, 2000], [null, 0], [5, 100]], 'never past the top rung');
     assert.deepEqual(kittyCarryWindows(carryWindows(OWNER_CYCLES), CARRY_LADDER, { up: 1 }).periods.map((p) => [p.slab_rate, p.pay]), [[null, 0], [null, 0], [5, 200]]);
+    /* A gate moves the slab of a PAID cycle, never the last cycle's cut: that is the Deduct %, whatever the shift. */
+    const short = [[10000, 10000], [5000, -5000], [3000, 3000]];
+    const shifted = (shift) => kittyCarryWindows(carryWindows(short), CARRY_LADDER, { ...DEDUCT_10, ...shift });
+    assert.deepEqual(shifted({}).periods.map((p) => [p.slab_rate, p.pay, p.negative_cut]), [[3, 300, 0], [null, 0, 0], [null, 0, 200]]);
+    assert.deepEqual(shifted({ up: 1 }).periods.map((p) => [p.slab_rate, p.pay, p.negative_cut]), [[5, 500, 0], [null, 0, 0], [null, 0, 200]]);
+    assert.deepEqual(shifted({ down: 1 }).periods.map((p) => [p.slab_rate, p.pay, p.negative_cut]), [[3, 300, 0], [null, 0, 0], [null, 0, 200]]);
+    assert.deepEqual([shifted({ up: 1 }).periods[2].cut_rate, shifted({ up: 1 }).pay - shifted({ up: 1 }).cut], [10, 300]);
 });
 
 test('carry: the slab pick is the K >= 2 one - below the lowest threshold the lowest rung still applies, a negative rate pays 0, a window with no target is 0%, and no ladder pays nothing', () => {
@@ -493,6 +571,75 @@ test('carry: the slab pick is the K >= 2 one - below the lowest threshold the lo
         { actual: 1000, net_value: 1000, achievement_pct: 2.5, slab_rate: 0, pay: 0, carry_in: 0, premature: 0, final_value: 1000, total: 0 }));
     assert.deepEqual(kittyCarryWindows(carryWindows([[1000, 1000], [0, 0], [0, 0]], 0), ladder).periods[0].achievement_pct, 0);
     assert.deepEqual(kittyCarryWindows(carryWindows([[1000, 1000], [0, -500], [600, 600]]), []).periods.map((p) => [p.slab_rate, p.pay, p.final_value]), [[0, 0, 1000], [null, 0, -500], [0, 0, 100]]);
+});
+
+/* The owner's own words of 09:45: cycle 11-20 is -1,000, and October 2026 is
+   on its 16th. A cycle that has not started reads its data (New Value, NET,
+   PreMature) and nothing worked out from it. */
+const OWNER_ELEVEN_TWENTY = [[0, 0], [0, -1000], [0, 0]];
+const notStartedRow = (no, over = {}) => carryRow(no, { actual: 0, net_value: 0, achievement_pct: 0, slab_rate: null, pay: 0,
+    not_started: true, carry_in: 0, premature: 0, final_value: null, total: 0, ...over });
+
+test('carry: a cycle that has not started is not computed (owner 16-Oct-2026, 09:45) - on 16 October the owner\'s 11-20 of -1,000 reads its Final Value -1,000, and 21-31 has nothing carried in, no Final Value, no cut and no pay; nothing is dropped yet; on the 21st the carry and the last cycle\'s cut, 100, apply at once', () => {
+    const at = (today) => kittyCarryWindows(carryWindows(OWNER_ELEVEN_TWENTY), CARRY_LADDER, { ...DEDUCT_10, today });
+    const on16 = at('2026-10-16');
+    assert.deepEqual(on16.periods, [
+        carryRow(1, { actual: 0, net_value: 0, achievement_pct: 0, slab_rate: 3, pay: 0, carry_in: 0, premature: 0, final_value: 0, total: 0 }),
+        carryRow(2, { actual: 0, net_value: -1000, achievement_pct: 0, slab_rate: null, pay: 0, carry_in: 0, premature: 1000, final_value: -1000, total: 0 }),
+        notStartedRow(3),
+    ]);
+    /* Σ NET still holds the -1,000 (the month table has it too); nothing is paid, cut or left behind while 21-31 waits. */
+    assert.deepEqual([on16.gross, on16.net, on16.pay, on16.cut, on16.dropped], [0, -1000, 0, 0, 0]);
+    assert.ok(Object.is(on16.dropped, 0));
+    /* The 20th is still before it. */
+    assert.deepEqual(at('2026-10-20'), on16);
+    /* Its start day starts it, before it has any business: Old Cycle Premature -1,000, Final Value -1,000, cut 10% = 100. */
+    const on21 = at('2026-10-21');
+    assert.deepEqual(on21.periods[2], carryRow(3, { actual: 0, net_value: 0, achievement_pct: 0, slab_rate: null, pay: 0, negative_cut: 100, cut_rate: 10,
+        carry_in: -1000, premature: 0, final_value: -1000, total: -100 }));
+    assert.deepEqual(on21.periods.slice(0, 2), on16.periods.slice(0, 2), 'the cycles that had started read the same');
+    assert.deepEqual([on21.pay, on21.cut, on21.dropped], [0, 100, -1000]);
+    assert.deepEqual(on21, kittyCarryWindows(carryWindows(OWNER_ELEVEN_TWENTY), CARRY_LADDER, DEDUCT_10), 'from its start day the month reads as it will when it ends');
+});
+
+test('carry: on 16 October the owner\'s -9,000 example is not cut - 11-20 carries -6,000 and reads it, 21-31 shows its own figures but nothing worked out from them, whatever the gate or the Deduct %; Table 2\'s 120 is not paid before the 21st either; from the 21st both read exactly as after the month', () => {
+    const walk = kittyCarryWindows(carryWindows(OWNER_LAST_NEGATIVE), CARRY_LADDER, { ...DEDUCT_10, today: '2026-10-16' });
+    assert.deepEqual(walk.periods, [
+        carryRow(1, { actual: 10000, net_value: -2000, achievement_pct: 25, slab_rate: null, pay: 0, carry_in: 0, premature: 12000, final_value: -2000, total: 0 }),
+        carryRow(2, { actual: 12000, net_value: -4000, achievement_pct: 30, slab_rate: null, pay: 0, carry_in: -2000, premature: 16000, final_value: -6000, total: 0 }),
+        notStartedRow(3, { actual: 2000, net_value: -3000, achievement_pct: 5, premature: 5000 }),
+    ]);
+    assert.deepEqual([walk.gross, walk.net, walk.pay, walk.cut, walk.dropped], [24000, -9000, 0, 0, 0]);
+    assert.equal('cut_rate' in walk.periods[2], false, 'a cycle that has not started is not a cut one');
+    for (const option of [{ up: 1, cutPct: 50 }, { down: 2, cutPct: 12.5 }, { cutPct: 0 }]) {
+        assert.deepEqual(kittyCarryWindows(carryWindows(OWNER_LAST_NEGATIVE), CARRY_LADDER, { ...option, today: '2026-10-16' }).periods[2], walk.periods[2], JSON.stringify(option));
+    }
+    const table2 = kittyCarryWindows(carryWindows(OWNER_CYCLES), CARRY_LADDER, { ...DEDUCT_10, today: '2026-10-16' });
+    assert.deepEqual(table2.periods[2], notStartedRow(3, { actual: 10000, net_value: 10000, achievement_pct: 25 }));
+    assert.deepEqual([table2.pay, table2.cut, table2.dropped], [0, 0, 0]);
+    for (const data of [OWNER_LAST_NEGATIVE, OWNER_CYCLES]) {
+        assert.deepEqual(kittyCarryWindows(carryWindows(data), CARRY_LADDER, { ...DEDUCT_10, today: '2026-10-21' }), kittyCarryWindows(carryWindows(data), CARRY_LADDER, DEDUCT_10));
+    }
+    assert.deepEqual([kittyCarryWindows(carryWindows(OWNER_LAST_NEGATIVE), CARRY_LADDER, { ...DEDUCT_10, today: '2026-10-21' }).cut,
+        kittyCarryWindows(carryWindows(OWNER_CYCLES), CARRY_LADDER, { ...DEDUCT_10, today: '2026-10-21' }).pay], [900, 120]);
+});
+
+test('carry: every cycle from the first that has not started is not started - on 1 October only 1-10 has, on the 11th 1-10 and 11-20; the day before the month none has and nothing is paid, cut or carried; a past month, or no date, is the month with every cycle started', () => {
+    const data = [[10000, 10000], [5000, -5000], [3000, 3000]];
+    const at = (today) => kittyCarryWindows(carryWindows(data), CARRY_LADDER, { ...DEDUCT_10, today });
+    const all = kittyCarryWindows(carryWindows(data), CARRY_LADDER, DEDUCT_10);
+    assert.deepEqual(at('2026-10-01').periods.map((p) => [p.not_started === true, p.slab_rate, p.pay, p.final_value]), [[false, 3, 300, 10000], [true, null, 0, null], [true, null, 0, null]]);
+    assert.deepEqual([at('2026-10-01').pay, at('2026-10-01').cut, at('2026-10-01').dropped], [300, 0, 0]);
+    assert.deepEqual(at('2026-10-11').periods.map((p) => [p.not_started === true, p.carry_in, p.final_value]), [[false, 0, 10000], [false, 0, -5000], [true, 0, null]]);
+    assert.deepEqual([at('2026-10-11').pay, at('2026-10-11').cut, at('2026-10-11').dropped], [300, 0, 0]);
+    const before = at('2026-09-30');
+    assert.deepEqual(before.periods.map((p) => [p.not_started, p.slab_rate, p.pay, p.negative_cut, p.carry_in, p.final_value, p.total]), Array(3).fill([true, null, 0, 0, 0, null, 0]));
+    assert.deepEqual([before.gross, before.net, before.pay, before.cut, before.dropped], [18000, 8000, 0, 0, 0], 'the figures are the data\'s; nothing is worked out from them');
+    /* The last cycle's start day, the month's last day, any later day and no date at all are one and the same month; so is
+       a date the caller did not give as 'YYYY-MM-DD'. Only a cycle that has not started has the not_started key. */
+    for (const today of ['2026-10-21', '2026-10-31', '2026-11-01', '2027-04-15', null, undefined, '', '16-10-2026', 20261016]) assert.deepEqual(at(today), all, String(today));
+    assert.deepEqual(all.periods.map((p) => 'not_started' in p), [false, false, false]);
+    assert.deepEqual([all.pay, all.cut, all.dropped], [300, 200, -2000]);
 });
 
 /* ═══════════════════ 2. The payout maths, on real rows ═══════════════════ */
@@ -629,13 +776,15 @@ after(async () => {
    overrides its columns). `previous`, when a fixture has one, is last
    month's plan (scheme 2): a month with no list row of its own is worked out
    on it. `roles` are the roles on record by emp code (none: everybody with a
-   saved salary row is an RSO).
+   saved salary row is an RSO). `today`, when a fixture has one, is the IST
+   date the engine is run on (owner 16-Oct-2026: a Kitty cycle on carry that
+   has not started is not computed); without one the engine reads the clock.
    They are declared here, after the await above, on purpose: a test declared
    before it starts while the database is still being checked, and these swap
    pool.query for a moment, which would answer that check from a fixture. */
 const SCRIPTED_BRANCHES = [1, 2, 3, 4, 5, 6, 7, 8].map((id) => ({ id, code: `S${id}`, name: `Showroom ${id}` }));
 const monthBefore = (month) => { const [y, m] = month.split('-').map(Number); return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`; };
-const scriptedEngine = async (fixture, fn = () => service.computeIncentive({ month: fixture.month, user: { role: 'admin' } })) => {
+const scriptedEngine = async (fixture, fn = () => service.computeIncentive({ month: fixture.month, user: { role: 'admin' }, ...(fixture.today ? { today: fixture.today } : {}) })) => {
     const query = pool.query, warn = console.warn;
     const statements = [];
     const answer = (list = []) => {
@@ -1213,28 +1362,37 @@ test('ENGINE: a month whose own plan is not saved is worked out on last month\'s
     assert.deepEqual(withoutBillBase(inherited.payout), before.payout);
 });
 
-/* ═════ 2c. Owner 16-Oct-2026 (see 1e): "No cut, carry to next cycle" through computeIncentive, on the scripted pool ═════
+/* ═════ 2c. Owner 16-Oct-2026 (see 1e): "Carry to next cycle, cut on last" through computeIncentive, on the scripted pool ═════
    One October in three cycles with a Kitty target of 1,20,000 for everyone
-   and the 3% / 5% ladder of 1e, read on each of the three bases. 401 has the
+   and the 3% / 5% ladder of 1e, read on each of the three bases with a
+   "Deduct % of negative" of 10 (the settings' NUMERIC text). 401 has the
    owner's three cycles; 402 a 30,000 negative under a full 100% cycle; 403
    positive, negative, then positive but short; 404 the shape of 1e's gate
    test in showroom 2, which made 70% of its sale target, so the month's gate
-   takes every Kitty window of theirs one slab down; 405 nothing but a -9,000.
-   A month on 'fixed_pct' or 'prev_period_slab' must give exactly the head it
-   gave before this day, so those are asserted key for key. */
+   takes every Kitty window of theirs one slab down; 405 nothing but a -9,000;
+   406 the owner's worked example of 09:05 (-2,000 and -4,000 carried into a
+   last cycle of its own -3,000). A month on 'fixed_pct' or
+   'prev_period_slab' must give exactly the head it gave before this day, so
+   those are asserted key for key. The month is read as on 1 November 2026
+   unless a test says otherwise: every cycle has started, whatever the clock
+   says (owner 16-Oct-2026, 09:45: a cycle that has not started is not
+   computed; that test names its own days). */
 const KITTY_RSOS = Object.freeze({
     401: [1, OWNER_CYCLES],
     402: [1, [[0, -30000], [40000, 40000], [0, 0]]],
     403: [1, [[10000, 10000], [5000, -5000], [3000, 3000]]],
     404: [2, [[40000, 40000], [0, -1000], [40000, 3000]]],
     405: [1, [[0, -9000], [0, 0], [0, 0]]],
+    406: [1, OWNER_LAST_NEGATIVE],
 });
-/** The month on `basis` with K = `periods`; `stale` leaves the windows unstored, so the engine reads the month table instead. */
-const kittyFixture = (basis, { periods = 3, stale = false, rsos = KITTY_RSOS } = {}) => ({
+/** The month on `basis` with K = `periods`; `stale` leaves the windows unstored, so the engine reads the month table instead;
+ *  `deduct` is the month's "Deduct % of negative" as the settings row holds it; `today` the IST date the engine is run on. */
+const kittyFixture = (basis, { periods = 3, stale = false, rsos = KITTY_RSOS, deduct = '10.00000000', today = '2026-11-01' } = {}) => ({
     month: '2026-10',
+    today,
     slabs: CARRY_LADDER.map((slab, index) => ({ head_slug: 'kitty', tier: index + 1, threshold_pct: slab.threshold_pct.toFixed(8), rate: slab.rate.toFixed(8), rate_type: 'pct', basis: 'own_target' })),
     gates: [{ head_slug: 'kitty', gate_metric: 'store_total_sale', gate_category: null, threshold_pct: '80.00000000', slabs_down: 1, direction: 'down' }],
-    settings: { kitty_periods_count: periods, kitty_negative_basis: basis, kitty_negative_deduct_pct: '10.00000000' },
+    settings: { kitty_periods_count: periods, kitty_negative_basis: basis, kitty_negative_deduct_pct: deduct },
     salaries: Object.entries(rsos).map(([code, [branch]]) => salaryRow(code, branch)),
     rsoTargets: Object.keys(rsos).map((code) => ({ rso_key: `E:${code}`, head_slug: 'kitty', method: 'absolute', multiple: null, param: '120000.0000', resolved_value: '120000.00' })),
     storeSale: [{ branch_id: 1, sale: 10000000, diamond: 0, antique: 0 }, { branch_id: 2, sale: 7000000, diamond: 0, antique: 0 }],
@@ -1253,7 +1411,7 @@ const oldWindow = (no, [gross, net], rate, pay, cut, extra = {}) => ({ no, from:
 const OLD_KITTY_KEYS = ['target', 'actual', 'net_value', 'achievement_pct', 'slab_down', 'gates', 'pay', 'negative_cut', 'total', 'periods_count', 'periods'];
 const OLD_WINDOW_KEYS = ['no', 'from', 'to', 'days', 'target', 'actual', 'net_value', 'achievement_pct', 'slab_rate', 'pay', 'negative_cut', 'total'];
 
-test('ENGINE: "No cut, carry to next cycle" - the owner\'s Table 2 is paid 120, a carried 30,000 under a 100% cycle 500 at 5%, positive-negative-short 300 with -2,000 dropped, the gated showroom 1,260, a lone -9,000 nothing; no cut anywhere, and the head says which basis', async () => {
+test('ENGINE: "Carry to next cycle, cut on last" - the owner\'s Table 2 is paid 120, a carried 30,000 under a 100% cycle 500 at 5%, positive-negative-short 300 - 200 cut on the last cycle\'s -2,000 = 100, the gated showroom 1,260, a lone -9,000 cut 900, the owner\'s -9,000 example cut 900; only a negative LAST cycle is cut, and the head says which basis', async () => {
     const { by } = await scriptedEngine(kittyFixture('carry_next_period'));
     const head = (over) => ({ target: 120000, slab_down: 0, gates: [], negative_cut: 0, negative_basis: 'carry_next_period', carry_dropped: 0, periods_count: 3, ...over });
     assert.deepEqual(by.get('E:401').heads.kitty, head({ actual: 32000, net_value: 4000, achievement_pct: 26.7, pay: 120, total: 120, periods: [
@@ -1261,18 +1419,121 @@ test('ENGINE: "No cut, carry to next cycle" - the owner\'s Table 2 is paid 120, 
         carryRow(2, { actual: 12000, net_value: -4000, achievement_pct: 30, slab_rate: null, pay: 0, carry_in: -2000, premature: 16000, final_value: -6000, total: 0 }),
         carryRow(3, { actual: 10000, net_value: 10000, achievement_pct: 25, slab_rate: 3, pay: 120, carry_in: -6000, premature: 0, final_value: 4000, total: 120 }),
     ] }));
+    /* The owner's worked example, key for key: the last cycle's Final Value -9,000 is cut the month's 10%, the head is 0 - 900. */
+    assert.deepEqual(by.get('E:406').heads.kitty, head({ actual: 24000, net_value: -9000, achievement_pct: 20, pay: 0, negative_cut: 900, total: -900, carry_dropped: -9000, periods: [
+        carryRow(1, { actual: 10000, net_value: -2000, achievement_pct: 25, slab_rate: null, pay: 0, carry_in: 0, premature: 12000, final_value: -2000, total: 0 }),
+        carryRow(2, { actual: 12000, net_value: -4000, achievement_pct: 30, slab_rate: null, pay: 0, carry_in: -2000, premature: 16000, final_value: -6000, total: 0 }),
+        carryRow(3, { actual: 2000, net_value: -3000, achievement_pct: 5, slab_rate: null, pay: 0, negative_cut: 900, cut_rate: 10, carry_in: -6000, premature: 5000, final_value: -9000, total: -900 }),
+    ] }));
     const summary = (code) => {
         const k = by.get(`E:${code}`).heads.kitty;
-        return [k.periods.map((p) => [p.carry_in, p.final_value, p.slab_rate, p.pay]), k.pay, k.negative_cut, k.total, k.carry_dropped, k.slab_down];
+        return [k.periods.map((p) => [p.carry_in, p.final_value, p.slab_rate, p.pay, p.negative_cut]), k.pay, k.negative_cut, k.total, k.carry_dropped, k.slab_down];
     };
-    assert.deepEqual(summary(402), [[[0, -30000, null, 0], [-30000, 10000, 5, 500], [0, 0, 3, 0]], 500, 0, 500, 0, 0]);
-    assert.deepEqual(summary(403), [[[0, 10000, 3, 300], [0, -5000, null, 0], [-5000, -2000, null, 0]], 300, 0, 300, -2000, 0]);
-    assert.deepEqual(summary(404), [[[0, 40000, 3, 1200], [0, -1000, null, 0], [-1000, 2000, 3, 60]], 1260, 0, 1260, 0, 1]);
+    assert.deepEqual(summary(402), [[[0, -30000, null, 0, 0], [-30000, 10000, 5, 500, 0], [0, 0, 3, 0, 0]], 500, 0, 500, 0, 0]);
+    assert.deepEqual(summary(403), [[[0, 10000, 3, 300, 0], [0, -5000, null, 0, 0], [-5000, -2000, null, 0, 200]], 300, 200, 100, -2000, 0]);
+    assert.deepEqual(summary(404), [[[0, 40000, 3, 1200, 0], [0, -1000, null, 0, 0], [-1000, 2000, 3, 60, 0]], 1260, 0, 1260, 0, 1]);
     assert.deepEqual(by.get('E:404').heads.kitty.gates, KITTY_GATED.gates);
-    assert.deepEqual(summary(405), [[[0, -9000, null, 0], [-9000, -9000, null, 0], [-9000, -9000, null, 0]], 0, 0, 0, -9000, 0]);
-    /* The head is the row's whole base incentive here, and the window NETs add up to the month table's, so no reconcile note. */
-    assert.deepEqual([401, 402, 403, 404, 405].map((code) => by.get(`E:${code}`).base_incentive), [120, 500, 300, 1260, 0]);
-    for (const code of [401, 402, 403, 404, 405]) assert.equal('reconcile' in by.get(`E:${code}`).heads.kitty, false, `${code}: Σ window NET is the month NET`);
+    assert.deepEqual(summary(405), [[[0, -9000, null, 0, 0], [-9000, -9000, null, 0, 0], [-9000, -9000, null, 0, 900]], 0, 900, -900, -9000, 0]);
+    /* The head is the row's whole base incentive here, and the window NETs add up to the month table's, so no reconcile note.
+       A negative head is the row's negative base, uncapped, exactly as a fixed_pct month's -300. */
+    assert.deepEqual([401, 402, 403, 404, 405, 406].map((code) => by.get(`E:${code}`).base_incentive), [120, 500, 100, 1260, -900, -900]);
+    for (const code of [401, 402, 403, 404, 405, 406]) assert.equal('reconcile' in by.get(`E:${code}`).heads.kitty, false, `${code}: Σ window NET is the month NET`);
+    /* Only a negative last cycle carries cut_rate, and the head's cut is that cycle's. */
+    for (const code of [401, 402, 403, 404, 405, 406]) {
+        const k = by.get(`E:${code}`).heads.kitty;
+        assert.deepEqual(k.periods.map((p) => 'cut_rate' in p), [false, false, k.periods[2].final_value < 0], `${code}`);
+        assert.equal(k.negative_cut, k.periods[2].negative_cut, `${code}: the head's cut is the last cycle's`);
+        assert.equal(k.total, Math.round((k.pay - k.negative_cut) * 100) / 100, `${code}: pay - cut`);
+    }
+});
+
+test('ENGINE: on "Carry to next cycle, cut on last" the cut is the month\'s "Deduct % of negative" as the settings hold it - 0 cuts nothing (403 is paid 300, 405 and 406 nothing, the -9,000 still not carried into next month), 12.5 cuts 250 and 1,125; the cycles before the last and the paid cycles never move', async () => {
+    const at = async (deduct) => (await scriptedEngine(kittyFixture('carry_next_period', { deduct }))).by;
+    const ten = await at('10.00000000');
+    const zero = await at('0.00000000');
+    const frac = await at('12.50000000');
+    const heads = (by) => [403, 405, 406].map((code) => { const k = by.get(`E:${code}`).heads.kitty; return [k.pay, k.negative_cut, k.total, k.carry_dropped, k.periods[2].cut_rate]; });
+    assert.deepEqual(heads(zero), [[300, 0, 300, -2000, 0], [0, 0, 0, -9000, 0], [0, 0, 0, -9000, 0]]);
+    assert.deepEqual(heads(frac), [[300, 250, 50, -2000, 12.5], [0, 1125, -1125, -9000, 12.5], [0, 1125, -1125, -9000, 12.5]]);
+    for (const by of [zero, frac]) {
+        for (const code of [401, 402, 404]) assert.deepEqual(by.get(`E:${code}`).heads.kitty, ten.get(`E:${code}`).heads.kitty, `${code}: a positive last cycle is paid the same at any Deduct %`);
+        for (const code of [403, 405, 406]) assert.deepEqual(by.get(`E:${code}`).heads.kitty.periods.slice(0, 2), ten.get(`E:${code}`).heads.kitty.periods.slice(0, 2), `${code}: the cycles before the last are untouched`);
+    }
+});
+
+test('ENGINE: on "Carry to next cycle, cut on last" a cycle that has not started by today (IST) is not computed (owner 16-Oct-2026, 09:45: "jab tak cyce start na ho") - on 16 October 21-31 has nothing carried in and nothing cut though 11-20 is negative, the head is 1-10 and 11-20 only and leaves nothing dropped; on the 21st the carry and the cut apply at once and the month reads as after it ends; before the 1st nothing is worked out', async () => {
+    const rsos = { ...KITTY_RSOS, 407: [1, OWNER_ELEVEN_TWENTY] };
+    const on = async (today) => (await scriptedEngine(kittyFixture('carry_next_period', { rsos, today }))).by;
+    const head = (over) => ({ target: 120000, slab_down: 0, gates: [], negative_cut: 0, negative_basis: 'carry_next_period', carry_dropped: 0, periods_count: 3, ...over });
+    const on16 = await on('2026-10-16');
+    /* The owner's own example: 11-20 is -1,000 and reads it; 21-31 waits for the 21st. */
+    assert.deepEqual(on16.get('E:407').heads.kitty, head({ actual: 0, net_value: -1000, achievement_pct: 0, pay: 0, total: 0, periods: [
+        carryRow(1, { actual: 0, net_value: 0, achievement_pct: 0, slab_rate: 3, pay: 0, carry_in: 0, premature: 0, final_value: 0, total: 0 }),
+        carryRow(2, { actual: 0, net_value: -1000, achievement_pct: 0, slab_rate: null, pay: 0, carry_in: 0, premature: 1000, final_value: -1000, total: 0 }),
+        notStartedRow(3),
+    ] }));
+    /* The owner's -9,000 example: not cut before its last cycle starts; the head is 0, not -900. */
+    assert.deepEqual(on16.get('E:406').heads.kitty, head({ actual: 24000, net_value: -9000, achievement_pct: 20, pay: 0, total: 0, periods: [
+        carryRow(1, { actual: 10000, net_value: -2000, achievement_pct: 25, slab_rate: null, pay: 0, carry_in: 0, premature: 12000, final_value: -2000, total: 0 }),
+        carryRow(2, { actual: 12000, net_value: -4000, achievement_pct: 30, slab_rate: null, pay: 0, carry_in: -2000, premature: 16000, final_value: -6000, total: 0 }),
+        notStartedRow(3, { actual: 2000, net_value: -3000, achievement_pct: 5, premature: 5000 }),
+    ] }));
+    const summary = (by, code) => {
+        const k = by.get(`E:${code}`).heads.kitty;
+        return [k.periods.map((p) => [p.not_started === true, p.carry_in, p.final_value, p.pay, p.negative_cut]), k.pay, k.negative_cut, k.total, k.carry_dropped];
+    };
+    assert.deepEqual(summary(on16, 401), [[[false, 0, -2000, 0, 0], [false, -2000, -6000, 0, 0], [true, 0, null, 0, 0]], 0, 0, 0, 0], 'Table 2\'s 120 is not paid before the 21st');
+    assert.deepEqual(summary(on16, 402), [[[false, 0, -30000, 0, 0], [false, -30000, 10000, 500, 0], [true, 0, null, 0, 0]], 500, 0, 500, 0]);
+    assert.deepEqual(summary(on16, 403), [[[false, 0, 10000, 300, 0], [false, 0, -5000, 0, 0], [true, 0, null, 0, 0]], 300, 0, 300, 0], 'not yet cut 200');
+    assert.deepEqual(summary(on16, 404), [[[false, 0, 40000, 1200, 0], [false, 0, -1000, 0, 0], [true, 0, null, 0, 0]], 1200, 0, 1200, 0]);
+    assert.deepEqual(summary(on16, 405), [[[false, 0, -9000, 0, 0], [false, -9000, -9000, 0, 0], [true, 0, null, 0, 0]], 0, 0, 0, 0], 'not yet cut 900');
+    assert.deepEqual([401, 402, 403, 404, 405, 406, 407].map((code) => on16.get(`E:${code}`).base_incentive), [0, 500, 300, 1200, 0, 0, 0]);
+    for (const code of Object.keys(rsos)) {
+        const k = on16.get(`E:${code}`).heads.kitty;
+        assert.equal('reconcile' in k, false, `${code}: Σ window NET, a cycle not started included, is still the month NET`);
+        assert.equal('cut_rate' in k.periods[2], false, `${code}: no cut on a cycle that has not started`);
+    }
+    /* The 20th is the same; the 21st, the last day, and any day after the month are the month as it ends. */
+    const on20 = await on('2026-10-20');
+    const after = await on('2026-11-01');
+    for (const code of Object.keys(rsos)) assert.deepEqual(on20.get(`E:${code}`), on16.get(`E:${code}`), `${code} on the 20th`);
+    for (const today of ['2026-10-21', '2026-10-31', '2027-01-15']) {
+        const by = await on(today);
+        for (const code of Object.keys(rsos)) assert.deepEqual(by.get(`E:${code}`), after.get(`E:${code}`), `${code} on ${today}`);
+    }
+    /* On its start day, before it has any business, 407's last cycle carries the -1,000 in and is cut 10% = 100. */
+    assert.deepEqual(after.get('E:407').heads.kitty.periods[2], carryRow(3, { actual: 0, net_value: 0, achievement_pct: 0, slab_rate: null, pay: 0, negative_cut: 100, cut_rate: 10,
+        carry_in: -1000, premature: 0, final_value: -1000, total: -100 }));
+    assert.deepEqual([403, 405, 406, 407].map((code) => after.get(`E:${code}`).base_incentive), [100, -900, -900, -100]);
+    /* The day before the month: no cycle has started, every head is 0 and nothing is dropped. */
+    const ahead = await on('2026-09-30');
+    for (const code of Object.keys(rsos)) {
+        const k = ahead.get(`E:${code}`).heads.kitty;
+        assert.deepEqual([k.periods.map((p) => p.not_started), k.pay, k.negative_cut, k.total, k.carry_dropped], [[true, true, true], 0, 0, 0, 0], code);
+    }
+});
+
+test('ENGINE: today\'s date moves nothing outside "Carry to next cycle, cut on last" - a month on "fixed_pct" or "prev_period_slab", and a carry month whose windows are not stored yet (one cycle, the month), pay the same on 30 September, 16 October, 21 October and after the month', async () => {
+    for (const [basis, option] of [['fixed_pct', {}], ['prev_period_slab', {}], ['carry_next_period', { stale: true }], ['carry_next_period', { periods: 1, rsos: { 401: [1, [[32000, 4000]]], 402: [1, [[10000, -2000]]] } }]]) {
+        const rows = async (today) => (await scriptedEngine(kittyFixture(basis, { ...option, today }))).payout.rows;
+        const after = await rows('2026-11-01');
+        for (const today of ['2026-09-30', '2026-10-16', '2026-10-21']) assert.deepEqual(await rows(today), after, `${basis} ${JSON.stringify(option)} on ${today}`);
+        for (const row of after) assert.equal(JSON.stringify(row.heads.kitty).includes('not_started'), false, `${basis}: ${row.rso_key}`);
+    }
+});
+
+test('ENGINE: with no date passed, the carry reads today in IST - at 23:59:59 IST on 20 October 2026 (18:29:59 UTC) 21-31 has not started; at midnight IST on the 21st, still the 20th in UTC, it has', async (t) => {
+    const rsos = { 406: [1, OWNER_LAST_NEGATIVE], 407: [1, OWNER_ELEVEN_TWENTY] };
+    const { today: _pinned, ...clockFixture } = kittyFixture('carry_next_period', { rsos });
+    const pinned = async (today) => (await scriptedEngine(kittyFixture('carry_next_period', { rsos, today }))).payout.rows;
+    const byClock = async (iso) => {
+        t.mock.timers.enable({ apis: ['Date'], now: Date.parse(iso) });
+        try { return (await scriptedEngine(clockFixture)).payout.rows; } finally { t.mock.timers.reset(); }
+    };
+    const on20 = await pinned('2026-10-20'), on21 = await pinned('2026-10-21');
+    assert.notDeepEqual(on20, on21, 'the two days differ');
+    assert.deepEqual(await byClock('2026-10-20T18:29:59.999Z'), on20);
+    assert.deepEqual(await byClock('2026-10-20T18:30:00.000Z'), on21);
 });
 
 test('ENGINE: the same month on "fixed_pct" and on "prev_period_slab" is paid exactly as before - the owner\'s Table 1 is -300 (300 paid, 600 cut), key for key the head every earlier month has, and the carry reads nothing more', async () => {
@@ -1306,7 +1567,7 @@ test('ENGINE: the same month on "fixed_pct" and on "prev_period_slab" is paid ex
     assert.equal(carryRun.statements.filter((sql) => /kitty\.period_performance/.test(sql)).length, 2);
 });
 
-test('ENGINE: with K = 1, or K = 3 whose windows are not stored yet, a month on "No cut, carry to next cycle" pays a negative month 0 with no cut and a positive one exactly as before, and says which basis', async () => {
+test('ENGINE: with K = 1, or K = 3 whose windows are not stored yet, a month on "Carry to next cycle, cut on last" is one cycle and that cycle is the last - a negative month is cut at the Deduct % exactly as fixed_pct cuts it, a positive one is paid exactly as before, and the head says which basis', async () => {
     const monthly = { 401: [1, [[32000, 4000]]], 402: [1, [[10000, -2000]]] };
     const carry = (await scriptedEngine(kittyFixture('carry_next_period', { periods: 1, rsos: monthly }))).by;
     const fixed = (await scriptedEngine(kittyFixture('fixed_pct', { periods: 1, rsos: monthly }))).by;
@@ -1314,16 +1575,22 @@ test('ENGINE: with K = 1, or K = 3 whose windows are not stored yet, a month on 
     assert.deepEqual(fixed.get('E:401').heads.kitty, head({ actual: 32000, net_value: 4000, achievement_pct: 26.7, pay: 120, negative_cut: 0, total: 120 }));
     assert.deepEqual(carry.get('E:401').heads.kitty, { ...fixed.get('E:401').heads.kitty, negative_basis: 'carry_next_period' }, 'a positive month is paid as before');
     assert.deepEqual(fixed.get('E:402').heads.kitty, head({ actual: 10000, net_value: -2000, achievement_pct: 8.3, pay: 0, negative_cut: 200, total: -200 }));
-    assert.deepEqual(carry.get('E:402').heads.kitty, head({ actual: 10000, net_value: -2000, achievement_pct: 8.3, pay: 0, negative_cut: 0, total: 0, negative_basis: 'carry_next_period' }));
-    assert.deepEqual([carry.get('E:402').base_incentive, fixed.get('E:402').base_incentive], [0, -200]);
+    assert.deepEqual(carry.get('E:402').heads.kitty, head({ actual: 10000, net_value: -2000, achievement_pct: 8.3, pay: 0, negative_cut: 200, total: -200, negative_basis: 'carry_next_period' }));
+    assert.deepEqual(carry.get('E:402').heads.kitty, { ...fixed.get('E:402').heads.kitty, negative_basis: 'carry_next_period' }, 'cut as fixed_pct cuts it');
+    assert.deepEqual([carry.get('E:402').base_incentive, fixed.get('E:402').base_incentive], [-200, -200]);
+    /* A Deduct % of 0 cuts nothing, as on fixed_pct. */
+    const carryZero = (await scriptedEngine(kittyFixture('carry_next_period', { periods: 1, rsos: monthly, deduct: '0.00000000' }))).by;
+    assert.deepEqual(carryZero.get('E:402').heads.kitty, head({ actual: 10000, net_value: -2000, achievement_pct: 8.3, pay: 0, negative_cut: 0, total: 0, negative_basis: 'carry_next_period' }));
 
-    /* K = 3 with no window stored: the monthly fallback, flagged, on the month table's figures. 405's -9,000 is not cut. */
+    /* K = 3 with no window stored: the monthly fallback, flagged, on the month table's figures. 405's -9,000 is cut 900, and so
+       is 406's month NET of -9,000; every RSO's head is fixed_pct's own with the basis named. */
     const stale = (await scriptedEngine(kittyFixture('carry_next_period', { stale: true }))).by;
     const staleFixed = (await scriptedEngine(kittyFixture('fixed_pct', { stale: true }))).by;
-    assert.deepEqual(stale.get('E:405').heads.kitty, head({ actual: 0, net_value: -9000, achievement_pct: 0, pay: 0, negative_cut: 0, total: 0, negative_basis: 'carry_next_period', periods_stale: true }));
+    assert.deepEqual(stale.get('E:405').heads.kitty, head({ actual: 0, net_value: -9000, achievement_pct: 0, pay: 0, negative_cut: 900, total: -900, negative_basis: 'carry_next_period', periods_stale: true }));
     assert.deepEqual(staleFixed.get('E:405').heads.kitty, head({ actual: 0, net_value: -9000, achievement_pct: 0, pay: 0, negative_cut: 900, total: -900, periods_stale: true }));
-    assert.deepEqual(stale.get('E:404').heads.kitty, { ...staleFixed.get('E:404').heads.kitty, negative_basis: 'carry_next_period' });
+    for (const code of Object.keys(KITTY_RSOS)) assert.deepEqual(stale.get(`E:${code}`).heads.kitty, { ...staleFixed.get(`E:${code}`).heads.kitty, negative_basis: 'carry_next_period' }, code);
     assert.deepEqual([stale.get('E:404').heads.kitty.slab_down, stale.get('E:404').heads.kitty.total], [1, 1260], '42,000 x the gated 3%');
+    assert.deepEqual([403, 405, 406].map((code) => stale.get(`E:${code}`).base_incentive), [240, -900, -900], '403\'s month NET is +8,000 at 3%');
 });
 
 test('PG: the highest slab met is paid, below the lowest threshold pays nothing, a down-gate drops exactly one slab and a gate whose metric has no target does not apply', { skip }, async () => {
@@ -1633,18 +1900,20 @@ test('PG: with K=3 the window targets sum to the month exactly, and a negative w
     assert.equal(payout.grandTotal, 10 + 50 - 100);
 });
 
-test('PG: a month on "No cut, carry to next cycle" is stored, read back and paid as the owner\'s Table 2 - 120, the windows carrying -2,000 and -6,000 - and finalized as computed; the same three cycles in a month on "fixed_pct" are the owner\'s Table 1, -300', { skip }, async () => {
+test('PG: a month on "Carry to next cycle, cut on last" is stored, read back and paid as the owner\'s Table 2 - 120, the windows carrying -2,000 and -6,000 - and the owner\'s -9,000 example is cut 10% on its last cycle, -900, both finalized as computed; read as on the 16th of that month the last cycle has not started, nothing is carried into it or cut and both heads are 0, from the 21st it is; the same three cycles in a month on "fixed_pct" are the owner\'s Table 1, -300', { skip }, async () => {
     /* Owner 16-Oct-2026 (1e, 2c): salary 20,000, Kitty target 1,20,000 in three cycles of 40,000. Two 31-day months, so the
-       cycles are the image's Day 1-10, 11-20 and 21-31; one RSO each, as the basis belongs to the month. */
+       cycles are the image's Day 1-10, 11-20 and 21-31. The basis belongs to the month: 501 (Table 2) and 503 (the
+       owner's worked example of 09:05, a negative last cycle) share the carry month, 502 is alone on fixed_pct. */
     const CARRY = '2007-10', FIXED = '2007-12';
-    for (const [month, basis, code] of [[CARRY, 'carry_next_period', 501], [FIXED, 'fixed_pct', 502]]) {
-        await ok(saveRso, { body: { month, rows: [
-            { emp_code: String(code), rso_name: `Synthetic RSO ${code}`, branch_id: 1, salary: 20000, heads: [{ head_slug: 'kitty', method: 'absolute', param: 120000 }] },
-        ] } });
+    for (const [month, basis, rsos] of [[CARRY, 'carry_next_period', [[501, OWNER_CYCLES], [503, OWNER_LAST_NEGATIVE]]], [FIXED, 'fixed_pct', [[502, OWNER_CYCLES]]]]) {
+        await ok(saveRso, { body: { month, rows: rsos.map(([code]) => (
+            { emp_code: String(code), rso_name: `Synthetic RSO ${code}`, branch_id: 1, salary: 20000, heads: [{ head_slug: 'kitty', method: 'absolute', param: 120000 }] })) } });
         await incentive(month, { settings: { kitty_periods_count: 3, kitty_negative_basis: basis, kitty_negative_deduct_pct: 10 }, slabs: { kitty: CARRY_LADDER } });
         await neutralScoring(month);
-        for (const w of kittyPeriodWindows(`${month}-01`, 3)) await kittyPeriod(month, w.no, w.start, w.end, code, 1, ...OWNER_CYCLES[w.no - 1]);
-        await kittyMonth(month, code, 1, 32000, 4000);
+        for (const [code, cycles] of rsos) {
+            for (const w of kittyPeriodWindows(`${month}-01`, 3)) await kittyPeriod(month, w.no, w.start, w.end, code, 1, ...cycles[w.no - 1]);
+            await kittyMonth(month, code, 1, cycles.reduce((sum, c) => sum + c[0], 0), cycles.reduce((sum, c) => sum + c[1], 0));
+        }
     }
 
     /* Stored and read back as saved, through the three-value CHECK; the Deduct % is kept for a switch back. A value
@@ -1654,7 +1923,8 @@ test('PG: a month on "No cut, carry to next cycle" is stored, read back and paid
     await assert.rejects(pool.query(`UPDATE targets.incentive_settings SET kitty_negative_basis = 'carry_over'
         WHERE scheme_id = (SELECT id FROM targets.schemes WHERE period_month = $1::date)`, [`${CARRY}-01`]), { code: '23514' });
 
-    const carry = (await withEngines(() => computeIncentive({ month: CARRY, user: admin }))).rows.find((r) => r.rso_key === 'E:501');
+    const carryRows = (await withEngines(() => computeIncentive({ month: CARRY, user: admin }))).rows;
+    const carry = carryRows.find((r) => r.rso_key === 'E:501');
     const W = kittyPeriodWindows(`${CARRY}-01`, 3);
     const at = (no, over) => ({ no, from: W[no - 1].start, to: W[no - 1].end, days: W[no - 1].days, target: 40000, negative_cut: 0, ...over });
     assert.deepEqual(carry.heads.kitty, { target: 120000, actual: 32000, net_value: 4000, achievement_pct: 26.7, slab_down: 0, gates: [],
@@ -1666,11 +1936,42 @@ test('PG: a month on "No cut, carry to next cycle" is stored, read back and paid
     assert.deepEqual([carry.base_incentive, carry.total], [120, 120], 'the neutral scorecard pays 100%');
     headsReconcile(carry, 'E:501');
 
-    /* The month-end snapshot stores the head whole, carry figures and all, and the saved payout shows it as stored. */
+    /* The owner's worked example on the stored Deduct % (NUMERIC 10.00000000): -2,000 and -4,000 carried into a last cycle of
+       its own -3,000, Final Value -9,000, cut 10% = 900. Nothing was paid, so the head and the row are -900, recovered in full. */
+    const last = carryRows.find((r) => r.rso_key === 'E:503');
+    assert.deepEqual(last.heads.kitty, { target: 120000, actual: 24000, net_value: -9000, achievement_pct: 20, slab_down: 0, gates: [],
+        pay: 0, negative_cut: 900, total: -900, negative_basis: 'carry_next_period', carry_dropped: -9000, periods_count: 3, periods: [
+            at(1, { actual: 10000, net_value: -2000, achievement_pct: 25, slab_rate: null, pay: 0, carry_in: 0, premature: 12000, final_value: -2000, total: 0 }),
+            at(2, { actual: 12000, net_value: -4000, achievement_pct: 30, slab_rate: null, pay: 0, carry_in: -2000, premature: 16000, final_value: -6000, total: 0 }),
+            at(3, { actual: 2000, net_value: -3000, achievement_pct: 5, slab_rate: null, pay: 0, negative_cut: 900, cut_rate: 10, carry_in: -6000, premature: 5000, final_value: -9000, total: -900 }),
+        ] });
+    assert.deepEqual([last.base_incentive, last.total], [-900, -900], 'a negative incentive is recovered in full, never scaled');
+    headsReconcile(last, 'E:503');
+
+    /* Owner 16-Oct-2026, 09:45 ("jab tak cyce start na ho"): read as on 16 October of that month, its last cycle 21-31 has
+       not started. Nothing is carried into it or cut, nothing is dropped yet, and both heads are 1-10 and 11-20 only, 0
+       here; from the 21st the month reads as it does now that it is over. The same stored rows either way. */
+    const asOf = async (today) => (await withEngines(() => computeIncentive({ month: CARRY, user: admin, today }))).rows;
+    const on16 = await asOf('2007-10-16');
+    for (const [row, [gross, net]] of [[carry, OWNER_CYCLES[2]], [last, OWNER_LAST_NEGATIVE[2]]]) {
+        const early = on16.find((r) => r.rso_key === row.rso_key);
+        assert.deepEqual(early.heads.kitty, { ...row.heads.kitty, pay: 0, negative_cut: 0, total: 0, carry_dropped: 0, periods: [
+            ...row.heads.kitty.periods.slice(0, 2),
+            at(3, { actual: gross, net_value: net, achievement_pct: Math.round((gross / 40000) * 1000) / 10, slab_rate: null, pay: 0,
+                not_started: true, carry_in: 0, premature: gross - net, final_value: null, total: 0 }),
+        ] }, row.rso_key);
+        assert.deepEqual([early.base_incentive, early.total], [0, 0], row.rso_key);
+    }
+    const on21 = await asOf('2007-10-21');
+    for (const row of [carry, last]) assert.deepEqual(on21.find((r) => r.rso_key === row.rso_key), row, `${row.rso_key} from the 21st`);
+
+    /* The month-end snapshot stores the head whole, carry figures and the last cycle's cut and all, and the saved payout shows it as stored. */
     await withEngines(() => finalizeIncentive({ month: CARRY, user: admin, reason: 'Synthetic finalize', sourceRef: 'test' }));
     const snapshot = await loadIncentivePayout({ month: CARRY, user: admin });
     assert.equal(snapshot.finalized, true);
     assert.deepEqual(snapshot.rows.find((r) => r.rso_key === 'E:501').heads.kitty, carry.heads.kitty);
+    assert.deepEqual(snapshot.rows.find((r) => r.rso_key === 'E:503').heads.kitty, last.heads.kitty);
+    assert.deepEqual([snapshot.rows.find((r) => r.rso_key === 'E:503').base_incentive, snapshot.rows.find((r) => r.rso_key === 'E:503').total], [-900, -900]);
 
     /* Table 1: -2,000 and -4,000 are cut 10%, 200 and 400, against 10,000 x 3% = 300. A negative incentive is recovered in full. */
     const fixed = (await withEngines(() => computeIncentive({ month: FIXED, user: admin }))).rows.find((r) => r.rso_key === 'E:502');

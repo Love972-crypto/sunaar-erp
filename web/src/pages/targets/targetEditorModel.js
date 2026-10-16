@@ -968,46 +968,97 @@ export const payoutShareText = (head, label, format, codes = '') => {
 };
 
 /* ─── Kitty: a negative cycle carries to the next (owner 16-Oct-2026) ───
-   The owner's Table 2, "only RSO". A month whose "Negative cut basis" is
-   'carry_next_period' cuts nothing: a cycle whose Final Value is negative
-   pays ₹0 and that negative is taken off the next cycle as "Old Cycle
-   Premature"; a negative left after the last cycle ends with the month. The
-   slab is still picked by New Value ÷ the cycle's target (owner's answer 1).
+   The owner's Table 2, "only RSO". On a month whose "Negative cut basis" is
+   'carry_next_period' a cycle before the last whose Final Value is negative
+   pays ₹0, is cut nothing, and that negative is taken off the next cycle as
+   "Old Cycle Premature". The slab is still picked by New Value ÷ the cycle's
+   target (owner's answer 1). The LAST cycle's negative Final Value, the
+   carried negative included, is cut at the month's Deduct % (owner
+   16-Oct-2026, later the same morning: "last wale me to cut krna he hame",
+   "% cut hona chaiye"; their −9,000 → −₹900). It replaced the morning's
+   answer, a last negative dropped with the month uncut.
    The engine marks such a Kitty head with negative_basis and gives each
-   window carry_in (≤ 0), premature and final_value besides today's figures.
-   A head without the key (every other month, every snapshot finalized
-   before it) reads exactly as before. */
+   window carry_in (≤ 0), premature and final_value besides today's figures;
+   a cut last window also negative_cut and cut_rate, as a Fixed % window
+   has them, and the head the cut in negative_cut; a window whose first day
+   (IST) is still ahead not_started: true, with nothing worked out for it
+   (owner 16-Oct-2026, 09:45). A head without the key
+   (every other month, every snapshot finalized before it) reads exactly as
+   before. */
 export const KITTY_CARRY_BASIS = 'carry_next_period';
 export const payoutKittyCarries = (head) => head?.negative_basis === KITTY_CARRY_BASIS;
+
+/* A figure of a carry line written the way the owner's sheet writes it, the
+   minus before the ₹ ("−₹2,000"). The sign goes with the figure as shown:
+   −0, and a negative under half a rupee (−0.40), read ₹0, never "−₹0";
+   −0.50 shows as −₹1. A figure the engine did not send is `missing`. A
+   figure of 0 or more reads exactly as `format` prints it. */
+const carrySigned = (value, format, missing) => {
+    if (!payoutFigure(value)) return missing;
+    const number = Number(value) || 0;
+    const shown = format(Math.abs(number));
+    return number < 0 && shown !== format(0) ? `−${shown}` : shown;
+};
+
+/* A carry cycle that has not started yet (owner 16-Oct-2026, 09:45: "jab tak
+   cyce start na ho tab tak prematur value us cycle me mt dikana na he uski
+   clauclation"). The engine marks it not_started: true and works nothing out
+   for it, no carried negative, no Final Value and no cut, until its first
+   day in IST. A window without the key (every live window that has started,
+   every snapshot finalized before the rule) is not one. */
+const carryNotStarted = (window) => window?.not_started === true;
+
+/* "2026-10-21" → "starts 21 Oct": the day a cycle not started yet opens. The
+   month name comes from MONTH_SHORT, as a bill's day does ("Sep", never the
+   browser's "Sept"). A start the engine did not send reads "not started yet". */
+const carryStarts = (from) => {
+    const match = /^\d{4}-(\d{2})-(\d{2})/.exec(String(from ?? '').trim());
+    const month = match ? MONTH_SHORT[Number(match[1]) - 1] : null;
+    return month ? `starts ${Number(match[2])} ${month}` : 'not started yet';
+};
+
+/** A carry cycle's amount at the right end of its line: a cut last cycle
+ *  reads −₹900, as its cut does on the line (owner 16-Oct-2026); a paid or
+ *  ₹0 cycle exactly as the page's `format` prints it. Not sent is "—", and
+ *  so is a cycle that has not started: nothing is worked out for it yet. */
+export const payoutCarryAmount = (window, format) => (carryNotStarted(window) ? '—' : carrySigned(window?.total, format, '—'));
 
 /** One cycle's line of a carry month, in the owner's own column words and in
  *  full rupees (`format` is the page's whole-rupee format), so it reads the
  *  way the owner's sheet does:
  *    target ₹40,000 · New Value ₹12,000 (30%) · Old Cycle Premature −₹2,000 ·
  *    PreMature ₹16,000 · Final Value −₹6,000 → carried to P3
- *  A negative Final Value says where it went: to the next cycle `nextNo`, or,
- *  on the last cycle (nextNo null), nowhere ("not carried (month ends)").
- *  A paid or ₹0 Final Value names its slab. No cut is named: there is none.
+ *  A negative Final Value says where it went: to the next cycle `nextNo`;
+ *  on the last cycle (nextNo null) into its cut,
+ *    … · Final Value −₹9,000 → cut −₹900 @10% (last cycle)
+ *  or, when the window holds no cut (a snapshot finalized before the cut, or
+ *  a Deduct % of 0), nowhere ("not carried (month ends)"). A paid or ₹0
+ *  Final Value names its slab. Only the cut last cycle names a cut.
+ *  A cycle that has not started yet names only its target and its first day,
+ *    target ₹40,000 · starts 21 Oct
+ *  never a New Value, a carried Old Cycle Premature, a PreMature, a Final
+ *  Value or a cut (owner 16-Oct-2026, 09:45: "esa na ho ki cyclce 11-20 me
+ *  -1000 h wo cycle me 21 se 31 me bhi dikha di"). The cycle before it still
+ *  reads "→ carried to P3": that is where its negative goes.
  *  A figure the engine did not send is a word, never ₹0. `keepGroups` (the
  *  page) puts no-break spaces inside each column word and its figure, so on
  *  a phone the line breaks at a " · " or before the arrow, never inside
  *  "Old Cycle Premature −₹2,000". Pure. */
 export const payoutCarryWindowText = (window, nextNo, format, { keepGroups = false } = {}) => {
-    const signed = (value, missing = 'not reported') => {
-        if (!payoutFigure(value)) return missing;
-        const number = Number(value) || 0;
-        /* The sign goes with the figure as shown: −0, and a negative under half
-           a rupee (−0.40), read ₹0, never "−₹0"; −0.50 shows as −₹1. */
-        const shown = format(Math.abs(number));
-        return number < 0 && shown !== format(0) ? `−${shown}` : shown;
-    };
+    const signed = (value, missing = 'not reported') => carrySigned(value, format, missing);
     const group = (text) => (keepGroups ? text.replace(/ /g, '\u00a0') : text);
+    if (carryNotStarted(window)) return [`target ${signed(window?.target, 'not set')}`, carryStarts(window?.from)].map(group).join(' · ');
     const ach = payoutFigure(window?.achievement_pct) ? ` (${window.achievement_pct}%)` : '';
-    /* The engine leaves the slab out (null) exactly when the Final Value is negative. */
+    /* The engine leaves the slab out (null) exactly when the Final Value is
+       negative, and cuts only the last such window (negative_cut over 0, at
+       cut_rate %, the month's Deduct %). */
     const negative = window?.slab_rate == null || Number(window?.final_value) < 0;
-    const outcome = negative
-        ? (nextNo != null ? `→ carried to P${nextNo}` : '→ not carried (month ends)')
-        : `→ slab ${window.slab_rate}%`;
+    const cut = payoutFigure(window?.negative_cut) && Number(window.negative_cut) > 0;
+    const outcome = cut
+        ? `→ cut ${signed(-Number(window.negative_cut))}${payoutFigure(window.cut_rate) ? ` @${window.cut_rate}%` : ''}${nextNo == null ? ' (last cycle)' : ''}`
+        : negative
+            ? (nextNo != null ? `→ carried to P${nextNo}` : '→ not carried (month ends)')
+            : `→ slab ${window.slab_rate}%`;
     return `${[
         `target ${signed(window?.target, 'not set')}`,
         `New Value ${signed(window?.actual)}${ach}`,

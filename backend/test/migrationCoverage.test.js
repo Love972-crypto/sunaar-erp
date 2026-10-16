@@ -182,7 +182,7 @@ test('every ON CONFLICT target used against inventory.stock_snapshots is created
         'the widened showroom-scoped stock key is the one the import writes against');
 });
 
-/* Owner 16-Oct-2026: "No cut, carry to next cycle" is a third value of
+/* Owner 16-Oct-2026: "Carry to next cycle, cut on last" is a third value of
  * targets.incentive_settings.kitty_negative_basis. A fresh build gets it from
  * the inline CHECK in targets-schema.sql; an older database only from the
  * widen, which needs the table that file creates, so it runs after it. */

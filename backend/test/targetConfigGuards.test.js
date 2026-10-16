@@ -1655,8 +1655,9 @@ test('RSO incentive: a month with nothing but a settings row is not saved - GET 
 });
 
 /* ── Owner 16-Oct-2026: "Negative cut basis" has a third value ──
-   'carry_next_period', "No cut, carry to next cycle": a negative Kitty cycle
-   pays 0, is cut nothing and carries into the next cycle of the month. A save
+   'carry_next_period', "Carry to next cycle, cut on last": a negative Kitty
+   cycle pays 0 and carries into the next cycle of the month, and only the
+   last cycle's negative is cut at the Deduct % (owner 16-Oct-2026, 09:05). A save
    writes it, and 'prev_period_slab', as sent; anything else is the default
    'fixed_pct', as it always was. GET returns the stored value unchanged, from
    the month or from last month's plan. */
@@ -1685,12 +1686,12 @@ test('RSO incentive: "Negative cut basis" keeps its third value - a save writes 
     assert.deepEqual([copied.source, copied.settings.kitty_negative_basis, copied.settings.kitty_periods_count], ['last_month', 'carry_next_period', 2]);
 });
 
-/* What a page that knows "No cut, carry to next cycle" sends with every save
+/* What a page that knows "Carry to next cycle, cut on last" sends with every save
    (owner 16-Oct-2026). OLD_PAYLOAD, a page from before, sends nothing of the
    kind, and such a page shows a month on carry as "Fixed % (below)". */
 const KNOWS_CARRY = Object.freeze({ kittyNegativeBases: ['fixed_pct', 'prev_period_slab', 'carry_next_period'] });
 
-test('RSO incentive: a page loaded before "No cut, carry to next cycle" existed - a tab left open over the publish, or the installed app - is refused (422) inside the transaction wherever the month\'s effective basis is carry_next_period, for a Super admin and an admin alike, whatever basis it sends; a page that lists the third basis moves the month off it, and a month on fixed_pct or prev_period_slab saves as before (scripted database)', async () => {
+test('RSO incentive: a page loaded before "Carry to next cycle, cut on last" existed - a tab left open over the publish, or the installed app - is refused (422) inside the transaction wherever the month\'s effective basis is carry_next_period, for a Super admin and an admin alike, whatever basis it sends; a page that lists the third basis moves the month off it, and a month on fixed_pct or prev_period_slab saves as before (scripted database)', async () => {
     const carrySettings = { ...SETTINGS_ROW, kitty_periods_count: 3, kitty_negative_basis: 'carry_next_period' };
     const onCarry = { slabs: [slabRow('kitty', 1, 'own_target')], settings: carrySettings };
     const page = (basis, extra = {}) => ({ ...OLD_PAYLOAD, slabBasis: BASIS_OWN, kittyBill: null, ...extra,
@@ -1752,11 +1753,11 @@ test('RSO incentive: a page loaded before "No cut, carry to next cycle" existed 
     }
 });
 
-test('RSO incentive: on a database whose Negative cut basis CHECK still lists only the two older values (the 16-Oct-2026 migration not run), a save on "No cut, carry to next cycle" is rolled back and answered 409 STORAGE_NOT_CONFIGURED saying what is missing, not "Try again"; any other CHECK is still the fixed 500 (scripted database)', async () => {
+test('RSO incentive: on a database whose Negative cut basis CHECK still lists only the two older values (the 16-Oct-2026 migration not run), a save on "Carry to next cycle, cut on last" is rolled back and answered 409 STORAGE_NOT_CONFIGURED saying what is missing, not "Try again"; any other CHECK is still the fixed 500 (scripted database)', async () => {
     const violation = (constraint) => Object.assign(new Error(`new row for relation "incentive_settings" violates check constraint "${constraint}"`), { code: '23514', constraint });
     for (const [constraint, status, body] of [
         ['incentive_settings_kitty_negative_basis_check', 409,
-            { message: '"No cut, carry to next cycle" cannot be saved yet: the database update for it has not been applied. Nothing was saved.', code: 'STORAGE_NOT_CONFIGURED' }],
+            { message: '"Carry to next cycle, cut on last" cannot be saved yet: the database update for it has not been applied. Nothing was saved.', code: 'STORAGE_NOT_CONFIGURED' }],
         ['incentive_settings_kitty_basis_check', 500, { message: 'Targets operation failed. Try again.' }],
     ]) {
         const db = incentiveDb({ current: { slabs: [slabRow('kitty', 1, 'own_target')], settings: SETTINGS_ROW } });

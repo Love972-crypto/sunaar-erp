@@ -92,8 +92,8 @@ const run = async () => {
         'targets-schema.sql',       // Target vs Achievement: schemes, heads, store/rso targets
         /* MUST follow targets-schema.sql, which creates the table: this only
            widens the kitty_negative_basis CHECK of a database built before
-           16-Oct-2026. Until it is applied, saving a month on "No cut, carry
-           to next cycle" is refused by the two-value CHECK; every other save
+           16-Oct-2026. Until it is applied, saving a month on "Carry to next
+           cycle, cut on last" is refused by the two-value CHECK; every other save
            and every payout read work as before. */
         'migrations/2026_10_16_kitty_carry_next_period.sql', // RSO Kitty negative basis 'carry_next_period' (owner 16-Oct-2026)
         'collections-schema.sql',   // RSO collection pipeline (SP_RSO_Daily_Performance)

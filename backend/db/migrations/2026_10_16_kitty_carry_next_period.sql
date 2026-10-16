@@ -1,11 +1,14 @@
 -- RSO Kitty: a negative cycle carries to the next cycle (owner 16-Oct-2026).
 --
 -- targets.incentive_settings.kitty_negative_basis gets a third value,
--- 'carry_next_period' ("No cut, carry to next cycle" on Set RSO Incentive):
--- a negative Kitty window is not cut, it pays 0 and its Final Value is
--- carried into the next window of the same month; what is left after the
--- last window is dropped (owner: "Mahine ke saath khatam"). 'fixed_pct' and
--- 'prev_period_slab' are unchanged, so every old month pays what it paid.
+-- 'carry_next_period' ("Carry to next cycle, cut on last" on Set RSO
+-- Incentive): a negative Kitty window is not cut, it pays 0 and its Final
+-- Value is carried into the next window of the same month; the last
+-- window's negative Final Value is cut at the Deduct % and never crosses
+-- a month (owner 16-Oct-2026, 09:05, replacing the morning's "dropped, no
+-- cut"; the engine decides that, this file only widens the CHECK).
+-- 'fixed_pct' and 'prev_period_slab' are unchanged, so every old month pays
+-- what it paid.
 --
 -- targets-schema.sql now lists the three values in its inline CHECK, but
 -- CREATE TABLE IF NOT EXISTS does not change a table that is already there,

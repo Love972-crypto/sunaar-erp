@@ -1,8 +1,8 @@
 # RSO Kitty: negative cycle agle cycle me (16-Oct-2026): kaam kahan tak pahuncha
 
-**Aakhri update:** 16-Oct-2026, 08:55 IST
+**Aakhri update:** 16-Oct-2026, 10:40 IST
 
-**Haalat: TAYAAR (16-Oct, 08:55).** Dono kaam (Kitty carry + Super Admin "Undo finalize") code, saari jaanch aur documents ke saath poore. Ab aap `docs/deploy/PUBLISH_STEPS_2026-10-16.md` ke steps se publish kar sakte hain (dono ek saath). AI ne koi commit, push ya publish nahi kiya hai.
+**Haalat: TAYAAR (16-Oct, 10:40).** Teesra kaam (aakhri cycle ka cut + shuru na hui cycle khali) code, saari jaanch aur documents ke saath poora. Publish: `docs/deploy/PUBLISH_STEPS_2026-10-16b.md` (sirf code; backup aur migration nahi). AI ne koi commit, push ya publish nahi kiya hai.
 
 **Time:** 7:46 par poora hua (9:30 kaha tha).
 
@@ -108,3 +108,42 @@ Set RSO Incentive → **October 2026** → Edit → "Negative cut basis" = **"No
 **Asli data par kuch nahi chala.**
 
 **Publish ke baad October SM ke liye:** Super Admin → Sales → Incentive (₹) → October 2026 → **Showroom Manager** → **Undo finalize** → reason → laal "Undo finalize". Tab live ho jayega. Poore steps publish file me "Publish ke baad, kaam 1" me hain.
+
+
+---
+
+# Teesra kaam (16-Oct, 09:10): aakhri cycle negative ho to cut
+
+**Aapne kaha:** "last wale me to cut krna he hame", "yaha jitna likha ho utna samje" (Deduct % of negative), aur sawal ka jawab: **"Final Value par"**.
+
+**Poora hua:** 10:40 AM (11:15 kaha tha).
+
+**Naya niyam ("carry" option par):**
+
+- Cycle 1 aur 2: pehle jaisa. Negative ho to ₹0, koi cut nahi, negative agle cycle me.
+- **Aakhri cycle:** Final Value negative ho to **cut = Final Value × Deduct %** (jo "Deduct % of negative" me likha ho; abhi 10%).
+- Example: P3 me Old Cycle Premature −6,000, New Value 2,000, PreMature 5,000 → Final Value −9,000 → cut **−₹900**.
+- Aapka Table 2 waise hi ₹120 (aakhri cycle positive hai).
+- Option ka naam bhi badlega, kyunki "No cut" ab sahi nahi.
+- **Naya (9:45):** "jab tak cycle start na ho tab tak prematur value us cycle me mt dikana na he uski clauclation". Jo cycle abhi shuru nahi hui (jaise aaj 16-Oct ko 21–31), usme pichhli cycle ka negative nahi dikhega, na Final Value, na cut. Screen par sirf "starts 21 Oct". 21 tarikh aate hi carry (aur aakhri cycle ka cut) lagega.
+
+| # | Kaam | Haalat |
+|---|---|---|
+| 1 | Server ka hisaab (aakhri cycle ka cut + shuru na hui cycle khali) | ✅ |
+| 2 | Screen ke shabd (option "Carry to next cycle, cut on last", tile "10% · Last cycle only", payout row) | ✅ |
+| 3 | Test | ✅ |
+| 4 | Review (2 alag jaanch): paise me koi galti nahi; screen par ek chhoti baat (−₹900 do tarah likha tha), theek | ✅ |
+| 5 | Publish steps (`PUBLISH_STEPS_2026-10-16b.md`) | ✅ |
+| 6 | Aakhri jaanch (AI khud) | ✅ |
+
+### Aakhri jaanch ke nateeje (laptop par, nakli data par; 10:30 se 10:37)
+
+| Jaanch | Nateeja |
+|---|---|
+| Server ke test | 1,978 me se 1,668 paas, 0 fail, 310 chale nahi (test database chahiye) |
+| Web ke test | 976 me 976 paas |
+| Build | Theek |
+| Browser test (Set RSO Incentive + Incentive (₹)) | Paas: cut wali RSO (−₹900) aur 16-Oct wali RSO (P3 "starts 21 Oct") dono |
+| Aapka example seedha naye hisaab se | 31-Oct: P3 cut −₹900 ✅ · 16-Oct: P3 shuru nahi, koi carry/cut nahi ✅ · Table 2: ₹120 ✅ |
+
+**Asli data par kuch nahi chala.**

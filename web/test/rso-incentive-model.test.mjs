@@ -25,13 +25,13 @@ test('normalization preserves period basis, ordered ladders, upward gates and le
     typed.slabs.kitty[0].rate = '2.5'; assert.notEqual(incentiveFingerprint(typed), incentiveFingerprint(config));
 });
 
-test('owner 16-Oct-2026: the third negative cut basis, "No cut, carry to next cycle", is kept as saved and sent back as it is', () => {
+test('owner 16-Oct-2026: the third negative cut basis, "Carry to next cycle, cut on last", is kept as saved and sent back as it is', () => {
     assert.deepEqual(KITTY_NEGATIVE_BASES, ['fixed_pct', 'prev_period_slab', 'carry_next_period']);
     const reply = (kitty_negative_basis) => ({ settings: { kitty_negative_deduct_pct: '10.0000', kitty_periods_count: '3', kitty_negative_basis }, slabs: {}, tagBonuses: [], gates: [], specialTags: [] });
     for (const basis of KITTY_NEGATIVE_BASES) {
         const config = seedRsoIncentive(reply(basis));
         assert.equal(config.settings.kitty_negative_basis, basis);
-        /* The Deduct % is kept under every basis: a switch back to a cut finds it. */
+        /* The Deduct % is kept under every basis: under carry it cuts the last cycle (owner 16-Oct-2026, 09:05). */
         assert.equal(config.settings.kitty_negative_deduct_pct, 10);
         assert.equal(rsoIncentivePayload(config).settings.kitty_negative_basis, basis);
         /* Every save says the page knows the third basis, so the API takes a switch away from it. */
@@ -1579,30 +1579,41 @@ const negCutTile = (html) => {
     assert.ok(tile, 'the summary strip has a Negative cut tile');
     return { value: tile[2], caption: tile[3] ?? null };
 };
-const NEG_CUT_HELP_TEXT = { fixed_pct: '% of a negative kitty value', prev_period_slab: 'Fallback only, when no earlier window paid', carry_next_period: 'Not used: a negative cycle carries to the next' };
-const NEG_BASIS_LABEL = { fixed_pct: 'Fixed % (below)', prev_period_slab: 'Previous period&#x27;s slab %', carry_next_period: 'No cut, carry to next cycle' };
+const NEG_CUT_HELP_TEXT = { fixed_pct: '% of a negative kitty value', prev_period_slab: 'Fallback only, when no earlier window paid', carry_next_period: 'Cut on the last cycle&#x27;s negative Final Value' };
+const NEG_BASIS_LABEL = { fixed_pct: 'Fixed % (below)', prev_period_slab: 'Previous period&#x27;s slab %', carry_next_period: 'Carry to next cycle, cut on last' };
 
-test('owner 16-Oct-2026 on screen: "No cut, carry to next cycle" is offered, read back as saved, and the Deduct % says it is not used', async () => {
+test('owner 16-Oct-2026 on screen: "Carry to next cycle, cut on last" is offered, read back as saved, and the Deduct % says it cuts the last cycle', async () => {
     const settings = { kitty_periods_count: 3, kitty_negative_basis: 'carry_next_period' };
-    /* Read mode: the saved choice by its label, the Deduct % exactly as saved (it is kept for a switch back). */
+    /* Read mode: the saved choice by its label, the Deduct % exactly as saved: under carry it cuts the last cycle
+       (owner 16-Oct-2026, 09:05: "yaha jitna likha ho utna samje"). */
     const read = await openScreen({ role: 'admin', kittyBill: null, settings });
     assert.equal(read.editing, false);
     const readCard = negCutCard(read.html);
-    assert.ok(readCard.includes('<span class="tgs-read__label">Negative cut basis</span><span class="tgs-read__value">No cut, carry to next cycle</span>'), readCard);
+    assert.ok(readCard.includes('<span class="tgs-read__label">Negative cut basis</span><span class="tgs-read__value">Carry to next cycle, cut on last</span>'), readCard);
     assert.ok(readCard.includes('<span id="inc-negative-cut">10%</span>'), readCard);
-    assert.deepEqual(negCutTile(read.html), { value: 'No cut', caption: 'Carry forward' });
-    /* The help says what the basis does, in the owner's column words. */
-    assert.match(read.html, /<em>No cut, carry to next cycle<\/em> = nothing is cut and the Deduct % is not used\./);
-    assert.match(read.html, /becomes the next window&#x27;s <strong>Old Cycle Premature<\/strong>/);
+    /* The tile shows the % as saved, as the other bases do, over where it is cut. */
+    assert.deepEqual(negCutTile(read.html), { value: '10%', caption: 'Last cycle only' });
+    /* The help says what the basis does, in the owner's column words: the cycles before the last are not cut and
+       carry as Old Cycle Premature; the last cycle is cut at Final Value × Deduct %, the owner's −9,000 → −₹900. */
+    assert.match(read.html, /<em>Carry to next cycle, cut on last<\/em> = a cycle <strong>before the last<\/strong> whose\s*<strong> Final Value<\/strong>/);
+    assert.match(read.html, /pays ₹0 and is not\s+cut: that negative becomes the next cycle&#x27;s <strong>Old Cycle Premature<\/strong>/);
+    assert.match(read.html, /On the <strong>last cycle<\/strong> a negative Final Value is\s+cut at the Deduct % above: Final Value × Deduct %, the carried negative included\./);
+    assert.match(read.html, /= ₹−9,000 → cut 10% of ₹9,000 = −₹900\./);
+    assert.doesNotMatch(read.html, /No cut, carry|Deduct % is not used|ends with the month/);
+    /* The % is used now, so a carry month without one says it is missing, as the other bases do. */
+    const blank = await openScreen({ role: 'admin', kittyBill: null, settings: { ...settings, kitty_negative_deduct_pct: null } });
+    assert.equal(negCutTile(blank.html).caption, 'Last cycle only');
+    assert.notEqual(negCutTile(blank.html).value, 'No cut');
+    assert.equal(negCutTile(blank.html).value, negCutTile((await openScreen({ role: 'admin', kittyBill: null, settings: { kitty_periods_count: 3, kitty_negative_basis: 'fixed_pct', kitty_negative_deduct_pct: null } })).html).value);
 
-    /* Edit: three choices, the saved one shown; the Deduct % field stays, its hint says it is not used. */
+    /* Edit: three choices, the saved one shown; the Deduct % field stays, its hint says it cuts the last cycle. */
     const edit = await openScreen({ role: 'admin', kittyBill: null, settings, editing: true });
     const basis = edit.selects.find((select) => select.name === 'Negative cut basis');
     assert.deepEqual(basis.options.map((option) => option.value), ['fixed_pct', 'prev_period_slab', 'carry_next_period']);
-    assert.deepEqual(basis.options.map((option) => option.label), ['Fixed % (below)', "Previous period's slab %", 'No cut, carry to next cycle']);
+    assert.deepEqual(basis.options.map((option) => option.label), ['Fixed % (below)', "Previous period's slab %", 'Carry to next cycle, cut on last']);
     assert.equal(basis.value, 'carry_next_period');
     const editCard = negCutCard(edit.html);
-    assert.match(editCard, /role="combobox"[^>]*aria-label="Negative cut basis"[^>]*><span class="ax-select-value">No cut, carry to next cycle<\/span>/);
+    assert.match(editCard, /role="combobox"[^>]*aria-label="Negative cut basis"[^>]*><span class="ax-select-value">Carry to next cycle, cut on last<\/span>/);
     assert.match(editCard, /<input[^>]*id="inc-negative-cut"[^>]*value="10"/);
     assert.ok(editCard.includes(`<div class="ax-field-help" id="inc-negative-cut-help">${NEG_CUT_HELP_TEXT.carry_next_period}</div>`), editCard);
 
@@ -1614,9 +1625,9 @@ test('owner 16-Oct-2026 on screen: "No cut, carry to next cycle" is offered, rea
         assert.deepEqual(negCutTile(page.html).caption, { fixed_pct: 'Fixed %', prev_period_slab: 'Previous slab %' }[from]);
         page.selects.find((select) => select.name === 'Negative cut basis').onChange('carry_next_period');
         const chosen = page.redraw();
-        assert.match(negCutCard(chosen.html), /aria-label="Negative cut basis"[^>]*><span class="ax-select-value">No cut, carry to next cycle<\/span>/);
+        assert.match(negCutCard(chosen.html), /aria-label="Negative cut basis"[^>]*><span class="ax-select-value">Carry to next cycle, cut on last<\/span>/);
         assert.ok(negCutCard(chosen.html).includes(`<div class="ax-field-help" id="inc-negative-cut-help">${NEG_CUT_HELP_TEXT.carry_next_period}</div>`), from);
-        assert.deepEqual(negCutTile(chosen.html), { value: 'No cut', caption: 'Carry forward' });
+        assert.deepEqual(negCutTile(chosen.html), { value: '10%', caption: 'Last cycle only' });
     }
 });
 

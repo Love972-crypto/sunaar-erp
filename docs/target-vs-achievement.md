@@ -216,29 +216,47 @@ Incentive → "Negative cut basis":
   - **same month only** — no carry-over from the previous month's last window;
   - no cap: the cut can exceed the month's kitty pay and leave the head
     negative, exactly as before.
-- `carry_next_period` (owner 16-Oct-2026; on the screen "No cut, carry to
-  next cycle") — nothing is cut: a negative window pays 0 and its negative
-  is carried into the next window of the same month. It is the only basis
-  that also changes K = 1. The rule in full is the next block.
+- `carry_next_period` (owner 16-Oct-2026; on the screen "Carry to next
+  cycle, cut on last", named "No cut, carry to next cycle" until batch 30)
+  — a negative window before the last pays 0, is not cut and is carried
+  into the next window of the same month; the **last** window's negative
+  Final Value is cut at `kitty_negative_deduct_pct`. A window that has not
+  started (IST) is not computed. The rule in full is the next block.
 - K = 1 (monthly) and SM/FM/Other are **unchanged** — no "previous period"
   exists there, so they always use `kitty_negative_deduct_pct`. (16-Oct-2026:
-  except an RSO month on `carry_next_period`, where a negative K = 1 month
-  pays 0 and is cut nothing. SM/FM/Other never read the basis.)
+  this holds for an RSO month on `carry_next_period` too, where the one
+  cycle is the last one. The morning build of batch 28 had such a month pay
+  0 with no cut; batch 30 replaced that. SM/FM/Other never read the basis.)
 - Payout rows carry `cut_rate` and `cut_from_period` per window so the
   Incentive Payout screen can show `cut −₹6,720 @8% (P1 slab)`.
 
-**Kitty — "No cut, carry to next cycle" (owner 16-Oct-2026, RSO only;
-OWNER_DECISIONS batch 28):** the third value of `kitty_negative_basis`,
-`carry_next_period`, chosen per month on Set RSO Incentive → "Kitty —
-negative cut & periods" → "Negative cut basis" → "No cut, carry to next
-cycle" (on it the summary tile "Negative cut" reads "No cut", caption
-"Carry forward"). The owner sent an image of
+**Kitty — "Carry to next cycle, cut on last" (formerly "No cut, carry to
+next cycle"; owner 16-Oct-2026, RSO only; OWNER_DECISIONS batches 28 and
+30):** the third value of `kitty_negative_basis`, `carry_next_period`,
+chosen per month on Set RSO Incentive → "Kitty — negative cut & periods" →
+"Negative cut basis" → "Carry to next cycle, cut on last" (on it the summary
+tile "Negative cut" shows the saved Deduct %, e.g. "10%", with the caption
+"Last cycle only"). The owner sent an image of
 two tables for one RSO (salary ₹20,000, Kitty target ₹1,20,000, 3 cycles of
 ₹40,000): Table 1 is how the Kitty is paid today, Table 2 how it is to be
 paid, and the message ends "only RSO". `fixed_pct` stays the default and
 `fixed_pct` / `prev_period_slab` are not touched, so a month saved on
 either, every older month and every stored snapshot pays what it paid. A
 month moves only when it is saved on the new basis.
+
+*Two rules added later the same day (batch 30).* The basis was built and
+published in the morning (batch 28, commit `cd23813`) with the last
+cycle's negative dropped uncut (answer 2, "Mahine ke saath khatam"). At
+09:05 the owner replaced that: **the last cycle's negative Final Value is
+cut at the Deduct %** ("last wale me to cut krna he hame", "% cut hona
+chaiye"; choice "Final Value par: −₹900"). At 09:45 the owner added: **a
+cycle that has not started is not shown or computed** ("ek baat or jab tak
+cyce start na ho tab tak prematur value us cycle me mt dikana na he uski
+clauclation . esa na ho ki cyclce 11-20 me -1000 h wo cycle me 21 se 31 me
+bhi dikha di or value bhi - me ho rhe ho"). This block gives the rules as
+they are now; where the morning build differed, the text says "until batch
+30". Answer 1 (slab by New Value ÷ Target) is unchanged, and nothing
+crosses a month.
 - **K ≥ 2, period data not stale.** The windows, their targets (monthly ÷ K,
   the last absorbing the paise) and the month-level gates are the ones
   above. The windows are walked in order with a carry that starts at 0 for
@@ -247,20 +265,35 @@ month moves only when it is saved on the new basis.
     0 or negative; 0 on P1, and never anything from last month;
   - **Final Value** = the window's NET (New Value − its own PreMature) + its
     Old Cycle Premature;
-  - Final Value **below 0** → the window pays 0, nothing is cut, and the
-    Final Value becomes the next window's Old Cycle Premature;
+  - Final Value **below 0** on a window **before the last** → the window
+    pays 0, nothing is cut, and the Final Value becomes the next window's
+    Old Cycle Premature;
+  - Final Value **below 0** on the **last** window → it pays 0 and is cut
+    `kitty_negative_deduct_pct` of its **whole** Final Value, the carried
+    negative included: `negative_cut` = |Final Value| × Deduct % ÷ 100, in
+    paise, and the window's total is −`negative_cut` (owner 16-Oct-2026,
+    09:05, batch 30). The rate is the field as saved ("yaha jitna likha ho
+    utna samje"): 10 cuts 10%, 12.5 cuts 12.5%, 0 cuts nothing. Until batch
+    30 this negative was dropped with no cut;
+  - negative or not is read on the paise the window shows (`r2(final) <
+    0`): a Final Value of about −1e-13 after paise NETs is ₹0, is paid at its
+    slab, carries nothing and is cut nothing, the last window included;
   - Final Value **0 or more** → the window pays Final Value × its slab rate
-    and carries nothing on (exactly 0 pays 0 and carries nothing);
+    and carries nothing on (exactly 0 pays 0 and carries nothing); on the
+    last window it is cut nothing;
   - the slab is still picked by the window's own **New Value ÷ its target**
     (the GROSS ach % above; owner's answer 1, "New Value ÷ Target"), with the
     month's gate shift on every paid window, the index clamped to the ladder
     and the rate floored at 0, exactly as the K ≥ 2 path picks it. The
     image's "Ach %" column (Final Value ÷ Target) does not pick the slab;
-  - a negative still left after the **last** window is dropped (owner's
-    answer 2, "Mahine ke saath khatam"): it is not cut and does not reach
+    the gates never move the cut;
+  - the Kitty head = Σ window pay − the last window's cut, **not capped**:
+    it may go below 0, as a `fixed_pct` head already can (the owner's Table
+    1 is −₹300). The negative left after the last window does not reach
     next month, which starts from 0;
-  - `kitty_negative_deduct_pct` stays stored and editable, so a switch back
-    to a cut finds it, but nothing is cut with it.
+  - a window that **has not started** is not computed, and nothing is
+    carried into it or cut (the sub-block "A cycle that has not started"
+    below).
 - **Worked example, the owner's Table 2** (the October 2026 Kitty ladder:
   below target 3%, 100% → 5%):
 
@@ -270,80 +303,194 @@ month moves only when it is saved on the new basis.
   | 11–20 | 40,000 | 12,000 | −2,000 | 16,000 | −6,000 | 30% | none (negative) | 0 |
   | 21–31 | 40,000 | 10,000 | −6,000 | 0 | 4,000 | 25% | 3% | 120 |
 
-  Kitty head = 0 + 0 + ₹120 = **₹120**: nothing cut, nothing dropped. The
+  Kitty head = 0 + 0 + ₹120 = **₹120**: the last cycle is positive, so
+  nothing is cut (at any Deduct %). The
   same RSO on `fixed_pct` at 10% (Table 1, the rule until now): pay 10,000 ×
   3% = ₹300, cut 200 + 400 = ₹600, head **−₹300**. The image's own Ach %
   column reads −5% / −15% / 10% (Final ÷ Target); it is not shown or used.
+- **Worked example, the owner's last-cycle cut** (batch 30, the question
+  the owner answered "Final Value par: −₹900"; Deduct % of negative 10):
+  P1 and P2 as in Table 2, P3 with New Value 2,000 and PreMature 5,000.
+
+  | Cycle | Target | New Value | Old Cycle Premature | PreMature | Final Value | New ÷ Target | Slab | Pay / cut |
+  |---|---|---|---|---|---|---|---|---|
+  | 1–10 | 40,000 | 10,000 | 0 | 12,000 | −2,000 | 25% | none (negative) | 0, carried |
+  | 11–20 | 40,000 | 12,000 | −2,000 | 16,000 | −6,000 | 30% | none (negative) | 0, carried |
+  | 21–31 | 40,000 | 2,000 | −6,000 | 5,000 | −9,000 | 5% | none (negative) | cut 10% × 9,000 = −900 |
+
+  Kitty head = 0 + 0 − 900 = **−₹900** (`pay` 0, `negative_cut` 900,
+  `carry_dropped` −9,000). The cut is on the whole Final Value, the
+  carried −6,000 included: not on P3's own −3,000 (that would be −₹300),
+  and not "no cut" (the morning's rule). At 12.5% the same cycle is cut
+  ₹1,125.
 - **Slab by New Value even when the Final Value is small** (the point of
   answer 1): P1 net −30,000 pays 0 and carries; P2 New Value 40,000, no
   PreMature → Final Value 10,000. 40,000 ÷ 40,000 = 100% → 5% → **₹500**
   (Final ÷ Target, 25%, would have picked 3% and ₹300).
-- **Month end** (answer 2): P1 +10,000 is paid; P2 net −5,000 pays 0 and
-  carries; P3 net 3,000 → Final Value −2,000 → 0, and the −2,000 is dropped
-  (`carry_dropped` −2,000). November's P1 starts from 0.
+- **Month end** (the example of answer 2, now under batch 30): P1 +10,000
+  is paid 3% = ₹300; P2 net −5,000 pays 0 and carries; P3 net 3,000 →
+  Final Value −2,000 → pays 0 and is cut 10% = ₹200 (`carry_dropped`
+  −2,000, the amount the cut was taken on). Head ₹300 − ₹200 = **₹100**.
+  November's P1 starts from 0. Until batch 30 the −2,000 was dropped with
+  no cut and the head was ₹300.
 - **Gates** stay month-level and shift every paid window together, as
   above. They are worked out for every RSO, so the "−1 slab" badge and the
   gate notes can show on a head whose windows were all negative and paid 0.
 - **K = 1, or K ≥ 2 while the stored windows are stale** (the monthly
   fallback with `periods_stale`): the month is one cycle and there is no
-  next cycle inside it. A negative month net pays 0 with **no cut**; a
-  positive month is paid exactly as it is today. Nothing is carried.
-- **Live figures mid-month.** A window that has not started yet reads New
-  Value 0 and PreMature 0, so its Final Value is only what it carried in.
-  On the last window that reads "→ not carried (month ends)" until business
-  comes in; only what is left when the month is over is really dropped.
+  next cycle inside it, so that one cycle is the last. A negative month net
+  is cut at the Deduct % exactly as `fixed_pct` cuts it; a positive month is
+  paid exactly as it is today. Nothing is carried. The one cycle starts on
+  the 1st, so the "not started" rule below does not read today here. Until
+  batch 30 such a negative month paid 0 with no cut.
+- **A cycle that has not started** (owner 16-Oct-2026, 09:45, batch 30:
+  "ek baat or jab tak cyce start na ho tab tak prematur value us cycle me
+  mt dikana na he uski clauclation . esa na ho ki cyclce 11-20 me -1000 h
+  wo cycle me 21 se 31 me bhi dikha di or value bhi - me ho rhe ho"):
+  - a window has **started** when its start date (`from`, e.g.
+    `2026-10-21`) is on or before **today's date in IST** (Asia/Kolkata).
+    The engine reads it with `istTodayYmd` in `targets.service.js`, the
+    rule the dashboard's actuals window already used and the same as
+    `kitty.service.js`'s `istYmd`. 21 Oct starts at 00:00 IST
+    (2026-10-20T18:30Z), not at midnight UTC;
+  - a window that has not started, and every window after it, is
+    `not_started`: no slab, no pay, no cut, **nothing carried into it**
+    (`carry_in` 0) and **no Final Value** (`final_value` null). Its own New
+    Value, NET and PreMature are returned as the data holds them (normally
+    0) and still count in the head's `actual` and `net_value`, so the
+    month-table `reconcile` check is the same one;
+  - the window before it is unchanged and still reads its own negative
+    Final Value "→ carried to P3": that is where the negative goes;
+  - the head's `pay`, `negative_cut` and `total` count only the windows
+    that have started, and `carry_dropped` is 0 until the last window has
+    started, so **the last-cycle cut is never taken before the last cycle
+    starts**;
+  - **on the start day the carry applies at once**, even before that cycle
+    has any business: Old Cycle Premature = the carried negative, the Final
+    Value with it, and on the last cycle the cut. That is the owner's rule
+    ("jab tak start na ho"); the cycle's business then changes the figures
+    as it comes in;
+  - the owner's example: P1 New Value 12,000, PreMature 2,000 → Final
+    Value 10,000 → 3% = ₹300; P2 (11–20) New Value 5,000, PreMature 6,000 →
+    −1,000. **On 16 Oct** P2 reads "Final Value −₹1,000 → carried to P3"
+    with ₹0, P3 (21–31) reads "target ₹40,000 · starts 21 Oct" with "—",
+    and the head is ₹300 with no cut. **From 21 Oct** P3 reads Old Cycle
+    Premature −₹1,000, Final Value −₹1,000 → cut −₹100 @10% (last cycle),
+    and the head is pay ₹300 − cut ₹100 = **₹200**, until P3's own
+    business moves it;
+  - a past month: every window has started, and the result is the one the
+    rule gives without a date. A month still ahead: none has, and the head
+    is ₹0. A `today` that is missing or not a `YYYY-MM-DD` is read as "every
+    window has started";
+  - only the live computation reads the date: `computeIncentive({ month,
+    user, today })`, with `today` defaulting to the IST date; Finalize and
+    the payout read pass nothing, so they use the real IST date, and no
+    request can set it. `fixed_pct`, `prev_period_slab`, K = 1 and the
+    stale fallback never read it;
+  - a Finalize done before the last window starts stores that window as
+    not started (builder decision; Finalize is meant for after the month
+    ends, and Re-finalize after it replaces it);
+  - until batch 30 such a window read New Value 0 and PreMature 0, showed
+    the carried negative as its Old Cycle Premature and Final Value, and on
+    the last cycle "→ not carried (month ends)" (batch 28, found row 4):
+    exactly what the owner's 09:45 message stopped.
 - **RSO only.** SM / FM / Other staff Kitty stays monthly and reads neither
   the basis nor the deduct %. Kitty on bill, the other heads, the scorecard
   payout % on the RSO total and finalized snapshots (a stored snapshot is
   shown as stored) are untouched.
 - **Payout fields.** A Kitty head on this basis carries
-  `negative_basis: 'carry_next_period'`, `negative_cut` 0 and `total` =
-  `pay`. On K ≥ 2: `actual` = Σ window New Value, `net_value` = Σ window NET
-  (so the `reconcile` self-check is the same one), `pay` = Σ window pay, and
-  `carry_dropped` = the negative left after the last window (0 when none,
-  never carried into next month). Each window carries today's fields
-  (`no, from, to, days, target, actual, net_value, achievement_pct,
-  slab_rate, pay, negative_cut` = 0, `total` = `pay`) plus `carry_in`,
+  `negative_basis: 'carry_next_period'`. On K ≥ 2: `actual` = Σ window New
+  Value, `net_value` = Σ window NET (so the `reconcile` self-check is the
+  same one), `pay` = Σ window pay, `negative_cut` = the last window's cut
+  (0 when none), `total` = `pay` − `negative_cut` (uncapped), and
+  `carry_dropped` = the negative Final Value left after the last window,
+  which is also what the cut was taken on (0 when none, and 0 while the
+  last window has not started; never carried into next month). Each window
+  carries today's fields (`no, from, to, days, target, actual, net_value,
+  achievement_pct, slab_rate, pay, negative_cut, total`) plus `carry_in`,
   `premature` (New Value − NET) and `final_value`; `slab_rate` is null
-  exactly when the Final Value is below 0; there is no `cut_rate` /
-  `cut_from_period`. K = 1 and the stale fallback add only `negative_basis`
-  to today's head (no `carry_dropped`). A head without `negative_basis`
-  (every other month and every older snapshot) is byte-for-byte as before,
-  which a comparison of 224 old-basis cases against the released engine
-  confirmed. Neither a Σ Final Value (Table 2's −4,000) nor the image's
-  Final ÷ Target % is emitted.
+  exactly when the Final Value is below 0 (or the window has not started).
+  - A window before the last: `negative_cut` 0, `total` = `pay`, no
+    `cut_rate`.
+  - The last window, started, Final Value below 0: `pay` 0, `negative_cut`
+    = r2(|Final Value| × Deduct % ÷ 100), `cut_rate` = the Deduct % as a
+    number (e.g. 10), `total` = −`negative_cut`. Owner's example:
+    `carry_in` −6,000, `final_value` −9,000, `negative_cut` 900,
+    `cut_rate` 10, `total` −900. A Deduct % of 0: `negative_cut` 0,
+    `cut_rate` 0, `total` 0. No window has `cut_from_period`.
+  - A window that has not started: `not_started: true`, `slab_rate` null,
+    `pay` 0, `negative_cut` 0, `carry_in` 0, `final_value` null, `total` 0,
+    no `cut_rate`; `actual`, `net_value`, `achievement_pct` and `premature`
+    as the data says. The key exists only on such windows.
+  K = 1 and the stale fallback give `fixed_pct`'s head plus
+  `negative_basis` (no `carry_dropped`, no windows). The RSO row's
+  `base_incentive` includes the Kitty total; a negative base is recovered
+  in full and the scorecard payout % does not scale it (owner 1-Oct-2026).
+  A head without `negative_basis` (every other month and every older
+  snapshot) is byte-for-byte as before, which a comparison of 224 old-basis
+  cases against the released engine confirmed; batch 30 changed no line of
+  the `fixed_pct` / `prev_period_slab` calculation. Neither a Σ Final Value
+  (Table 2's −4,000) nor the image's Final ÷ Target % is emitted.
 - **On Incentive (₹)** each window of such a head reads in the owner's
   column words and in full rupees, for example "P2 · 11–20 Oct · target
   ₹40,000 · New Value ₹12,000 (30%) · Old Cycle Premature −₹2,000 ·
   PreMature ₹16,000 · Final Value −₹6,000 → carried to P3" with ₹0 beside
-  it; a paid window ends "→ slab 3%", a negative last window "→ not carried
-  (month ends)". "PreMature" is the sheet's "Current Cycle PreMature Value".
-  No cut is named, and the head line drops "← paid on this" after the
-  month's net when the head has windows (pay is worked out per window on
-  its Final Value). `carry_dropped` is not shown. The CSV prints only the
-  Kitty head total (Table 2: 120); it has no cut column.
-- **On Set RSO Incentive** the "Deduct % of negative" field stays (required,
-  as before) and its hint reads "Not used: a negative cycle carries to the
-  next". The tile "Negative cut" reads "No cut" with the caption "Carry
-  forward" (`NEG_BASIS_SHORT`); on `fixed_pct` / `prev_period_slab` it still
-  shows the % with "Fixed %" / "Previous slab %". The saved % shows exactly
-  as saved in the card ("Deduct % of negative: 10%"). "How negative cuts and
-  periods work" gains a paragraph that works through Table 2.
+  it; a paid window ends "→ slab 3%". "PreMature" is the sheet's "Current
+  Cycle PreMature Value".
+  - A cut last window ends "Final Value −₹9,000 → cut −₹900 @10% (last
+    cycle)" with **−₹900** beside it, and the head line names the cut as
+    every other head does: "… · net ₹-9k · pay ₹0 − cut ₹900", head amount
+    ₹-900. Only that window names a cut.
+  - A negative last window **with no cut on it** (a snapshot finalized
+    before batch 30, or a Deduct % of 0) still reads "→ not carried (month
+    ends)" with ₹0, as before.
+  - A window that has not started reads only "P3 · 21–31 Oct · target
+    ₹40,000 · starts 21 Oct" with **"—"** as its amount: no New Value, Old
+    Cycle Premature, PreMature, Final Value or cut words, whatever figures
+    it holds. The month name is the app's own ("Sep", never "Sept"); a
+    window with no start date reads "not started yet". The page reads the
+    key strictly (`not_started === true`); a window without it, every
+    snapshot finalized before the rule, reads exactly as before.
+  The head line drops "← paid on this" after the month's net when the head
+  has windows (pay is worked out per window on its Final Value).
+  `carry_dropped` is not shown as a figure. The CSV prints only the Kitty
+  head total (Table 2: 120; the owner's cut example: −900); it has no cut
+  column.
+- **On Set RSO Incentive** the option reads "Carry to next cycle, cut on
+  last" (it fits the select at 360 px: 168 px of text in a 220 px box). The
+  "Deduct % of negative" field stays (required, as before) and under this
+  basis its hint reads "Cut on the last cycle's negative Final Value" (one
+  line at 1440 and 360 px). The tile "Negative cut" shows the saved %, e.g.
+  "10%", with the caption "Last cycle only" (`NEG_BASIS_SHORT`); a blank %
+  shows as missing, as under `fixed_pct`. On `fixed_pct` /
+  `prev_period_slab` the tile is unchanged: the % with "Fixed %" /
+  "Previous slab %". "How negative cuts and periods work" explains the
+  basis in the owner's words: cycles before the last are not cut and carry
+  as Old Cycle Premature, the last cycle's Final Value × Deduct % is cut,
+  with the −9,000 → −₹900 example; it does not describe the "not started"
+  rule, which shows on the payout card. Until batch 30 the option read "No
+  cut, carry to next cycle", the hint "Not used: a negative cycle carries
+  to the next", and the tile "No cut" over "Carry forward".
 - **Storage.** The CHECK on `targets.incentive_settings.kitty_negative_basis`
   allows `fixed_pct`, `prev_period_slab` and `carry_next_period`. A database
   built before 16-Oct-2026 has the two-value CHECK, which
   `migrations/2026_10_16_kitty_carry_next_period.sql` (in `migrate.js` right
   after `targets-schema.sql`) widens; it changes no row. Until it is applied
   a save on this basis violates that CHECK: the save is rolled back and the
-  API answers 409 `STORAGE_NOT_CONFIGURED`, `"No cut, carry to next cycle"
-  cannot be saved yet: the database update for it has not been applied.
-  Nothing was saved.`, with nothing written; every other save and every
+  API answers 409 `STORAGE_NOT_CONFIGURED`, `"Carry to next cycle, cut on
+  last" cannot be saved yet: the database update for it has not been
+  applied. Nothing was saved.` (until batch 30 the message named "No cut,
+  carry to next cycle"), with nothing written; every other save and every
   payout read work as before. A column added by the runtime `ALTER TABLE …
   ADD COLUMN IF NOT EXISTS` (`ensureIncentive`) has no CHECK at all: there a
   save on this basis works before the migration, and the migration adds
   `incentive_settings_kitty_negative_basis_check` with the three values,
   which every stored row passes because a save writes only those three. Any
-  other value sent is saved as `fixed_pct`, as before.
+  other value sent is saved as `fixed_pct`, as before. Batch 30 adds no
+  migration and changes no stored value: the stored basis stays
+  `carry_next_period` and the cut reads `kitty_negative_deduct_pct`, which
+  every month already holds; `targets-schema.sql`, the migration file and
+  `migrate.js` changed only in comments.
 - **A page loaded before this basis existed** (a tab left open over the
   publish, or the installed Android app until a new APK is installed) shows
   a month on it as "Fixed % (below)" and sends `fixed_pct` back with any
@@ -357,8 +504,22 @@ month moves only when it is saved on the new basis.
   and with nothing written; refreshing the page is the fix. On a month on
   `fixed_pct` or `prev_period_slab` such a payload saves as before, and a
   page that sends the list moves a month off `carry_next_period` normally.
-- Status (16-Oct-2026): built and tested locally on synthetic rows only
-  (PostgreSQL parts on PGlite); not published; nothing checked on real data.
+- Status (16-Oct-2026, about 10:30 IST): the morning build (batch 28,
+  with Undo finalize of batch 29) was committed and published by the owner
+  as `cd23813`, and October 2026 is saved on this basis. The last-cycle cut
+  and the "not started" rule (batch 30) are built and tested locally on
+  synthetic rows only (PostgreSQL parts on PGlite); not published
+  (`docs/deploy/PUBLISH_STEPS_2026-10-16b.md`); nothing checked on real
+  data. Until that publish the live October figures still follow the
+  morning's rule: no cut on the last cycle, and P3 (21–31) shows P2's
+  carried negative before it has started.
+- **A page loaded before batch 30** reads the new fields in the older
+  words until it is refreshed: a cut last window reads "→ not carried
+  (month ends)" (with ₹-900 as its amount and no cut on the head line), and
+  a window that has not started reads New Value ₹0, Old Cycle Premature ₹0
+  and "Final Value not reported → not carried (month ends)" with ₹0. The
+  rupees of every head on it are right.
+  Read from the released code, not tried in a browser.
 
 **Diamond (% of diamond sale value):** < target→0.25% · 50%→0.50% · 100%→1%
 - **+0.50%** extra if tag < 40000
@@ -413,7 +574,9 @@ sent by the owner. The fifth round saw no new real figure.
   - collection target below 75% → one slab down; 90% → one slab up
   - negative Kitty → flat 10% deduction (16-Oct-2026: the owner replaced
     this with "No cut, carry to next cycle" from the moment October is
-    saved on it; see "Kitty — No cut, carry to next cycle" above)
+    saved on it; later the same day that basis became "Carry to next
+    cycle, cut on last", where the 10% cuts only the last cycle's negative
+    Final Value; see "Kitty — Carry to next cycle, cut on last" above)
 - **Diamond** (% of the RSO's own diamond sale; slab picked by **showroom share**):
   flat→0.25% · 9%→0.40% · 10%→0.80% · 11%→1% · 12%→1.25%
   - **+0.50%** extra on tag numbers up to 70000, tag 70000 included, on every
@@ -1522,7 +1685,9 @@ mistake, and a finalized month is read from its snapshot, never live again.
   an older `2026_09_20_entity_change_events.sql` fails on the stored
   `unfinalize` row and `npm run migrate` stops there.
 - Status (16-Oct-2026): built and tested locally on synthetic rows only
-  (PostgreSQL parts on PGlite); not published; nothing checked on real data.
+  (PostgreSQL parts on PGlite), then committed and published by the owner
+  with the carry basis as `cd23813`; how it ran on the live system is not
+  recorded here.
 
 ### 5d. Modifier types the engine must support
 1. `slab_down_if` — gate on another metric (store sale <80%, kitty <80% of store, collection <75%)

@@ -25,7 +25,7 @@ import { downloadCsv } from '../../utils/csv.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import {
   TargetLoadFailure, TargetLoadingState, istDateTime, istTime, notRsoRoleLabel, payoutBillList, payoutBillRule, payoutBillSummary, payoutBreakdownGap,
-  payoutCarryWindowText, payoutHeadNotes, payoutKittyCarries, payoutPartRs, payoutPlanNote, payoutReportCsv, payoutShareHeads, payoutShareText,
+  payoutCarryAmount, payoutCarryWindowText, payoutHeadNotes, payoutKittyCarries, payoutPartRs, payoutPlanNote, payoutReportCsv, payoutShareHeads, payoutShareText,
   payoutShowroomRows, payoutTargetText, payoutUndoFinalizeText, reasonRefusal, TARGET_REASON_MAX } from
 './targetEditorModel.js';
 import { TargetMonthFilter } from './TargetMonthFilter.jsx';
@@ -218,11 +218,25 @@ const KittyBillLine = ({ label, h, rowOpen }) => {
    has no target or achievement % of its own, so its line reads from the
    share; a head without that key, which is every other head and every
    snapshot finalized earlier, takes the lines below exactly as before.
-   Owner 16-Oct-2026: a Kitty head of a month on "No cut, carry to next
-   cycle" (negative_basis 'carry_next_period') cuts nothing, so it names no
-   cut, and each window reads in the owner's column words in full rupees
-   (payoutCarryWindowText). Its pay is worked cycle by cycle on each Final
-   Value, so the month's net is not "paid on this" when it has windows. */
+   Owner 16-Oct-2026: a Kitty head of a month on "Carry to next cycle, cut
+   on last" (negative_basis 'carry_next_period') reads each window in the
+   owner's column words in full rupees (payoutCarryWindowText). Its pay is
+   worked cycle by cycle on each Final Value, so the month's net is not
+   "paid on this" when it has windows. Only the last cycle's negative Final
+   Value is cut (owner 16-Oct-2026, 09:05: "last wale me to cut krna he
+   hame"): that window reads "→ cut −₹900 @10% (last cycle)" with −₹900 as
+   its amount, and the head names its cut as every other head does ("pay ₹X
+   − cut ₹Y"). A carry head that lists its cycles writes its own amount the
+   way their amounts are written, so the owner's −9,000 example reads −₹900
+   at the head over the cut cycle's −₹900, never ₹-900 over −₹900 (a total
+   of ₹0 or more prints exactly as before); a one-cycle carry head lists no
+   cycles and prints as a Fixed % head does. A carry head with no cut (every
+   snapshot finalized before the cut, or a Deduct % of 0) names none,
+   exactly as before. A cycle that
+   has not started yet (not_started, owner 16-Oct-2026, 09:45: "jab tak cyce
+   start na ho tab tak prematur value us cycle me mt dikana") reads only
+   "target ₹40,000 · starts 21 Oct" with "—" as its amount: no carried
+   negative, Final Value or cut shows in it before its first day. */
 const HeadLine = ({ label, h, showrooms, headKey, rowOpen }) => {
   if (!h) return null;
   if (headKey === 'kitty_bill') return <KittyBillLine label={label} h={h} rowOpen={rowOpen} />;
@@ -232,7 +246,7 @@ const HeadLine = ({ label, h, showrooms, headKey, rowOpen }) => {
   if (h.slab_pay) bits.push(`slab ${rs(h.slab_pay)}${h.slab_rate != null ? ` @${h.slab_rate}%` : ''}`);
   if (h.tag_bonus_pay) bits.push(`tag bonus +${rs(h.tag_bonus_pay)}`);
   if (h.special_pay) bits.push(`special ${rs(h.special_pay)}`);
-  if (h.negative_cut && !carry) bits.push(`pay ${rs(h.pay)} − cut ${rs(h.negative_cut)}`);
+  if (h.negative_cut) bits.push(`pay ${rs(h.pay)} − cut ${rs(h.negative_cut)}`);
   const netDiffers = known(h.net_value) && Number(h.net_value) !== Number(h.actual);
   const paidByCycle = carry && h.periods?.length > 0;
   return (
@@ -243,7 +257,7 @@ const HeadLine = ({ label, h, showrooms, headKey, rowOpen }) => {
                     {h.slab_down ? <span className="ax-list-meta tva-mini__slab">−{h.slab_down} slab</span> : null}
                     {h.slab_up ? <span className="ax-list-meta tva-mini__slab">+{h.slab_up} slab</span> : null}
                 </span>
-                <span className="tva-mini__amount ax-list-meta">{rs(h.total)}</span>
+                <span className="tva-mini__amount ax-list-meta">{paidByCycle ? payoutCarryAmount({ total: h.total }, rs) : rs(h.total)}</span>
             </div>
             <div className="tva-mini__sub">
                 {/* Full rupees, not the compact ₹ L / ₹ Cr of the lines below: the share
@@ -279,7 +293,7 @@ const HeadLine = ({ label, h, showrooms, headKey, rowOpen }) => {
               <div className="tva-mini__prow tva-mini__prow--carry" key={p.no}>
                                     <span className="tva-mini__pwin">P{p.no} · {fmtWin(p.from, p.to)}</span>
                                     <span className="tva-mini__pmid">{payoutCarryWindowText(p, h.periods[i + 1]?.no ?? null, rs, { keepGroups: true })}</span>
-                                    <span className="ax-list-meta">{rs(p.total)}</span>
+                                    <span className="ax-list-meta">{payoutCarryAmount(p, rs)}</span>
                                 </div>);
 
           }

@@ -272,9 +272,11 @@ CREATE TABLE IF NOT EXISTS targets.incentive_settings (
     --   'fixed_pct'        = kitty_negative_deduct_pct on |net|                       (legacy, default)
     --   'prev_period_slab' = the rate of the nearest EARLIER window that actually paid (gate-shifted rate);
     --                        none found → kitty_negative_deduct_pct is the fallback
-    --   'carry_next_period' = no cut: a negative window's Final Value (net + what it carried in) pays 0 and is
-    --                        carried into the next window; what is left after the last window is dropped,
-    --                        nothing crosses a month (owner 16-Oct-2026). K = 1: a negative month pays 0, no cut.
+    --   'carry_next_period' = a negative window's Final Value (net + what it carried in) pays 0, is not cut and
+    --                        is carried into the next window; the LAST window's negative Final Value is cut
+    --                        kitty_negative_deduct_pct and never crosses a month (owner 16-Oct-2026).
+    --                        K = 1: the month is that last cycle, a negative month is cut as fixed_pct cuts it.
+    --                        A window that has not started (IST) is not computed: no carry into it, no cut.
     --                        migrations/2026_10_16_kitty_carry_next_period.sql widens an older database's CHECK.
     kitty_negative_basis  TEXT NOT NULL DEFAULT 'fixed_pct' CHECK (kitty_negative_basis IN ('fixed_pct','prev_period_slab','carry_next_period')),
     -- "Kitty on bill" rule of the month (owner 9-Oct-2026), stored whole as the save normalised it:

@@ -1,5 +1,7 @@
 # Publish karne ke steps: 16-Oct-2026
 
+> **Baad ki baat (16-Oct-2026, 10:30 IST):** ye publish `cd23813` ke roop mein ho chuka hai. Usi din aapne do niyam badle: aakhri cycle ka negative ab "Deduct %" par katta hai ("last wale me to cut krna he hame"), aur jo cycle shuru nahi hui wo na dikhti hai na banti hai. Option ka naam ab "Carry to next cycle, cut on last" hai. Neeche ke point A.4, "Kitty periods 1" wali baat aur "Mahine ke beech mein dhyan" ab purane hain; naye steps [PUBLISH_STEPS_2026-10-16b.md](PUBLISH_STEPS_2026-10-16b.md) mein hain. Ye file record ke liye waisi hi rakhi hai.
+
 Is publish mein **do kaam** hain, aur dono ek hi publish mein saath jaate hain:
 
 - **A. RSO Kitty ka naya niyam:** negative cycle ka koi cut nahi, wo agle cycle mein jaata hai. Aapne image bheji thi (Table 1 = aaj ka tareeka, Table 2 = naya tareeka) aur likha tha: "is image me dekho abhi hum 1 jese incentive de rhe h RSO ko but ab haum 2 ke jese denege ... only RSO". Iski baat neeche points 1–6 mein hai.

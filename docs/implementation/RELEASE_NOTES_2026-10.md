@@ -12,6 +12,8 @@ Plain-language notes for the owner and staff about what changes on screen. Nothi
 
 **Note of 16-Oct-2026, later the same morning.** These notes now end with a second part of 16-Oct-2026, "16-Oct-2026 (same publish): a Super admin can undo a finalize". It goes out in the same publish as the part before it, and is not published yet either. It changes no payout by itself: a finalized month stays finalized until a Super admin undoes it.
 
+**Note of 16-Oct-2026, about 10:30 IST.** The owner committed and published the two parts above as `cd23813` (08:58 IST by the commit's own date), and October 2026 is saved on the new choice. These notes now end with "16-Oct-2026 (second publish): RSO Kitty, the last cycle is cut, and a cycle that has not started is not computed", which is not published yet. It changes two rules of the first 16-Oct-2026 part, so the lines there that it replaces carry a note pointing to it. Unlike that part, it needs no save: October is already on the choice, so its live figures follow the new rules from the publish on.
+
 ## Scheme Calling is simpler (owner request, 2-Oct-2026)
 
 Staff said the Scheme Calling screen was too complex for calling. It now shows only what a caller needs.
@@ -385,13 +387,13 @@ The owner sent an image of two tables for one RSO, Table 1 (how the Kitty is pai
 
 **Where this stands**
 
-- **Implemented:** yes, on 16-Oct-2026, on the laptop. It has not been committed or sent to the server.
+- **Implemented:** yes, on 16-Oct-2026, on the laptop. It has not been committed or sent to the server. [16-Oct-2026: committed and published by the owner as `cd23813`.]
 - **Tested locally:** on the laptop, with invented figures, the owner's two tables among them. The whole backend suite and the web tests pass, and the screens were checked in a browser at desktop and phone width. The database parts ran on an in-process copy of PostgreSQL, not on a database server.
 - **Verified in production:** no. Nothing of this was checked on the live system or on real data. The image's two tables are the only figures seen.
 
 **The new choice**
 
-- **Where:** Set Targets → Set RSO Incentive → card "Kitty — negative cut & periods" → "Negative cut basis". **Name:** "No cut, carry to next cycle". On it the tile "Negative cut" on top reads "No cut", with the caption "Carry forward".
+- **Where:** Set Targets → Set RSO Incentive → card "Kitty — negative cut & periods" → "Negative cut basis". **Name:** "No cut, carry to next cycle". On it the tile "Negative cut" on top reads "No cut", with the caption "Carry forward". [Changed later the same day, see "16-Oct-2026 (second publish)" below: the name is now "Carry to next cycle, cut on last", and the tile shows the saved % over "Last cycle only".]
 - It is saved for the month, like the other two choices ("Fixed % (below)" and "Previous period's slab %"). An Admin or a Super admin can set it.
 
 **What it does**
@@ -399,7 +401,7 @@ The owner sent an image of two tables for one RSO, Table 1 (how the Kitty is pai
 - **A cycle whose Final Value is negative pays ₹0 and is cut nothing.** Its negative becomes the next cycle's **Old Cycle Premature**. Final Value = New Value − PreMature + Old Cycle Premature.
 - **A cycle whose Final Value is 0 or more is paid Final Value × its slab %.**
 - **The slab is picked by New Value ÷ the cycle's target**, as today. This is the owner's answer: "New Value ÷ Target = 100%". The image's "Ach %" column (Final Value ÷ Target) does not pick the slab. The month's gates (collection target, showroom Kitty) move the slab as before.
-- **A negative left after the last cycle ends with the month.** The owner's answer: "Mahine ke saath khatam". Next month starts from 0.
+- **A negative left after the last cycle ends with the month.** The owner's answer: "Mahine ke saath khatam". Next month starts from 0. [Changed later the same day by the owner, see "16-Oct-2026 (second publish)" below: the last cycle's negative Final Value is now cut at the Deduct %. It still does not reach next month.]
 - **The owner's Table 2** (3 cycles of ₹40,000, October's slabs):
 
   | Cycle | New Value | Old Cycle Premature | PreMature | Final Value | Slab | Incentive |
@@ -409,7 +411,7 @@ The owner sent an image of two tables for one RSO, Table 1 (how the Kitty is pai
   | 21–31 | ₹10,000 | −₹6,000 | ₹0 | ₹4,000 | 3% | ₹120 |
 
   Kitty: **₹120**. On today's "Fixed %" at 10% (Table 1) the same RSO's Kitty is **−₹300**.
-- **With 1 Kitty period** the month is one cycle: a negative month pays ₹0 with no cut, and a positive month is paid as today. The same holds while a month of several periods is "syncing" and shown as one monthly figure.
+- **With 1 Kitty period** the month is one cycle: a negative month pays ₹0 with no cut, and a positive month is paid as today. The same holds while a month of several periods is "syncing" and shown as one monthly figure. [Changed later the same day, see below: that one cycle is the last, so a negative month is now cut at the Deduct %, as on "Fixed %".]
 - **Only RSO.** The Showroom Manager, Floor Manager and Other Staff Kitty does not change. Kitty on bill, Diamond, Antique and the scorecard work as before.
 
 **Nothing changes by itself when this is published**
@@ -429,10 +431,10 @@ The steps in full, with the server steps, are in `docs/deploy/PUBLISH_STEPS_2026
 
 **What the screens show after that save**
 
-- **Set RSO Incentive:** "Negative cut basis" reads "No cut, carry to next cycle". The tile "Negative cut" reads "No cut", with the caption "Carry forward". The saved Deduct % still shows exactly as saved in the card ("Deduct % of negative: 10%", for example); nothing is cut with it. "How negative cuts and periods work" explains the new choice with Table 2 as its example.
-- **Incentive (₹):** on an RSO's Kitty line each cycle reads in the owner's column words and in full rupees, for example "P2 · 11–20 Oct · target ₹40,000 · New Value ₹12,000 (30%) · Old Cycle Premature −₹2,000 · PreMature ₹16,000 · Final Value −₹6,000 → carried to P3", with ₹0 beside it. "PreMature" is the sheet's "Current Cycle PreMature Value", and the % after New Value is New Value ÷ Target. A paid cycle ends "→ slab 3%". A negative last cycle ends "→ not carried (month ends)". No "cut" appears. The month's net on the Kitty line no longer says "← paid on this", because the pay is worked out cycle by cycle.
+- **Set RSO Incentive:** "Negative cut basis" reads "No cut, carry to next cycle". The tile "Negative cut" reads "No cut", with the caption "Carry forward". The saved Deduct % still shows exactly as saved in the card ("Deduct % of negative: 10%", for example); nothing is cut with it. "How negative cuts and periods work" explains the new choice with Table 2 as its example. [Changed later the same day, see below: the Deduct % is now used on the last cycle; the choice, its hint, the tile and the help read accordingly.]
+- **Incentive (₹):** on an RSO's Kitty line each cycle reads in the owner's column words and in full rupees, for example "P2 · 11–20 Oct · target ₹40,000 · New Value ₹12,000 (30%) · Old Cycle Premature −₹2,000 · PreMature ₹16,000 · Final Value −₹6,000 → carried to P3", with ₹0 beside it. "PreMature" is the sheet's "Current Cycle PreMature Value", and the % after New Value is New Value ÷ Target. A paid cycle ends "→ slab 3%". A negative last cycle ends "→ not carried (month ends)". No "cut" appears. The month's net on the Kitty line no longer says "← paid on this", because the pay is worked out cycle by cycle. [Changed later the same day, see below: a negative last cycle now ends "→ cut −₹900 @10% (last cycle)", and the Kitty line names the cut.]
 - **Download CSV:** unchanged. The Kitty column is the Kitty total (Table 2: 120).
-- **Mid-month:** a cycle that has not started has New Value ₹0. If the cycle before it is negative, the last cycle can read "→ not carried (month ends)" before the month is over. That is a live figure; it changes as the cycle's business comes in.
+- **Mid-month:** a cycle that has not started has New Value ₹0. If the cycle before it is negative, the last cycle can read "→ not carried (month ends)" before the month is over. That is a live figure; it changes as the cycle's business comes in. [Changed later the same day by the owner, see below: a cycle that has not started now reads only "target ₹40,000 · starts 21 Oct" with "—", and nothing is carried into it before its first day.]
 
 **A page left open from before the publish**
 
@@ -457,7 +459,7 @@ The owner wrote that a Super admin needs the right to undo an incentive after it
 
 **Where this stands**
 
-- **Implemented:** yes, on 16-Oct-2026, on the laptop. It has not been committed or sent to the server.
+- **Implemented:** yes, on 16-Oct-2026, on the laptop. It has not been committed or sent to the server. [16-Oct-2026: committed and published by the owner with the part above as `cd23813`.]
 - **Tested locally:** on the laptop, with invented data. The whole backend suite and the web tests pass, and the payout page was checked in a browser at desktop and phone width: a Super admin undoes a finalized Showroom Manager month, the RSO tab of the same month stays finalized, and an Admin sees no button. The database parts ran on an in-process copy of PostgreSQL, not on a database server.
 - **Verified in production:** no. Nothing of this was checked on the live system or on real data.
 
@@ -505,3 +507,69 @@ The steps in full are in `docs/deploy/PUBLISH_STEPS_2026-10-16.md`, "Publish ke 
 - The phone app, as before.
 
 Sources: `backend/src/services/targets.service.js` (`unfinalizeIncentive`, `unfinalizeStaffPayout` and their shared helper), `backend/src/controllers/targets.controller.js` and `backend/src/routes/targets.routes.js` (the route `POST /api/targets/incentive-unfinalize`, Super admin only), `backend/src/services/entityChange.service.js` and `backend/db/migrations/2026_09_20_entity_change_events.sql` (the action `unfinalize`), `web/src/pages/targets/RsoIncentivePayout.jsx` and `targetEditorModel.js` (the button, the dialog and the note), `web/src/pages/org/entityHistoryModel.js` and `EntityHistoryPanel.jsx` ("Finalize undone"), `web/src/api/targets.js`. The rules in full: `docs/target-vs-achievement.md` §5c, "Undo finalize". Owner decisions: `OWNER_DECISIONS_2026-09-14.md`, batch 29.
+
+## 16-Oct-2026 (second publish): RSO Kitty, the last cycle is cut, and a cycle that has not started is not computed
+
+After the morning's publish the owner saw "Deduct % of negative 10%" on October's card, on a month saved on the carry choice, and was told that on this choice it is not used. The owner wrote "last wale mese cut hoga he" and "last wale me to cut krna he hame" (the last cycle has to be cut), "yaha jitna likha ho utna samje" (pointing at the 10%: take it as whatever is written here) and "% cut hona chaiye" (it should be a % cut). Asked what the cut is taken on, the owner chose "Final Value par: −₹900". At about 09:45 IST the owner added: "ek baat or jab tak cyce start na ho tab tak prematur value us cycle me mt dikana na he uski clauclation . esa na ho ki cyclce 11-20 me -1000 h wo cycle me 21 se 31 me bhi dikha di or value bhi - me ho rhe ho" (until a cycle has started, do not show the premature value in it and do not work it out; cycle 11–20 at −1,000 must not already show in cycle 21–31 as a negative). Both are built. They are not published yet.
+
+**Where this stands**
+
+- **Implemented:** yes, on 16-Oct-2026, on the laptop. It has not been committed or sent to the server.
+- **Tested locally:** on the laptop, with invented figures, the owner's worked examples among them. The whole backend suite and the web tests pass, and Set RSO Incentive and Incentive (₹) were checked in a browser at desktop and phone width. The database parts ran on an in-process copy of PostgreSQL, not on a database server.
+- **Verified in production:** no. Nothing of this was checked on the live system or on real data.
+
+**What changes**
+
+- **The choice has a new name: "Carry to next cycle, cut on last".** It is the same stored choice as the morning's "No cut, carry to next cycle"; only what it does on the last cycle changed.
+- **Cycles before the last: as this morning.** A cycle whose Final Value is negative pays ₹0 and is not cut, and its negative becomes the next cycle's Old Cycle Premature. A cycle whose Final Value is 0 or more is paid Final Value × its slab %, the slab picked by New Value ÷ the cycle's target.
+- **The last cycle: a negative Final Value is cut at the month's "Deduct % of negative".** The cut is on the whole Final Value, the negative carried into it included. The owner's example at 10%:
+
+  | Cycle | New Value | Old Cycle Premature | PreMature | Final Value | Incentive |
+  |---|---|---|---|---|---|
+  | 1–10 | ₹10,000 | ₹0 | ₹12,000 | −₹2,000 | ₹0, carried |
+  | 11–20 | ₹12,000 | −₹2,000 | ₹16,000 | −₹6,000 | ₹0, carried |
+  | 21–31 | ₹2,000 | −₹6,000 | ₹5,000 | −₹9,000 | cut 10% = −₹900 |
+
+  Kitty: **−₹900**. Not −₹300 (10% of the last cycle's own −₹3,000), and not ₹0.
+- **The rate is the field as saved.** 10 cuts 10%, 12.5 cuts 12.5%, 0 cuts nothing.
+- **A last cycle that ends at 0 or more is not cut.** The owner's Table 2 still pays **₹120**.
+- **The Kitty line can go below ₹0**, as it already can on "Fixed %". A negative RSO total is recovered in full; the scorecard's payout % does not shrink it.
+- **With 1 Kitty period**, or while a month of several periods is "syncing" and shown as one monthly figure, the month is one cycle and it is the last: a negative month is cut at the Deduct %, as on "Fixed %".
+- **A cycle that has not started is not shown or worked out.** A cycle starts on its first day, by the date in India. Until then nothing is carried into it, it has no Final Value and no cut, and the Kitty line counts only the cycles that have started. On its first day the carry applies at once, and on the last cycle the cut too, even before the cycle has any business; its own business then changes the figures as it comes in. A past month has every cycle started, so it is worked out as before.
+- **Nothing crosses a month,** as before. Only RSO, as before. "Fixed %", "Previous period's slab %", Kitty on bill, Diamond, Antique and the scorecard work as before.
+
+**What changes by itself when this is published, and what does not**
+
+- **October 2026 changes at the publish, without a save,** because it is already saved on this choice. Today, 16-Oct, P1 (1–10) and P2 (11–20) have started and P3 (21–31) has not: P3 reads "starts 21 Oct", and a negative P2 is no longer shown in it. From 21 Oct a negative P3 is cut at October's Deduct %.
+- **November and later** follow October's plan until their own plan is saved, as before, so they follow these rules too.
+- **Months on "Fixed %" or "Previous period's slab %"** pay exactly what they paid.
+- **A finalized month** keeps its saved figures, as before. A month finalized on this choice before the publish shows no cut on its last cycle until it is re-finalized (or a Super admin undoes its finalize).
+- **The database is not changed.** No new table, no new column, nothing to migrate, and no stored value changes: the cut reads the "Deduct % of negative" that October already holds.
+
+**What the Super admin or the Admin does after the publish**
+
+Nothing has to be saved. Refresh the page, then check one RSO of October on Incentive (₹). The steps in full, with the server steps, are in `docs/deploy/PUBLISH_STEPS_2026-10-16b.md`.
+
+**What the screens show**
+
+- **Set RSO Incentive:** "Negative cut basis" reads "Carry to next cycle, cut on last". The hint under "Deduct % of negative" reads "Cut on the last cycle's negative Final Value". The tile "Negative cut" shows the saved %, e.g. "10%", with the caption "Last cycle only". "How negative cuts and periods work" explains the choice with the owner's −9,000 → −₹900 example.
+- **Incentive (₹), a cut last cycle:** "P3 · 21–31 Oct · target ₹40,000 · New Value ₹2,000 (5%) · Old Cycle Premature −₹6,000 · PreMature ₹5,000 · Final Value −₹9,000 → cut −₹900 @10% (last cycle)", with −₹900 beside it. The Kitty line above the cycles reads "… · pay ₹0 − cut ₹900".
+- **Incentive (₹), a cycle that has not started:** "P3 · 21–31 Oct · target ₹40,000 · starts 21 Oct", with "—" beside it. The cycle before it still reads "→ carried to P3". For example, on 16 Oct an RSO with P1 paid ₹300 and P2 at −₹1,000 reads ₹300 on the Kitty line, with no cut. From 21 Oct the same RSO's P3 reads "Old Cycle Premature −₹1,000 · … · Final Value −₹1,000 → cut −₹100 @10% (last cycle)", and the Kitty line reads "pay ₹300 − cut ₹100" and ₹200, until P3's business comes in.
+- **A negative last cycle with no cut on it** (a snapshot finalized before this publish, or a Deduct % of 0) still reads "→ not carried (month ends)".
+- **Download CSV:** unchanged. The Kitty column is the Kitty total, so the owner's example prints −900.
+
+**A page left open from before the publish**
+
+- **Incentive (₹):** such a page shows a cut last cycle as "→ not carried (month ends)" (its amount and the Kitty total are right), and a cycle that has not started with "Final Value not reported". Refresh it.
+- **Set RSO Incentive:** such a page shows the morning's name, hint and tile until it is refreshed. A save from it on a month on the carry choice works as before; the rule itself is in the server.
+- **The installed Android app** shows the older words until a new app (APK) is installed. The rupees are right.
+
+**Decided while building and not asked of the owner** (batch 30 has the list): with 1 period, or while the cycles sync, a negative month is cut at once; the Kitty line has no floor; the cut is taken in paise; the gates never move the cut; the choice was renamed; a cycle starts at 00:00 India time on its first day; a cycle that has not started still counts its own figures in "achieved" and "net" but shows none of them; a Finalize done before the last cycle starts stores it as not started; the help paragraph does not describe the "not started" rule; no database change.
+
+**Not checked yet**
+
+- Anything on the live system or on real data: whether October's real P2 and P3 read as the owner expects is first seen after the publish (P3's "starts 21 Oct" on the day of the publish, the cut from 21 Oct).
+- Going back to the morning's version after this publish: by its code the morning's rule comes back at once (no cut on the last cycle, and a cycle that has not started shows the carried negative again), and no stored value changes. Not tried.
+- The phone app, as before.
+
+Sources: `backend/src/services/targets.service.js` (`kittyCarryWindows`: the last-cycle cut and the cycles not started; `istTodayYmd`; the monthly case; `computeIncentive`'s date), `backend/db/targets-schema.sql`, `backend/db/migrations/2026_10_16_kitty_carry_next_period.sql` and `backend/db/migrate.js` (comments only), `web/src/pages/targets/SetRsoIncentive.jsx` (the name, the tile, the hint and the help), `web/src/pages/targets/targetEditorModel.js` and `RsoIncentivePayout.jsx` (the cycle rows and the Kitty line). The rules in full: `docs/target-vs-achievement.md` §5c, "Kitty — Carry to next cycle, cut on last". Owner decisions: `OWNER_DECISIONS_2026-09-14.md`, batch 30.

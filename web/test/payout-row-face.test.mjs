@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import { payoutRowFace, payoutRs, PAYOUT_ON_HOLD_NOTE, scorecardUnreadable } from '../src/pages/targets/payoutRowFace.js';
-import { payoutCarryWindowText, payoutKittyCarries } from '../src/pages/targets/targetEditorModel.js';
+import { payoutCarryAmount, payoutCarryWindowText, payoutKittyCarries } from '../src/pages/targets/targetEditorModel.js';
 
 test('an unreadable scorecard: every amount column is "—", never the pre-scoring ₹, and the row says the payout is on hold', () => {
     /* The engine's shape (targets.service.js): total null, base_incentive kept under its own name. */
@@ -655,9 +655,27 @@ test('owner 16-Oct-2026: each cycle of a carry month reads in the owner\'s colum
         'target ₹40,000 · New Value ₹12,000 (30%) · Old Cycle Premature −₹2,000 · PreMature ₹16,000 · Final Value −₹6,000 → carried to P3',
         'target ₹40,000 · New Value ₹10,000 (25%) · Old Cycle Premature −₹6,000 · PreMature ₹0 · Final Value ₹4,000 → slab 3%',
     ]);
-    /* A negative left after the last cycle ends with the month (owner's answer 2): it is not carried anywhere. */
+    /* A negative left after the last cycle with NO cut on the window (a snapshot finalized before the last-cycle cut,
+       or a Deduct % of 0) is not carried anywhere, and says so as it did. */
     const short = carryWindow(3, '21', '31', { actual: 3000, net_value: 3000, achievement_pct: 7.5, slab_rate: null, pay: 0, total: 0, carry_in: -5000, premature: 0, final_value: -2000 });
     assert.equal(line(short, null), 'target ₹40,000 · New Value ₹3,000 (7.5%) · Old Cycle Premature −₹5,000 · PreMature ₹0 · Final Value −₹2,000 → not carried (month ends)');
+    assert.equal(line({ ...short, cut_rate: 0 }, null), line(short, null), 'a Deduct % of 0 cuts nothing and reads as no cut');
+    /* Owner 16-Oct-2026, 09:05 ("last wale me to cut krna he hame"): the LAST cycle's negative Final Value, the carried
+       negative included, is cut at the Deduct %. Their example: −2,000 and −4,000 carried in as −6,000, the cycle's own
+       ₹2,000 − ₹5,000 = −3,000, Final Value −9,000 → cut 10% = −₹900, and the cycle's amount is −₹900. */
+    const lastCut = carryWindow(3, '21', '31', { actual: 2000, net_value: -3000, achievement_pct: 5, slab_rate: null, pay: 0, negative_cut: 900, cut_rate: 10, total: -900, carry_in: -6000, premature: 5000, final_value: -9000 });
+    assert.equal(line(lastCut, null), 'target ₹40,000 · New Value ₹2,000 (5%) · Old Cycle Premature −₹6,000 · PreMature ₹5,000 · Final Value −₹9,000 → cut −₹900 @10% (last cycle)');
+    assert.equal(payoutCarryAmount(lastCut, payoutRs), '−₹900');
+    /* The rate is printed as the engine sent it; a cut without its rate still names the cut, never a made-up %. */
+    assert.equal(line({ ...lastCut, negative_cut: 225, cut_rate: 2.5, total: -225 }, null).split(' · ').pop(), 'Final Value −₹9,000 → cut −₹225 @2.5% (last cycle)');
+    assert.equal(line({ ...lastCut, cut_rate: undefined }, null).split(' · ').pop(), 'Final Value −₹9,000 → cut −₹900 (last cycle)');
+    /* Kept groups on the page: the cut stays whole with its rate and "(last cycle)", the words are the same. */
+    assert.equal(payoutCarryWindowText(lastCut, null, payoutRs, { keepGroups: true }).replace(/\s+/g, ' '), line(lastCut, null));
+    assert.match(payoutCarryWindowText(lastCut, null, payoutRs, { keepGroups: true }), new RegExp(`→${String.fromCharCode(160)}cut${String.fromCharCode(160)}−₹900${String.fromCharCode(160)}@10%${String.fromCharCode(160)}\\(last${String.fromCharCode(160)}cycle\\)$`));
+    /* Every other cycle's amount reads exactly as the page's format prints it; one not sent is "—". */
+    for (const window of TABLE_2) assert.equal(payoutCarryAmount(window, payoutRs), payoutRs(window.total));
+    assert.equal(payoutCarryAmount({ ...short, total: null }, payoutRs), '—');
+    assert.equal(payoutCarryAmount({ ...short, total: -0.4 }, payoutRs), '₹0');
     /* A Final Value of exactly 0 pays ₹0 at its slab and carries nothing. */
     const even = carryWindow(2, '11', '20', { actual: 20000, net_value: 5000, achievement_pct: 50, slab_rate: 3, pay: 0, total: 0, carry_in: -5000, premature: 15000, final_value: 0 });
     assert.equal(line(even, 3), 'target ₹40,000 · New Value ₹20,000 (50%) · Old Cycle Premature −₹5,000 · PreMature ₹15,000 · Final Value ₹0 → slab 3%');
@@ -684,21 +702,59 @@ test('owner 16-Oct-2026: each cycle of a carry month reads in the owner\'s colum
     for (const head of [KITTY, { ...KITTY, negative_basis: 'fixed_pct' }, { ...KITTY, negative_basis: 'prev_period_slab' }, null, undefined]) assert.equal(payoutKittyCarries(head), false);
 });
 
-test('owner 16-Oct-2026: a carry month\'s Kitty card names no cut; its head line is not "paid on" the month net; every other month reads as before', () => {
+test('owner 16-Oct-2026: a carry month\'s Kitty card names a cut only where the last cycle was cut; its head line is not "paid on" the month net; every other month reads as before', () => {
     const text = textOf(renderHead({ headKey: 'kitty', label: 'Kitty', h: CARRY_KITTY, rowOpen: true }));
     assert.equal(text, 'Kitty ₹120 target ₹1.2 L · achieved ₹32k (26.7%) · net ₹4k'
         + ' P1 · 1–10 Oct target ₹40,000 · New Value ₹10,000 (25%) · Old Cycle Premature ₹0 · PreMature ₹12,000 · Final Value −₹2,000 → carried to P2 ₹0'
         + ' P2 · 11–20 Oct target ₹40,000 · New Value ₹12,000 (30%) · Old Cycle Premature −₹2,000 · PreMature ₹16,000 · Final Value −₹6,000 → carried to P3 ₹0'
         + ' P3 · 21–31 Oct target ₹40,000 · New Value ₹10,000 (25%) · Old Cycle Premature −₹6,000 · PreMature ₹0 · Final Value ₹4,000 → slab 3% ₹120');
     assert.doesNotMatch(text, /cut|paid on this/);
-    /* A last cycle left negative: its line says so, and its amount is ₹0. */
+    /* A last cycle left negative with no cut on it (a snapshot finalized before the last-cycle cut, or a Deduct % of
+       0): its line says so, its amount is ₹0, and the card names no cut, exactly as before. */
     const lastShort = textOf(renderHead({ headKey: 'kitty', label: 'Kitty', rowOpen: true, h: { ...CARRY_KITTY, pay: 0, total: 0, carry_dropped: -2000, periods: [
         TABLE_2[0], TABLE_2[1], { ...TABLE_2[2], actual: 4000, net_value: 4000, achievement_pct: 10, slab_rate: null, pay: 0, total: 0, final_value: -2000 }] } }));
     assert.match(lastShort, / P3 · 21–31 Oct target ₹40,000 · New Value ₹4,000 \(10%\) · Old Cycle Premature −₹6,000 · PreMature ₹0 · Final Value −₹2,000 → not carried \(month ends\) ₹0$/);
     assert.doesNotMatch(lastShort, /cut/);
-    /* One cycle (or the monthly fallback while period data syncs): a negative month pays ₹0 and names no cut. */
-    assert.equal(textOf(renderHead({ headKey: 'kitty', label: 'Kitty', rowOpen: true, h: { target: 120000, actual: 10000, net_value: -2000, achievement_pct: 8.3, slab_down: 0, gates: [],
-        pay: 0, negative_cut: 0, total: 0, negative_basis: 'carry_next_period' } })), 'Kitty ₹0 target ₹1.2 L · achieved ₹10k (8.3%) · net ₹-2k ← paid on this');
+    /* Owner 16-Oct-2026, 09:05, their example: the last cycle's Final Value −9,000 is cut 10% = −₹900. The window
+       reads its cut and −₹900 at the right; the head names the cut as every other head does, pay ₹0 − cut ₹900, and
+       its amount is written as its cycles' amounts are: −₹900 over the cut cycle's −₹900, never ₹-900 over −₹900
+       (review 16-Oct-2026). The cycles before it are not cut. */
+    const OWNER_CUT = { target: 120000, actual: 24000, net_value: -9000, achievement_pct: 20, slab_down: 0, gates: [], pay: 0, negative_cut: 900, total: -900,
+        periods_count: 3, negative_basis: 'carry_next_period', carry_dropped: -9000, periods: [TABLE_2[0], TABLE_2[1],
+            { ...TABLE_2[2], actual: 2000, net_value: -3000, achievement_pct: 5, slab_rate: null, pay: 0, negative_cut: 900, cut_rate: 10, total: -900, carry_in: -6000, premature: 5000, final_value: -9000 }] };
+    const ownerCutHtml = renderHead({ headKey: 'kitty', label: 'Kitty', h: OWNER_CUT, rowOpen: true });
+    const ownerCut = textOf(ownerCutHtml);
+    /* The head's amount and the cut cycle's amount are one and the same text, in the place each always had. */
+    assert.match(ownerCutHtml, /<span class="tva-mini__amount ax-list-meta">−₹900<\/span>/);
+    assert.match(ownerCutHtml, /\(last\scycle\)<\/span><span class="ax-list-meta">−₹900<\/span><\/div>/);
+    assert.doesNotMatch(ownerCutHtml, /₹-900/);
+    /* Not sent is "—", as any head's; a negative under half a rupee (paise) reads ₹0, as a cycle's does. */
+    assert.match(renderHead({ headKey: 'kitty', label: 'Kitty', rowOpen: true, h: { ...OWNER_CUT, total: undefined } }), /<span class="tva-mini__amount ax-list-meta">—<\/span>/);
+    assert.match(renderHead({ headKey: 'kitty', label: 'Kitty', rowOpen: true, h: { ...OWNER_CUT, total: -0.4 } }), /<span class="tva-mini__amount ax-list-meta">₹0<\/span>/);
+    assert.equal(ownerCut, 'Kitty −₹900 target ₹1.2 L · achieved ₹24k (20%) · net ₹-9k · pay ₹0 − cut ₹900'
+        + ' P1 · 1–10 Oct target ₹40,000 · New Value ₹10,000 (25%) · Old Cycle Premature ₹0 · PreMature ₹12,000 · Final Value −₹2,000 → carried to P2 ₹0'
+        + ' P2 · 11–20 Oct target ₹40,000 · New Value ₹12,000 (30%) · Old Cycle Premature −₹2,000 · PreMature ₹16,000 · Final Value −₹6,000 → carried to P3 ₹0'
+        + ' P3 · 21–31 Oct target ₹40,000 · New Value ₹2,000 (5%) · Old Cycle Premature −₹6,000 · PreMature ₹5,000 · Final Value −₹9,000 → cut −₹900 @10% (last cycle) −₹900');
+    assert.doesNotMatch(ownerCut, /paid on this|month ends/);
+    /* P1 +10,000 paid at 3% (₹300), P2 −5,000 carried, P3's own +3,000 → Final Value −2,000 → cut ₹200: the head is
+       pay ₹300 − cut ₹200 = ₹100. */
+    const mixed = textOf(renderHead({ headKey: 'kitty', label: 'Kitty', rowOpen: true, h: { ...OWNER_CUT, actual: 13000, net_value: 8000, achievement_pct: 10.8, pay: 300, negative_cut: 200, total: 100, carry_dropped: -2000, periods: [
+        { ...TABLE_2[0], actual: 10000, net_value: 10000, slab_rate: 3, pay: 300, total: 300, premature: 0, final_value: 10000 },
+        { ...TABLE_2[1], actual: 0, net_value: -5000, achievement_pct: 0, carry_in: 0, premature: 5000, final_value: -5000 },
+        { ...TABLE_2[2], actual: 3000, net_value: 3000, achievement_pct: 7.5, slab_rate: null, pay: 0, negative_cut: 200, cut_rate: 10, total: -200, carry_in: -5000, premature: 0, final_value: -2000 }] } }));
+    assert.match(mixed, /^Kitty ₹100 .* · pay ₹300 − cut ₹200 P1 /);
+    assert.match(mixed, / Final Value ₹10,000 → slab 3% ₹300 P2 /);
+    assert.match(mixed, / Final Value −₹5,000 → carried to P3 ₹0 P3 /);
+    assert.match(mixed, / Final Value −₹2,000 → cut −₹200 @10% \(last cycle\) −₹200$/);
+    /* One cycle (or the monthly fallback while period data syncs): the month is the last cycle, so a negative month
+       is cut at the Deduct %, and the head names it as a Fixed % head does. With no cut on it (a snapshot finalized
+       before, or a Deduct % of 0) it pays ₹0 and names no cut, exactly as before. */
+    const oneCycle = { target: 120000, actual: 10000, net_value: -2000, achievement_pct: 8.3, slab_down: 0, gates: [], pay: 0, negative_cut: 0, total: 0, negative_basis: 'carry_next_period' };
+    assert.equal(textOf(renderHead({ headKey: 'kitty', label: 'Kitty', rowOpen: true, h: oneCycle })), 'Kitty ₹0 target ₹1.2 L · achieved ₹10k (8.3%) · net ₹-2k ← paid on this');
+    const oneCut = renderHead({ headKey: 'kitty', label: 'Kitty', rowOpen: true, h: { ...oneCycle, negative_cut: 200, total: -200 } });
+    assert.equal(textOf(oneCut), 'Kitty ₹-200 target ₹1.2 L · achieved ₹10k (8.3%) · net ₹-2k ← paid on this · pay ₹0 − cut ₹200');
+    const { negative_basis: _oneBasis, ...oneFixed } = { ...oneCycle, negative_cut: 200, total: -200 };
+    assert.equal(oneCut, renderHead({ headKey: 'kitty', label: 'Kitty', rowOpen: true, h: oneFixed }), 'a one-cycle carry cut reads as a Fixed % cut, tag for tag');
 
     /* The owner's Table 1, as paid today (fixed 10%): the same card, word for word and tag for tag, with the key or without it. */
     const TABLE_1 = { target: 120000, actual: 32000, net_value: 4000, achievement_pct: 26.7, slab_down: 0, gates: [], pay: 300, negative_cut: 600, total: -300, periods_count: 3, periods: [
@@ -717,6 +773,75 @@ test('owner 16-Oct-2026: a carry month\'s Kitty card names no cut; its head line
     /* A snapshot from before the key that happens to hold the carry figures is still read the old way. */
     const { negative_basis: _basis, carry_dropped: _dropped, ...stored } = CARRY_KITTY;
     assert.doesNotMatch(textOf(renderHead({ headKey: 'kitty', label: 'Kitty', h: stored, rowOpen: true })), /New Value|Old Cycle Premature|Final Value/);
+});
+
+/* Owner 16-Oct-2026, 09:45: "ek baat or jab tak cyce start na ho tab tak prematur value us cycle me mt dikana na he uski
+   clauclation . esa na ho ki cyclce 11-20 me -1000 h wo cycle me 21 se 31 me bhi dikha di or value bhi - me ho rhe ho".
+   The engine sends a cycle whose first day (IST) is still ahead as not_started: true, with nothing worked out for it. */
+const AHEAD = (no, from, to, figures = {}) => carryWindow(no, from, to, { not_started: true, actual: 0, net_value: 0, achievement_pct: 0, slab_rate: null, pay: 0, negative_cut: 0, total: 0,
+    carry_in: 0, premature: 0, final_value: null, ...figures });
+
+test('owner 16-Oct-2026, 09:45: a carry cycle that has not started shows only its target and its first day, never a carried negative or a cut', () => {
+    const line = (window, next) => payoutCarryWindowText(window, next, payoutRs);
+    const p3 = AHEAD(3, '21', '31');
+    assert.equal(line(p3, null), 'target ₹40,000 · starts 21 Oct');
+    assert.equal(payoutCarryAmount(p3, payoutRs), '—');
+    /* Whatever figures the window holds, nothing of them is shown before the day: not a sale entered early, not the
+       −1,000 of the cycle before, not a cut. */
+    const early = { ...p3, actual: 5000, net_value: -1000, achievement_pct: 12.5, premature: 6000, carry_in: -1000, final_value: -2000, negative_cut: 200, cut_rate: 10, total: -200 };
+    assert.equal(line(early, null), 'target ₹40,000 · starts 21 Oct');
+    assert.equal(payoutCarryAmount(early, payoutRs), '—');
+    /* On the page the groups stay whole, the words the same. */
+    const nbsp = String.fromCharCode(160);
+    assert.equal(payoutCarryWindowText(p3, null, payoutRs, { keepGroups: true }), `target${nbsp}₹40,000 · starts${nbsp}21${nbsp}Oct`);
+    /* The month name is the app's own ("Sep", never "Sept"); a start not sent is said in words; a target not set as everywhere. */
+    assert.equal(line({ ...p3, from: '2026-09-21', to: '2026-09-30' }, null), 'target ₹40,000 · starts 21 Sep');
+    assert.equal(line({ ...p3, from: '2026-10-01' }, 2), 'target ₹40,000 · starts 1 Oct');
+    assert.equal(line({ ...p3, from: undefined }, null), 'target ₹40,000 · not started yet');
+    assert.equal(line({ ...p3, target: null }, null), 'target not set · starts 21 Oct');
+    /* A window without the key, or with it false, is a started cycle and reads exactly as now. */
+    for (const window of TABLE_2) {
+        assert.equal(line({ ...window, not_started: false }, 9), line(window, 9));
+        assert.equal(payoutCarryAmount({ ...window, not_started: false }, payoutRs), payoutCarryAmount(window, payoutRs));
+    }
+});
+
+test('owner 16-Oct-2026, 09:45: on 16 Oct a mid-month RSO\'s P2 −1,000 says it is carried to P3, and P3 (21–31) shows no −₹1,000 and no cut until it starts', () => {
+    /* P1 New Value 12,000 − PreMature 2,000 = 10,000 → slab 3% = ₹300; P2 5,000 − 6,000 = −1,000 → ₹0, carried to P3;
+       P3 has not started. The head counts the started cycles only: pay ₹300, no cut, ₹300. */
+    const MID = { target: 120000, actual: 17000, net_value: 9000, achievement_pct: 14.2, slab_down: 0, gates: [], pay: 300, negative_cut: 0, total: 300, periods_count: 3,
+        negative_basis: 'carry_next_period', carry_dropped: 0, periods: [
+            carryWindow(1, '01', '10', { actual: 12000, net_value: 10000, achievement_pct: 30, slab_rate: 3, pay: 300, total: 300, carry_in: 0, premature: 2000, final_value: 10000 }),
+            carryWindow(2, '11', '20', { actual: 5000, net_value: -1000, achievement_pct: 12.5, slab_rate: null, pay: 0, total: 0, carry_in: 0, premature: 6000, final_value: -1000 }),
+            AHEAD(3, '21', '31')] };
+    const html = renderHead({ headKey: 'kitty', label: 'Kitty', h: MID, rowOpen: true });
+    const text = textOf(html);
+    assert.equal(text, 'Kitty ₹300 target ₹1.2 L · achieved ₹17k (14.2%) · net ₹9k'
+        + ' P1 · 1–10 Oct target ₹40,000 · New Value ₹12,000 (30%) · Old Cycle Premature ₹0 · PreMature ₹2,000 · Final Value ₹10,000 → slab 3% ₹300'
+        + ' P2 · 11–20 Oct target ₹40,000 · New Value ₹5,000 (12.5%) · Old Cycle Premature ₹0 · PreMature ₹6,000 · Final Value −₹1,000 → carried to P3 ₹0'
+        + ' P3 · 21–31 Oct target ₹40,000 · starts 21 Oct —');
+    const p3 = text.slice(text.indexOf(' P3 · '));
+    assert.doesNotMatch(p3, /−₹1,000|₹-|cut|New Value|Old Cycle Premature|PreMature|Final Value|month ends/);
+    assert.doesNotMatch(text, /\bcut\b|paid on this/);
+    /* The row is a carry row like the others, its amount in the same place. */
+    assert.match(html, /<div class="tva-mini__prow tva-mini__prow--carry"><span class="tva-mini__pwin">P3 · 21–31 Oct<\/span><span class="tva-mini__pmid">target\s₹40,000 · starts\s21\sOct<\/span><span class="ax-list-meta">—<\/span><\/div>/);
+    /* On 21 Oct the engine starts P3 at once: the carried −1,000 is its Old Cycle Premature and, as the last cycle,
+       its negative Final Value is cut (10% → −₹100); the head then names the cut. */
+    const started = { ...MID, pay: 300, negative_cut: 100, total: 200, carry_dropped: -1000, periods: [MID.periods[0], MID.periods[1],
+        carryWindow(3, '21', '31', { actual: 0, net_value: 0, achievement_pct: 0, slab_rate: null, pay: 0, negative_cut: 100, cut_rate: 10, total: -100, carry_in: -1000, premature: 0, final_value: -1000 })] };
+    const startedText = textOf(renderHead({ headKey: 'kitty', label: 'Kitty', h: started, rowOpen: true }));
+    assert.match(startedText, /^Kitty ₹200 .* · pay ₹300 − cut ₹100 P1 /);
+    assert.match(startedText, / P3 · 21–31 Oct target ₹40,000 · New Value ₹0 \(0%\) · Old Cycle Premature −₹1,000 · PreMature ₹0 · Final Value −₹1,000 → cut −₹100 @10% \(last cycle\) −₹100$/);
+    /* A month not begun (or the 1st–10th of one still ahead): every cycle names its first day, the head pays ₹0. */
+    const ahead = textOf(renderHead({ headKey: 'kitty', label: 'Kitty', rowOpen: true, h: { ...MID, actual: 0, net_value: 0, achievement_pct: 0, pay: 0, total: 0,
+        periods: [AHEAD(1, '01', '10'), AHEAD(2, '11', '20'), AHEAD(3, '21', '31')] } }));
+    assert.equal(ahead, 'Kitty ₹0 target ₹1.2 L · achieved ₹0 (0%)'
+        + ' P1 · 1–10 Oct target ₹40,000 · starts 1 Oct — P2 · 11–20 Oct target ₹40,000 · starts 11 Oct — P3 · 21–31 Oct target ₹40,000 · starts 21 Oct —');
+    /* A Fixed % or Previous-slab month never sends the key; were one to hold it, its rows read exactly as now. */
+    const fixed = { target: 120000, actual: 17000, net_value: 9000, achievement_pct: 14.2, slab_down: 0, gates: [], pay: 300, negative_cut: 100, total: 200, periods_count: 3, periods: [
+        { ...MID.periods[0] }, { ...MID.periods[1], negative_cut: 100, cut_rate: 10, total: -100 }, { ...AHEAD(3, '21', '31'), final_value: undefined }] };
+    const fixedAhead = { ...fixed, periods: fixed.periods.map(({ not_started: _ns, ...window }) => window) };
+    assert.equal(renderHead({ headKey: 'kitty', label: 'Kitty', rowOpen: true, h: fixed }), renderHead({ headKey: 'kitty', label: 'Kitty', rowOpen: true, h: fixedAhead }));
 });
 
 /* ── The page drawn (owner 9-Oct-2026, round 2) ────────────────────────────

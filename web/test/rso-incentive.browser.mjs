@@ -2133,17 +2133,22 @@ try {
         adminSaveKeepsRuleWithoutBase: 'pass', adminSaveKeepsRuleOnMrp: 'pass', adminSaveKeepsRuleSavedAsAMultiple: 'pass', adminSaveKeepsRuleByUpsellPct: 'pass', mockRefusesAdminsChangedRule: 403,
         mockAsksAdminToLoadBeforeItRefuses: 422, mockNeverTakesAMultipleOf2ForAnUpsellOf50: 403 });
 
-    /* ── Owner 16-Oct-2026 ("only RSO", their Table 2): the third Negative cut basis, "No cut, carry to next cycle".
-       Chosen and saved, it is stored as carry_next_period and read back by its label; the Deduct % is kept as it was
-       (a switch back finds it) and its hint says it is not used. The row's controls keep one top edge and one
-       height with the longest label and hint, the hint lies clear of every control and the select shows its whole
-       value (owner 24-Sep-2026); in read mode the row's labels and values line up. ── */
+    /* ── Owner 16-Oct-2026 ("only RSO", their Table 2): the third Negative cut basis, "Carry to next cycle, cut on
+       last" (09:05 the same day: "last wale me to cut krna he hame"). Chosen and saved, it is stored as
+       carry_next_period and read back by its label; the Deduct % is kept as it was and its hint says it cuts the last
+       cycle's negative Final Value; the tile shows the saved % over "Last cycle only". The row's controls keep one top
+       edge and one height with the longest label and hint, each hint is one line and lies clear of every control,
+       and the select shows its whole value at 1440 and at 360 (owner 24-Sep-2026); in read mode the row's labels and
+       values line up. ── */
     const negCutRow = () => page.locator('#tgx-inc-negcut .tgs-fields').evaluate((grid) => {
         const box = (el) => { const r = el.getBoundingClientRect(); return { top: Math.round(r.top * 10) / 10, height: Math.round(r.height * 10) / 10, left: r.left, right: r.right, bottom: r.bottom }; };
         const cells = [...grid.children].map((cell) => ({ cell: box(cell), control: cell.querySelector('.ax-field-input') && box(cell.querySelector('.ax-field-input')),
             label: cell.querySelector('.ax-field-label, .tgs-read__label') && box(cell.querySelector('.ax-field-label, .tgs-read__label')),
             value: cell.querySelector('.tgs-read__value') && box(cell.querySelector('.tgs-read__value')),
-            help: cell.querySelector('.ax-field-help') && { ...box(cell.querySelector('.ax-field-help')), text: cell.querySelector('.ax-field-help').textContent.trim() },
+            help: cell.querySelector('.ax-field-help') && { ...box(cell.querySelector('.ax-field-help')), text: cell.querySelector('.ax-field-help').textContent.trim(),
+                lines: (() => { const range = document.createRange(); range.selectNodeContents(cell.querySelector('.ax-field-help')); return new Set([...range.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top))).size; })() },
+            select: [...cell.querySelectorAll('.ax-select-value')].map((el) => ({ text: el.textContent.trim(), scrollWidth: el.scrollWidth, clientWidth: el.clientWidth,
+                textWidth: (() => { const range = document.createRange(); range.selectNodeContents(el); return Math.round(range.getBoundingClientRect().width * 10) / 10; })() })),
             cut: [...cell.querySelectorAll('.ax-select-value')].some((el) => el.scrollWidth > el.clientWidth + 1) }));
         return cells;
     });
@@ -2170,6 +2175,7 @@ try {
             }
         }
         if (cells.some((item) => item.cut)) problems.push(`${at}: a select cuts its value off`);
+        for (const cell of cells.filter((item) => item.help && item.help.lines !== 1)) problems.push(`${at}: the hint "${cell.help.text}" runs to ${cell.help.lines} lines`);
         return problems;
     };
     const carryLayout = [];
@@ -2177,11 +2183,13 @@ try {
         data = seed(); await page.setViewportSize({ width, height: 900 }); await page.goto(url); await edit().waitFor();
         assert.deepEqual(await tile('Negative cut'), ['10%', 'Previous slab %']);
         await edit().click();
-        await choose('Negative cut basis', 'No cut, carry to next cycle');
+        await choose('Negative cut basis', 'Carry to next cycle, cut on last');
         const deduct = page.locator('#inc-negative-cut');
-        assert.equal(await helpOf(deduct), 'Not used: a negative cycle carries to the next');
+        assert.equal(await helpOf(deduct), "Cut on the last cycle's negative Final Value");
         assert.equal(await deduct.inputValue(), '10', 'the Deduct % is kept under carry');
-        assert.equal((await page.getByRole('combobox', { name: 'Negative cut basis', exact: true }).locator('.ax-select-value').innerText()).trim(), 'No cut, carry to next cycle');
+        assert.equal((await page.getByRole('combobox', { name: 'Negative cut basis', exact: true }).locator('.ax-select-value').innerText()).trim(), 'Carry to next cycle, cut on last');
+        /* While editing, the tile already shows the % over where it is cut. */
+        assert.deepEqual(await tile('Negative cut'), ['10%', 'Last cycle only']);
         const editing = await negCutRow();
         carryLayout.push({ width, mode: 'edit', cells: editing });
         assert.deepEqual(negCutProblems(editing, `edit ${width}`), []);
@@ -2195,9 +2203,9 @@ try {
         /* Read back, after a fresh load of what was stored. */
         await page.goto(url); await edit().waitFor();
         const readBack = Object.fromEntries(await readValues(page.locator('#tgx-inc-negcut')));
-        assert.equal(readBack['Negative cut basis'], 'No cut, carry to next cycle');
+        assert.equal(readBack['Negative cut basis'], 'Carry to next cycle, cut on last');
         assert.equal(readBack['Deduct % of negative'], '10%');
-        assert.deepEqual(await tile('Negative cut'), ['No cut', 'Carry forward']);
+        assert.deepEqual(await tile('Negative cut'), ['10%', 'Last cycle only']);
         const reading = await negCutRow();
         carryLayout.push({ width, mode: 'read', cells: reading });
         assert.deepEqual(negCutProblems(reading, `read ${width}`), []);
@@ -2214,7 +2222,8 @@ try {
         assert.deepEqual(await tile('Negative cut'), ['10%', 'Fixed %']);
     }
     report.carryBasisLayout = carryLayout;
-    report.checks.push({ carryBasisOffered: 'No cut, carry to next cycle', carryBasisSaved: 'carry_next_period', carryBasisReadBack: 'pass', carryDeductKept: '10%', carryHint: 'pass', carryTile: ['No cut', 'Carry forward'], carryRowAligned: [1440, 360] });
+    report.checks.push({ carryBasisOffered: 'Carry to next cycle, cut on last', carryBasisSaved: 'carry_next_period', carryBasisReadBack: 'pass', carryDeductKept: '10%',
+        carryHint: "Cut on the last cycle's negative Final Value", carryHintOneLine: [1440, 360], carryTile: ['10%', 'Last cycle only'], carrySelectWhole: [1440, 360], carryRowAligned: [1440, 360] });
 
     /* ── Owner 9-Oct-2026, Incentive (₹). A month without the options reads as before: the old Diamond line, and
        no word about showroom share or Kitty on bill anywhere. A month with them: a share-basis head reads from
@@ -2408,17 +2417,34 @@ try {
     assert.equal(/showroom share|kitty on bill/i.test(await page.locator('#payout-panel').innerText()), false, 'a month without the options gained a word about them');
     assert.equal(await planNote().count(), 0, 'a saved month is told its plan is not saved');
 
-    /* Owner 16-Oct-2026: a month on "No cut, carry to next cycle" (the owner's Table 2, ₹0 + ₹0 + ₹120). Each window
-       of the Kitty card reads in the owner's column words, in full rupees, and nothing on the card names a cut; at
-       360 every amount still sits whole at the right end of its line. */
+    /* Owner 16-Oct-2026: a month on "Carry to next cycle, cut on last". QA-1 is the owner's Table 2 (₹0 + ₹0 + ₹120):
+       each window of the Kitty card reads in the owner's column words, in full rupees, and nothing on the card names
+       a cut. QA-2 is the owner's example of 09:05 ("last wale me to cut krna he hame"): −2,000 and −4,000 carried in as
+       −6,000, the last cycle's own ₹2,000 − ₹5,000, Final Value −9,000 → cut 10% = −₹900: only that window names a
+       cut, with −₹900 as its amount, and the head reads pay ₹0 − cut ₹900 with −₹900 at its right, written as the
+       cycle's own (never ₹-900 over −₹900). QA-3 is a mid-month RSO on the 16th
+       (09:45 the same day: "jab tak cyce start na ho tab tak prematur value us cycle me mt dikana"): P2's −1,000 says
+       it goes to P3, and P3, not started, names only its target and its first day with "—" as its amount: no −₹1,000,
+       no Final Value and no cut in it. At 360 every amount still sits whole at the right end of its line. */
     const carryWindow = (no, from, to, figures) => ({ no, from: `${month}-${from}`, to: `${month}-${to}`, days: Number(to) - Number(from) + 1, target: 40000, negative_cut: 0, ...figures });
     const carryKitty = { target: 120000, actual: 32000, net_value: 4000, achievement_pct: 26.7, slab_down: 0, gates: [], pay: 120, negative_cut: 0, total: 120, periods_count: 3,
         negative_basis: 'carry_next_period', carry_dropped: 0, periods: [
             carryWindow(1, '01', '10', { actual: 10000, net_value: -2000, achievement_pct: 25, slab_rate: null, pay: 0, total: 0, carry_in: 0, premature: 12000, final_value: -2000 }),
             carryWindow(2, '11', '20', { actual: 12000, net_value: -4000, achievement_pct: 30, slab_rate: null, pay: 0, total: 0, carry_in: -2000, premature: 16000, final_value: -6000 }),
             carryWindow(3, '21', '28', { actual: 10000, net_value: 10000, achievement_pct: 25, slab_rate: 3, pay: 120, total: 120, carry_in: -6000, premature: 0, final_value: 4000 })] };
-    payout = { scheme: { status: 'draft' }, locked: false, finalized: false, grandTotal: 120, computed_at: '2026-10-16T04:18:00.000Z',
-        rows: [{ ...payoutRow('QA-1', 1, 'QA1', 120), heads: { kitty: carryKitty } }] };
+    const cutKitty = { target: 120000, actual: 24000, net_value: -9000, achievement_pct: 20, slab_down: 0, gates: [], pay: 0, negative_cut: 900, total: -900, periods_count: 3,
+        negative_basis: 'carry_next_period', carry_dropped: -9000, periods: [
+            carryWindow(1, '01', '10', { actual: 10000, net_value: -2000, achievement_pct: 25, slab_rate: null, pay: 0, total: 0, carry_in: 0, premature: 12000, final_value: -2000 }),
+            carryWindow(2, '11', '20', { actual: 12000, net_value: -4000, achievement_pct: 30, slab_rate: null, pay: 0, total: 0, carry_in: -2000, premature: 16000, final_value: -6000 }),
+            carryWindow(3, '21', '28', { actual: 2000, net_value: -3000, achievement_pct: 5, slab_rate: null, pay: 0, negative_cut: 900, cut_rate: 10, total: -900, carry_in: -6000, premature: 5000, final_value: -9000 })] };
+    const midKitty = { target: 120000, actual: 17000, net_value: 9000, achievement_pct: 14.2, slab_down: 0, gates: [], pay: 300, negative_cut: 0, total: 300, periods_count: 3,
+        negative_basis: 'carry_next_period', carry_dropped: 0, periods: [
+            carryWindow(1, '01', '10', { actual: 12000, net_value: 10000, achievement_pct: 30, slab_rate: 3, pay: 300, total: 300, carry_in: 0, premature: 2000, final_value: 10000 }),
+            carryWindow(2, '11', '20', { actual: 5000, net_value: -1000, achievement_pct: 12.5, slab_rate: null, pay: 0, total: 0, carry_in: 0, premature: 6000, final_value: -1000 }),
+            carryWindow(3, '21', '28', { not_started: true, actual: 0, net_value: 0, achievement_pct: 0, slab_rate: null, pay: 0, total: 0, carry_in: 0, premature: 0, final_value: null })] };
+    payout = { scheme: { status: 'draft' }, locked: false, finalized: false, grandTotal: -480, computed_at: '2026-10-16T04:18:00.000Z',
+        rows: [{ ...payoutRow('QA-1', 1, 'QA1', 120), heads: { kitty: carryKitty } }, { ...payoutRow('QA-2', 1, 'QA1', -900), heads: { kitty: cutKitty } },
+            { ...payoutRow('QA-3', 1, 'QA1', 300), heads: { kitty: midKitty } }] };
     /* Each window: [its name, its figures, its amount]. The figures keep each column word with its figure by
        no-break spaces, read here as plain spaces; `own` is whether the name has a line of its own (a phone). */
     const carryWindows = (region) => headLine(region, 'Kitty').locator('.tva-mini__periods .tva-mini__prow').evaluateAll((lines) => lines.map((line) => {
@@ -2443,10 +2469,47 @@ try {
         carryEvidence.push({ width, lines, card, amounts: fits.amounts });
         if (width === 360) await carryRow.screenshot({ path: path.join(output, 'rso-incentive-payout-carry-360.png') });
         if (width === 1440) await carryRow.screenshot({ path: path.join(output, 'rso-incentive-payout-carry-1440.png') });
+        /* The owner's example: the last cycle is cut. */
+        const cutRow = await openRow('QA-2');
+        const cutLines = await carryWindows(cutRow);
+        assert.deepEqual(cutLines.map(([, mid, amount]) => [mid, amount]), [
+            ['target ₹40,000 · New Value ₹10,000 (25%) · Old Cycle Premature ₹0 · PreMature ₹12,000 · Final Value −₹2,000 → carried to P2', '₹0'],
+            ['target ₹40,000 · New Value ₹12,000 (30%) · Old Cycle Premature −₹2,000 · PreMature ₹16,000 · Final Value −₹6,000 → carried to P3', '₹0'],
+            ['target ₹40,000 · New Value ₹2,000 (5%) · Old Cycle Premature −₹6,000 · PreMature ₹5,000 · Final Value −₹9,000 → cut −₹900 @10% (last cycle)', '−₹900']]);
+        assert.deepEqual(cutLines.map(([, , , own]) => own), [width === 360, width === 360, width === 360], 'a window name has a line of its own on a phone only');
+        assert.equal(await subLine(cutRow, 'Kitty'), 'target ₹1.2 L · achieved ₹24k (20%) · net ₹-9k · pay ₹0 − cut ₹900');
+        assert.equal((await headLine(cutRow, 'Kitty').locator('.tva-mini__amount').innerText()).trim(), '−₹900');
+        const cutCard = (await headLine(cutRow, 'Kitty').innerText()).replace(/\s+/g, ' ').trim();
+        assert.equal((cutCard.match(/\bcut\b/g) || []).length, 2, `the cut card names a cut other than the head's and the last cycle's: ${cutCard}`);
+        assert.equal(/paid on this|month ends/.test(cutCard), false, `the cut card: ${cutCard}`);
+        const cutFits = await rowFits(cutRow, `carry Kitty card, last cycle cut ${width}`);
+        carryEvidence.push({ width, rso: 'QA-2', lines: cutLines, card: cutCard, amounts: cutFits.amounts, heads: cutFits.heads });
+        if (width === 360) await cutRow.screenshot({ path: path.join(output, 'rso-incentive-payout-carry-cut-360.png') });
+        if (width === 1440) await cutRow.screenshot({ path: path.join(output, 'rso-incentive-payout-carry-cut-1440.png') });
+        /* The mid-month RSO: P3 has not started, so nothing of P2's −1,000 shows in it, and nothing is cut. */
+        const midRow = await openRow('QA-3');
+        const midLines = await carryWindows(midRow);
+        assert.deepEqual(midLines.map(([, mid, amount]) => [mid, amount]), [
+            ['target ₹40,000 · New Value ₹12,000 (30%) · Old Cycle Premature ₹0 · PreMature ₹2,000 · Final Value ₹10,000 → slab 3%', '₹300'],
+            ['target ₹40,000 · New Value ₹5,000 (12.5%) · Old Cycle Premature ₹0 · PreMature ₹6,000 · Final Value −₹1,000 → carried to P3', '₹0'],
+            [`target ₹40,000 · starts 21 ${monthShort}`, '—']]);
+        assert.match(midLines[2][0], /^P3 · 21–28 \S+$/);
+        assert.deepEqual(midLines.map(([, , , own]) => own), [width === 360, width === 360, width === 360], 'a window name has a line of its own on a phone only');
+        assert.equal(/−₹1,000|₹-|\bcut\b|New Value|Premature|PreMature|Final Value|month ends/.test(midLines[2].slice(0, 3).join(' ')), false, `P3 not started shows a figure: ${midLines[2]}`);
+        assert.equal(await subLine(midRow, 'Kitty'), 'target ₹1.2 L · achieved ₹17k (14.2%) · net ₹9k');
+        assert.equal((await headLine(midRow, 'Kitty').locator('.tva-mini__amount').innerText()).trim(), '₹300');
+        const midCard = (await headLine(midRow, 'Kitty').innerText()).replace(/\s+/g, ' ').trim();
+        assert.equal(/\bcut\b|paid on this|month ends/.test(midCard), false, `the not-started card: ${midCard}`);
+        const midFits = await rowFits(midRow, `carry Kitty card, P3 not started ${width}`);
+        carryEvidence.push({ width, rso: 'QA-3', lines: midLines, card: midCard, amounts: midFits.amounts, heads: midFits.heads });
+        if (width === 360) await midRow.screenshot({ path: path.join(output, 'rso-incentive-payout-carry-not-started-360.png') });
+        if (width === 1440) await midRow.screenshot({ path: path.join(output, 'rso-incentive-payout-carry-not-started-1440.png') });
     }
     report.carryPayout = carryEvidence;
     await page.setViewportSize({ width: 1440, height: 900 });
-    report.checks.push({ payoutCarryWindowLines: 'owner column words, full rupees', payoutCarryNoCutWords: 'pass', payoutCarryRowFits: [1440, 360] });
+    report.checks.push({ payoutCarryWindowLines: 'owner column words, full rupees', payoutCarryNoCutWords: 'pass', payoutCarryRowFits: [1440, 360],
+        payoutCarryLastCycleCut: 'Final Value −₹9,000 → cut −₹900 @10% (last cycle) −₹900', payoutCarryCutHead: 'pay ₹0 − cut ₹900', payoutCarryCutHeadAmount: '−₹900', payoutCarryCutRowFits: [1440, 360],
+        payoutCarryNotStarted: `P3 · 21–28 ${monthShort} · target ₹40,000 · starts 21 ${monthShort} —`, payoutCarryNotStartedNoCarry: 'pass', payoutCarryNotStartedRowFits: [1440, 360] });
 
     payout = octoberPayout(); await page.goto(payoutUrl);
     /* The panel of this saved month before anything is opened: what an unsaved month is compared with further down. */
