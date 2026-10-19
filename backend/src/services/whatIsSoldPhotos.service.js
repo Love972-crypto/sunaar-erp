@@ -40,6 +40,7 @@ import {
     buildReplacementLine,
     buildWhatIsSoldRowsQuery,
     isRealYmd,
+    mapWhatIsSoldRow,
     normalizeWhatIsSoldFilters,
 } from './whatIsSold.service.js';
 import { parsePhotoId, verifyWhatIsSoldPhotoSignature, whatIsSoldPhotoUrl } from './productPhotoLinks.js';
@@ -90,10 +91,21 @@ export const pieceSourceLineKey = (piece) => buildReplacementLine({
     normalized_tag_id: piece.normalizedTagId,
 }).sourceLineKey;
 
+const isPiece = (key, piece) => key.saleDate === piece.saleDate
+    && key.branchCode === piece.branchCode
+    && key.invoiceNo === piece.invoiceNo
+    && key.tagId.trim().toUpperCase() === piece.normalizedTagId;
+
 /**
  * The What Is Sold row for this piece, read with the list's own query (one
  * sale date, one showroom, every status), or null when the list would not
  * show it. A date the list refuses (an open date) is simply not found.
+ *
+ * A row is one design (owner decision 18-Oct-2026, unique vendor tag id), so
+ * the piece may be any of its pieceKeys, not only the row's own: a photo
+ * panel opened on a row keeps working when another piece becomes the row's
+ * representative (its last photo removed, a send). The row returned carries
+ * the requested piece's own sale fields.
  */
 export const findWhatIsSoldPiece = async (executor, piece) => {
     let filters;
@@ -105,10 +117,13 @@ export const findWhatIsSoldPiece = async (executor, piece) => {
     }
     const query = buildWhatIsSoldRowsQuery(filters, { paginate: false });
     const { rows } = await executor.query(query.text, query.params);
-    return rows.find((row) => row.source_sale_date === piece.saleDate
-        && row.branch_code === piece.branchCode
-        && row.invoice_no === piece.invoiceNo
-        && String(row.tag_id ?? '').trim().toUpperCase() === piece.normalizedTagId) || null;
+    for (const row of rows) {
+        const key = mapWhatIsSoldRow(row).pieceKeys.find((candidate) => isPiece(candidate, piece));
+        if (key) {
+            return { ...row, source_sale_date: key.saleDate, branch_code: key.branchCode, invoice_no: key.invoiceNo, tag_id: key.tagId };
+        }
+    }
+    return null;
 };
 
 /* ─── Reads ─────────────────────────────────────────────────────────── */

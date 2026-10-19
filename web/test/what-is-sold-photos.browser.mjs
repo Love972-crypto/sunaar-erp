@@ -40,6 +40,14 @@ const row = {
     portalVendorId: 72, portalVendorName: 'AMIT DIAMONDS', mappingSource: 'exact_name', vendorProductCode: 'NOSE PIN AMIT',
     vendorTagId: 'NOSE PIN AMIT', netWeight: 0.172, grossWeight: 0.2, diamondCarat: 0.14, age: 67, ageInHo: 84,
     workflowStatus: 'pending', queueStatus: 'ready', readyToSend: true, currentEligible: true,
+    /* A row is one design (owner, 18-Oct-2026): its pieces, its own first. The
+       second piece is never shown, and its photos are never read. */
+    sourceKey: { saleDate: '2026-10-03', branchCode: 'PRA', invoiceNo: '3938', tagId: '123135' },
+    pieceKeys: [
+        { saleDate: '2026-10-03', branchCode: 'PRA', invoiceNo: '3938', tagId: '123135' },
+        { saleDate: '2026-10-03', branchCode: 'PRA', invoiceNo: '3941', tagId: '123188' },
+    ],
+    pieceCount: 2,
 };
 const report = { fixtureOnly: true, checks: [], photoReads: [], uploads: [], deletes: [], unexpectedWrites: [], errors: [] };
 const photoUrl = (id, route = 'photos') => `/api/sales/what-is-sold/${route}/${id}/image?exp=4102444800&sig=WhatIsSoldPhotoFixtureSignedLinkSignature0001`;
@@ -114,7 +122,8 @@ const replacementOrder = {
     vendor_instructions: 'Please replenish the sold designs listed in this order.',
     items: [{
         id: 31, product_id: null, quantity: 1, snapshot_name: 'NOSE PIN', snapshot_vendor_tag_id: 'NOSE PIN AMIT',
-        snapshot_master_category: 'diamond-jewellery', snapshot_net_weight: 0.172, snapshot_gross_weight: 0.2, snapshot_diamond_carat: 0.14,
+        /* The vendor's copy of a What Is Sold order has no gross or net weight (owner, 18-Oct-2026). */
+        snapshot_master_category: 'diamond-jewellery', snapshot_diamond_carat: 0.14,
         primary_photo_url: vendorPhotoUrls[0], photo_urls: vendorPhotoUrls,
     }],
     summary: { totals: null, categories: [] },
@@ -138,6 +147,9 @@ try {
     ])));
     assert.equal(facts['VENDOR TAG ID'], 'NOSE PIN AMIT', JSON.stringify(facts));
     assert.equal(facts['INTERNAL TAG'], '123135');
+    /* The design's second piece is not shown anywhere (owner, 18-Oct-2026). */
+    const pageText = await page.evaluate(() => document.body.textContent);
+    assert.ok(!pageText.includes('123188') && !pageText.includes('3941'), 'the other piece of the design is not shown');
     /* No account number on screen (owner request 4-Oct-2026). */
     assert.equal(facts['PORTAL RECIPIENT'], 'AMIT DIAMONDS · matched by name');
     const order = await card.locator('.ax-list-facts > div .ax-list-fact-k').allTextContents();

@@ -32,8 +32,10 @@ import sharp from 'sharp';
 
 import { pool } from '../config/db.js';
 import { uploadAbsPath, uploadFileExistsSync } from '../utils/imagePipeline.js';
-import { buildOrderSummary, CATEGORY_DISPLAY, linePieces } from './vendorOrderSummary.service.js';
-import { formatIstDateTime } from './vendorOrder.service.js';
+import {
+    buildOrderSummary, CATEGORY_DISPLAY, linePieces, orderHidesWeights, summaryHasWeights, withoutHiddenWeights,
+} from './vendorOrderSummary.service.js';
+import { catalogDesignPhotoSql, formatIstDateTime } from './vendorOrder.service.js';
 
 const PDF_CONTENT_TYPE = 'application/pdf';
 const ZIP_CONTENT_TYPE = 'application/zip';
@@ -119,8 +121,9 @@ const safeFileToken = (value, fallback) => (
  * Catalog lines resolve through product_id. Replacement lines carry no
  * catalog product: their photo is the first one staff added to the sold
  * piece on What Is Sold, found through the line's source_line_key in one
- * query for every such line (as getOrder() does for its URLs), and
- * otherwise the snapshot file path.
+ * query for every such line (as getOrder() does for its URLs); without one,
+ * the vendor's own catalog photo of the same design (catalogDesignPhotoSql,
+ * the photo getOrder() links); otherwise the snapshot file path.
  */
 const loadItemPhotoBytes = async (items) => {
     const byItemId = new Map();
@@ -145,6 +148,22 @@ const loadItemPhotoBytes = async (items) => {
         } catch (error) {
             /* Before the photo table exists the line prints "No photo". */
             if (error?.code !== '42P01') throw error;
+        }
+    }
+
+    /* Piece photos always win; only lines without one look up their design. */
+    const byDesign = new Map();
+    const withoutPiecePhoto = replacementIds.filter((id) => !byLine.has(id));
+    if (withoutPiecePhoto.length) {
+        const { rows } = await pool.query(catalogDesignPhotoSql('photo.file_data, photo.file_path'), [withoutPiecePhoto]);
+        for (const row of rows) {
+            const lineId = Number(row.order_item_id);
+            if (row.file_data) { byDesign.set(lineId, row.file_data); continue; }
+            /* Legacy row whose bytes were never backfilled — try the disk copy. */
+            if (row.file_path && uploadFileExistsSync(row.file_path)) {
+                try { byDesign.set(lineId, fs.readFileSync(uploadAbsPath(row.file_path))); }
+                catch { /* unreadable file — the item just prints without a photo */ }
+            }
         }
     }
 
@@ -176,6 +195,8 @@ const loadItemPhotoBytes = async (items) => {
         if (fromProduct) { byItemId.set(item.id, fromProduct); continue; }
         const fromPiece = byLine.get(Number(item?.id));
         if (fromPiece) { byItemId.set(item.id, fromPiece); continue; }
+        const fromDesign = byDesign.get(Number(item?.id));
+        if (fromDesign) { byItemId.set(item.id, fromDesign); continue; }
 
         const snapshot = text(item?.snapshot_primary_photo);
         if (snapshot && uploadFileExistsSync(snapshot)) {
@@ -301,31 +322,46 @@ const SUMMARY_COLUMNS = [
     { key: 'carat',     header: 'Diamond (ct)',       width: 77,  align: 'right' },
 ];
 
+/* A summary without weights (a What Is Sold order, withoutHiddenWeights) has
+   no Net or Gross column at all — never a column of zeros or dashes — and
+   their width goes to the name. */
+const WEIGHT_COLUMN_KEYS = new Set(['net', 'gross']);
+const WEIGHT_COLUMNS_WIDTH = SUMMARY_COLUMNS
+    .filter((column) => WEIGHT_COLUMN_KEYS.has(column.key))
+    .reduce((sum, column) => sum + column.width, 0);
+const SUMMARY_COLUMNS_WITHOUT_WEIGHTS = SUMMARY_COLUMNS
+    .filter((column) => !WEIGHT_COLUMN_KEYS.has(column.key))
+    .map((column) => (column.key === 'label' ? { ...column, width: column.width + WEIGHT_COLUMNS_WIDTH } : column));
+
+const summaryColumns = (summary) => (summaryHasWeights(summary) ? SUMMARY_COLUMNS : SUMMARY_COLUMNS_WITHOUT_WEIGHTS);
+
 /** The category summary table as cell rows: header, then each category with
  *  its products, then the order total. Pure, so the figures are testable. */
 export const categorySummaryRows = (summary) => {
+    const weights = summaryHasWeights(summary);
     const cells = (label, bucket) => [
         label,
         bucket.lines,
         bucket.cancelledPieces ?? 0,
         bucket.pieces,
-        num(bucket.netWeight),
-        num(bucket.grossWeight),
+        ...(weights ? [num(bucket.netWeight), num(bucket.grossWeight)] : []),
         bucket.diamondCarat ? num(bucket.diamondCarat, 3) : '—',
     ];
-    const rows = [{ cells: SUMMARY_COLUMNS.map((column) => column.header), kind: 'header' }];
+    const rows = [{ cells: summaryColumns(summary).map((column) => column.header), kind: 'header' }];
     for (const category of summary.categories) {
         /* Diamond lines are bought by carat, gold and PJWS by weight — the
            leading figure differs, so both columns are always printed and the
-           category header says which one carries the meaning. */
-        rows.push({ cells: cells(`${category.label}  ·  by ${category.measure === 'carat' ? 'carat' : 'weight'}`, category), kind: 'category' });
+           category header says which one carries the meaning. Without
+           weights only a carat category names its measure. */
+        const measure = category.measure === 'carat' ? 'carat' : weights ? 'weight' : null;
+        rows.push({ cells: cells(measure ? `${category.label}  ·  by ${measure}` : category.label, category), kind: 'category' });
         for (const product of category.products) rows.push({ cells: cells(product.name, product), kind: 'product' });
     }
     rows.push({ cells: cells('Order total', summary.totals), kind: 'total' });
     return rows;
 };
 
-const drawSummaryRow = (doc, cells, { bold = false, band = false, indent = 0 } = {}) => {
+const drawSummaryRow = (doc, cells, columns, { bold = false, band = false, indent = 0 } = {}) => {
     const rowHeight = 15;
     const y = ensureRoom(doc, rowHeight + 2);
 
@@ -335,7 +371,7 @@ const drawSummaryRow = (doc, cells, { bold = false, band = false, indent = 0 } =
     }
 
     let x = PAGE.margin;
-    SUMMARY_COLUMNS.forEach((column, index) => {
+    columns.forEach((column, index) => {
         const value = cells[index];
         doc.font(bold ? FONT.bodyBold : FONT.body).fontSize(8.5).fillColor(INK.text)
             .text(text(value), x + (index === 0 ? indent : 0) + 3, y + 1.5, {
@@ -353,13 +389,14 @@ const drawSummaryRow = (doc, cells, { bold = false, band = false, indent = 0 } =
 const drawCategorySummary = (doc, summary) => {
     doc.y = heading(doc, 'Category summary', doc.y);
 
+    const columns = summaryColumns(summary);
     for (const row of categorySummaryRows(summary)) {
-        if (row.kind === 'header') drawSummaryRow(doc, row.cells, { bold: true, band: true });
-        else if (row.kind === 'category') drawSummaryRow(doc, row.cells, { bold: true });
-        else if (row.kind === 'product') drawSummaryRow(doc, row.cells, { indent: 12 });
+        if (row.kind === 'header') drawSummaryRow(doc, row.cells, columns, { bold: true, band: true });
+        else if (row.kind === 'category') drawSummaryRow(doc, row.cells, columns, { bold: true });
+        else if (row.kind === 'product') drawSummaryRow(doc, row.cells, columns, { indent: 12 });
         else {
             hairline(doc, doc.y + 1);
-            drawSummaryRow(doc, row.cells, { bold: true, band: true });
+            drawSummaryRow(doc, row.cells, columns, { bold: true, band: true });
         }
     }
 
@@ -376,16 +413,20 @@ const CARD_PHOTO_HEIGHT = 104;
 const CARD_HEIGHT = CARD_PHOTO_HEIGHT + 88;
 
 /** The two figure lines under a grid card's photo: what is owed, then the
- *  per-piece measure (carat for a diamond piece, net weight otherwise). */
-export const itemCardLines = (item) => {
+ *  per-piece measure (carat for a diamond piece, net weight otherwise).
+ *  Without weights (a What Is Sold order) a piece with no carat has no
+ *  per-piece line: perPiece is null. */
+export const itemCardLines = (item, { weights = true } = {}) => {
     const carat = Number(item?.snapshot_diamond_carat);
-    const perPiece = Number.isFinite(carat) && carat > 0
+    const hasCarat = Number.isFinite(carat) && carat > 0;
+    if (!weights && !hasCarat) return { pieces: piecesLabel(item), perPiece: null };
+    const perPiece = hasCarat
         ? measure(carat, 'ct')
         : measure(item?.snapshot_net_weight, 'g');
     return { pieces: piecesLabel(item), perPiece: `${perPiece}/pc` };
 };
 
-const drawItemCard = (doc, { item, image, index }, x, y) => {
+const drawItemCard = (doc, { item, image, index, weights }, x, y) => {
     doc.save().lineWidth(0.5).strokeColor(INK.hair)
         .roundedRect(x, y, CARD_WIDTH, CARD_HEIGHT, 5).stroke().restore();
 
@@ -423,11 +464,12 @@ const drawItemCard = (doc, { item, image, index }, x, y) => {
             { width: innerWidth, lineBreak: false, ellipsis: true });
     cursor = doc.y + 3;
 
-    const lines = itemCardLines(item);
+    const lines = itemCardLines(item, { weights });
     /* "N pcs ordered · C cancelled · S to supply" may wrap to a second line. */
     doc.font(FONT.bodyBold).fontSize(7.5).fillColor(INK.text)
         .text(lines.pieces, innerX, cursor, { width: innerWidth, height: 20, ellipsis: true });
     cursor = doc.y + 1;
+    if (!lines.perPiece) return;
     doc.font(FONT.body).fontSize(7.5).fillColor(INK.muted)
         .text(lines.perPiece, innerX, cursor, { width: innerWidth, lineBreak: false, ellipsis: true });
 };
@@ -453,7 +495,7 @@ const mapBounded = async (values, limit, mapper) => {
     return results;
 };
 
-const drawItemGrid = async (doc, items, photoBytes) => {
+const drawItemGrid = async (doc, items, photoBytes, { weights = true } = {}) => {
     doc.y = heading(doc, `Items (${items.length})`, ensureRoom(doc, 60));
 
     /* Thumbnails are ~15 KB each after downscaling, so even a 324-line order
@@ -472,7 +514,7 @@ const drawItemGrid = async (doc, items, photoBytes) => {
         rowItems.forEach((item, column) => {
             drawItemCard(
                 doc,
-                { item, image: images[index + column], index: index + column + 1 },
+                { item, image: images[index + column], index: index + column + 1, weights },
                 PAGE.margin + column * (CARD_WIDTH + GRID_GAP),
                 y,
             );
@@ -528,28 +570,41 @@ export const orderFacts = (order) => {
 };
 
 /** The per-item page's specification block. Totals count the pieces still
- *  to supply (U192); a fully cancelled line totals nothing, printed "—". */
-export const itemSpecificationFacts = (item) => {
+ *  to supply (U192); a fully cancelled line totals nothing, printed "—".
+ *  Without weights (a What Is Sold order) there are no net or gross rows,
+ *  and the diamond rows only for a piece that has a carat. */
+export const itemSpecificationFacts = (item, { weights = true } = {}) => {
     const { toSupply } = linePieces(item);
     const net = Number(item?.snapshot_net_weight);
     const gross = Number(item?.snapshot_gross_weight);
     const carat = Number(item?.snapshot_diamond_carat);
+    const hasCarat = Number.isFinite(carat) && carat > 0;
     return [
         ['Category',            categoryLabel(item?.snapshot_master_category)],
         ['Pieces',              piecesLabel(item)],
-        ['Net weight / pc',     measure(net, 'g')],
-        ['Total net weight (to supply)',   Number.isFinite(net) && net > 0 ? measure(net * toSupply, 'g') : '—'],
-        ['Gross weight / pc',   measure(gross, 'g')],
-        ['Total gross weight (to supply)', Number.isFinite(gross) && gross > 0 ? measure(gross * toSupply, 'g') : '—'],
-        ['Diamond / pc',        measure(carat, 'ct')],
-        ['Total diamond (to supply)',      Number.isFinite(carat) && carat > 0 ? measure(carat * toSupply, 'ct') : '—'],
+        ...(weights ? [
+            ['Net weight / pc',     measure(net, 'g')],
+            ['Total net weight (to supply)',   Number.isFinite(net) && net > 0 ? measure(net * toSupply, 'g') : '—'],
+            ['Gross weight / pc',   measure(gross, 'g')],
+            ['Total gross weight (to supply)', Number.isFinite(gross) && gross > 0 ? measure(gross * toSupply, 'g') : '—'],
+        ] : []),
+        ...(weights || hasCarat ? [
+            ['Diamond / pc',        measure(carat, 'ct')],
+            ['Total diamond (to supply)',      hasCarat ? measure(carat * toSupply, 'ct') : '—'],
+        ] : []),
     ];
 };
 
 /* ─── Public builders ───────────────────────────────────────────────── */
 
+/* Every document of a What Is Sold order prints no gross or net weight, for
+   staff too: they forward these files to vendors (withoutHiddenWeights,
+   18-Oct-2026). Any other order prints exactly as before. */
+
 /** Whole order: cover, category summary, photo grid of every line. */
-export const buildOrderPdf = async (order) => {
+export const buildOrderPdf = async (sourceOrder) => {
+    const order = withoutHiddenWeights(sourceOrder);
+    const weights = !orderHidesWeights(order);
     const items = Array.isArray(order?.items) ? order.items : [];
     const summary = order?.summary || buildOrderSummary(items);
     const photoBytes = await loadItemPhotoBytes(items);
@@ -565,7 +620,7 @@ export const buildOrderPdf = async (order) => {
     doc.y += 6;
 
     drawCategorySummary(doc, summary);
-    if (items.length) await drawItemGrid(doc, items, photoBytes);
+    if (items.length) await drawItemGrid(doc, items, photoBytes, { weights });
 
     stampPageNumbers(doc, text(order?.order_no));
     doc.end();
@@ -614,7 +669,7 @@ export const buildOrderItemPdf = async (order, item, photoByteMap = null, lineNu
     }
 
     doc.y = heading(doc, 'Specification', doc.y);
-    doc.y = drawFacts(doc, itemSpecificationFacts(item), doc.y);
+    doc.y = drawFacts(doc, itemSpecificationFacts(item, { weights: !orderHidesWeights(order) }), doc.y);
 
     doc.y += 6;
     doc.y = heading(doc, 'Order', doc.y);

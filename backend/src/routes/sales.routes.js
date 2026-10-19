@@ -40,6 +40,8 @@ router.post('/what-is-sold/vendor-mapping',  allowReplenishment, whatIsSold.setV
 router.post('/what-is-sold/capacity-preview', allowReplenishment, whatIsSold.capacityPreview);
 router.post('/what-is-sold/send-to-vendor',  allowReplenishment, whatIsSold.sendToVendor);
 router.post('/what-is-sold/actions',         allowReplenishment, whatIsSold.applyActions);
+/* Every Ready row of the list's filters across pages, for "Select all ready". */
+router.get ('/what-is-sold/ready-rows',      allowReplenishment, whatIsSold.readyRows);
 router.get ('/what-is-sold',                 allowReplenishment, whatIsSold.list);
 /* Photos of a sold piece (owner request 4-Oct-2026, at most 5 per piece).
    Reading, adding and removing them is for the roles that read and send What

@@ -57,7 +57,9 @@ import * as XLSX from 'xlsx';
 import { pool } from '../config/db.js';
 import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
 import { broadcastEvent } from '../realtime/eventBus.js';
-import { CATEGORY_DISPLAY, buildOrderSummary, linePieces } from './vendorOrderSummary.service.js';
+import {
+    CATEGORY_DISPLAY, buildOrderSummary, linePieces, orderHidesWeights, withoutHiddenWeights,
+} from './vendorOrderSummary.service.js';
 import {
     lockCapacityTx, beginOrderRequestTx, finishOrderRequestTx, enforceOrderCapacityTx,
     cancelOrderCommitmentsTx, unresolvedReceiptLinesTx, recordCapacityRejection, writeStockOrderEventTx,
@@ -3284,6 +3286,46 @@ const attachLineCancellationPicture = (order, actor) => {
 
 /* ─── READ ──────────────────────────────────────────────────────────── */
 
+/* A What Is Sold line with no piece photo shows the vendor's OWN catalog
+   photo of the same design (18-Oct-2026), so the order looks like a catalog
+   order. The design is picked first, then its photo, the same way every
+   time: of the order vendor's APPROVED or ORDERED products whose design
+   code, trimmed and upper-cased, is the line's, the lowest product id; then
+   that product's first photo by sort order. A draft, submitted, rejected or
+   cancelled product never stands for the design, and a picked product
+   without a photo gives no photo (never another product's). `$1` is the
+   line ids; catalog lines and a line without a design code never match.
+
+   Nothing indexes the normalized code, so the products are read once, only
+   the order vendor's approved / ordered ones (idx_vp_vendor_status, the
+   vendor id given as an array so the index takes it), and matched to the
+   lines in one join: a 500-line order costs one pass over its vendor's
+   catalog, not one per line. getOrder signs the photo's id for the viewer
+   and the order PDF reads its bytes, so both always show the same photo.
+   `columns` may name `design` (the picked product's id and status) and
+   `photo` (a vendors.product_photos row). The only FROM on a vendors table
+   is the products one, so the stubbed suites tell this query apart. */
+export const catalogDesignPhotoSql = (columns) => `
+    WITH line AS (
+        SELECT oi.id, o.vendor_id, UPPER(BTRIM(oi.snapshot_vendor_tag_id)) AS code
+          FROM unnest($1::int[]) AS wanted(id)
+          JOIN vendors.order_items oi ON oi.id = wanted.id
+          JOIN vendors.orders o ON o.id = oi.order_id
+         WHERE oi.product_id IS NULL
+           AND BTRIM(oi.snapshot_vendor_tag_id) <> ''
+    ), design AS (
+        SELECT DISTINCT ON (line.id) line.id AS order_item_id, design.id, design.status
+          FROM vendors.products design
+          JOIN line ON line.vendor_id = design.vendor_id AND line.code = UPPER(BTRIM(design.vendor_tag_id))
+         WHERE design.vendor_id = ANY (ARRAY(SELECT DISTINCT line.vendor_id FROM line))
+           AND design.status IN ('approved', 'ordered')
+         ORDER BY line.id, design.id
+    )
+    SELECT DISTINCT ON (design.order_item_id) design.order_item_id, ${columns}
+      FROM design
+      JOIN vendors.product_photos photo ON photo.product_id = design.id
+     ORDER BY design.order_item_id, photo.sort_order, photo.id`;
+
 export const getOrder = async (id, { vendorId, actor } = {}) => {
     const params = [id];
     let where = 'o.id = $1';
@@ -3451,13 +3493,32 @@ export const getOrder = async (id, { vendorId, actor } = {}) => {
     }
     const piecePhotoViewer = vendorId ? { audience: 'vendor', vendorId } : { audience: 'staff' };
 
+    /* A line whose piece has no photo falls back to the vendor's own catalog
+       photo of the same design (catalogDesignPhotoSql). It is a catalog
+       photo, so it is signed exactly like a catalog line's: the vendor route
+       (the vendor's own products) for the vendor, the staff route otherwise. */
+    const linesWithoutPiecePhoto = replacementLineIds.filter((lineId) => !piecePhotosByLine.has(Number(lineId)));
+    const designPhotoByLine = new Map();
+    if (linesWithoutPiecePhoto.length) {
+        const { rows } = await pool.query(
+            catalogDesignPhotoSql('photo.id AS photo_id, design.status AS product_status'),
+            [linesWithoutPiecePhoto],
+        );
+        for (const row of rows) designPhotoByLine.set(Number(row.order_item_id), row);
+    }
+
     for (const it of items.rows) {
         if (!it.product_id) {
             /* Replacement line: every photo of its piece, in order; the first
-               is the card's photo. No photo → null and an empty list. */
+               is the card's photo. Piece photos always win; without any, the
+               catalog photo of its design; without that, null and an empty
+               list. */
             it.photo_urls = (piecePhotosByLine.get(Number(it.id)) || [])
                 .map((photoId) => whatIsSoldPhotoUrl(photoId, piecePhotoViewer))
                 .filter(Boolean);
+            const design = it.photo_urls.length ? null : designPhotoByLine.get(Number(it.id));
+            const designUrl = design ? orderPhotoUrl(design.photo_id, { productStatus: design.product_status, ...photoViewer }) : null;
+            if (designUrl) it.photo_urls = [designUrl];
             it.primary_photo_url = it.photo_urls[0] ?? null;
             continue;
         }
@@ -3488,10 +3549,13 @@ export const getOrder = async (id, { vendorId, actor } = {}) => {
     /* allowed_actions is the transition matrix evaluated for THIS viewer on
        the row just read. Screens render action buttons from it and nothing
        else; every mutation re-asserts the matrix under FOR UPDATE anyway.
-       The vendor projection's viewer is the vendor whose id scoped the read. */
+       The vendor projection's viewer is the vendor whose id scoped the read.
+       A What Is Sold order reaches its vendor without a gross or net weight
+       on any line or in its summary (withoutHiddenWeights, 18-Oct-2026); every
+       vendor JSON, PDF, ZIP and Excel is built from this projection. */
     if (vendorId) {
         return {
-            ...withoutInternalOrderFields({ ...order, items: order.items.map(vendorSafeItem) }),
+            ...withoutInternalOrderFields(withoutHiddenWeights({ ...order, items: order.items.map(vendorSafeItem) })),
             allowed_actions: allowedActions(order, { role: 'vendor', account_type: 'vendor', sub: Number(vendorId) }),
         };
     }
@@ -3529,7 +3593,11 @@ export const getOrder = async (id, { vendorId, actor } = {}) => {
  * Only explicit operational fields are exported; IDs, photos and internal
  * actor/correlation fields are deliberately excluded.
  */
-export const buildVendorOrderXlsx = (order, { generatedAt = new Date() } = {}) => {
+export const buildVendorOrderXlsx = (sourceOrder, { generatedAt = new Date() } = {}) => {
+    /* A What Is Sold order's workbook has no gross or net weight for any
+       viewer (withoutHiddenWeights, 18-Oct-2026): staff forward it to vendors. */
+    const order = withoutHiddenWeights(sourceOrder);
+    const weights = !orderHidesWeights(order);
     const items = Array.isArray(order?.items) ? order.items : [];
     const quantities = items.map((item) => itemQuantity(item?.quantity));
     const totalPieces = quantities.reduce((sum, quantity) => sum + quantity, 0);
@@ -3575,22 +3643,26 @@ export const buildVendorOrderXlsx = (order, { generatedAt = new Date() } = {}) =
         ['Pieces To Supply', piecesToSupply],
     ];
 
-    /* Totals are on the pieces still to supply. */
-    const itemHeaders = [
-        'Line',
-        'Product',
-        'Vendor Product Code',
-        'Category',
-        'Quantity (PCS)',
-        'Cancelled PCS',
-        'To Supply PCS',
-        'Net Weight / Piece (g)',
-        'Total Net Weight (g)',
-        'Gross Weight / Piece (g)',
-        'Total Gross Weight (g)',
-        'Diamond / Piece (ct)',
-        'Total Diamond (ct)',
+    /* Totals are on the pieces still to supply. Weight columns are left out
+       of a What Is Sold order's sheets, header, values and width together. */
+    const itemColumns = [
+        { header: 'Line', width: 8 },
+        { header: 'Product', width: 28 },
+        { header: 'Vendor Product Code', width: 24 },
+        { header: 'Category', width: 22 },
+        { header: 'Quantity (PCS)', width: 16 },
+        { header: 'Cancelled PCS', width: 15 },
+        { header: 'To Supply PCS', width: 15 },
+        { header: 'Net Weight / Piece (g)', width: 24, weight: true },
+        { header: 'Total Net Weight (g)', width: 24, weight: true },
+        { header: 'Gross Weight / Piece (g)', width: 26, weight: true },
+        { header: 'Total Gross Weight (g)', width: 25, weight: true },
+        { header: 'Diamond / Piece (ct)', width: 22 },
+        { header: 'Total Diamond (ct)', width: 21 },
     ];
+    const shownColumns = (columns) => columns.filter((column) => weights || !column.weight);
+    const shownCells = (columns, cells) => cells.filter((_cell, index) => weights || !columns[index].weight);
+    const itemHeaders = shownColumns(itemColumns).map((column) => column.header);
     const itemRows = items.map((item, index) => {
         const quantity = quantities[index];
         const { cancelled, toSupply } = pieces[index];
@@ -3599,7 +3671,7 @@ export const buildVendorOrderXlsx = (order, { generatedAt = new Date() } = {}) =
         const diamondCarat = numberOrBlank(item?.snapshot_diamond_carat);
         const categoryKey = String(item?.snapshot_master_category ?? '').trim().toLowerCase();
         const category = CATEGORY_DISPLAY[categoryKey] || item?.snapshot_master_category;
-        return [
+        return shownCells(itemColumns, [
             index + 1,
             safeXlsxText(item?.snapshot_name),
             safeXlsxText(item?.snapshot_vendor_tag_id),
@@ -3613,7 +3685,7 @@ export const buildVendorOrderXlsx = (order, { generatedAt = new Date() } = {}) =
             grossWeight === '' ? '' : grossWeight * toSupply,
             diamondCarat,
             diamondCarat === '' ? '' : diamondCarat * toSupply,
-        ];
+        ]);
     });
 
     const workbook = XLSX.utils.book_new();
@@ -3626,11 +3698,19 @@ export const buildVendorOrderXlsx = (order, { generatedAt = new Date() } = {}) =
        Same numbers the detail screen and the PDF show. */
     const summary = order?.summary || buildOrderSummary(items);
     /* Pieces and weights are what is still to supply; cancelled pieces beside them. */
-    const categoryRows = [
-        ['Category', 'Product', 'Item Lines', 'Cancelled Pieces', 'Pieces To Supply', 'Net Weight (g)', 'Gross Weight (g)', 'Diamond (ct)'],
+    const categoryColumns = [
+        { header: 'Category', width: 22 },
+        { header: 'Product', width: 28 },
+        { header: 'Item Lines', width: 12 },
+        { header: 'Cancelled Pieces', width: 16 },
+        { header: 'Pieces To Supply', width: 16 },
+        { header: 'Net Weight (g)', width: 16, weight: true },
+        { header: 'Gross Weight (g)', width: 18, weight: true },
+        { header: 'Diamond (ct)', width: 14 },
     ];
+    const categoryRows = [shownColumns(categoryColumns).map((column) => column.header)];
     for (const category of summary.categories) {
-        categoryRows.push([
+        categoryRows.push(shownCells(categoryColumns, [
             safeXlsxText(category.label),
             'All products',
             category.lines,
@@ -3639,9 +3719,9 @@ export const buildVendorOrderXlsx = (order, { generatedAt = new Date() } = {}) =
             category.netWeight,
             category.grossWeight,
             category.diamondCarat,
-        ]);
+        ]));
         for (const product of category.products) {
-            categoryRows.push([
+            categoryRows.push(shownCells(categoryColumns, [
                 safeXlsxText(category.label),
                 safeXlsxText(product.name),
                 product.lines,
@@ -3650,39 +3730,22 @@ export const buildVendorOrderXlsx = (order, { generatedAt = new Date() } = {}) =
                 product.netWeight,
                 product.grossWeight,
                 product.diamondCarat,
-            ]);
+            ]));
         }
     }
-    categoryRows.push([
+    categoryRows.push(shownCells(categoryColumns, [
         'Total', '', summary.totals.lines, summary.totals.cancelledPieces ?? 0, summary.totals.pieces,
         summary.totals.netWeight, summary.totals.grossWeight, summary.totals.diamondCarat,
-    ]);
+    ]));
 
     const categorySheet = XLSX.utils.aoa_to_sheet(categoryRows);
     categorySheet['!freeze'] = { xSplit: 0, ySplit: 1 };
-    categorySheet['!cols'] = [
-        { wch: 22 }, { wch: 28 }, { wch: 12 }, { wch: 16 }, { wch: 16 },
-        { wch: 16 }, { wch: 18 }, { wch: 14 },
-    ];
+    categorySheet['!cols'] = shownColumns(categoryColumns).map((column) => ({ wch: column.width }));
     XLSX.utils.book_append_sheet(workbook, categorySheet, 'Category Summary');
 
     const itemsSheet = XLSX.utils.aoa_to_sheet([itemHeaders, ...itemRows]);
     itemsSheet['!freeze'] = { xSplit: 0, ySplit: 1 };
-    itemsSheet['!cols'] = [
-        { wch: 8 },
-        { wch: 28 },
-        { wch: 24 },
-        { wch: 22 },
-        { wch: 16 },
-        { wch: 15 },
-        { wch: 15 },
-        { wch: 24 },
-        { wch: 24 },
-        { wch: 26 },
-        { wch: 25 },
-        { wch: 22 },
-        { wch: 21 },
-    ];
+    itemsSheet['!cols'] = shownColumns(itemColumns).map((column) => ({ wch: column.width }));
     itemsSheet['!autofilter'] = {
         ref: XLSX.utils.encode_range({
             s: { r: 0, c: 0 },
@@ -3699,7 +3762,7 @@ export const buildVendorOrderXlsx = (order, { generatedAt = new Date() } = {}) =
         generatedAt,
         asOf: generatedAt,
         filters: [['Order number', exportId(order?.order_no)]],
-        coverage: 'Every line on the order, with the product details captured when it was ordered. Quantity is as ordered; cancelled pieces and the pieces still to supply are shown beside it, and weight totals count the pieces to supply.',
+        coverage: `Every line on the order, with the product details captured when it was ordered. Quantity is as ordered; cancelled pieces and the pieces still to supply are shown beside it, and ${weights ? 'weight' : 'diamond'} totals count the pieces to supply.`,
         details: [['Item lines', items.length], ['Total pieces', totalPieces], ['Cancelled pieces', cancelledPieces], ['Pieces to supply', piecesToSupply]],
     });
 

@@ -3,12 +3,18 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import * as XLSX from 'xlsx';
 import {
+    MAX_ORDER_LINES,
+    MAX_REQUEST_PIECES,
+    READY_ROWS_LIMIT,
+    applyWhatIsSoldActions,
     buildReplacementLine,
     buildWhatIsSoldMetadataQuery,
+    buildWhatIsSoldReadyRowsQuery,
     buildWhatIsSoldRowsQuery,
     buildWhatIsSoldWorkbook,
     deriveQueueStatus,
     groupReplacementRows,
+    groupWhatIsSoldDesigns,
     isEligiblePiece,
     isPortalOrderReopenable,
     isRealYmd,
@@ -16,11 +22,13 @@ import {
     mapWhatIsSoldRow,
     normalizeActionRequest,
     normalizeCapacityPreviewRequest,
+    normalizeReadyRowsPortalVendor,
     normalizeSendToVendorRequest,
     normalizeVendorMappingRequest,
     normalizeWhatIsSoldFilters,
     previewWhatIsSoldCapacity,
     replacementSourceItems,
+    replenishmentGroupKey,
     sendWhatIsSoldToVendors,
 } from '../src/services/whatIsSold.service.js';
 import {
@@ -354,9 +362,16 @@ test('replacement lines use Vendor Product Code and never expose the internal Ta
     assert.equal(line.vendorProductCode, 'VENDOR-CODE-7');
     assert.equal(Object.hasOwn(line, 'tagId'), false);
     assert.equal(JSON.stringify(line).includes('INTERNAL-TAG-123'), false);
-    const groups = groupReplacementRows([row, { ...row, invoice_no: 'INV2', normalized_tag_id: 'TAG-2' }]);
+    /* Owner decision 18-Oct-2026: two pieces of one Vendor Product Code at one
+       showroom are one design, so one line of quantity 1. */
+    const second = { ...row, invoice_no: 'INV2', normalized_tag_id: 'TAG-2', tag_id: 'TAG-2' };
+    const groups = groupReplacementRows([second, row]);
     assert.equal(groups.length, 1);
-    assert.equal(groups[0].lines.length, 2);
+    assert.equal(groups[0].lines.length, 1);
+    assert.equal(groups[0].lines[0].quantity, 1);
+    assert.equal(groups[0].lines[0].sourceLineKey, line.sourceLineKey, 'the line is the earliest invoice, the representative');
+    assert.deepEqual(groups[0].designs[0].map((piece) => piece.invoice_no), ['INV1', 'INV2']);
+    assert.deepEqual(groups[0].pieces.map((piece) => piece.invoice_no), ['INV1', 'INV2']);
 });
 
 test('workbook helper preserves report sheets, detail rows, headers, and summary counts', () => {
@@ -401,7 +416,8 @@ test('workbook helper preserves report sheets, detail rows, headers, and summary
     ];
 
     const workbook = buildWhatIsSoldWorkbook({ filters, freshness, metadata, rows });
-    assert.deepEqual(workbook.SheetNames, ['Report info', 'Summary', 'Sold Pieces', 'By Showroom', 'By Vendor']);
+    /* A row is one design (owner decision 18-Oct-2026), as on the screen. */
+    assert.deepEqual(workbook.SheetNames, ['Report info', 'Summary', 'Sold Designs', 'By Showroom', 'By Vendor']);
 
     /* SEC-19: filters, generation time and sync freshness are on Report info. */
     const info = new Map(XLSX.utils.sheet_to_json(workbook.Sheets['Report info'], { header: 1, raw: true }));
@@ -418,7 +434,12 @@ test('workbook helper preserves report sheets, detail rows, headers, and summary
     assert.equal(info.get('Date basis'), 'Closed sale date 2026-07-18 to 2026-07-19');
     assert.equal(info.get('Exported rows'), '2');
 
-    const sold = XLSX.utils.sheet_to_json(workbook.Sheets['Sold Pieces'], { header: 1, raw: true });
+    const byShowroom = XLSX.utils.sheet_to_json(workbook.Sheets['By Showroom'], { header: 1, raw: true });
+    assert.equal(byShowroom[0][4], 'Designs');
+    assert.equal(XLSX.utils.sheet_to_json(workbook.Sheets['By Vendor'], { header: 1, raw: true })[0][3], 'Designs');
+    assert.equal(byShowroom[1][4], 1);
+
+    const sold = XLSX.utils.sheet_to_json(workbook.Sheets['Sold Designs'], { header: 1, raw: true });
     assert.equal(sold.length, 3);
     assert.equal(sold[1].length, sold[0].length);
     assert.equal(sold[2].length, sold[0].length);
@@ -719,7 +740,10 @@ test('send rejects a stale or concurrently changed portal mapping instead of sil
 });
 
 test('replacement timeout retry returns the committed batch before mutable eligibility, without new orders or notifications', async () => {
-    const harness = createSendHarness({ rows: [resolvedRow('TAG1'), resolvedRow('TAG2', { branchCode: 'BR2', branchId: 2 })] });
+    /* TAG1B is another piece of TAG1's design: one line, both pieces in the stored response. */
+    const harness = createSendHarness({ rows: [
+        resolvedRow('TAG1'), { ...resolvedRow('TAG1B'), vendor_tag_id: 'VC-TAG1' }, resolvedRow('TAG2', { branchCode: 'BR2', branchId: 2 }),
+    ] });
     const client = await harness.dependencies.connect();
     const baseQuery = client.query;
     const stored = new Map();
@@ -738,15 +762,18 @@ test('replacement timeout retry returns the committed batch before mutable eligi
     };
     Object.assign(harness.dependencies, { beginOrderRequestTx, finishOrderBatchRequestTx, lockCapacityTx });
     const actor = { account_type: 'admin', sub: 1, role: 'super_admin' };
-    const body = { requestKey: 'replacement-fixture-retry-1', items: [sendItem('TAG1'), sendItem('TAG2', 'BR2')], vendorInstructions: 'Make the same designs' };
+    const body = { requestKey: 'replacement-fixture-retry-1', items: [sendItem('TAG1'), sendItem('TAG1B'), sendItem('TAG2', 'BR2')], vendorInstructions: 'Make the same designs' };
     const first = await sendWhatIsSoldToVendors(body, actor, harness.dependencies);
     assert.equal(first.orders.length, 2);
+    assert.deepEqual(harness.calls.create.map((input) => input.lines.length), [1, 1]);
+    assert.deepEqual(first.items.map((item) => item.tagId), ['TAG1', 'TAG1B', 'TAG2']);
     assert.equal(harness.commands[1], 'SELECT PG_ADVISORY_XACT_LOCK(19860913,');
     harness.dependencies.getSyncFreshness = async () => { throw new Error('Retry must return before freshness or eligibility checks'); };
     const authorizedBranches = [];
     harness.dependencies.authorizeStockBranchTx = async (_client, branchId) => authorizedBranches.push(branchId);
     const repeated = await sendWhatIsSoldToVendors({ ...body, items: [...body.items].reverse() }, actor, harness.dependencies);
     assert.deepEqual(repeated.orders, JSON.parse(JSON.stringify(first.orders)));
+    assert.deepEqual(repeated.items, first.items);
     assert.equal(repeated.batchId, first.batchId);
     assert.equal(repeated.replayed, true);
     assert.equal(repeated.notificationFailures, null);
@@ -1237,4 +1264,463 @@ test('capacity preview is a replenishment-only POST that forwards piece details'
     assert.match(routes, /router\.post\('\/what-is-sold\/capacity-preview',\s*allowReplenishment,\s*whatIsSold\.capacityPreview\)/);
     assert.match(controller, /export const capacityPreview[\s\S]*previewWhatIsSoldCapacity\(req\.body, req\.user\)/);
     assert.match(controller, /if \(err\?\.details\) body\.details = err\.details;/);
+});
+
+/* ─── Unique vendor tag id (owner decisions 18-Oct-2026, O2-O5) ─────── */
+
+/* Another sold piece of the design (Vendor Product Code VC-<design>). */
+const sameDesign = (tagId, design, options = {}) => ({ ...resolvedRow(tagId, options), vendor_tag_id: `VC-${design}` });
+
+/* The real insertTransitions writes 32 columns a piece: read back the ones a
+   send decides, from the harness client. */
+const TRANSITION_COLUMNS = 32;
+const captureTransitions = async (harness) => {
+    delete harness.dependencies.insertTransitions;
+    const written = [];
+    const client = await harness.dependencies.connect();
+    const answer = client.query;
+    client.query = async (sql, params = []) => {
+        if (!/INSERT INTO sales\.replenishment_action_log/.test(String(sql))) return answer(sql, params);
+        await answer(sql, params);
+        for (let start = 0; start < params.length; start += TRANSITION_COLUMNS) {
+            const row = params.slice(start, start + TRANSITION_COLUMNS);
+            written.push({ branchCode: row[3], tagId: row[5], status: row[17], orderId: row[23], orderNo: row[24] });
+        }
+        return { rows: [], rowCount: params.length / TRANSITION_COLUMNS };
+    };
+    return written;
+};
+
+test('a list row carries every piece key of its design, its own first, and pieceCount for code only', () => {
+    const own = { saleDate: '2026-07-19', branchCode: 'BR1', invoiceNo: 'INV1', tagId: 'TAG1' };
+    const other = { saleDate: '2026-07-18', branchCode: 'BR1', invoiceNo: 'INV0', tagId: 'TAG0' };
+    const base = {
+        source_sale_date: '2026-07-19', branch_code: 'BR1', invoice_no: 'INV1', tag_id: 'TAG1',
+        workflow_status: 'pending', queue_status: 'ready', ready_to_send: true, piece_count: 2,
+    };
+    for (const pieceKeys of [[own, other], JSON.stringify([own, other])]) {
+        const row = mapWhatIsSoldRow({ ...base, piece_keys: pieceKeys });
+        assert.deepEqual(row.pieceKeys, [own, other]);
+        assert.equal(row.pieceCount, 2);
+        assert.deepEqual(row.sourceKey, row.pieceKeys[0], 'the row is its representative piece');
+        assert.equal(row.tagId, 'TAG1');
+    }
+    assert.deepEqual(mapWhatIsSoldRow({ ...base, piece_keys: [other, own] }).pieceKeys, [own, other],
+        'the row\'s own piece always comes first');
+    const single = mapWhatIsSoldRow(base);
+    assert.deepEqual(single.pieceKeys, [single.sourceKey]);
+    assert.equal(single.pieceCount, 1);
+});
+
+test('the list groups pieces in SQL after work_items: filters and status on the group, counts of groups, no LATERAL', () => {
+    const filters = {
+        from: '2026-07-18', to: '2026-07-19', category: null, branch: null,
+        vendor: null, q: 'RING', status: 'open', sortBy: 'vendor', page: 2, perPage: PAGINATION_PAGE_SIZE,
+    };
+    const query = buildWhatIsSoldRowsQuery(filters);
+    assert.match(query.text, /keyed_items AS \(/);
+    assert.match(query.text, /THEN CONCAT_WS\(CHR\(31\), 'piece'/, 'a piece with no vendor tag id is a row of its own');
+    assert.match(query.text, /'portal:' \|\| w\.portal_vendor_id::text/);
+    assert.match(query.text, /CONCAT_WS\(CHR\(31\), 'design', COALESCE\(w\.branch_id::text, 'code:' \|\| w\.branch_code\)/,
+        'a design is keyed on the branch an order is keyed on');
+    assert.match(query.text, /FROM vendors\.order_items order_line\s+WHERE order_line\.order_id = w\.vendor_order_id\s+AND order_line\.source_line_key = 'WIS-'/,
+        'an ordered piece knows whether it is its order\'s line');
+    assert.match(query.text, /ELSE 'sales:' \|\| UPPER\(BTRIM\(COALESCE\(w\.vendor_name, ''\)\)\)/);
+    assert.match(query.text, /UPPER\(BTRIM\(w\.vendor_tag_id\)\),\s+w\.workflow_status,\s+CASE WHEN w\.workflow_status = 'ordered' THEN COALESCE\(w\.vendor_order_id::text, ''\) ELSE '' END/);
+    assert.match(query.text, /WINDOW design_pieces AS \(\s+PARTITION BY k\.group_key COLLATE "C"\s+ORDER BY k\.ready_to_send DESC, k\.current_eligible DESC, k\.is_order_line DESC, k\.has_piece_photos DESC, k\.source_sale_date ASC,\s+k\.invoice_no COLLATE "C" ASC, k\.tag_id COLLATE "C" ASC, k\.normalized_tag_id COLLATE "C" ASC\s+ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING/);
+    assert.match(query.text, /FROM sales\.what_is_sold_photos piece_photo/);
+    assert.match(query.text, /BOOL_OR\(k\.matches_filters\) OVER design_pieces/, 'a group is kept when any of its pieces matches');
+    assert.match(query.text, /\)\) OVER design_pieces AS piece_keys/);
+    assert.match(query.text, /FROM ranked_items\s+WHERE group_rank = 1/);
+    assert.match(query.text, /FROM work_groups\s+WHERE group_matches_filters/);
+    assert.match(query.text, /\$7::text = 'attention' AND group_needs_attention/);
+    /* No self-join of the pieces: with the eligibility CTEs estimated at one
+       row, a join to a grouped copy ran as a nested loop, once per row. */
+    assert.doesNotMatch(query.text, /JOIN group_facts|GROUP BY \w+\.group_key/);
+    assert.doesNotMatch(query.text, /LATERAL/);
+    assert.match(query.text, /source_sale_date ASC, branch_code ASC, invoice_no ASC, normalized_tag_id ASC LIMIT \$8::int OFFSET \$9::int$/);
+    assert.deepEqual(query.params.slice(-2), [PAGINATION_PAGE_SIZE, PAGINATION_PAGE_SIZE]);
+
+    const metadata = buildWhatIsSoldMetadataQuery(filters).text;
+    assert.match(metadata, /FROM base_filtered WHERE queue_status = 'ready'\) AS ready_count/);
+    assert.match(metadata, /FROM base_filtered WHERE group_needs_attention\) AS attention_count/);
+    assert.match(metadata, /FROM status_filtered\) AS filtered_count/);
+    assert.doesNotMatch(metadata, /JSONB_AGG\(JSONB_BUILD_OBJECT/, 'the counts never build piece keys');
+
+    /* Before the photo migration the photo rule is skipped and the table is never named. */
+    assert.doesNotMatch(buildWhatIsSoldRowsQuery(filters, { photos: false }).text, /what_is_sold_photos/);
+    assert.doesNotMatch(buildWhatIsSoldMetadataQuery(filters, { photos: false }).text, /what_is_sold_photos/);
+});
+
+test('ready rows read every Ready group of the filters across pages, in the list order, up to the limit', () => {
+    const filters = {
+        from: '2026-07-18', to: '2026-07-19', category: 'pjws', branch: 'BR1',
+        vendor: 'Vendor A', q: 'RING', status: 'skipped', sortBy: 'showroom', page: 4, perPage: PAGINATION_PAGE_SIZE,
+    };
+    const query = buildWhatIsSoldReadyRowsQuery(filters);
+    assert.equal(READY_ROWS_LIMIT, 1000);
+    assert.deepEqual(query.params, ['2026-07-18', '2026-07-19', 'pjws', 'BR1', 'Vendor A', 'RING', 'all', 1000, null],
+        'status and page do not apply');
+    assert.match(query.text, /COUNT\(\*\) OVER \(\)::int AS ready_total\s+FROM base_filtered\s+WHERE ready_to_send\s+AND \(\$9::int IS NULL OR portal_vendor_id = \$9::int\)\s+ORDER BY/,
+        'one portal vendor\'s rows are kept before the count and the limit');
+    assert.match(query.text, /ORDER BY UPPER\(COALESCE\(showroom_name, branch_code\)\) ASC/, 'the list sort');
+    assert.match(query.text, /LIMIT \$8::int$/);
+    assert.doesNotMatch(query.text, /OFFSET/);
+    assert.equal(buildWhatIsSoldReadyRowsQuery({ ...filters, portalVendorId: 8 }).params[8], 8);
+
+    /* A row's "Send order" asks for one portal vendor's rows. */
+    assert.equal(normalizeReadyRowsPortalVendor(undefined), null);
+    assert.equal(normalizeReadyRowsPortalVendor(''), null);
+    assert.equal(normalizeReadyRowsPortalVendor(' 8 '), 8);
+    for (const bad of ['0', '-3', '1.5', 'abc', '8x', '99999999999999999999']) {
+        assert.throws(() => normalizeReadyRowsPortalVendor(bad), (err) => err.status === 400 && err.code === 'INVALID_FILTER', bad);
+    }
+});
+
+test('ready rows are a replenishment GET registered before the list', async () => {
+    const routes = await readFile(new URL('../src/routes/sales.routes.js', import.meta.url), 'utf8');
+    const controller = await readFile(new URL('../src/controllers/whatIsSold.controller.js', import.meta.url), 'utf8');
+    assert.match(routes, /router\.get \('\/what-is-sold\/ready-rows',\s*allowReplenishment,\s*whatIsSold\.readyRows\)/);
+    assert.ok(routes.indexOf("'/what-is-sold/ready-rows'") < routes.indexOf("'/what-is-sold',"));
+    assert.match(controller, /export const readyRows[\s\S]*?listWhatIsSoldReadyRows\(req\.query\)/);
+});
+
+test('a design is one showroom, recipient, vendor tag id and queue bucket; a piece with no vendor tag id is never grouped', () => {
+    const piece = (tagId, overrides = {}) => ({ ...sameDesign(tagId, 'D1'), ...overrides });
+    const keyOf = (row) => replenishmentGroupKey(row);
+    assert.equal(keyOf(piece('TAG1')), keyOf(piece('TAG2', { vendor_tag_id: ' vc-d1 ' })), 'the tag id is trimmed and upper-cased');
+    assert.notEqual(keyOf(piece('TAG1')), keyOf(piece('TAG2', { branch_code: 'BR2', branch_id: 2 })), 'each showroom is its own row');
+    assert.equal(keyOf(piece('TAG1')), keyOf(piece('TAG2', { branch_code: 'BR1X' })),
+        'two codes of one branch are one row, as they are one order');
+    assert.notEqual(keyOf(piece('TAG1')), keyOf(piece('TAG2', { branch_id: null })),
+        'a piece of an unmapped code is its own row: it cannot be sent with the mapped ones');
+    assert.equal(keyOf(piece('TAG1', { branch_id: null })), keyOf(piece('TAG2', { branch_id: null })));
+    assert.notEqual(keyOf(piece('TAG1')), keyOf(piece('TAG2', { portal_vendor_id: 8 })), 'each recipient is its own row');
+    assert.equal(
+        keyOf(piece('TAG1', { portal_vendor_id: null, vendor_name: 'Vendor A' })),
+        keyOf(piece('TAG2', { portal_vendor_id: null, vendor_name: ' VENDOR A ' })),
+        'an unresolved recipient is the sales vendor name',
+    );
+    assert.notEqual(keyOf(piece('TAG1')), keyOf(piece('TAG2', { workflow_status: 'skipped' })), 'pending and skipped are apart');
+    const ordered = (tagId, orderId) => piece(tagId, { workflow_status: 'ordered', vendor_order_id: orderId });
+    assert.equal(keyOf(ordered('TAG1', 91)), keyOf(ordered('TAG2', 91)), 'pieces of one portal order are one row');
+    assert.notEqual(keyOf(ordered('TAG1', 91)), keyOf(ordered('TAG2', 92)), 'each portal order is its own row');
+    assert.notEqual(keyOf(ordered('TAG1', 91)), keyOf(piece('TAG2')), 'an ordered piece and a pending piece are apart');
+
+    const blank = [piece('TAG1', { vendor_tag_id: null }), piece('TAG2', { vendor_tag_id: '  ' }), piece('TAG3', { vendor_tag_id: '' })];
+    assert.equal(groupWhatIsSoldDesigns(blank).length, 3);
+    assert.equal(groupWhatIsSoldDesigns([piece('TAG1'), piece('TAG2'), piece('TAG3')]).length, 1);
+});
+
+test('the representative is ready first, then with photos, then the earliest sale date, invoice and tag id', () => {
+    const piece = (tagId, saleDate, invoiceNo, extra = {}) => ({
+        ...sameDesign(tagId, 'D1'), source_sale_date: saleDate, source_sale_date_text: saleDate, invoice_no: invoiceNo, ...extra,
+    });
+    const pieces = [
+        piece('A', '2026-07-15', 'INV-1', { ready_to_send: false }),
+        piece('B', '2026-07-19', 'INV-2'),
+        piece('C', '2026-07-19', 'INV-3', { has_piece_photos: true }),
+        piece('D', '2026-07-19', 'INV-0'),
+        piece('E', '2026-07-17', 'INV-9'),
+        piece('F', '2026-07-19', 'INV-0'),
+    ];
+    const [design] = groupWhatIsSoldDesigns(pieces);
+    assert.deepEqual(design.pieces.map((row) => row.tag_id), ['C', 'E', 'D', 'F', 'B', 'A']);
+    assert.equal(design.representative.tag_id, 'C');
+    assert.equal(groupReplacementRows(pieces)[0].lines[0].sourceLineKey, buildReplacementLine(design.representative).sourceLineKey);
+});
+
+test('three pieces of one design at one showroom are one line of quantity 1, and all three go out in that order', async () => {
+    const rows = [sameDesign('TAG1', 'D1'), sameDesign('TAG2', 'D1'), sameDesign('TAG3', 'D1')];
+    const harness = createSendHarness({ rows });
+    const written = await captureTransitions(harness);
+    const result = await sendWhatIsSoldToVendors({
+        items: ['TAG3', 'TAG1', 'TAG2'].map((tag) => sendItem(tag)),
+        vendorInstructions: 'Make the same design',
+    }, capacityActor, harness.dependencies);
+
+    assert.equal(harness.calls.create.length, 1);
+    const [input] = harness.calls.create;
+    assert.equal(input.lines.length, 1);
+    assert.deepEqual([input.lines[0].quantity, input.lines[0].vendorProductCode], [1, 'VC-D1']);
+    assert.equal(input.lines[0].sourceLineKey, buildReplacementLine(rows[0]).sourceLineKey, 'the line is the representative');
+    assert.deepEqual([...input.sourceItems.values()].map((item) => item.tagId), ['TAG1']);
+    assert.deepEqual(written.map((row) => [row.tagId, row.status, row.orderId, row.orderNo]), [
+        ['TAG1', 'ordered', 1, 'VO-1'], ['TAG2', 'ordered', 1, 'VO-1'], ['TAG3', 'ordered', 1, 'VO-1'],
+    ], 'every duplicate leaves the queue with the same portal order');
+    assert.equal(result.updated, 3);
+    assert.equal(result.orders.length, 1);
+    assert.deepEqual(result.items.map((item) => item.tagId), ['TAG1', 'TAG2', 'TAG3'], 'the response lists every piece');
+});
+
+test('one design sold at two showrooms is one line in each showroom\'s own order', async () => {
+    const rows = [
+        sameDesign('TAG1', 'D1', { branchCode: 'BR1', branchId: 1 }),
+        sameDesign('TAG2', 'D1', { branchCode: 'BR2', branchId: 2 }),
+        sameDesign('TAG3', 'D1', { branchCode: 'BR2', branchId: 2 }),
+        sameDesign('TAG4', 'D4', { branchCode: 'BR2', branchId: 2 }),
+    ];
+    const harness = createSendHarness({ rows });
+    const written = await captureTransitions(harness);
+    await sendWhatIsSoldToVendors({
+        items: [sendItem('TAG1', 'BR1'), sendItem('TAG2', 'BR2'), sendItem('TAG3', 'BR2'), sendItem('TAG4', 'BR2')],
+        vendorInstructions: 'Make the same designs',
+    }, capacityActor, harness.dependencies);
+    assert.deepEqual(harness.calls.create.map((input) => [input.branchId, input.lines.map((line) => line.vendorProductCode)]),
+        [[1, ['VC-D1']], [2, ['VC-D1', 'VC-D4']]], 'one order per vendor and showroom, one line per design');
+    assert.deepEqual(written.map((row) => [row.branchCode, row.tagId, row.orderId]), [
+        ['BR1', 'TAG1', 1], ['BR2', 'TAG2', 2], ['BR2', 'TAG3', 2], ['BR2', 'TAG4', 2],
+    ]);
+});
+
+test('a ready design sends while a duplicate is blocked only by its own details; that duplicate goes with it', async () => {
+    const specBlocked = {
+        ...sameDesign('TAG1', 'D1', { ready: false }), net_weight: null,
+        block_reason_code: 'INVALID_PRODUCT_SPEC', block_reason: 'Net or gross weight is missing or invalid, or net exceeds gross.',
+    };
+    const ready = sameDesign('TAG2', 'D1');
+    const harness = createSendHarness({ rows: [specBlocked, ready] });
+    const written = await captureTransitions(harness);
+    await sendWhatIsSoldToVendors({ items: [sendItem('TAG1'), sendItem('TAG2')], vendorInstructions: 'Make the same design' },
+        capacityActor, harness.dependencies);
+    assert.equal(harness.calls.create.length, 1);
+    assert.deepEqual(harness.calls.create[0].lines.map((line) => line.sourceLineKey), [buildReplacementLine(ready).sourceLineKey],
+        'the ready piece is the line, though the blocked one has the earlier invoice');
+    assert.deepEqual(written.map((row) => [row.tagId, row.status, row.orderId]), [['TAG1', 'ordered', 1], ['TAG2', 'ordered', 1]]);
+});
+
+test('a design with no ready piece is refused naming its pieces; a duplicate blocked beyond its details refuses the send', async () => {
+    const noReady = [
+        { ...sameDesign('TAG1', 'D1', { ready: false }), block_reason_code: 'INVALID_DIAMOND_SPEC', block_reason: 'Diamond carat is missing or invalid.' },
+        { ...sameDesign('TAG2', 'D1', { ready: false }), block_reason_code: 'MISSING_PRODUCT_NAME', block_reason: 'Product name is missing.' },
+        sameDesign('TAG3', 'D3'),
+    ];
+    const harness = createSendHarness({ rows: noReady });
+    await assert.rejects(
+        () => sendWhatIsSoldToVendors({ items: ['TAG1', 'TAG2', 'TAG3'].map((tag) => sendItem(tag)), vendorInstructions: 'Same' },
+            capacityActor, harness.dependencies),
+        (err) => err.status === 409 && err.code === 'ORDER_BLOCKED'
+            && JSON.stringify(err.details.blockedItems.map((item) => [item.tagId, item.blockReasonCode]))
+                === JSON.stringify([['TAG1', 'INVALID_DIAMOND_SPEC'], ['TAG2', 'MISSING_PRODUCT_NAME']]),
+    );
+    assert.equal(harness.calls.create.length, 0);
+    assert.equal(harness.calls.insert, 0);
+    assert.equal(harness.calls.rejections.length, 0, 'a queue block is not a capacity rejection');
+
+    const unmapped = {
+        ...sameDesign('TAG2', 'D1', { ready: false, branchId: null }),
+        block_reason_code: 'MISSING_BRANCH_MAPPING', block_reason: 'The selling showroom is not mapped to a branch.',
+    };
+    const mixed = createSendHarness({ rows: [sameDesign('TAG1', 'D1'), unmapped] });
+    await assert.rejects(
+        () => sendWhatIsSoldToVendors({ items: [sendItem('TAG1'), sendItem('TAG2')], vendorInstructions: 'Same' },
+            capacityActor, mixed.dependencies),
+        (err) => err.code === 'ORDER_BLOCKED'
+            && err.details.blockedItems.length === 1 && err.details.blockedItems[0].tagId === 'TAG2',
+    );
+    assert.equal(mixed.calls.create.length, 0);
+});
+
+test('every other check still covers every piece of a design', async () => {
+    const stale = createSendHarness({ rows: [sameDesign('TAG1', 'D1')] });
+    await assert.rejects(
+        () => sendWhatIsSoldToVendors({ items: [sendItem('TAG1'), sendItem('TAG2')], vendorInstructions: 'Same' }, capacityActor, stale.dependencies),
+        (err) => err.code === 'STALE_ITEMS' && err.staleKeys.map((key) => key.tagId).join() === 'TAG2',
+    );
+    const actioned = { ...sameDesign('TAG2', 'D1', { workflowStatus: 'skipped' }), queue_status: 'skipped' };
+    const done = createSendHarness({ rows: [sameDesign('TAG1', 'D1'), actioned] });
+    await assert.rejects(
+        () => sendWhatIsSoldToVendors({ items: [sendItem('TAG1'), sendItem('TAG2')], vendorInstructions: 'Same' }, capacityActor, done.dependencies),
+        (err) => err.code === 'INVALID_TRANSITION' && err.items.map((item) => item.tagId).join() === 'TAG2',
+    );
+    const remapped = createSendHarness({ rows: [sameDesign('TAG1', 'D1'), sameDesign('TAG2', 'D1')] });
+    await assert.rejects(
+        () => sendWhatIsSoldToVendors({ items: [sendItem('TAG1'), sendItem('TAG2', 'BR1', 'INV-TAG2', 8)], vendorInstructions: 'Same' },
+            capacityActor, remapped.dependencies),
+        (err) => err.code === 'VENDOR_MAPPING_CHANGED' && err.items.map((item) => item.tagId).join() === 'TAG2',
+    );
+    for (const harness of [stale, done, remapped]) assert.equal(harness.calls.create.length, 0);
+});
+
+test('a request may name 2000 pieces; an order still holds at most 500 designs', async () => {
+    const many = (count) => Array.from({ length: count }, (_, index) => sendItem(`TAG${index}`));
+    assert.equal(MAX_REQUEST_PIECES, 2000);
+    assert.equal(MAX_ORDER_LINES, 500);
+    assert.equal(normalizeSendToVendorRequest({ items: many(2000), vendorInstructions: 'Same' }, fixedNow).items.length, 2000);
+    assert.equal(normalizeCapacityPreviewRequest({ items: many(2000) }, fixedNow).items.length, 2000);
+    assert.equal(normalizeActionRequest({ action: 'pending', items: many(2000) }, fixedNow).items.length, 2000);
+    const tooMany = (err) => err.status === 400 && err.code === 'TOO_MANY_ITEMS';
+    assert.throws(() => normalizeSendToVendorRequest({ items: many(2001), vendorInstructions: 'Same' }, fixedNow), tooMany);
+    assert.throws(() => normalizeCapacityPreviewRequest({ items: many(2001) }, fixedNow), tooMany);
+    assert.throws(() => normalizeActionRequest({ action: 'pending', items: many(2001) }, fixedNow), tooMany);
+
+    /* 500 designs of two pieces each: one order of 500 lines, 1000 pieces ordered. */
+    const pairs = Array.from({ length: 500 }, (_, index) => [sameDesign(`A${index}`, `D${index}`), sameDesign(`B${index}`, `D${index}`)]).flat();
+    const full = createSendHarness({ rows: pairs });
+    const sent = await sendWhatIsSoldToVendors({ items: pairs.map((row) => sendItem(row.tag_id)), vendorInstructions: 'Same' },
+        capacityActor, full.dependencies);
+    assert.deepEqual(full.calls.create.map((input) => input.lines.length), [500]);
+    assert.equal(sent.items.length, 1000);
+
+    const designs = Array.from({ length: 501 }, (_, index) => sameDesign(`T${index}`, `D${index}`));
+    const over = createSendHarness({ rows: designs });
+    await assert.rejects(
+        () => sendWhatIsSoldToVendors({ items: designs.map((row) => sendItem(row.tag_id)), vendorInstructions: 'Same' },
+            capacityActor, over.dependencies),
+        (err) => err.status === 400 && err.code === 'TOO_MANY_ORDER_LINES' && /at most 500 designs/.test(err.message),
+    );
+    assert.equal(over.calls.create.length, 0);
+    assert.equal(over.calls.rejections.length, 0, 'a request that is too large is not a capacity rejection');
+    assert.ok(over.commands.includes('ROLLBACK'));
+
+    const { result } = await previewRun({ rows: designs, items: designs.map((row) => sendItem(row.tag_id)), reads: () => undefined });
+    assert.equal(result.ready, false);
+    assert.equal(result.items.length, 501);
+    assert.ok(result.items.every((item) => item.code === 'TOO_MANY_ORDER_LINES' && !item.ready));
+});
+
+test('the preview stages one line per design and every duplicate repeats its representative\'s answer', async () => {
+    const blocked = (tagId, design, code, message, options = {}) => ({
+        ...sameDesign(tagId, design, { ready: false, ...options }), block_reason_code: code, block_reason: message,
+    });
+    const rows = [
+        sameDesign('TAG1', 'D1'), sameDesign('TAG2', 'D1'),
+        blocked('TAG3', 'D1', 'INVALID_PRODUCT_SPEC', 'Net or gross weight is missing or invalid, or net exceeds gross.'),
+        sameDesign('TAG4', 'D4'),
+        blocked('TAG5', 'D4', 'MISSING_BRANCH_MAPPING', 'The selling showroom is not mapped to a branch.', { branchId: null }),
+        blocked('TAG6', 'D6', 'INVALID_DIAMOND_SPEC', 'Diamond carat is missing or invalid.'),
+        blocked('TAG7', 'D6', 'MISSING_PRODUCT_NAME', 'Product name is missing.'),
+    ];
+    const items = rows.map((row) => sendItem(row.tag_id));
+    const reads = capacityReads({ mappedCodes: [{ vendorId: 7, code: 'VC-D1' }, { vendorId: 7, code: 'VC-D4' }] });
+    const { result } = await previewRun({ rows, items, reads });
+    const byTag = new Map(result.items.map((item) => [item.tagId, item]));
+    assert.deepEqual(result.items.map((item) => item.tagId), ['TAG1', 'TAG2', 'TAG3', 'TAG4', 'TAG5', 'TAG6', 'TAG7'],
+        'one entry per requested piece');
+    for (const tag of ['TAG1', 'TAG2', 'TAG3']) {
+        const item = byTag.get(tag);
+        assert.deepEqual([item.ready, item.code, item.normCode], [true, null, null], tag);
+        assert.deepEqual([item.norm, item.stock, item.commitments, item.requested, item.allowance], [10, 7, 1, 2, 2],
+            `${tag}: one piece per design is requested (D1 and D4), never one per sold piece`);
+    }
+    assert.deepEqual([byTag.get('TAG4').ready, byTag.get('TAG4').requested], [true, 2]);
+    assert.deepEqual([byTag.get('TAG5').ready, byTag.get('TAG5').code], [false, 'MISSING_BRANCH_MAPPING'],
+        'a duplicate the send would refuse on its own says so');
+    for (const tag of ['TAG6', 'TAG7']) {
+        assert.deepEqual([byTag.get(tag).ready, byTag.get(tag).code, byTag.get(tag).message],
+            [false, 'INVALID_DIAMOND_SPEC', 'Diamond carat is missing or invalid.'], `${tag} repeats its representative TAG6`);
+    }
+    assert.deepEqual(result.summary, { pieces: 7, ready: 4, blocked: 3 });
+    assert.equal(result.ready, false);
+});
+
+/* ─── Review fixes (19-Oct-2026) ───────────────────────────────────── */
+
+test('the representative is still eligible before it is its order\'s line, and its order\'s line before it has photos', () => {
+    const piece = (tagId, extra) => ({
+        ...sameDesign(tagId, 'D1', { workflowStatus: 'ordered', ready: false }), vendor_order_id: 503, ...extra,
+    });
+    const pieces = [
+        piece('A', { current_eligible: false, is_order_line: true, has_piece_photos: true }),
+        piece('B', { current_eligible: true, is_order_line: false, has_piece_photos: true }),
+        piece('C', { current_eligible: true, is_order_line: true, has_piece_photos: false }),
+    ];
+    const [design] = groupWhatIsSoldDesigns(pieces);
+    assert.deepEqual(design.pieces.map((row) => row.tag_id), ['C', 'B', 'A'],
+        'a returned piece never represents its design; the line piece keeps the row after a send');
+});
+
+test('two codes of one branch send as one order with one line per design; an unmapped piece is its own row', async () => {
+    const rows = [
+        sameDesign('TAG1', 'D1', { branchCode: 'AAA', branchId: 1 }),
+        sameDesign('TAG2', 'D1', { branchCode: 'AAX', branchId: 1 }),
+    ];
+    const harness = createSendHarness({ rows });
+    await sendWhatIsSoldToVendors({
+        items: [sendItem('TAG1', 'AAA'), sendItem('TAG2', 'AAX')], vendorInstructions: 'Same',
+    }, capacityActor, harness.dependencies);
+    assert.deepEqual(harness.calls.create.map((input) => [input.branchId, input.lines.map((line) => line.vendorProductCode)]),
+        [[1, ['VC-D1']]], 'never two lines of one tag in one order');
+
+    const unmapped = { ...sameDesign('TAG3', 'D1', { branchCode: 'AAA', branchId: null, ready: false }), block_reason_code: 'MISSING_BRANCH_MAPPING' };
+    assert.equal(groupWhatIsSoldDesigns([rows[0], unmapped]).length, 2,
+        'the Ready row does not hide a piece its send would refuse');
+});
+
+/* applyWhatIsSoldActions with every read stubbed. `eligible` are the
+   findEligibleItems rows, `resolved` the findResolvedWorkItems rows (an
+   eligible piece and a returned piece's retained snapshot alike). */
+const actionHarness = ({ eligible, resolved }) => {
+    const calls = { retired: null, inserted: null, commands: [] };
+    const client = {
+        query: async (sql) => { calls.commands.push(String(sql).trim().split(/\s+/)[0].toUpperCase()); return { rows: [], rowCount: 0 }; },
+        release: () => {},
+    };
+    return {
+        calls,
+        dependencies: {
+            ensureSchema: async () => {},
+            connect: async () => client,
+            getSyncFreshness: async () => ({ ready: true }),
+            lockSalesTransactionsForDecision: async () => {},
+            lockRequestedItems: async () => {},
+            lockCurrentActions: async () => {},
+            findEligibleItems: async () => eligible,
+            findResolvedWorkItems: async () => resolved,
+            retireCurrentRows: async (_client, items) => { calls.retired = items; },
+            insertTransitions: async (_client, rows) => { calls.inserted = rows; return { rowCount: rows.length }; },
+            createBatchId: () => '22222222-2222-4222-8222-222222222222',
+        },
+    };
+};
+const actionItem = (tagId, invoiceNo = `INV-${tagId}`) => ({ saleDate: '2026-07-19', branchCode: 'BR1', invoiceNo, tagId });
+
+test('reopen of a rejected design leaves a returned piece as it is and reopens the others', async () => {
+    const ordered = (tagId, eligible) => ({
+        ...sameDesign(tagId, 'RT-1', { workflowStatus: 'ordered', ready: false }),
+        vendor_order_id: 503, portal_order_status: 'rejected_by_vendor', current_eligible: eligible,
+    });
+    const returned = ordered('S3A', false);
+    const stillSold = ordered('S3B', true);
+    const harness = actionHarness({ eligible: [stillSold], resolved: [returned, stillSold] });
+    const result = await applyWhatIsSoldActions({ action: 'pending', items: [actionItem('S3A'), actionItem('S3B')] },
+        capacityActor, harness.dependencies);
+    assert.deepEqual(result.items.map((item) => item.tagId), ['S3B']);
+    assert.equal(result.updated, 1);
+    assert.deepEqual(result.unchanged.map((item) => [item.tagId, item.code]), [['S3A', 'NO_LONGER_ELIGIBLE']]);
+    assert.deepEqual(harness.calls.inserted.map((row) => row.tag_id), ['S3B'], 'the returned piece is never reopened');
+    assert.deepEqual(harness.calls.retired.map((item) => item.tagId), ['S3B'], 'the returned piece keeps its snapshot');
+    assert.ok(harness.calls.commands.includes('COMMIT'));
+
+    /* Only returned pieces, or a returned piece of another design: as before. */
+    const alone = actionHarness({ eligible: [], resolved: [returned] });
+    await assert.rejects(() => applyWhatIsSoldActions({ action: 'pending', items: [actionItem('S3A')] }, capacityActor, alone.dependencies),
+        (err) => err.status === 409 && err.code === 'STALE_ITEMS' && err.staleKeys.map((key) => key.tagId).join() === 'S3A');
+    const otherDesign = { ...returned, vendor_tag_id: 'VC-OTHER' };
+    const mixed = actionHarness({ eligible: [stillSold], resolved: [otherDesign, stillSold] });
+    await assert.rejects(() => applyWhatIsSoldActions({ action: 'pending', items: [actionItem('S3A'), actionItem('S3B')] },
+        capacityActor, mixed.dependencies), (err) => err.code === 'STALE_ITEMS');
+    const gone = actionHarness({ eligible: [stillSold], resolved: [stillSold] });
+    await assert.rejects(() => applyWhatIsSoldActions({ action: 'pending', items: [actionItem('S3A'), actionItem('S3B')] },
+        capacityActor, gone.dependencies), (err) => err.code === 'STALE_ITEMS', 'a piece the list no longer has is still stale');
+    for (const harnessCase of [alone, mixed, gone]) assert.equal(harnessCase.calls.inserted, null);
+});
+
+test('a skip checks one recipient: two spellings of one portal vendor are one row, two vendors are refused', async () => {
+    const piece = (tagId, vendorName, vendorId) => ({ ...sameDesign(tagId, 'SK-9', { vendorId }), vendor_name: vendorName });
+    const spellings = [piece('S2A', 'S.K. Jewellers', 8), piece('S2B', 'SK  JEWELLERS', 8)];
+    const skip = (harness) => applyWhatIsSoldActions({ action: 'skipped', reason: 'Covered', items: [actionItem('S2A'), actionItem('S2B')] },
+        capacityActor, harness.dependencies);
+    const ok = actionHarness({ eligible: spellings, resolved: spellings });
+    const result = await skip(ok);
+    assert.deepEqual([result.updated, result.unchanged], [2, []]);
+
+    const twoVendors = [piece('S2A', 'Vendor A', 7), piece('S2B', 'Vendor B', 8)];
+    await assert.rejects(() => skip(actionHarness({ eligible: twoVendors, resolved: twoVendors })),
+        (err) => err.status === 400 && err.code === 'MIXED_VENDOR_BULK');
+    const unresolved = [piece('S2A', 'Vendor A', null), piece('S2B', ' vendor a ', null)];
+    assert.equal((await skip(actionHarness({ eligible: unresolved, resolved: unresolved }))).updated, 2,
+        'an unresolved recipient is its sales vendor name, trimmed and upper-cased');
+    const unnamed = [piece('S2A', '', null), piece('S2B', '', null)];
+    await assert.rejects(() => skip(actionHarness({ eligible: unnamed, resolved: unnamed })), (err) => err.code === 'MIXED_VENDOR_BULK');
 });

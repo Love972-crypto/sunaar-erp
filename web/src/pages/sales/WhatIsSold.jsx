@@ -124,10 +124,76 @@ const toSourceItem = (row) => ({
   tagId: row.sourceKey?.tagId || row.tagId
 });
 
-const toSendItem = (row) => ({
-  ...toSourceItem(row),
+/* A row is one design: the pieces of one showroom and recipient with the same
+   vendor tag id (owner, 18-Oct-2026). pieceKeys names every piece, the row's
+   own first. Only the row's own piece is ever shown; every piece goes to the
+   server, which makes one line of quantity 1 per design. A row without
+   pieceKeys is its own only piece. */
+const rowPieces = (row) => Array.isArray(row?.pieceKeys) && row.pieceKeys.length ?
+row.pieceKeys :
+[toSourceItem(row)];
+
+const rowId = (row) => sourceId(rowPieces(row)[0]);
+
+const pieceItemsOf = (rows, toItem) => {
+  const seen = new Set();
+  return rows.flatMap((row) => rowPieces(row).map((piece) => toItem(piece, row))).filter((item) => {
+    const id = sourceId(item);
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+};
+
+const sourceItemsOf = (rows) => pieceItemsOf(rows, (piece) => toSourceItem(piece));
+
+const sendItemsOf = (rows) => pieceItemsOf(rows, (piece, row) => ({
+  ...toSourceItem(piece),
   expectedPortalVendorId: Number(row.portalVendorId)
-});
+}));
+
+/* The design each piece of a server reply belongs to. */
+const rowsByPiece = (rows) => {
+  const map = new Map();
+  rows.forEach((row) => rowPieces(row).forEach((piece) => map.set(sourceId(piece), row)));
+  return map;
+};
+
+/* Reply items folded to one entry per design, in reply order. */
+const itemsByDesign = (items, rowByPiece) => {
+  const entries = new Map();
+  items.forEach((item) => {
+    const row = rowByPiece.get(sourceId(item));
+    const key = row ? rowId(row) : sourceId(item);
+    if (!entries.has(key)) entries.set(key, { key, row, items: [] });
+    entries.get(key).items.push(item);
+  });
+  return [...entries.values()];
+};
+
+/* What a saved send keeps of each row: enough to show the drawer again, so
+   a send of many designs still fits browser storage. */
+const SAVED_ROW_FIELDS = ['sourceKey', 'pieceKeys', 'saleDate', 'branchCode', 'invoiceNo', 'tagId',
+'showroomName', 'category', 'categoryLabel', 'productName', 'vendorName', 'vendorTagId', 'vendorProductCode',
+'diamondCarat', 'portalVendorId', 'portalVendorName', 'queueStatus', 'readyToSend', 'currentEligible'];
+
+const savedRow = (row) => Object.fromEntries(SAVED_ROW_FIELDS.filter((key) => row?.[key] !== undefined).map((key) => [key, row[key]]));
+
+/* The server takes at most 2000 pieces per request (MAX_REQUEST_PIECES in
+   whatIsSold.service.js). Staff never see piece counts, so the limit is told
+   in designs. */
+const MAX_REQUEST_PIECES = 2000;
+const TOO_MANY_DESIGNS_TEXT = 'Too many designs in one send. Send fewer, for example one vendor at a time.';
+const tooManyPieces = (rows) => sendItemsOf(rows).length > MAX_REQUEST_PIECES;
+
+/* The selected designs whose pieces include any of these pieces. */
+const withoutPieces = (selection, pieceIds) => {
+  const next = new Map();
+  selection.forEach((row, id) => {
+    if (!rowPieces(row).some((piece) => pieceIds.has(sourceId(piece)))) next.set(id, row);
+  });
+  return next.size === selection.size ? selection : next;
+};
 
 const formatDate = (value) => {
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value || ''));
@@ -250,7 +316,7 @@ map((value) => String(value ?? '').trim().toUpperCase()).
 join('::');
 
 const actionLabel = (action, count) => {
-  if (action === 'skipped') return count > 1 ? `Skip ${count} Pieces` : 'Skip Replacement';
+  if (action === 'skipped') return count > 1 ? `Skip ${count} Designs` : 'Skip Replacement';
   return 'Reopen Replacement';
 };
 
@@ -270,23 +336,26 @@ typeof value.ready === 'boolean' &&
 Array.isArray(value.items) &&
 value.items.length > 0;
 
-const pieceLabel = (item, rowsById) => {
-  const row = rowsById.get(sourceId(item));
+/* A design is named by its own piece, never by its other pieces. */
+const designLabel = (row, item) => {
   const code = row ? vendorProductCode(row) : '';
-  return `${row?.productName || 'Sold piece'}${code ? ` (${code})` : ''} · Internal tag ${item?.tagId || row?.tagId || '-'} · Invoice ${item?.invoiceNo || row?.invoiceNo || '-'}`;
+  return `${row?.productName || 'Sold piece'}${code ? ` (${code})` : ''} · Internal tag ${row?.tagId || item?.tagId || '-'} · Invoice ${row?.invoiceNo || item?.invoiceNo || '-'}`;
 };
 
 /* Diamond is ordered by carat, PJWS and gold by net weight (owner, 4-Oct-2026),
    so that measure comes first wherever a piece is described. */
 const measuredByCarat = (piece) => (piece?.category ? piece.category === 'diamond-jewellery' : piece?.diamondCarat != null);
 
-const pieceMeasures = (piece) => {
-  const net = { label: 'Net', value: formatMeasurement(piece.netWeight, 'g') };
-  const gross = { label: 'Gross', value: formatMeasurement(piece.grossWeight, 'g') };
-  const carat = { label: 'Diamond', value: formatMeasurement(piece.diamondCarat, 'ct') };
-  if (measuredByCarat(piece)) return [carat, net, gross];
-  return piece.diamondCarat != null ? [net, gross, carat] : [net, gross];
-};
+/* What the vendor reads on a line. Gross and net weight never reach the vendor
+   on a What Is Sold order (owner, 18-Oct-2026); the diamond carat does, as the
+   vendor's order shows it whenever the line has a carat above 0. */
+const vendorLineSpecs = (line) => [
+{ label: 'Qty', value: line.quantity },
+/* Its own row, so a long category never breaks into lines beside the carat. */
+{ label: 'Category', value: line.categoryLabel, wide: true },
+...(measuredByCarat(line) || Number(line.diamondCarat) > 0 ?
+[{ label: 'Diamond', value: formatMeasurement(line.diamondCarat, 'ct') }] :
+[])];
 
 const pieceMeasureFields = (row) => {
   const net = {
@@ -340,10 +409,10 @@ const NormFacts = ({ check, checking }) => {
 /* The check shown before Send. The norm never blocks a What Is Sold order, so
    it only looks for pieces the send would refuse (the queue changed, details
    are missing). Those open in a dialog, so the drawer stays one line long. */
-const SendCheckNotice = ({ preview, rowsById, onRetry, retryDisabled }) => {
+const SendCheckNotice = ({ preview, rowByPiece, onRetry, retryDisabled, onLeaveOut }) => {
   const [showIssues, setShowIssues] = useState(false);
   if (preview.status === 'idle' || preview.status === 'loading') {
-    return <p className="wis-send-check" role="status" aria-live="polite">Checking the pieces…</p>;
+    return <p className="wis-send-check" role="status" aria-live="polite">Checking the designs…</p>;
   }
   if (preview.status === 'ready') {
     return (
@@ -353,23 +422,36 @@ const SendCheckNotice = ({ preview, rowsById, onRetry, retryDisabled }) => {
 
   }
   if (preview.status === 'blocked') {
-    const issues = preview.result.items.filter((item) => !item.ready);
-    const total = preview.result.items.length;
+    /* Counted by design: every piece of a design carries its design's answer. */
+    const designs = itemsByDesign(preview.result.items, rowByPiece);
+    const issues = designs.flatMap((entry) => {
+      const refused = entry.items.find((item) => !item.ready);
+      return refused ? [{ ...entry, refused }] : [];
+    });
+    const total = designs.length;
+    /* A design that left the queue, changed recipient or is blocked stops the
+       whole send; leaving it out sends the rest (it stays in the queue). */
+    const leaveOutIds = issues.filter((entry) => entry.row).map((entry) => entry.key);
     return (
       <>
         <div className="wis-send-check wis-send-check--error" role="alert">
-          <span>{issues.length} of {total} piece{total === 1 ? '' : 's'} cannot be sent.</span>
-          <Button label="See why" variant="secondary" size="sm" onClick={() => setShowIssues(true)} />
+          <span>{issues.length} of {total} design{total === 1 ? '' : 's'} cannot be sent.</span>
+          <span className="wis-send-check__actions">
+            {leaveOutIds.length > 0 &&
+            <Button label="Leave these out" variant="secondary" size="sm" onClick={() => onLeaveOut(leaveOutIds)} disabled={retryDisabled} />
+            }
+            <Button label="See why" variant="secondary" size="sm" onClick={() => setShowIssues(true)} />
+          </span>
         </div>
         <ConfirmDialog
           open={showIssues}
-          title={`${issues.length} piece${issues.length === 1 ? '' : 's'} cannot be sent`}
+          title={`${issues.length} design${issues.length === 1 ? '' : 's'} cannot be sent`}
           message={
           <ul className="wis-issue-list">
-              {issues.map((item) =>
-            <li key={sourceId(item)}>
-                  <strong>{pieceLabel(item, rowsById)}</strong>
-                  <span>{item.message || 'This piece is not ready to send.'}</span>
+              {issues.map((entry) =>
+            <li key={entry.key}>
+                  <strong>{designLabel(entry.row, entry.refused)}</strong>
+                  <span>{entry.refused.message || 'This design is not ready to send.'}</span>
                 </li>
             )}
             </ul>
@@ -414,7 +496,18 @@ export const WhatIsSold = () => {
   const [sortBy, setSortBy] = useState('vendor');
   const [page, setPage] = useState(1);
   const perPage = PAGINATION_PAGE_SIZE;
-  const [selected, setSelected] = useState(() => new Set());
+  /* Selected designs by row id, with the row itself: a selection spans pages
+     (owner, 18-Oct-2026: a vendor's designs go together), so a selected row
+     need not be on screen. */
+  const [selected, setSelected] = useState(() => new Map());
+  /* The last "Select all ready": which rows it chose and whether the server cut the list. */
+  const [allReady, setAllReady] = useState(null);
+  const [allReadyLoading, setAllReadyLoading] = useState(false);
+  const allReadyRequestRef = useRef(0);
+  const [vendorSendRowId, setVendorSendRowId] = useState(null);
+  const vendorSendRequestRef = useRef(0);
+  /* The latest re-check of selected designs on other pages. */
+  const selectionCheckRef = useRef(0);
   const [exporting, setExporting] = useState(false);
 
   const [actionDrawer, setActionDrawer] = useState(null);
@@ -448,10 +541,14 @@ export const WhatIsSold = () => {
 
   const runCapacityPreview = useCallback(async (items) => {
     const requestId = ++previewRequestRef.current;
+    if (tooManyPieces(items)) {
+      setCapacityPreview({ status: 'refused', code: 'TOO_MANY_ITEMS', message: TOO_MANY_DESIGNS_TEXT });
+      return;
+    }
     setCapacityPreview({ status: 'loading' });
     try {
       /* Dry run of the send. The server always rolls it back. */
-      const result = await salesApi.whatIsSoldCapacityPreview({ items: items.map(toSendItem) });
+      const result = await salesApi.whatIsSoldCapacityPreview({ items: sendItemsOf(items) });
       if (requestId !== previewRequestRef.current) return;
       if (!isCapacityPreviewResult(result)) {
         setCapacityPreview({ status: 'unavailable', message: 'The capacity check returned no piece decisions.' });
@@ -463,10 +560,11 @@ export const WhatIsSold = () => {
       const httpStatus = error?.response?.status;
       /* A 4xx is the server's answer (sync not ready, access, input); anything else is an outage. */
       const refused = httpStatus >= 400 && httpStatus < 500 && ![408, 429].includes(httpStatus);
+      const code = error?.response?.data?.code || null;
       setCapacityPreview({
         status: refused ? 'refused' : 'unavailable',
-        code: error?.response?.data?.code || null,
-        message: getApiErrorMessage(error, 'The capacity check did not respond.')
+        code,
+        message: code === 'TOO_MANY_ITEMS' ? TOO_MANY_DESIGNS_TEXT : getApiErrorMessage(error, 'The capacity check did not respond.')
       });
     }
   }, []);
@@ -492,15 +590,22 @@ export const WhatIsSold = () => {
   const sendAwaitsCapacity = actionDrawer?.action === 'send' && !pendingSend && !sendResult &&
   ['idle', 'loading', 'blocked', 'refused'].includes(capacityPreview.status);
 
-  const drawerRowsById = useMemo(
-    () => new Map((actionDrawer?.items || []).map((row) => [sourceId(row), row])),
+  const drawerRowByPiece = useMemo(
+    () => rowsByPiece(actionDrawer?.items || []),
     [actionDrawer]
   );
 
-  const capacityByPiece = useMemo(
-    () => new Map((capacityPreview.result?.items || []).map((item) => [sourceId(item), item])),
-    [capacityPreview]
-  );
+  /* One check per design, under the row's own key: its own piece's figures,
+     ready only when every piece of it is. */
+  const capacityByDesign = useMemo(() => {
+    const byPiece = new Map((capacityPreview.result?.items || []).map((item) => [sourceId(item), item]));
+    const checks = new Map();
+    (actionDrawer?.items || []).forEach((row) => {
+      const found = rowPieces(row).map((piece) => byPiece.get(sourceId(piece))).filter(Boolean);
+      if (found.length) checks.set(rowId(row), { ...found[0], ready: found.every((item) => item.ready) });
+    });
+    return checks;
+  }, [capacityPreview, actionDrawer]);
 
   /* The opened piece. Only it mounts its photos, so a page of rows reads
      no photos until one is opened (RecordList keeps every row body). */
@@ -523,13 +628,25 @@ export const WhatIsSold = () => {
 
   useEffect(() => {
     setPage(1);
-    setSelected(new Set());
+    setSelected(new Map());
+    /* A ready list still loading belongs to the old filters. */
+    allReadyRequestRef.current += 1;
+    vendorSendRequestRef.current += 1;
+    selectionCheckRef.current += 1;
+    setAllReady(null);
+    setAllReadyLoading(false);
+    setVendorSendRowId(null);
   }, [from, to, category, branch, vendor, status, debouncedSearch, sortBy]);
 
   const queryArgs = useMemo(() => ({
     from, to, category, branch, vendor, status,
     q: debouncedSearch, page, perPage, sortBy
   }), [from, to, category, branch, vendor, status, debouncedSearch, page, perPage, sortBy]);
+
+  /* The ready list reads the list's filters on every page; status and page do not apply. */
+  const readyRowsArgs = useMemo(() => ({
+    from, to, category, branch, vendor, q: debouncedSearch, sortBy
+  }), [from, to, category, branch, vendor, debouncedSearch, sortBy]);
 
   const listQuery = useApiQuery(
     ['sales', 'what-is-sold', queryArgs],
@@ -558,22 +675,107 @@ export const WhatIsSold = () => {
     const validPage = Math.min(responsePage, lastPage);
     if (page !== validPage) {
       setPage(validPage);
-      setSelected(new Set());
+      setSelected(new Map());
     }
   }, [data, listQuery.isFetching, page, pagination.page, pagination.pages]);
 
+  /* A selected design on the page just loaded takes that row as it now is
+     (found by any of its pieces), and leaves the selection once it is no
+     longer ready. Selected designs on other pages stay: the send checks them. */
   useEffect(() => {
     setSelected((current) => {
-      const available = new Set(rows.map(sourceId));
-      const next = new Set([...current].filter((id) => available.has(id)));
-      return next.size === current.size ? current : next;
+      if (current.size === 0) return current;
+      const pageRowByPiece = rowsByPiece(rows);
+      let changed = false;
+      /* Rebuilt in the same order, so the drawer keeps the order of selection. */
+      const next = new Map();
+      current.forEach((stored, id) => {
+        const fresh = rowPieces(stored).map((piece) => pageRowByPiece.get(sourceId(piece))).find(Boolean);
+        if (!fresh || fresh === stored) {
+          if (!next.has(id)) next.set(id, stored);
+          return;
+        }
+        changed = true;
+        if (isReadyRow(fresh) && !next.has(rowId(fresh))) next.set(rowId(fresh), fresh);
+      });
+      return changed ? next : current;
     });
   }, [rows]);
 
-  const selectedRows = useMemo(() => {
-    const ids = selected;
-    return rows.filter((row) => ids.has(sourceId(row)));
-  }, [rows, selected]);
+  const selectedRows = useMemo(() => [...selected.values()], [selected]);
+
+  /* What a reply that arrives later must see: the selection, the page's rows
+     and whether a drawer is open now. */
+  const selectedRef = useRef(selected);
+  const rowsRef = useRef(rows);
+  const drawerOpenRef = useRef(false);
+  useEffect(() => {selectedRef.current = selected;}, [selected]);
+  useEffect(() => {rowsRef.current = rows;}, [rows]);
+  useEffect(() => {
+    drawerOpenRef.current = Boolean(actionDrawer || mappingRow || historyRow);
+  }, [actionDrawer, mappingRow, historyRow]);
+
+  /* A row's Send order still reading its vendor's designs gives way to
+     whatever the user opens next. */
+  const cancelVendorLoad = () => {
+    vendorSendRequestRef.current += 1;
+    setVendorSendRowId(null);
+  };
+
+  /* Selected designs on other pages are copies from when they were selected.
+     On every list refresh they are read again from the ready list (matched by
+     any of their pieces), so a design that left the queue elsewhere drops out
+     of the selection instead of stopping the whole send. */
+  const recheckSelection = async () => {
+    const current = selectedRef.current;
+    if (!current.size) return;
+    const onPage = rowsByPiece(rowsRef.current);
+    if ([...current.values()].every((row) => rowPieces(row).some((piece) => onPage.has(sourceId(piece))))) return;
+    const requestId = ++selectionCheckRef.current;
+    const checked = new Set(current.keys());
+    try {
+      const result = await salesApi.whatIsSoldReadyRows(readyRowsArgs);
+      if (requestId !== selectionCheckRef.current) return;
+      const readyByPiece = rowsByPiece((result?.rows || []).filter(isReadyRow));
+      /* A cut list may stop before a selected design: it stays, and the send checks it. */
+      const truncated = Boolean(result?.truncated);
+      const next = new Map();
+      const renamed = new Map();
+      let dropped = 0;
+      selectedRef.current.forEach((row, id) => {
+        if (!checked.has(id)) {
+          if (!next.has(id)) next.set(id, row);
+          return;
+        }
+        const fresh = rowPieces(row).map((piece) => readyByPiece.get(sourceId(piece))).find(Boolean);
+        if (fresh) {
+          renamed.set(id, rowId(fresh));
+          if (!next.has(rowId(fresh))) next.set(rowId(fresh), fresh);
+        } else if (truncated) {
+          if (!next.has(id)) next.set(id, row);
+        } else {
+          dropped += 1;
+        }
+      });
+      setSelected(next);
+      setAllReady((previous) => previous && {
+        ...previous,
+        ids: new Set([...previous.ids].map((id) => renamed.get(id) || id).filter((id) => next.has(id)))
+      });
+      if (dropped) {
+        toast(`${dropped} selected design${dropped === 1 ? ' is' : 's are'} no longer ready and left out of the selection.`);
+      }
+    } catch (error) {
+      if (requestId !== selectionCheckRef.current) return;
+      toast.error(getApiErrorMessage(error, 'Could not check the selected designs on other pages again. The send checks them.'));
+    }
+  };
+
+  /* recheck: false only where the selection was just cleared. */
+  const refreshList = ({ recheck = true } = {}) => {
+    if (recheck) recheckSelection();
+    return listQuery.refetch();
+  };
 
   const rowSelectable = (row) => actionsReady && isReadyRow(row);
 
@@ -659,6 +861,7 @@ export const WhatIsSold = () => {
   }, [data?.facets?.portalVendors]);
 
   const openAction = (items, action) => {
+    cancelVendorLoad();
     if (!actionsReady) return;
     if (pendingSend) {
       setActionDrawer({ action: 'send', items: pendingSend.rows });
@@ -670,7 +873,7 @@ export const WhatIsSold = () => {
     const list = Array.isArray(items) ? items : [items];
     if (list.length === 0) return;
     if (action === 'send' && list.some((row) => !isReadyRow(row))) {
-      toast.error('Only mapped, ready pieces can be sent to the vendor portal.');
+      toast.error('Only mapped, ready designs can be sent to the vendor portal.');
       return;
     }
     setVendorInstructions('Please replenish the sold designs listed in this order.');
@@ -693,8 +896,104 @@ export const WhatIsSold = () => {
     setActionError('');
   };
 
+  /* Every ready design of the current filters, on all pages (owner,
+     18-Oct-2026: one vendor's designs go together, like a catalog order). */
+  const selectAllReady = async () => {
+    cancelVendorLoad();
+    if (!actionsReady) return;
+    const requestId = ++allReadyRequestRef.current;
+    selectionCheckRef.current += 1;
+    setAllReadyLoading(true);
+    try {
+      const result = await salesApi.whatIsSoldReadyRows(readyRowsArgs);
+      if (requestId !== allReadyRequestRef.current) return;
+      const next = new Map();
+      (result?.rows || []).filter(isReadyRow).forEach((row) => next.set(rowId(row), row));
+      const truncated = Boolean(result?.truncated);
+      const total = Math.max(Number(result?.total) || 0, next.size);
+      setSelected(next);
+      setAllReady({ ids: new Set(next.keys()), total, truncated });
+      if (next.size === 0) toast.error('No design is ready to send in these filters.');else
+      if (truncated) toast(`Selected the first ${formatNumber(next.size, 0)} of ${formatNumber(total, 0)} ready designs.`);
+    } catch (error) {
+      if (requestId !== allReadyRequestRef.current) return;
+      toast.error(getApiErrorMessage(error, 'Could not load the ready designs. Nothing was selected.'));
+    } finally {
+      if (requestId === allReadyRequestRef.current) setAllReadyLoading(false);
+    }
+  };
+
+  const clearSelection = () => {
+    allReadyRequestRef.current += 1;
+    selectionCheckRef.current += 1;
+    setAllReadyLoading(false);
+    setSelected(new Map());
+    setAllReady(null);
+  };
+
+  /* A row's Send order brings every ready design of that portal vendor in the
+     current filters, so they go in one order per showroom. The server keeps
+     that vendor's designs before its row limit; the same filter runs here as
+     a safety net. If the list cannot be read, nothing opens and nothing is
+     sent. Opening anything else meanwhile cancels it (cancelVendorLoad), and
+     the reply never opens over another drawer. */
+  const sendVendorOrder = async (row) => {
+    if (!actionsReady) return;
+    if (pendingSend || !isReadyRow(row)) {
+      openAction(row, 'send');
+      return;
+    }
+    const id = rowId(row);
+    const requestId = ++vendorSendRequestRef.current;
+    setVendorSendRowId(id);
+    try {
+      const vendorId = Number(row.portalVendorId);
+      const result = await salesApi.whatIsSoldReadyRows({ ...readyRowsArgs, portalVendorId: vendorId });
+      if (requestId !== vendorSendRequestRef.current || drawerOpenRef.current) return;
+      const vendorRows = (result?.rows || []).filter((item) => isReadyRow(item) && Number(item.portalVendorId) === vendorId);
+      const ownPieces = new Set(rowPieces(row).map(sourceId));
+      const own = vendorRows.find((item) => rowPieces(item).some((piece) => ownPieces.has(sourceId(piece))));
+      if (!own && !result?.truncated) {
+        toast.error('This design is no longer ready to send. The list has been refreshed.');
+        refreshList();
+        return;
+      }
+      /* A cut list may stop before this row: it is still sent, first. */
+      openAction(own ? vendorRows : [row, ...vendorRows], 'send');
+    } catch (error) {
+      if (requestId !== vendorSendRequestRef.current) return;
+      toast.error(getApiErrorMessage(error, "Could not load this vendor's ready designs. Nothing was sent."));
+    } finally {
+      if (requestId === vendorSendRequestRef.current) setVendorSendRowId(null);
+    }
+  };
+
+  /* Designs the check refused leave this send and the selection; they stay
+     in the queue, and the rest is checked again (the drawer's items change). */
+  const leaveOutDesigns = (ids) => {
+    if (actionDrawer?.action !== 'send' || pendingSend || savingAction) return;
+    const out = new Set(ids);
+    const left = actionDrawer.items.filter((row) => out.has(rowId(row)));
+    if (!left.length) return;
+    const remaining = actionDrawer.items.filter((row) => !out.has(rowId(row)));
+    const leftPieces = new Set(left.flatMap((row) => rowPieces(row).map(sourceId)));
+    setSelected((current) => withoutPieces(current, leftPieces));
+    setAllReady((previous) => previous && { ...previous, ids: new Set([...previous.ids].filter((id) => !out.has(id))) });
+    setActionError('');
+    if (!remaining.length) {
+      setActionDrawer(null);
+      toast(`Left out ${left.length} design${left.length === 1 ? '' : 's'}. Nothing was sent.`);
+      return;
+    }
+    setActionDrawer({ ...actionDrawer, items: remaining });
+  };
+
   const submitAction = async () => {
     if (!actionDrawer || sendingActionRef.current || sendAwaitsCapacity) return;
+    if (actionDrawer.action === 'send' && !pendingSend && tooManyPieces(actionDrawer.items)) {
+      setActionError(TOO_MANY_DESIGNS_TEXT);
+      return;
+    }
     if (actionDrawer.action === 'skipped' && !reason.trim()) {
       setReasonError('Enter a reason for skipping replacement');
       actionFocusRef.current?.focus();
@@ -712,9 +1011,9 @@ export const WhatIsSold = () => {
     try {
       if (actionDrawer.action === 'send') {
         const identity = pendingSend || {
-          key: crypto.randomUUID(), rows: actionDrawer.items,
+          key: crypto.randomUUID(), rows: actionDrawer.items.map(savedRow),
           payload: {
-            items: actionDrawer.items.map(toSendItem),
+            items: sendItemsOf(actionDrawer.items),
             vendorInstructions: vendorInstructions.trim(),
             internalNote: internalNote.trim() || undefined
           }
@@ -733,17 +1032,28 @@ export const WhatIsSold = () => {
         const orderCount = result.orders?.length || 0;
         toast.success(`${orderCount} portal order${orderCount === 1 ? '' : 's'} sent to vendor portal.`);
       } else {
-        const result = await salesApi.whatIsSoldAction({
-          items: actionDrawer.items.map(toSourceItem),
+        await salesApi.whatIsSoldAction({
+          items: sourceItemsOf(actionDrawer.items),
           action: actionDrawer.action,
           reason: actionDrawer.action === 'skipped' ? reason.trim() : undefined,
           note: note.trim() || undefined
         });
-        toast.success(`${result.updated || actionDrawer.items.length} piece${(result.updated || actionDrawer.items.length) === 1 ? '' : 's'} updated.`);
+        /* Designs, not the server's piece count: a design's other pieces are never shown. */
+        const designs = actionDrawer.items.length;
+        toast.success(`${designs} design${designs === 1 ? '' : 's'} updated.`);
+        /* Only these designs leave the selection; the rest of it, on any page, stays. */
+        const done = new Set(actionDrawer.items.flatMap((row) => rowPieces(row).map(sourceId)));
+        const doneIds = new Set(actionDrawer.items.map(rowId));
+        setSelected((current) => withoutPieces(current, done));
+        setAllReady((previous) => previous && { ...previous, ids: new Set([...previous.ids].filter((id) => !doneIds.has(id))) });
         setActionDrawer(null);
       }
-      setSelected(new Set());
-      listQuery.refetch();
+      if (actionDrawer.action === 'send') {
+        selectionCheckRef.current += 1;
+        setSelected(new Map());
+        setAllReady(null);
+      }
+      refreshList({ recheck: actionDrawer.action !== 'send' });
     } catch (error) {
       const code = error?.response?.data?.code;
       const definiteFailure = error?.response?.status >= 400 && error?.response?.status < 500 && error?.response?.status !== 408 ||
@@ -752,19 +1062,24 @@ export const WhatIsSold = () => {
         if (requestSlot) sessionStorage.removeItem(requestSlot);
         setPendingSend(null);
       }
-      if (code === 'STALE_ITEMS') {
-        toast.error('Some pieces changed after this list loaded. The list has been refreshed.');
+      if (actionDrawer.action === 'send' && definiteFailure && ['STALE_ITEMS', 'INVALID_TRANSITION', 'VENDOR_MAPPING_CHANGED'].includes(code)) {
+        /* The drawer stays: with the saved request cleared the check runs
+           again and offers to leave out the designs that changed. */
+        setActionError('Some designs changed after this list loaded. Nothing was sent. Leave out the designs that cannot be sent, then send again.');
+        refreshList();
+      } else if (code === 'TOO_MANY_ITEMS') {
+        setActionError(TOO_MANY_DESIGNS_TEXT);
+      } else if (code === 'STALE_ITEMS') {
+        toast.error('Some designs changed after this list loaded. The list has been refreshed.');
         setActionDrawer(null);
-        setSelected(new Set());
-        listQuery.refetch();
+        refreshList();
       } else if (code === 'SYNC_NOT_READY') {
         setActionError('The closed-day sales sync is not ready. Refresh after the sync completes.');
-        listQuery.refetch();
+        refreshList();
       } else if (code === 'VENDOR_MAPPING_CHANGED') {
         toast.error('The portal recipient changed after this list loaded. Review the refreshed recipient before sending again.');
         setActionDrawer(null);
-        setSelected(new Set());
-        listQuery.refetch();
+        refreshList();
       } else if (['ORDER_BLOCKED', 'NOT_READY_TO_SEND', 'VENDOR_MAPPING_REQUIRED', 'PRODUCT_MAPPING_REQUIRED'].includes(code)) {
         const blockedReasons = [...new Set((error?.response?.data?.items || []).
         map((item) => item.blockReason).
@@ -772,19 +1087,19 @@ export const WhatIsSold = () => {
         setActionError(blockedReasons.length ?
         `Order blocked: ${blockedReasons.join(' ')}` :
         getApiErrorMessage(error, 'One or more pieces are blocked. Close this drawer and resolve the highlighted issue.'));
-        listQuery.refetch();
+        refreshList();
       } else {
         const details = error?.response?.data?.details;
         const allowance = details && ['norm', 'stock', 'commitments', 'allowance'].every((key) => Number.isFinite(details[key])) ?
         ` Norm ${details.norm} pcs · Stock ${details.stock} pcs · Incoming ${details.commitments} pcs · Allowance ${details.allowance} pcs.` : '';
-        /* A capacity refusal names the sold pieces it applies to. */
-        const affectedItems = Array.isArray(details?.items) ? details.items : [];
-        const affected = affectedItems.length ?
-        ` ${code ? `${code} · ` : ''}Affected piece${affectedItems.length === 1 ? '' : 's'}: ${affectedItems.map((item) => pieceLabel(item, drawerRowsById)).join('; ')}.` :
+        /* A capacity refusal names the sold pieces it applies to, shown by design. */
+        const affectedDesigns = itemsByDesign(Array.isArray(details?.items) ? details.items : [], drawerRowByPiece);
+        const affected = affectedDesigns.length ?
+        ` ${code ? `${code} · ` : ''}Affected design${affectedDesigns.length === 1 ? '' : 's'}: ${affectedDesigns.map((entry) => designLabel(entry.row, entry.items[0])).join('; ')}.` :
         '';
         setActionError(actionDrawer.action === 'send' && !definiteFailure ?
         'The send result could not be confirmed. Check the same request again; it may already have created orders.' :
-        `${getApiErrorMessage(error, actionDrawer.action === 'send' ? 'The order was not accepted. Review the reason and try again.' : 'Could not update these pieces. Try again.')}${allowance}${affected}`);
+        `${getApiErrorMessage(error, actionDrawer.action === 'send' ? 'The order was not accepted. Review the reason and try again.' : 'Could not update these designs. Try again.')}${allowance}${affected}`);
       }
     } finally {
       sendingActionRef.current = false;
@@ -793,6 +1108,7 @@ export const WhatIsSold = () => {
   };
 
   const openMapping = (row) => {
+    cancelVendorLoad();
     if (!actionsReady) return;
     setMappingRow(row);
     setMappingVendorId(row.portalVendorId ?
@@ -822,7 +1138,7 @@ export const WhatIsSold = () => {
       });
       toast.success('Vendor portal account mapped.');
       setMappingRow(null);
-      listQuery.refetch();
+      refreshList();
     } catch (error) {
       setMappingError(getApiErrorMessage(error, 'Could not save the vendor mapping. Try again.'));
     } finally {
@@ -836,6 +1152,7 @@ export const WhatIsSold = () => {
   };
 
   const openHistory = async (row) => {
+    cancelVendorLoad();
     const requestId = ++historyRequestRef.current;
     setHistoryRow(row);
     setHistory([]);
@@ -892,12 +1209,18 @@ export const WhatIsSold = () => {
 
   const rowActions = (row) => {
     const queueStatus = rowQueueStatus(row);
+    const loadingVendor = vendorSendRowId === rowId(row);
     return (
       <>
-                {queueStatus === 'ready' && <Button label="Send order" variant="secondary"
-        size="sm" onClick={() => openAction(row, 'send')} disabled={!actionsReady || !isReadyRow(row)} />
-
-
+                {queueStatus === 'ready' &&
+        <Button variant="secondary" size="sm" onClick={() => sendVendorOrder(row)}
+        loading={loadingVendor} disabled={!actionsReady || !isReadyRow(row)}>
+                        {/* Both labels hold the width, so the row never shifts while the vendor's designs load. */}
+                        <span className="wis-btn-swap">
+                            <span className={loadingVendor ? 'is-hidden' : undefined}>Send order</span>
+                            <span className={loadingVendor ? undefined : 'is-hidden'}>Loading…</span>
+                        </span>
+                    </Button>
         }
                 {canChangeVendor(row, queueStatus) && <Button label={
 
@@ -1063,7 +1386,7 @@ export const WhatIsSold = () => {
   const summaryItems = [
   {
     key: 'eligible', label: 'Eligible', value: data ? summary.eligible ?? 0 : null,
-    accent: 'indigo', icon: <IconTags size={16} />, sub: 'Rule-matched pieces'
+    accent: 'indigo', icon: <IconTags size={16} />, sub: 'Rule-matched designs'
   },
   {
     key: 'ready', label: 'Ready', value: data ? summary.ready ?? summary.pending ?? 0 : null,
@@ -1075,7 +1398,7 @@ export const WhatIsSold = () => {
   },
   {
     key: 'sent', label: 'Sent', value: data ? summary.sent ?? summary.ordered ?? 0 : null,
-    accent: 'indigo', icon: <IconCheckCircle size={16} />, sub: 'Portal orders created'
+    accent: 'indigo', icon: <IconCheckCircle size={16} />, sub: 'Designs sent to the portal'
   },
   {
     key: 'attention', label: 'Attention', value: data ? summary.attention ?? 0 : null,
@@ -1083,6 +1406,11 @@ export const WhatIsSold = () => {
     sub: 'Rejected or returned'
   }];
 
+
+  const readyCount = Number(summary.ready ?? summary.pending) || 0;
+  /* Offered where the status filter shows ready designs. */
+  const showSelectAllReady = readyCount > 0 && ['open', 'ready', 'all'].includes(status);
+  const allReadySelected = Boolean(allReady?.ids.size) && [...allReady.ids].every((id) => selected.has(id));
 
   const bulkActions = [
   {
@@ -1107,20 +1435,16 @@ export const WhatIsSold = () => {
           portalVendorName: row.portalVendorName,
           branchCode: row.branchCode,
           showroomName: row.showroomName || row.branchCode,
-          pieces: [],
           lines: []
         });
       }
-      const group = groups.get(key);
-      group.pieces.push(row);
-      group.lines.push({
-        key: sourceId(row),
+      /* One line per design, quantity 1, as the vendor receives it. */
+      groups.get(key).lines.push({
+        key: rowId(row),
         productName: row.productName,
         productCode: vendorProductCode(row),
         categoryLabel: row.categoryLabel || (row.category === 'pjws' ? 'PJWS Jewellery' : 'Diamond Jewellery'),
         category: row.category,
-        netWeight: row.netWeight,
-        grossWeight: row.grossWeight,
         diamondCarat: row.diamondCarat,
         quantity: 1
       });
@@ -1141,7 +1465,7 @@ export const WhatIsSold = () => {
                   onClick={exportReport} disabled={!isReady || !pagination.total || exporting} />
               }
               secondary={
-                <Button label="Refresh" variant="ghost" size="sm" onClick={() => listQuery.refetch()} disabled={listQuery.isFetching} />
+                <Button label="Refresh" variant="ghost" size="sm" onClick={() => refreshList()} disabled={listQuery.isFetching} />
               }
             />
             <section className="wis-command" aria-label="Replacement eligibility">
@@ -1240,7 +1564,7 @@ export const WhatIsSold = () => {
           toggleRef={stablePageFocusRef}
           title="Daily Replacement Orders"
           sub={data ?
-          `${formatNumber(pagination.total, 0)} piece${pagination.total === 1 ? '' : 's'} in current filters` :
+          `${formatNumber(pagination.total, 0)} design${pagination.total === 1 ? '' : 's'} in current filters` :
           listQuery.error ? 'Count unavailable' : 'Loading sold pieces…'}
           right={
           <div className="wis-queue-actions">
@@ -1270,31 +1594,31 @@ export const WhatIsSold = () => {
 
                     {firstLoad ? <SkeletonRows count={5} /> : null}
                     {listQuery.error && !data ? (
-                      <Banner tone="danger" title="Could not load eligible sold pieces." action={<Button label="Retry" variant="ghost" onClick={() => listQuery.refetch()} />} />
+                      <Banner tone="danger" title="Could not load eligible sold pieces." action={<Button label="Retry" variant="ghost" onClick={() => refreshList()} />} />
                     ) : null}
                     {!firstLoad && !listQuery.error && !rows.length ? (
                       <EmptyState
                         title={status === 'open' ? 'Open queue is clear' : 'No replacements match these filters'}
                         body={status === 'open'
-                          ? 'There are no ready or blocked pieces for the selected closed dates.'
+                          ? 'There are no ready or blocked designs for the selected closed dates.'
                           : 'Choose another status or clear filters to review the queue.'}
                         action={<Button label="Reset filters" variant="secondary" size="sm" onClick={resetFilters} />}
                       />
                     ) : null}
                     {rows.length > 0 ? (
                       <>
-                        <div className="wis-select-all" style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
+                        <div className="wis-select-all" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginBottom: 8 }}>
                           <label className="ax-check ax-check-inline">
                             <span className="ax-check-box">
                               <input
                                 type="checkbox"
-                                checked={rows.some(rowSelectable) && rows.filter(rowSelectable).every((row) => selected.has(sourceId(row)))}
+                                checked={rows.some(rowSelectable) && rows.filter(rowSelectable).every((row) => selected.has(rowId(row)))}
                                 onChange={(event) => {
-                                  const next = new Set(selected);
+                                  const next = new Map(selected);
                                   if (event.target.checked) {
-                                    rows.filter(rowSelectable).forEach((row) => next.add(sourceId(row)));
+                                    rows.filter(rowSelectable).forEach((row) => next.set(rowId(row), row));
                                   } else {
-                                    rows.filter(rowSelectable).forEach((row) => next.delete(sourceId(row)));
+                                    rows.filter(rowSelectable).forEach((row) => next.delete(rowId(row)));
                                   }
                                   setSelected(next);
                                 }}
@@ -1303,12 +1627,28 @@ export const WhatIsSold = () => {
                             </span>
                             <span className="ax-check-text">Select ready on this page</span>
                           </label>
+                          {showSelectAllReady ? (
+                            <label className="ax-check ax-check-inline" aria-busy={allReadyLoading || undefined}>
+                              <span className="ax-check-box">
+                                <input
+                                  type="checkbox"
+                                  checked={allReadySelected}
+                                  disabled={!actionsReady || allReadyLoading}
+                                  onChange={(event) => {
+                                    if (event.target.checked) selectAllReady();else clearSelection();
+                                  }}
+                                />
+                                <span className="ax-check-mark" aria-hidden="true">✓</span>
+                              </span>
+                              <span className="ax-check-text">Select all ready ({formatNumber(readyCount, 0)})</span>
+                            </label>
+                          ) : null}
                         </div>
                         <RecordList
                           openId={openRowId}
                           onOpenChange={(next) => setOpenRowId(next)}
                           items={rows.map((row) => {
-                            const id = sourceId(row);
+                            const id = rowId(row);
                             const card = mobileCard(row);
                             const selectable = rowSelectable(row);
                             return {
@@ -1329,8 +1669,8 @@ export const WhatIsSold = () => {
                                           type="checkbox"
                                           checked={selected.has(id)}
                                           onChange={(event) => {
-                                            const next = new Set(selected);
-                                            if (event.target.checked) next.add(id); else next.delete(id);
+                                            const next = new Map(selected);
+                                            if (event.target.checked) next.set(id, row); else next.delete(id);
                                             setSelected(next);
                                           }}
                                         />
@@ -1349,6 +1689,7 @@ export const WhatIsSold = () => {
                           page={data ? pagination.page : page}
                           pages={data ? pagination.pages : 0}
                           records={data ? pagination.total : 0}
+                          recordLabel="Designs"
                           onGo={setPage}
                         />
                       </>
@@ -1358,13 +1699,16 @@ export const WhatIsSold = () => {
             </div>
 
             <AxBulkBar
-        selected={selected}
+        selected={selectedRows}
         totalAvailable={pagination.total}
         actions={bulkActions}
-        onClear={() => setSelected(new Set())}>
-        
+        onClear={clearSelection}>
+
                 <span className="wis-bulk-vendor">
-                    {selectedRows.length} ready piece{selectedRows.length === 1 ? '' : 's'} → {selectedOrderGroups.length} portal order{selectedOrderGroups.length === 1 ? '' : 's'}
+                    {selectedRows.length} design{selectedRows.length === 1 ? '' : 's'} → {selectedOrderGroups.length} portal order{selectedOrderGroups.length === 1 ? '' : 's'}
+                    {allReadySelected && allReady.truncated ?
+          ` · first ${formatNumber(allReady.ids.size, 0)} of ${formatNumber(allReady.total, 0)} ready` :
+          ''}
                 </span>
             </AxBulkBar>
 
@@ -1378,7 +1722,7 @@ export const WhatIsSold = () => {
         `Send ${drawerOrderGroups.length} Portal Order${drawerOrderGroups.length === 1 ? '' : 's'}` :
         actionLabel(actionDrawer.action, actionDrawer.items.length)}
         sub={actionDrawer ?
-        `${actionDrawer.items.length} replacement piece${actionDrawer.items.length === 1 ? '' : 's'}${actionDrawer.action === 'send' ? ` · ${drawerOrderGroups.length} vendor and showroom group${drawerOrderGroups.length === 1 ? '' : 's'}` : ''}` :
+        `${actionDrawer.items.length} design${actionDrawer.items.length === 1 ? '' : 's'}${actionDrawer.action === 'send' ? ` · ${drawerOrderGroups.length} vendor and showroom group${drawerOrderGroups.length === 1 ? '' : 's'}` : ''}` :
         ''}
         onClose={closeAction}
         width="var(--drawer-w-responsive)"
@@ -1433,7 +1777,7 @@ export const WhatIsSold = () => {
         <form className="wis-action-form" onSubmit={(event) => {event.preventDefault();submitAction();}} noValidate>
                         <div className="wis-action-summary">
                             <span>{actionDrawer.action === 'send' ? 'VENDOR PORTAL' : 'INTERNAL WORKFLOW'}</span>
-                            <strong>{actionDrawer.items.length} replacement piece{actionDrawer.items.length === 1 ? '' : 's'}</strong>
+                            <strong>{actionDrawer.items.length} design{actionDrawer.items.length === 1 ? '' : 's'}</strong>
                             <small>{actionDrawer.action === 'send' ?
               `${drawerOrderGroups.length} order${drawerOrderGroups.length === 1 ? '' : 's'} will be created by vendor and destination showroom` :
               `Internal tag ${actionDrawer.items[0]?.tagId || '-'}`}</small>
@@ -1444,14 +1788,15 @@ export const WhatIsSold = () => {
                                     <IconShield size={16} />
                                     <div>
                                         <strong>Vendor-facing preview</strong>
-                                        <span>Only product, Vendor Product Code, quantity, specifications, destination and the instruction below are sent. Internal Tag, invoice, age and internal note stay inside Sunaar.</span>
+                                        <span>Only product, Vendor Product Code, category, quantity, diamond carat, destination and the instruction below are sent. Gross and net weight are not sent. Internal Tag, invoice, age and internal note stay inside Sunaar.</span>
                                     </div>
                                 </div>
                                 {!pendingSend &&
             <SendCheckNotice
               preview={capacityPreview}
-              rowsById={drawerRowsById}
+              rowByPiece={drawerRowByPiece}
               onRetry={() => runCapacityPreview(actionDrawer.items)}
+              onLeaveOut={leaveOutDesigns}
               retryDisabled={savingAction || capacityPreview.status === 'loading'} />
 
             }
@@ -1462,21 +1807,21 @@ export const WhatIsSold = () => {
                                             <div className="wis-order-group__destination">
                                                 <span>DESTINATION</span>
                                                 <strong>{group.showroomName || group.branchCode || '-'}</strong>
-                                                <small>{group.pieces.length} replacement piece{group.pieces.length === 1 ? '' : 's'}</small>
+                                                <small>{group.lines.length} design{group.lines.length === 1 ? '' : 's'}</small>
                                             </div>
                                             <div className="wis-order-lines" role="list" aria-label={`Order lines for ${group.portalVendorName || 'vendor'}`}>
                                                 {group.lines.map((line) => {
-                    const check = pendingSend ? null : capacityByPiece.get(line.key);
+                    const check = pendingSend ? null : capacityByDesign.get(line.key);
                     const checking = !pendingSend && ['idle', 'loading'].includes(capacityPreview.status);
                     return (
                       <div className="wis-order-line" role="listitem" key={line.key}>
                           <div className="wis-order-line__item">
                               <strong title={line.productName}>{line.productName || '-'}</strong>
                               <span className="wis-code">{line.productCode || 'No vendor product code'}</span>
-                              <div className="wis-order-line__specs">
-                                  <span>Qty <strong>{line.quantity}</strong></span>
-                                  {pieceMeasures(line).map((measure) =>
-                            <span key={measure.label}>{measure.label} <strong>{measure.value}</strong></span>
+                              <div className="wis-order-line__specs wis-order-line__specs--vendor">
+                                  {vendorLineSpecs(line).map((spec) =>
+                            <span key={spec.label} className={spec.wide ? 'wis-order-line__spec--wide' : undefined}
+                            title={spec.wide ? `${spec.label} ${spec.value}` : undefined}>{spec.label} <strong>{spec.value}</strong></span>
                             )}
                               </div>
                               {check && !check.ready &&

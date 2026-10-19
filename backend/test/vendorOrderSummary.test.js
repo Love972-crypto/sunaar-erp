@@ -10,7 +10,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { buildOrderSummary, linePieces } from '../src/services/vendorOrderSummary.service.js';
+import {
+    buildOrderSummary, linePieces, orderHidesWeights, summaryHasWeights, summaryWithoutWeights, withoutHiddenWeights,
+} from '../src/services/vendorOrderSummary.service.js';
 
 const item = (over = {}) => ({
     snapshot_master_category: 'gold-plain',
@@ -179,4 +181,44 @@ test('an empty order returns an empty, still-renderable summary', () => {
     /* List endpoints call decorate() without items — must not throw. */
     assert.doesNotThrow(() => buildOrderSummary(undefined));
     assert.doesNotThrow(() => buildOrderSummary(null));
+});
+
+/* Owner decision 18-Oct-2026: a What Is Sold (replacement) order reaches its
+   vendor, and every document of it, without a gross or net weight; diamond
+   carat stays. A catalog order is returned exactly as given. */
+test('withoutHiddenWeights strips gross and net from a replacement order\'s lines and summary, never from a catalog order', () => {
+    const items = [
+        item({ id: 1, quantity: 2, cancelled_qty: 1, snapshot_net_weight: 4, snapshot_gross_weight: 4.4 }),
+        item({ id: 2, snapshot_master_category: 'diamond-jewellery', snapshot_name: 'SOLITAIRE', snapshot_diamond_carat: 0.5 }),
+    ];
+    const replacement = { id: 9, order_type: 'replacement', items, summary: buildOrderSummary(items) };
+    assert.equal(orderHidesWeights(replacement), true);
+    const hidden = withoutHiddenWeights(replacement);
+
+    for (const line of hidden.items) {
+        assert.equal(Object.hasOwn(line, 'snapshot_net_weight'), false);
+        assert.equal(Object.hasOwn(line, 'snapshot_gross_weight'), false);
+    }
+    assert.equal(hidden.items[1].snapshot_diamond_carat, 0.5, 'carat stays');
+    assert.equal(summaryHasWeights(hidden.summary), false);
+    assert.doesNotMatch(JSON.stringify(hidden.summary), /netWeight|grossWeight|"weight"|"g"/);
+    assert.deepEqual(hidden.summary.totals, { lines: 2, pieces: 2, orderedPieces: 3, cancelledPieces: 1, diamondCarat: 0.5 });
+    assert.deepEqual(hidden.summary.categories.map(({ key, measure, unit, pieces }) => ({ key, measure, unit, pieces })), [
+        { key: 'gold-plain', measure: 'pieces', unit: 'pcs', pieces: 1 },
+        { key: 'diamond-jewellery', measure: 'carat', unit: 'ct', pieces: 1 },
+    ]);
+    assert.deepEqual(summaryWithoutWeights(hidden.summary), hidden.summary, 'idempotent');
+    assert.deepEqual(withoutHiddenWeights(hidden), hidden, 'stripping twice changes nothing');
+    /* Nothing stored changes: the order passed in keeps every weight. */
+    assert.equal(replacement.items[0].snapshot_net_weight, 4);
+    assert.equal(replacement.summary.totals.netWeight, 6, '4 g x 1 to supply + 2 g');
+
+    /* No summary on the order: one is built without weights. */
+    assert.equal(summaryHasWeights(withoutHiddenWeights({ order_type: 'replacement', items }).summary), false);
+
+    const catalog = { id: 10, order_type: 'catalog', items, summary: buildOrderSummary(items) };
+    assert.equal(orderHidesWeights(catalog), false);
+    assert.equal(withoutHiddenWeights(catalog), catalog, 'a catalog order is the same object');
+    assert.equal(summaryHasWeights(catalog.summary), true);
+    assert.equal(withoutHiddenWeights(null), null);
 });

@@ -62,6 +62,11 @@ const ITEM_HEADERS = [
     'Total Diamond (ct)',
 ];
 
+/* Owner decision 18-Oct-2026: a What Is Sold (replacement) order's workbook
+   carries no gross or net weight for any viewer; diamond carat stays. */
+const WEIGHT_HEADERS = ['Net Weight / Piece (g)', 'Total Net Weight (g)', 'Gross Weight / Piece (g)', 'Total Gross Weight (g)'];
+const REPLACEMENT_ITEM_HEADERS = ITEM_HEADERS.filter((header) => !WEIGHT_HEADERS.includes(header));
+
 const responseHarness = () => {
     const state = {
         status: 200,
@@ -318,7 +323,8 @@ test('buildVendorOrderXlsx emits the exact vendor-safe catalog workbook contract
     );
 });
 
-test('buildVendorOrderXlsx exports self-contained replacement snapshot fields', () => {
+test('buildVendorOrderXlsx exports self-contained replacement snapshot fields, never a gross or net weight', () => {
+    /* The order as staff read it: the lines still carry their weights. */
     const exported = buildVendorOrderXlsx(baseOrder({
         order_no: 'VO-202607-0042',
         order_type: 'replacement',
@@ -354,6 +360,7 @@ test('buildVendorOrderXlsx exports self-contained replacement snapshot fields', 
     assert.equal(summary['Total Pieces'], 1);
 
     const itemsRows = sheetRows(workbook, 'Items');
+    assert.deepEqual(itemsRows[0], REPLACEMENT_ITEM_HEADERS, 'no weight column, not even an empty one');
     assert.deepEqual(itemsRows[1], [
         1,
         'CUSTOM BANGLE',
@@ -362,19 +369,55 @@ test('buildVendorOrderXlsx exports self-contained replacement snapshot fields', 
         1,
         0,
         1,
-        20.5,
-        20.5,
-        22.75,
-        22.75,
         '',
         '',
     ]);
+    assert.equal(workbook.Sheets.Items['!autofilter']?.ref, 'A1:I2', 'the filter spans the nine columns shown');
+
+    const categoryRows = sheetRows(workbook, 'Category Summary');
+    assert.deepEqual(categoryRows[0], ['Category', 'Product', 'Item Lines', 'Cancelled Pieces', 'Pieces To Supply', 'Diamond (ct)']);
+    assert.deepEqual(categoryRows.slice(1), [
+        ['PJWS Jewellery', 'All products', 1, 0, 1, 0],
+        ['PJWS Jewellery', 'CUSTOM BANGLE', 1, 0, 1, 0],
+        ['Total', '', 1, 0, 1, 0],
+    ]);
+
+    const info = sheetRows(workbook, 'Report info').flat().map(String).join(' | ');
+    assert.match(info, /diamond totals count the pieces to supply/);
 
     const exportedValues = workbookValues(workbook);
     assert.doesNotMatch(
         exportedValues,
         /900000401|PRIVATE-REPLACEMENT-(?:BATCH|SOURCE-LINE|PHOTO)|\/api\/uploads\//,
     );
+    assert.doesNotMatch(exportedValues, /weight/i, 'no weight header or wording anywhere in the workbook');
+    assert.doesNotMatch(exportedValues, /(?:^|\D)(?:20\.5|22\.75)(?:\D|$)/, 'neither weight value is exported');
+});
+
+test('a replacement diamond line keeps its carat in the workbook; a catalog order keeps every weight column', () => {
+    const line = {
+        quantity: 2, cancelled_qty: 0, snapshot_name: 'SOLD SOLITAIRE', snapshot_vendor_tag_id: 'VPC-77',
+        snapshot_master_category: 'diamond-jewellery', snapshot_net_weight: 3.1, snapshot_gross_weight: 3.4, snapshot_diamond_carat: 0.5,
+    };
+    /* Column widths are read back only with cellStyles. */
+    const widths = (buffer, sheetName) => XLSX.read(buffer, { type: 'buffer', cellStyles: true })
+        .Sheets[sheetName]['!cols'].map((column) => column.wch);
+    const replacementBuffer = buildVendorOrderXlsx(baseOrder({ order_type: 'replacement', items: [line] })).buffer;
+    const replacement = readWorkbook(replacementBuffer);
+    assert.deepEqual(sheetRows(replacement, 'Items')[1], [1, 'SOLD SOLITAIRE', 'VPC-77', 'Diamond Jewellery', 2, 0, 2, 0.5, 1]);
+    assert.deepEqual(sheetRows(replacement, 'Category Summary').at(-1), ['Total', '', 1, 0, 2, 1]);
+    assert.deepEqual(widths(replacementBuffer, 'Items'), [8, 28, 24, 22, 16, 15, 15, 22, 21], 'each width stays with its column');
+    assert.deepEqual(widths(replacementBuffer, 'Category Summary'), [22, 28, 12, 16, 16, 14]);
+
+    const catalogBuffer = buildVendorOrderXlsx(baseOrder({ items: [line] })).buffer;
+    const catalog = readWorkbook(catalogBuffer);
+    assert.deepEqual(widths(catalogBuffer, 'Items'), [8, 28, 24, 22, 16, 15, 15, 24, 24, 26, 25, 22, 21], 'catalog widths as before');
+    assert.deepEqual(widths(catalogBuffer, 'Category Summary'), [22, 28, 12, 16, 16, 16, 18, 14]);
+    assert.equal(catalog.Sheets.Items['!autofilter']?.ref, 'A1:M2', 'the catalog filter spans all thirteen columns');
+    assert.deepEqual(sheetRows(catalog, 'Items')[0], ITEM_HEADERS);
+    assert.deepEqual(sheetRows(catalog, 'Items')[1], [1, 'SOLD SOLITAIRE', 'VPC-77', 'Diamond Jewellery', 2, 0, 2, 3.1, 6.2, 3.4, 6.8, 0.5, 1]);
+    assert.deepEqual(sheetRows(catalog, 'Category Summary').at(-1), ['Total', '', 1, 0, 2, 6.2, 6.8, 1]);
+    assert.match(sheetRows(catalog, 'Report info').flat().map(String).join(' | '), /weight totals count the pieces to supply/);
 });
 
 test('U192: cancelled pieces leave the vendor workbook\'s totals; ordered, cancelled and to-supply pieces are all shown', () => {
@@ -502,6 +545,8 @@ const installOwnedOrderStub = (calls, ownerVendorId = 12) => {
         }
         /* A replacement line's What Is Sold piece photos (4-Oct-2026): none here. */
         if (/FROM sales\.what_is_sold_photos/i.test(sql)) return { rows: [], rowCount: 0 };
+        /* Without a piece photo, the vendor's catalog photo of the same design (18-Oct-2026): none here. */
+        if (/FROM vendors\.products design/i.test(sql)) return { rows: [], rowCount: 0 };
         throw new Error(`Unexpected SQL: ${sql}`);
     };
 };
@@ -522,11 +567,13 @@ test('exportOrderXlsx enforces vendor ownership and skips photo lookup for repla
             sheetRows(readWorkbook(owned.buffer), 'Items')[1][2],
             'VPC-991',
         );
+        /* The vendor's own workbook of a What Is Sold order: no weight column. */
+        assert.deepEqual(sheetRows(readWorkbook(owned.buffer), 'Items')[0], REPLACEMENT_ITEM_HEADERS);
 
         const notOwned = await exportOrderXlsx(88, { vendorId: 77 });
         assert.equal(notOwned, null);
 
-        assert.equal(calls.length, 4);
+        assert.equal(calls.length, 5);
         assert.match(calls[0].sql, /o\.vendor_id = \$2/);
         assert.deepEqual(calls[0].params, [88, 12]);
         assert.match(calls[1].sql, /FROM vendors\.order_items/);
@@ -534,8 +581,11 @@ test('exportOrderXlsx enforces vendor ownership and skips photo lookup for repla
         /* The replacement line's piece photos, one lookup for the order. */
         assert.match(calls[2].sql, /FROM sales\.what_is_sold_photos/);
         assert.deepEqual(calls[2].params, [88]);
-        assert.match(calls[3].sql, /o\.vendor_id = \$2/);
-        assert.deepEqual(calls[3].params, [88, 77]);
+        /* No piece photo: one lookup of its design's catalog photo. */
+        assert.match(calls[3].sql, /FROM vendors\.products design/);
+        assert.deepEqual(calls[3].params, [[501]]);
+        assert.match(calls[4].sql, /o\.vendor_id = \$2/);
+        assert.deepEqual(calls[4].params, [88, 77]);
         assert.equal(
             calls.some(({ sql }) => /FROM vendors\.product_photos/i.test(sql)),
             false,
@@ -1054,6 +1104,7 @@ test('staff order detail omits vendor email and mobile outside the vendor-contac
         if (/FROM vendors\.orders o/i.test(sql)) return { rows: [{ ...detail }], rowCount: 1 };
         if (/FROM vendors\.order_items/i.test(sql)) return { rows: [databaseItem], rowCount: 1 };
         if (/FROM sales\.what_is_sold_photos/i.test(sql)) return { rows: [], rowCount: 0 };
+        if (/FROM vendors\.products design/i.test(sql)) return { rows: [], rowCount: 0 };
         throw new Error(`Unexpected SQL: ${sql}`);
     }, () => getOrder(88, scope));
     for (const role of ['branch_manager', 'manager', 'floor_manager']) {
@@ -1070,4 +1121,9 @@ test('staff order detail omits vendor email and mobile outside the vendor-contac
     const mine = await read({ vendorId: 12 });
     assert.equal(mine.vendor_email, 'vendor12@example.com');
     assert.equal(Object.hasOwn(mine, 'outstanding_pcs'), false, 'the vendor projection carries no receipt picture');
+    /* 18-Oct-2026: staff still read a What Is Sold line's weights; its vendor never does. */
+    assert.equal(inventory.items[0].snapshot_net_weight, 20.5);
+    assert.equal(inventory.summary.totals.grossWeight, 22.75);
+    assert.equal(Object.hasOwn(mine.items[0], 'snapshot_net_weight'), false);
+    assert.equal(Object.hasOwn(mine.summary.totals, 'grossWeight'), false);
 });

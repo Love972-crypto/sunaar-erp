@@ -4,8 +4,11 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { pool as applicationPool } from '../src/config/db.js';
 import {
+    buildReplacementLine,
     buildWhatIsSoldMetadataQuery,
+    buildWhatIsSoldReadyRowsQuery,
     buildWhatIsSoldRowsQuery,
+    mapWhatIsSoldRow,
     previewWhatIsSoldCapacity,
     sendWhatIsSoldToVendors,
 } from '../src/services/whatIsSold.service.js';
@@ -140,6 +143,13 @@ test('PostgreSQL eligibility CTE handles returns, resales, duplicates, and inclu
                 CONSTRAINT vendors_orders_dispatch_recorded_check
                     CHECK ((dispatch_reference IS NULL OR BTRIM(dispatch_reference) <> '')
                        AND (status <> 'dispatched' OR (dispatched_at IS NOT NULL AND dispatch_reference IS NOT NULL))));
+            -- the columns the list reads of vendors.order_items and its (order_id, source_line_key) index (vendors-schema.sql)
+            CREATE TABLE vendors.order_items(id SERIAL PRIMARY KEY, order_id INTEGER NOT NULL, source_line_key TEXT);
+            CREATE UNIQUE INDEX idx_voi_order_source_line ON vendors.order_items (order_id, source_line_key) WHERE source_line_key IS NOT NULL;
+            -- the columns the list reads of 2026_10_04_what_is_sold_photos.sql (its own BEGIN/COMMIT cannot run in this transaction)
+            CREATE TABLE sales.what_is_sold_photos(id BIGSERIAL PRIMARY KEY, source_line_key TEXT NOT NULL, sale_date DATE,
+                branch_code TEXT, invoice_no TEXT, normalized_tag_id TEXT, file_data BYTEA NOT NULL, mime_type TEXT NOT NULL,
+                file_size_bytes INTEGER NOT NULL, sort_order INTEGER NOT NULL DEFAULT 0);
         `);
         await ensureActionTableForTransaction(client);
         await ensureVendorMappingTableForTransaction(client);
@@ -152,24 +162,33 @@ test('PostgreSQL eligibility CTE handles returns, resales, duplicates, and inclu
         const d2 = addDaysYmd(monthStart, 7);
         const prefix = `WIS_${crypto.randomUUID().replaceAll('-', '').slice(0, 16).toUpperCase()}`;
         const branch = `${prefix}_BR`;
+        const branch2 = `${prefix}_BR2`;
         const vendor = `${prefix}_VENDOR`;
         const tag = (suffix) => `${prefix}_${suffix}`;
-        const saleRow = (suffix, date, qty, category, age, ageInHo, invoiceSuffix, tagOverride = null) => ({
+        /* extra: vendorTag (default one per suffix), code, branchId (a mapped showroom makes a piece Ready). */
+        const saleRow = (suffix, date, qty, category, age, ageInHo, invoiceSuffix, tagOverride = null, extra = {}) => ({
             saleDate: date,
-            code: branch,
+            code: extra.code || branch,
             invoice: `${prefix}_${invoiceSuffix}`,
             tagId: tagOverride || tag(suffix),
             qty,
             category,
             productName: `${category === 'pjws' ? 'PJWS' : 'DIAMOND'} ${suffix}`,
             vendor,
-            vendorTag: `${prefix}_VT_${suffix}`,
+            vendorTag: extra.vendorTag ?? `${prefix}_VT_${suffix}`,
             grossWeight: 12.5,
             netWeight: 11.25,
             diamondCarat: category === 'diamond-jewellery' ? 0.75 : 0,
             age,
             ageInHo,
+            branchId: extra.branchId ?? null,
         });
+        /* Owner decision 18-Oct-2026: one showroom's pieces of one vendor tag id are one row. */
+        const grouped = `${prefix}_VT_GROUPED`;
+        const mixed = `${prefix}_VT_MIXED`;
+        const returned = `${prefix}_VT_RETURNED`;
+        const lined = `${prefix}_VT_LINED`;
+        const twin = `${prefix}_VT_TWIN`;
 
         const exactAccount = await client.query(`
             INSERT INTO vendors.accounts
@@ -208,11 +227,35 @@ test('PostgreSQL eligibility CTE handles returns, resales, duplicates, and inclu
             saleRow('DUP', d0, 1, 'diamond-jewellery', 10, 10, 'DUP_B', tag('DUP')),
 
             saleRow('DISPATCHED', d0, 1, 'pjws', 10, 10, 'DSP'),
+
+            /* Three Ready pieces of one design at one showroom (one spelled
+               in lower case with spaces), one more at a second showroom. */
+            saleRow('GROUP_A1', d0, 1, 'pjws', 10, 10, 'GA1', null, { vendorTag: grouped, branchId: 1 }),
+            saleRow('GROUP_A2', d0, 1, 'pjws', 10, 10, 'GA2', null, { vendorTag: ` ${grouped.toLowerCase()} `, branchId: 1 }),
+            saleRow('GROUP_A3', d1, 1, 'pjws', 10, 10, 'GA3', null, { vendorTag: grouped, branchId: 1 }),
+            saleRow('GROUP_B1', d0, 1, 'pjws', 10, 10, 'GB1', null, { vendorTag: grouped, branchId: 2, code: branch2 }),
+            /* No vendor tag id: never grouped. */
+            saleRow('EMPTY1', d0, 1, 'pjws', 10, 10, 'E1', null, { vendorTag: '' }),
+            saleRow('EMPTY2', d0, 1, 'pjws', 10, 10, 'E2', null, { vendorTag: '' }),
+            /* One tag id, one piece ordered and one pending: two rows. */
+            saleRow('MIXED_P', d0, 1, 'pjws', 10, 10, 'MP', null, { vendorTag: mixed }),
+            saleRow('MIXED_O', d0, 1, 'pjws', 10, 10, 'MO', null, { vendorTag: mixed }),
+            /* Review 19-Oct-2026. RET_A and RET_B went out in one order the
+               vendor rejected; RET_A was then returned. */
+            saleRow('RET_A', d0, 1, 'pjws', 10, 10, 'RA', null, { vendorTag: returned }),
+            saleRow('RET_A', d1, -1, 'pjws', 10, 10, 'RA_R', null, { vendorTag: returned }),
+            saleRow('RET_B', d0, 1, 'pjws', 10, 10, 'RB', null, { vendorTag: returned }),
+            /* LINE_A and LINE_B went out together; LINE_B is the order's line. */
+            saleRow('LINE_A', d0, 1, 'pjws', 10, 10, 'LA', null, { vendorTag: lined }),
+            saleRow('LINE_B', d0, 1, 'pjws', 10, 10, 'LB', null, { vendorTag: lined }),
+            /* Two codes of one branch: one row, as one order. */
+            saleRow('TWIN_A', d0, 1, 'pjws', 10, 10, 'TA', null, { vendorTag: twin, branchId: 3 }),
+            saleRow('TWIN_B', d0, 1, 'pjws', 10, 10, 'TB', null, { vendorTag: twin, branchId: 3, code: `${prefix}_BRX` }),
         ];
 
         const insertColumns = [
             'sale_date', 'code', 'invno', 'tagid', 'qty', '_main_category',
-            'cat', 'vendorname', 'vendortagno', 'gw', 'nw', 'dmdwt', 'age', 'age_in_ho',
+            'cat', 'vendorname', 'vendortagno', 'gw', 'nw', 'dmdwt', 'age', 'age_in_ho', '_branch_id',
         ];
         const params = [];
         const values = rows.map((row, rowIndex) => {
@@ -220,7 +263,7 @@ test('PostgreSQL eligibility CTE handles returns, resales, duplicates, and inclu
             params.push(
                 row.saleDate, row.code, row.invoice, row.tagId, row.qty, row.category,
                 row.productName, row.vendor, row.vendorTag, row.grossWeight, row.netWeight,
-                row.diamondCarat, row.age, row.ageInHo,
+                row.diamondCarat, row.age, row.ageInHo, row.branchId,
             );
             return `(${insertColumns.map((_, columnIndex) => `$${offset + columnIndex + 1}`).join(', ')})`;
         });
@@ -287,6 +330,54 @@ test('PostgreSQL eligibility CTE handles returns, resales, duplicates, and inclu
             dispatchedOrder.rows[0].id, `${prefix}_VO_DSP`,
         ]);
 
+        /* MIXED_O was ordered by hand (no portal order); MIXED_P is still pending. */
+        await client.query(`
+            INSERT INTO sales.replenishment_action_log
+                (batch_id, source_sale_date, source_branch_code,
+                 source_invoice_no, source_tag_id, normalized_tag_id, category,
+                 product_name, showroom_name, vendor_name, vendor_tag_id,
+                 gross_weight, net_weight, diamond_carat, age, age_in_ho,
+                 action_status, actor_role, is_current)
+            VALUES ($1, $2, $3, $4, $5, $5, 'pjws', 'PJWS MIXED_O', $3, $6, $7,
+                    12.5, 11.25, 0, 10, 10, 'ordered', 'test', TRUE)
+        `, [crypto.randomUUID(), d0, branch, `${prefix}_MO`, tag('MIXED_O'), vendor, mixed]);
+
+        const portalOrder = async (status, suffix) => (await client.query(`
+            INSERT INTO vendors.orders (order_no, status, sent_at, rejected_at)
+            VALUES ($1, $2, NOW() - INTERVAL '2 days', CASE WHEN $2 = 'rejected_by_vendor' THEN NOW() END)
+            RETURNING id
+        `, [`${prefix}_VO_${suffix}`, status])).rows[0].id;
+        const orderedIn = (orderId, suffix, invoiceSuffix, vendorTag) => client.query(`
+            INSERT INTO sales.replenishment_action_log
+                (batch_id, source_sale_date, source_branch_code,
+                 source_invoice_no, source_tag_id, normalized_tag_id, category,
+                 product_name, showroom_name, vendor_name, vendor_tag_id,
+                 gross_weight, net_weight, diamond_carat, age, age_in_ho,
+                 action_status, actor_role, is_current, vendor_order_id, vendor_order_no)
+            VALUES ($1, $2, $3, $4, $5, $5, 'pjws', $6, $3, $7, $8,
+                    12.5, 11.25, 0, 10, 10, 'ordered', 'test', TRUE, $9, $10)
+        `, [crypto.randomUUID(), d0, branch, `${prefix}_${invoiceSuffix}`, tag(suffix), `PJWS ${suffix}`, vendor, vendorTag,
+            orderId, `${prefix}_VO`]);
+        const rejectedOrder = await portalOrder('rejected_by_vendor', 'RET');
+        await orderedIn(rejectedOrder, 'RET_A', 'RA', returned);
+        await orderedIn(rejectedOrder, 'RET_B', 'RB', returned);
+        const linedOrder = await portalOrder('sent_to_vendor', 'LINE');
+        await orderedIn(linedOrder, 'LINE_A', 'LA', lined);
+        await orderedIn(linedOrder, 'LINE_B', 'LB', lined);
+        await client.query('INSERT INTO vendors.order_items(order_id, source_line_key) VALUES ($1, $2)', [linedOrder, buildReplacementLine({
+            source_sale_date: d0, branch_code: branch, invoice_no: `${prefix}_LB`, normalized_tag_id: tag('LINE_B'),
+        }).sourceLineKey]);
+
+        /* A photo of GROUP_A3 under the key a send stores (buildReplacementLine):
+           the photo rule makes it its design's representative. */
+        const photoKey = buildReplacementLine({
+            source_sale_date: d1, branch_code: branch, invoice_no: `${prefix}_GA3`, normalized_tag_id: tag('GROUP_A3'),
+        }).sourceLineKey;
+        await client.query(`INSERT INTO sales.what_is_sold_photos(source_line_key, sale_date, branch_code, invoice_no,
+                normalized_tag_id, file_data, mime_type, file_size_bytes)
+            VALUES ($1, $2::date, $3, $4, $5, '\\x00'::bytea, 'image/webp', 1)`,
+        [photoKey, d1, branch, `${prefix}_GA3`, tag('GROUP_A3')]);
+
         const filters = {
             from: d0,
             to: d2,
@@ -303,11 +394,13 @@ test('PostgreSQL eligibility CTE handles returns, resales, duplicates, and inclu
         const result = await client.query(query.text, query.params);
         const normalizedTags = result.rows.map((row) => row.tag_id.toUpperCase());
 
+        /* One row per design: a row is its representative piece. */
         assert.deepEqual(new Set(normalizedTags), new Set([
             tag('D0'), tag('D90'), tag('P0'), tag('P120'), tag('RESALE'), tag('DUP'), tag('NET_ZERO'),
-            tag('DISPATCHED'),
+            tag('DISPATCHED'), tag('GROUP_A3'), tag('EMPTY1'), tag('EMPTY2'), tag('MIXED_P'), tag('MIXED_O'),
+            tag('RET_B'), tag('LINE_B'), tag('TWIN_A'),
         ]));
-        assert.equal(result.rows.length, 8);
+        assert.equal(result.rows.length, 16);
         assert.equal(normalizedTags.filter((value) => value === tag('DUP')).length, 1);
         assert.equal(normalizedTags.includes(tag('SALE_RETURN')), false);
         const sameDayReturn = result.rows.find((row) => row.tag_id.toUpperCase() === tag('NET_ZERO'));
@@ -352,11 +445,71 @@ test('PostgreSQL eligibility CTE handles returns, resales, duplicates, and inclu
         const dispatchedRows = await client.query(dispatchedOnly.text, dispatchedOnly.params);
         assert.deepEqual(dispatchedRows.rows.map((row) => row.tag_id.toUpperCase()), [tag('DISPATCHED')]);
 
+        /* Owner decision 18-Oct-2026: unique vendor tag id. */
+        const mapped = result.rows.map(mapWhatIsSoldRow);
+        const pieceTags = (row) => row.pieceKeys.map((key) => key.tagId.toUpperCase());
+        const design = mapped.find((row) => row.tagId.toUpperCase() === tag('GROUP_A3'));
+        assert.deepEqual(pieceTags(design), [tag('GROUP_A3'), tag('GROUP_A1'), tag('GROUP_A2')],
+            'Ready with a photo first, then the earliest sale date and invoice; the second showroom is not in it');
+        assert.equal(design.pieceCount, 3);
+        assert.equal(design.readyToSend, true);
+        assert.deepEqual(design.sourceKey, design.pieceKeys[0]);
+        for (const empty of ['EMPTY1', 'EMPTY2']) {
+            const row = mapped.find((entry) => entry.tagId.toUpperCase() === tag(empty));
+            assert.deepEqual(pieceTags(row), [tag(empty)], `${empty}: a piece with no vendor tag id is never grouped`);
+            assert.equal(row.blockReasonCode, 'MISSING_VENDOR_PRODUCT_CODE');
+        }
+        assert.deepEqual(pieceTags(mapped.find((row) => row.tagId.toUpperCase() === tag('MIXED_P'))), [tag('MIXED_P')]);
+        const handOrdered = mapped.find((row) => row.tagId.toUpperCase() === tag('MIXED_O'));
+        assert.deepEqual([pieceTags(handOrdered), handOrdered.queueStatus], [[tag('MIXED_O')], 'manual_ordered']);
+        /* Review 19-Oct-2026: a returned piece never represents its design, so
+           the rejected row stays eligible and can be reopened. */
+        const rejected = mapped.find((row) => row.vendorTagId === returned);
+        assert.deepEqual([rejected.tagId.toUpperCase(), pieceTags(rejected), rejected.queueStatus, rejected.currentEligible, rejected.attention],
+            [tag('RET_B'), [tag('RET_B'), tag('RET_A')], 'rejected', true, true]);
+        /* A sent row stays on its order's line piece, though LINE_A has the earlier invoice. */
+        const sent = mapped.find((row) => row.vendorTagId === lined);
+        assert.deepEqual([sent.tagId.toUpperCase(), pieceTags(sent), sent.queueStatus], [tag('LINE_B'), [tag('LINE_B'), tag('LINE_A')], 'sent']);
+        /* Two codes of branch 3 are one row; the showroom filter keeps it whole. */
+        const twins = mapped.find((row) => row.vendorTagId === twin);
+        assert.deepEqual([twins.tagId.toUpperCase(), pieceTags(twins), twins.readyToSend], [tag('TWIN_A'), [tag('TWIN_A'), tag('TWIN_B')], true]);
+        assert.deepEqual(twins.pieceKeys.map((key) => key.branchCode), [branch, `${prefix}_BRX`]);
+
+        const bothShowrooms = buildWhatIsSoldRowsQuery({ ...filters, branch: null }, { paginate: false });
+        const designRows = (await client.query(bothShowrooms.text, bothShowrooms.params)).rows
+            .map(mapWhatIsSoldRow).filter((row) => row.vendorTagId.trim().toUpperCase() === grouped);
+        assert.deepEqual(designRows.map((row) => [row.branchCode, row.pieceCount]).sort(), [[branch, 3], [branch2, 1]],
+            'one design sold at two showrooms is a row in each');
+
+        const pages = [];
+        for (let page = 1; page <= 4; page += 1) {
+            const pageQuery = buildWhatIsSoldRowsQuery({ ...filters, perPage: 5, page });
+            pages.push((await client.query(pageQuery.text, pageQuery.params)).rows);
+        }
+        assert.deepEqual(pages.map((rows) => rows.length), [5, 5, 5, 1], 'pages count rows (designs), not pieces');
+        assert.deepEqual(pages.flat().map((row) => `${row.source_sale_date}|${row.invoice_no}|${row.tag_id}`),
+            result.rows.map((row) => `${row.source_sale_date}|${row.invoice_no}|${row.tag_id}`), 'no row twice, none skipped');
+
+        const readyQuery = buildWhatIsSoldReadyRowsQuery({ ...filters, status: 'skipped', page: 2 });
+        const readyRows = (await client.query(readyQuery.text, readyQuery.params)).rows;
+        assert.deepEqual(readyRows.map((row) => [row.tag_id.toUpperCase(), row.ready_total, row.piece_count]),
+            [[tag('GROUP_A3'), 2, 3], [tag('TWIN_A'), 2, 2]], 'every Ready row of the filters, whatever the status and page');
+        const oneVendor = async (portalVendorId) => {
+            const vendorQuery = buildWhatIsSoldReadyRowsQuery({ ...filters, portalVendorId });
+            return (await client.query(vendorQuery.text, vendorQuery.params)).rows.map((row) => [row.tag_id.toUpperCase(), row.ready_total]);
+        };
+        assert.deepEqual(await oneVendor(Number(exactAccount.rows[0].id)), [[tag('GROUP_A3'), 2], [tag('TWIN_A'), 2]]);
+        assert.deepEqual(await oneVendor(Number(exactAccount.rows[0].id) + 1000), [], 'another portal vendor has no Ready row here');
+
         const metadataQuery = buildWhatIsSoldMetadataQuery(filters);
         const metadata = await client.query(metadataQuery.text, metadataQuery.params);
-        assert.equal(metadata.rows[0].eligible_count, 7,
-            'the returned-after-order snapshot remains visible but is no longer currently eligible');
-        assert.equal(metadata.rows[0].filtered_count, 8);
+        assert.equal(metadata.rows[0].eligible_count, 15,
+            'the returned-after-order snapshot remains visible but is no longer currently eligible; RET_B keeps its row eligible');
+        assert.equal(metadata.rows[0].filtered_count, 16);
+        assert.equal(metadata.rows[0].ready_count, 2, 'three Ready pieces of one design are one Ready row');
+        assert.equal(metadata.rows[0].rejected_count, 1);
+        assert.equal(metadata.rows[0].sent_count, 1);
+        assert.equal(metadata.rows[0].manual_ordered_count, 2, 'MIXED_O and the NET_ZERO snapshot have no portal order');
         assert.equal(metadata.rows[0].dispatched_count, 1);
         assert.equal(metadata.rows[0].blocked_count, result.rows.filter((row) => row.queue_status === 'blocked').length,
             'the dispatched order is not counted as blocked');
@@ -467,6 +620,9 @@ test('PostgreSQL send preview reports norm figures as information and persists n
             /* No norm product is named 'BANGLE CUSTOM', so the name match (owner
                decision 4-Oct-2026) leaves this code unmapped. */
             { tagId: 'W06-TAG-B2', vendorName: 'W06 Source B', code: 'W06-B2-UNMAPPED', portalVendorId: 8, product: 'BANGLE CUSTOM' },
+            /* A second sold piece of design W06-A1 (owner decision 18-Oct-2026):
+               it goes with A1's line and is never a line of its own. */
+            { tagId: 'W06-TAG-A1B', vendorName: 'W06 Source A', code: 'W06-A1', portalVendorId: 7 },
         ];
         for (const piece of pieces) {
             await db.query(`INSERT INTO sales.transactions(sale_date, code, invno, tagid, qty, _main_category, cat, vendorname, vendortagno,
@@ -505,7 +661,7 @@ test('PostgreSQL send preview reports norm figures as information and persists n
            What Is Sold piece. Its figures, and why they are missing, are information. */
         assert.equal(preview.ready, true, JSON.stringify(preview.items));
         assert.equal(preview.normLimit, false);
-        assert.deepEqual(preview.summary, { pieces: 4, ready: 4, blocked: 0 });
+        assert.deepEqual(preview.summary, { pieces: 5, ready: 5, blocked: 0 });
 
         const unmapped = byTag.get('W06-TAG-B2');
         assert.deepEqual(
@@ -515,12 +671,12 @@ test('PostgreSQL send preview reports norm figures as information and persists n
         );
         assert.deepEqual([unmapped.norm, unmapped.stock, unmapped.commitments, unmapped.requested, unmapped.allowance],
             [null, null, null, null, null]);
-        for (const tag of ['W06-TAG-A1', 'W06-TAG-A2', 'W06-TAG-B1']) {
+        for (const tag of ['W06-TAG-A1', 'W06-TAG-A2', 'W06-TAG-B1', 'W06-TAG-A1B']) {
             const entry = byTag.get(tag);
             assert.equal(entry.code, null, JSON.stringify(entry));
             assert.equal(entry.normCode, 'NORM_CAP_EXCEEDED', JSON.stringify(entry));
             assert.deepEqual([entry.norm, entry.stock, entry.commitments, entry.requested, entry.allowance], [10, 7, 1, 3, 2],
-                `${tag}: requested sums the scope's pieces across vendor groups A and B`);
+                `${tag}: requested sums the scope's lines (one per design) across vendor groups A and B`);
         }
         assert.deepEqual(await persisted(), before, 'the preview persisted nothing');
         assert.deepEqual(await sequences(), sequencesBefore, 'the preview never inserted, so no order or line id was consumed');
@@ -546,12 +702,27 @@ test('PostgreSQL send preview reports norm figures as information and persists n
             requestKey: 'w4-06-fixture-send-1',
         }, actor, onFixture);
         assert.equal(sent.orders.length, 2);
+        assert.equal(sent.items.length, 5, 'the response lists every piece');
         const afterSend = await persisted();
         assert.deepEqual(
             [afterSend.orders, afterSend.order_items, afterSend.commitments, afterSend.outstanding_pcs, afterSend.mappings],
             [before.orders + 2, before.order_items + 4, before.commitments, before.outstanding_pcs, before.mappings],
-            'two orders with four lines; no commitment and no norm mapping',
+            'two orders with four lines (A1 and A1B are one line); no commitment and no norm mapping',
         );
+        const lines = await db.query(`SELECT snapshot_vendor_tag_id, quantity, source_line_key FROM vendors.order_items
+            WHERE order_id = ANY($1::int[]) ORDER BY snapshot_vendor_tag_id`, [sent.orders.map((order) => Number(order.id))]);
+        assert.deepEqual(lines.rows.map((row) => [row.snapshot_vendor_tag_id, row.quantity]),
+            [['W06-A1', 1], ['W06-A2', 1], ['W06-B1', 1], ['W06-B2-UNMAPPED', 1]]);
+        assert.equal(lines.rows[0].source_line_key, buildReplacementLine({
+            source_sale_date: yesterday, branch_code: 'W06', invoice_no: 'INV-W06-TAG-A1', normalized_tag_id: 'W06-TAG-A1',
+        }).sourceLineKey, 'the representative (earliest invoice) is the line');
+        const ordered = await db.query(`SELECT source_tag_id, action_status, vendor_order_id FROM sales.replenishment_action_log
+            WHERE is_current ORDER BY source_tag_id`);
+        const orderOf = new Map(ordered.rows.map((row) => [row.source_tag_id, row]));
+        assert.ok(ordered.rows.every((row) => row.action_status === 'ordered'), 'every piece left the queue');
+        assert.equal(ordered.rows.length, 5);
+        assert.equal(orderOf.get('W06-TAG-A1B').vendor_order_id, orderOf.get('W06-TAG-A1').vendor_order_id,
+            'the duplicate is marked ordered with its design\'s order');
         const audit = await db.query(`SELECT event_type, actor_type, actor_id, order_id, after_state
             FROM audit.stock_order_events WHERE event_type LIKE 'order_capacity_%' ORDER BY id`);
         assert.deepEqual(audit.rows.map((row) => [row.event_type, row.actor_type, row.actor_id, row.after_state]), [

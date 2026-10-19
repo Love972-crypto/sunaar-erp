@@ -28,6 +28,7 @@ import {
     addWhatIsSoldPhotos,
     checkPhotoFiles,
     deleteWhatIsSoldPhoto,
+    findWhatIsSoldPiece,
     listWhatIsSoldPhotos,
     normalizePieceKey,
     pieceSourceLineKey,
@@ -248,6 +249,31 @@ test('only a piece the What Is Sold list returns can get photos', async () => {
     }));
     assert.equal(early.code, 'PHOTO_TYPE');
     assert.equal(connected, false);
+});
+
+/* Owner decision 18-Oct-2026: a row is one design, and its representative can
+   change while a photo panel is open (its last photo removed, a send). */
+test('a photo can go to any piece of its row, stored with that piece\'s own sale fields', async () => {
+    const own = { saleDate: '2026-10-02', branchCode: 'HQ1', invoiceNo: 'INV-77', tagId: 'TG-0042' };
+    const other = { saleDate: '2026-10-02', branchCode: 'HQ1', invoiceNo: 'INV-78', tagId: 'tg-0043' };
+    let asked = null;
+    const executor = {
+        query: async (text, params) => {
+            asked = { text, params };
+            return { rows: [{
+                source_sale_date: own.saleDate, branch_code: own.branchCode, invoice_no: own.invoiceNo, tag_id: own.tagId,
+                product_name: 'RING', piece_keys: [own, other],
+            }] };
+        },
+    };
+    const found = await findWhatIsSoldPiece(executor, normalizePieceKey({ ...other, tagId: 'TG-0043' }));
+    assert.deepEqual([found.source_sale_date, found.branch_code, found.invoice_no, found.tag_id], ['2026-10-02', 'HQ1', 'INV-78', 'tg-0043']);
+    assert.equal(found.product_name, 'RING');
+    assert.deepEqual(asked.params.slice(0, 2), ['2026-10-02', '2026-10-02'], 'the list query of that one day');
+    assert.match(asked.text, /AS piece_keys/);
+    assert.equal((await findWhatIsSoldPiece(executor, normalizePieceKey(own))).invoice_no, 'INV-77');
+    assert.equal(await findWhatIsSoldPiece(executor, normalizePieceKey({ ...own, invoiceNo: 'INV-99' })), null, 'a piece of no row');
+    assert.equal(await findWhatIsSoldPiece(executor, normalizePieceKey({ ...own, saleDate: '2099-01-01' })), null, 'an open date');
 });
 
 test('before the migration a list or delete says storage is not set up, never an empty list', async () => {
@@ -543,7 +569,9 @@ const LINE = (id, productId) => ({
     snapshot_primary_photo: null, primary_photo_url: null,
 });
 
-const orderQuery = (calls, { lines, piecePhotos = [], pieceError = null }) => async (sql, params = []) => {
+/* designPhotos: the vendor's own catalog photo of a line's design, the
+   fallback for a line without a piece photo (18-Oct-2026). */
+const orderQuery = (calls, { lines, piecePhotos = [], pieceError = null, designPhotos = [] }) => async (sql, params = []) => {
     calls.push({ sql, params });
     if (/FROM vendors\.orders o/.test(sql)) return result([{ ...ORDER }]);
     if (/FROM vendors\.order_items oi/.test(sql)) return result(lines.map((line) => ({ ...line })));
@@ -553,6 +581,9 @@ const orderQuery = (calls, { lines, piecePhotos = [], pieceError = null }) => as
     if (/FROM sales\.what_is_sold_photos photo/.test(sql)) {
         if (pieceError) throw pieceError;
         return result(piecePhotos);
+    }
+    if (/FROM vendors\.products design/.test(sql)) {
+        return result(designPhotos.filter((row) => params[0].includes(row.order_item_id)));
     }
     throw new Error(`Unexpected order query: ${sql.slice(0, 80)}`);
 };
@@ -634,6 +665,105 @@ test('the item PDF prints a replacement line\'s first piece photo', async () => 
         assert.deepEqual(lookup.params, [[302]]);
         assert.match(lookup.sql, /DISTINCT ON \(oi\.id\)[\s\S]*ORDER BY oi\.id, photo\.sort_order, photo\.id/);
         assert.match(buffer.toString('latin1'), /\/Subtype\s*\/Image/, 'the photo is embedded');
+        assert.equal(calls.some((entry) => /FROM vendors\.products design/.test(entry.sql)), false,
+            'a piece photo wins: its design is never looked up');
+    } finally {
+        pool.query = httpQuery;
+    }
+});
+
+/* 18-Oct-2026: a What Is Sold line without a piece photo shows the vendor's
+   own catalog photo of the same design, on the order screens and in the PDF. */
+test('order detail and PDF: a line without a piece photo shows its design\'s catalog photo, signed for the viewer', async () => {
+    const calls = [];
+    pool.query = orderQuery(calls, {
+        lines: [LINE(301, null), LINE(302, null), LINE(303, null)],
+        piecePhotos: [{ order_item_id: 302, photo_id: '41' }],
+        designPhotos: [
+            { order_item_id: 301, photo_id: 77, product_status: 'approved' },
+            { order_item_id: 302, photo_id: 78, product_status: 'ordered' },
+        ],
+    });
+    try {
+        const staff = await getOrder(88, { actor: INVENTORY_ACTOR });
+        const design = calls.filter((entry) => /FROM vendors\.products design/.test(entry.sql));
+        assert.equal(design.length, 1, 'one design lookup for the whole order');
+        assert.deepEqual(design[0].params, [[301, 303]], 'only the lines without a piece photo');
+        const [fromDesign, fromPiece, none] = staff.items;
+        /* A catalog photo of an approved product, so a signed catalog link on the viewer's route. */
+        assert.match(fromDesign.primary_photo_url, /^\/api\/vendors\/products\/photos\/77\?exp=\d+&sig=/);
+        assert.deepEqual(fromDesign.photo_urls, [fromDesign.primary_photo_url]);
+        assert.match(fromPiece.primary_photo_url, /^\/api\/sales\/what-is-sold\/photos\/41\/image\?/);
+        assert.equal(none.primary_photo_url, null);
+
+        const vendorView = await getOrder(88, { vendorId: 12 });
+        assert.match(vendorView.items[0].primary_photo_url, /^\/api\/vendor\/products\/photos\/77\?exp=\d+&sig=/);
+        assert.match(vendorView.items[1].primary_photo_url, /^\/api\/sales\/what-is-sold\/vendor-photos\/41\/image\?v=12&/);
+    } finally {
+        pool.query = httpQuery;
+    }
+
+    const webp = await sharp({ create: { width: 40, height: 30, channels: 3, background: { r: 30, g: 90, b: 60 } } }).webp().toBuffer();
+    const pdfCalls = [];
+    pool.query = async (sql, params = []) => {
+        pdfCalls.push({ sql, params });
+        if (/FROM sales\.what_is_sold_photos photo/.test(sql)) return result([]);
+        if (/FROM vendors\.products design/.test(sql)) return result([{ order_item_id: 301, file_data: webp, file_path: 'db/x' }]);
+        return result([]);
+    };
+    try {
+        const item = LINE(301, null);
+        const withDesign = await buildOrderItemPdf({ ...ORDER, items: [item] }, item);
+        const lookup = pdfCalls.find((entry) => /FROM vendors\.products design/.test(entry.sql));
+        assert.deepEqual(lookup.params, [[301]]);
+        assert.match(lookup.sql, /SELECT DISTINCT ON \(design\.order_item_id\) design\.order_item_id, photo\.file_data, photo\.file_path\s+FROM design/);
+        assert.match(withDesign.buffer.toString('latin1'), /\/Subtype\s*\/Image/, 'the design photo is embedded');
+
+        pool.query = async () => result([]);
+        const without = await buildOrderItemPdf({ ...ORDER, items: [item] }, item);
+        assert.doesNotMatch(without.buffer.toString('latin1'), /\/Subtype\s*\/Image/, 'no design photo, no image');
+    } finally {
+        pool.query = httpQuery;
+    }
+});
+
+/* Review fix 19-Oct-2026: only an APPROVED or ORDERED product stands for the
+   design, picked first (lowest id); then that product's first photo. A design
+   whose only products are draft, submitted, rejected or cancelled — or whose
+   picked product has no photo while a cancelled one does — has no photo: the
+   query returns no row for it (its SQL was executed on PGlite with exactly
+   those rows in the track's scratch check), and the screens and the PDF then
+   show none. */
+test('a design matched only by a draft, rejected or cancelled product, or by an approved one without a photo, shows no catalog photo', async () => {
+    const calls = [];
+    /* 301: draft only; 302: rejected only; 303: approved without a photo beside a
+       cancelled one with a photo. The database answers no row for any of them. */
+    pool.query = orderQuery(calls, { lines: [LINE(301, null), LINE(302, null), LINE(303, null)], designPhotos: [] });
+    try {
+        for (const scope of [{ actor: INVENTORY_ACTOR }, { vendorId: 12 }]) {
+            const order = await getOrder(88, scope);
+            for (const item of order.items) {
+                assert.equal(item.primary_photo_url, null, `${item.snapshot_name}: no photo`);
+                assert.deepEqual(item.photo_urls, []);
+            }
+        }
+        const sql = calls.find((entry) => /FROM vendors\.products design/.test(entry.sql)).sql.replace(/\s+/g, ' ');
+        assert.ok(sql.includes("AND design.status IN ('approved', 'ordered') ORDER BY line.id, design.id"),
+            'the product is picked among approved and ordered products only, lowest id first');
+        assert.doesNotMatch(sql, /draft|submitted|under_review|rejected|cancelled/, 'no lower status is a fallback');
+        assert.doesNotMatch(sql, /status IN \('approved', 'ordered'\)\) DESC/, 'status is a filter, not a preference');
+        assert.ok(sql.includes('FROM design JOIN vendors.product_photos photo ON photo.product_id = design.id ORDER BY design.order_item_id, photo.sort_order, photo.id'),
+            'the photo is the picked product\'s own, after the pick: a product without one gives none');
+    } finally {
+        pool.query = httpQuery;
+    }
+
+    /* No piece photo and no qualifying design photo. */
+    pool.query = async () => result([]);
+    try {
+        const item = LINE(303, null);
+        const { buffer } = await buildOrderItemPdf({ ...ORDER, items: [item] }, item);
+        assert.doesNotMatch(buffer.toString('latin1'), /\/Subtype\s*\/Image/, 'the PDF prints no photo for it either');
     } finally {
         pool.query = httpQuery;
     }

@@ -133,6 +133,33 @@ const summaryAmount = (value, unit) => {
   })} ${unit}`;
 };
 
+/* A What Is Sold order reaches its vendor without gross or net weight
+   (owner decision 18-Oct-2026): the server leaves those fields out of every
+   line and summary bucket. A field that is not there is not shown at all —
+   no "Not available", no empty column. A field sent as null still reads
+   "Not available", exactly as before. */
+const hasField = (record, key) => record != null && record[key] !== undefined;
+
+/* The category's product-table columns after Product and Pcs: Net wt, then
+   Carat for diamond or Gross wt otherwise, each only when the order carries
+   it. Two is the stylesheet's own grid; fewer get a grid of their own. */
+const summaryColumns = (cat) => [
+  hasField(cat, 'netWeight') && { key: 'net', label: 'Net wt', value: (bucket) => summaryAmount(bucket.netWeight, 'g') },
+  cat.measure === 'carat' ?
+  { key: 'carat', label: 'Carat', value: (bucket) => summaryAmount(bucket.diamondCarat, 'ct') } :
+  hasField(cat, 'grossWeight') && { key: 'gross', label: 'Gross wt', value: (bucket) => summaryAmount(bucket.grossWeight, 'g') }].
+filter(Boolean);
+const SUMMARY_ROW_GRID = ['minmax(0, 1.6fr) 44px', 'minmax(0, 1.6fr) 44px minmax(66px, 1fr)'];
+const summaryRowStyle = (columns) => SUMMARY_ROW_GRID[columns.length] ?
+{ gridTemplateColumns: SUMMARY_ROW_GRID[columns.length] } :
+undefined;
+
+/* Diamond leads with carat, gold and PJWS with net weight; a category
+   without a weight leads with its pieces. */
+const summaryHeadline = (cat) => cat.measure === 'carat' ?
+summaryAmount(cat.diamondCarat, 'ct') :
+hasField(cat, 'netWeight') ? summaryAmount(cat.netWeight, 'g') : piecesText({ pieces: cat.pieces });
+
 /* CLEANUP-R1-G2-FU3: since U192 `pieces` on every summary bucket counts the
    pieces still TO SUPPLY, not the pieces ordered, so a bare "N pcs" label is
    wrong as soon as anything is cancelled. vendorOrderSummary.service.js sends
@@ -1153,30 +1180,29 @@ export const VendorOrderDetail = () => {
                                                 <span className="ax-list-meta">{cat.label}</span>
                                                 <span className="order-summary__headline">
                                                     {/* Diamond is bought by carat, gold and PJWS by weight. */}
-                                                    {cat.measure === 'carat' ?
-                      summaryAmount(cat.diamondCarat, 'ct') :
-                      summaryAmount(cat.netWeight, 'g')}
+                                                    {summaryHeadline(cat)}
                                                 </span>
-                                                <span className="order-summary__pcs">{piecesText(cat)}</span>
+                                                {/* A headline that already is the piece count is not repeated. */}
+                                                {summaryHeadline(cat) !== piecesText(cat) &&
+                  <span className="order-summary__pcs">{piecesText(cat)}</span>
+                  }
                                             </div>
 
                                             <div className="order-summary__rows" role="table" aria-label={`${cat.label} products`}>
-                                                <div className="order-summary__row order-summary__row--head" role="row">
+                                                <div className="order-summary__row order-summary__row--head" role="row" style={summaryRowStyle(summaryColumns(cat))}>
                                                     <span role="columnheader">Product</span>
                                                     <span role="columnheader">Pcs</span>
-                                                    <span role="columnheader">Net wt</span>
-                                                    <span role="columnheader">{cat.measure === 'carat' ? 'Carat' : 'Gross wt'}</span>
+                                                    {summaryColumns(cat).map((column) =>
+                    <span key={column.key} role="columnheader">{column.label}</span>
+                    )}
                                                 </div>
                                                 {cat.products.map((product) =>
-                    <div key={product.name} className="order-summary__row" role="row">
+                    <div key={product.name} className="order-summary__row" role="row" style={summaryRowStyle(summaryColumns(cat))}>
                                                         <span role="cell" title={product.name}>{product.name}</span>
                                                         <span role="cell">{product.pieces}</span>
-                                                        <span role="cell">{summaryAmount(product.netWeight, 'g')}</span>
-                                                        <span role="cell">
-                                                            {cat.measure === 'carat' ?
-                        summaryAmount(product.diamondCarat, 'ct') :
-                        summaryAmount(product.grossWeight, 'g')}
-                                                        </span>
+                                                        {summaryColumns(cat).map((column) =>
+                      <span key={column.key} role="cell">{column.value(product)}</span>
+                      )}
                                                     </div>
                     )}
                                             </div>
@@ -1333,9 +1359,17 @@ export const VendorOrderDetail = () => {
                                                         {catLabel(item.snapshot_master_category)}
                                                     </span>
                                                 </div>
-                                                <div className="order-item-card__weights">
-                                                    <span>Net <strong>{formatMetric(item.snapshot_net_weight, 'g')}</strong></span>
-                                                    <span>Gross <strong>{formatMetric(item.snapshot_gross_weight, 'g')}</strong></span>
+                                                {/* Net and Gross only when the line carries them
+                          (hasField: a vendor's What Is Sold line has neither). */}
+                                                {(hasField(item, 'snapshot_net_weight') || hasField(item, 'snapshot_gross_weight') ||
+                      finiteMetric(item.snapshot_diamond_carat) !== null) &&
+                      <div className="order-item-card__weights">
+                                                    {hasField(item, 'snapshot_net_weight') &&
+                        <span>Net <strong>{formatMetric(item.snapshot_net_weight, 'g')}</strong></span>
+                        }
+                                                    {hasField(item, 'snapshot_gross_weight') &&
+                        <span>Gross <strong>{formatMetric(item.snapshot_gross_weight, 'g')}</strong></span>
+                        }
                                                     {itemQuantity(item.quantity) > 1 && finiteMetric(item.snapshot_net_weight) !== null &&
                           <span className="ax-list-meta">
                                                             net total {formatMetric(finiteMetric(item.snapshot_net_weight) * itemQuantity(item.quantity), 'g')}
@@ -1345,6 +1379,7 @@ export const VendorOrderDetail = () => {
                           <span>Diamond <strong>{formatMetric(item.snapshot_diamond_carat, 'ct')}</strong></span>
                           }
                                                 </div>
+                      }
                                                 {/* Staff: the line's cancellation picture —
                           unknown counts read "Not tracked", never 0. */}
                                                 {!isVendor && item.cancellation &&

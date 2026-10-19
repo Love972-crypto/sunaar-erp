@@ -10,6 +10,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Writable } from 'node:stream';
+import zlib from 'node:zlib';
 
 import sharp from 'sharp';
 
@@ -25,7 +26,7 @@ import {
     streamOrderItemsZip,
     zipFilenameFor,
 } from '../src/services/vendorOrderPdf.service.js';
-import { buildOrderSummary } from '../src/services/vendorOrderSummary.service.js';
+import { buildOrderSummary, withoutHiddenWeights } from '../src/services/vendorOrderSummary.service.js';
 
 /* A real WebP, the same format vendors.product_photos stores. Pixel noise
    rather than a flat fill so the encoded size resembles a real photograph —
@@ -323,5 +324,138 @@ test('an empty order still produces a readable PDF', async () => {
     try {
         const { buffer } = await buildOrderPdf(makeOrder([]));
         isPdf(buffer);
+    } finally { restore(); }
+});
+
+/* ─── What Is Sold (replacement) orders: no gross or net weight ─────────
+   Owner decision 18-Oct-2026: a vendor never sees the gross or net weight of
+   a What Is Sold order, already-sent ones included; diamond carat stays.
+   Staff forward these documents to vendors, so they print none for ANY
+   viewer, even when built from the staff order (which keeps its weights). */
+
+/* Every text run PDFKit drew in a standard font (Helvetica): content streams
+   are deflated and each run is a TJ array of hex WinAnsi strings. Runs in the
+   embedded display font are glyph ids and read as noise, which is fine: the
+   summary table, the grid cards and the fact blocks are all Helvetica. */
+const pdfText = (buffer) => {
+    const runs = [];
+    for (const match of buffer.toString('latin1').matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)) {
+        let content;
+        try { content = zlib.inflateSync(Buffer.from(match[1], 'latin1')).toString('latin1'); } catch { continue; }
+        for (const run of content.matchAll(/\[((?:<[0-9a-fA-F]*>|[-\d.\s])*)\]\s*TJ/g)) {
+            runs.push([...run[1].matchAll(/<([0-9a-fA-F]*)>/g)]
+                .map(([, hex]) => Buffer.from(hex, 'hex').toString('latin1')).join(''));
+        }
+    }
+    return runs.join('\n');
+};
+
+/* name → bytes of every entry, read from the ZIP's central directory. */
+const zipEntries = (zip) => {
+    const entries = new Map();
+    const end = zip.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+    let offset = zip.readUInt32LE(end + 16);
+    for (let index = 0; index < zip.readUInt16LE(end + 10); index++) {
+        const method = zip.readUInt16LE(offset + 10);
+        const size = zip.readUInt32LE(offset + 20);
+        const nameLength = zip.readUInt16LE(offset + 28);
+        const local = zip.readUInt32LE(offset + 42);
+        const name = zip.subarray(offset + 46, offset + 46 + nameLength).toString('utf8');
+        const start = local + 30 + zip.readUInt16LE(local + 26) + zip.readUInt16LE(local + 28);
+        const data = zip.subarray(start, start + size);
+        entries.set(name, method === 8 ? zlib.inflateRawSync(data) : data);
+        offset += 46 + nameLength + zip.readUInt16LE(offset + 30) + zip.readUInt16LE(offset + 32);
+    }
+    return entries;
+};
+
+const soldLines = (over = {}) => [
+    makeItem({ id: 1, product_id: null, quantity: 1, snapshot_name: 'SOLD BANGLE', snapshot_vendor_tag_id: 'VPC-991',
+        snapshot_master_category: 'pjws', snapshot_net_weight: 20.5, snapshot_gross_weight: 22.75, ...over }),
+    makeItem({ id: 2, product_id: null, quantity: 2, cancelled_qty: 1, snapshot_name: 'SOLD SOLITAIRE', snapshot_vendor_tag_id: 'VPC-77',
+        snapshot_master_category: 'diamond-jewellery', snapshot_net_weight: 3.1, snapshot_gross_weight: 3.4, snapshot_diamond_carat: 0.5, ...over }),
+];
+/* The order as staff read it: every line and the summary still carry weights. */
+const replacementOrder = (items = soldLines()) => ({
+    ...makeOrder(items), order_no: 'VO-202610-0042', order_type: 'replacement', vendor_instructions: 'Match the sold piece.',
+});
+const WEIGHT_TEXT = /Net Wt|Gross Wt|NET WEIGHT|GROSS WEIGHT|by weight|g\/pc|20\.50|22\.75|3\.10|3\.40/;
+
+test('a replacement order\'s PDF tables, cards and item facts carry no gross or net weight; carat stays', () => {
+    const order = replacementOrder();
+    const [bangle, solitaire] = order.items;
+
+    const rows = categorySummaryRows(withoutHiddenWeights(order).summary);
+    assert.deepEqual(rows[0].cells, ['Category / Product', 'Lines', 'Cancelled', 'To supply', 'Diamond (ct)'], 'no Net or Gross column at all');
+    assert.deepEqual(rows.filter((row) => row.kind === 'category').map((row) => row.cells), [
+        ['Diamond Jewellery  ·  by carat', 1, 1, 1, '0.500'],
+        ['PJWS Jewellery', 1, 0, 1, '—'],
+    ]);
+    assert.deepEqual(rows.at(-1), { kind: 'total', cells: ['Order total', 2, 1, 2, '0.500'] });
+
+    assert.deepEqual(itemCardLines(bangle, { weights: false }), { pieces: '1 pcs ordered · 0 cancelled · 1 to supply', perPiece: null },
+        'no g/pc line for a piece without carat');
+    assert.equal(itemCardLines(solitaire, { weights: false }).perPiece, '0.500 ct/pc');
+
+    assert.deepEqual(itemSpecificationFacts(bangle, { weights: false }).map(([label]) => label), ['Category', 'Pieces']);
+    assert.deepEqual(itemSpecificationFacts(solitaire, { weights: false }), [
+        ['Category', 'Diamond Jewellery'],
+        ['Pieces', '2 pcs ordered · 1 cancelled · 1 to supply'],
+        ['Diamond / pc', '0.500 ct'],
+        ['Total diamond (to supply)', '0.500 ct'],
+    ]);
+    /* Catalog defaults are untouched. */
+    assert.equal(itemSpecificationFacts(bangle).length, 8);
+    assert.equal(itemCardLines(bangle).perPiece, '20.50 g/pc');
+});
+
+test('the order PDF, item PDF and items ZIP of a replacement order print no gross or net weight for any viewer; a catalog order still does', async () => {
+    const restore = stubPhotos();
+    try {
+        const order = replacementOrder();
+
+        const whole = await buildOrderPdf(order);
+        isPdf(whole.buffer);
+        const wholeText = pdfText(whole.buffer);
+        assert.match(wholeText, /Diamond \(ct\)/, 'the text of the document was read');
+        assert.match(wholeText, /Diamond Jewellery {2}· {2}by carat/);
+        assert.match(wholeText, /0\.500 ct\/pc/);
+        assert.doesNotMatch(wholeText, WEIGHT_TEXT);
+        /* Nothing stored changes: the staff order keeps its weights. */
+        assert.equal(order.items[0].snapshot_net_weight, 20.5);
+        assert.equal(order.summary.totals.grossWeight, 26.15, '22.75 + 3.4 x 1 to supply');
+
+        const bangle = pdfText((await buildOrderItemPdf(order, order.items[0], null, 1)).buffer);
+        assert.match(bangle, /CATEGORY/);
+        assert.doesNotMatch(bangle, WEIGHT_TEXT);
+        assert.doesNotMatch(bangle, /DIAMOND \/ PC/, 'a piece without carat has no diamond rows either');
+        const solitaire = pdfText((await buildOrderItemPdf(order, order.items[1], null, 2)).buffer);
+        assert.match(solitaire, /DIAMOND \/ PC/);
+        assert.match(solitaire, /0\.500 ct/);
+        assert.doesNotMatch(solitaire, WEIGHT_TEXT);
+
+        const sink = collect();
+        await streamOrderItemsZip(order, sink.stream);
+        const entries = zipEntries(sink.buffer());
+        assert.deepEqual([...entries.keys()].sort(), [
+            'VO-202610-0042/VO-202610-0042-item-001-VPC-991.pdf',
+            'VO-202610-0042/VO-202610-0042-item-002-VPC-77.pdf',
+            'VO-202610-0042/vendor-order-VO-202610-0042.pdf',
+        ]);
+        for (const [name, bytes] of entries) {
+            isPdf(bytes);
+            assert.doesNotMatch(pdfText(bytes), WEIGHT_TEXT, name);
+        }
+
+        /* The same lines on a catalog order print every weight, as before. */
+        const catalog = makeOrder(soldLines().map((line, index) => ({ ...line, product_id: 101 + index })));
+        const catalogText = pdfText((await buildOrderPdf(catalog)).buffer);
+        assert.match(catalogText, /Net Wt \(g\)/);
+        assert.match(catalogText, /Gross Wt \(g\)/);
+        assert.match(catalogText, /PJWS Jewellery {2}· {2}by weight/);
+        assert.match(catalogText, /20\.50 g\/pc/);
+        const catalogItem = pdfText((await buildOrderItemPdf(catalog, catalog.items[0], null, 1)).buffer);
+        assert.match(catalogItem, /NET WEIGHT \/ PC/);
+        assert.match(catalogItem, /GROSS WEIGHT \/ PC/);
     } finally { restore(); }
 });

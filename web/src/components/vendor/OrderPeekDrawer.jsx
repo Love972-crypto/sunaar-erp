@@ -154,6 +154,12 @@ const formatMetric = (value, unit) => {
   })} ${unit}`;
 };
 
+/* A What Is Sold order reaches its vendor without gross or net weight
+   (owner decision 18-Oct-2026): the server leaves both fields out of every
+   line, and a field that is not there is not shown. A null still reads
+   "Not available", as on VendorOrderDetail. */
+const hasField = (record, key) => record != null && record[key] !== undefined;
+
 /* Tiny inline timeline (last 5). Re-uses the existing
    .order-timeline CSS already shipped with VendorOrderDetail. */
 const MiniTimeline = ({ events }) => {
@@ -638,8 +644,13 @@ export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfte
                                             </div>
                                             <div className="opd-item__meta">
                                                 <span>Vendor Product Code: {it.snapshot_vendor_tag_id || '—'}</span>
-                                                <span>Net {formatMetric(it.snapshot_net_weight, 'g')}</span>
-                                                <span>Gross {formatMetric(it.snapshot_gross_weight, 'g')}</span>
+                                                {/* A vendor's What Is Sold line carries no Net or Gross (hasField). */}
+                                                {hasField(it, 'snapshot_net_weight') &&
+                    <span>Net {formatMetric(it.snapshot_net_weight, 'g')}</span>
+                    }
+                                                {hasField(it, 'snapshot_gross_weight') &&
+                    <span>Gross {formatMetric(it.snapshot_gross_weight, 'g')}</span>
+                    }
                                                 {finiteMetric(it.snapshot_diamond_carat) !== null &&
                     <span>Diamond {formatMetric(it.snapshot_diamond_carat, 'ct')}</span>
                     }

@@ -288,6 +288,8 @@ test('inventory can track a replacement order globally and NULL product_id stays
         }
         /* The line's What Is Sold piece photos (4-Oct-2026): none yet. */
         if (sql.includes('FROM sales.what_is_sold_photos')) return { rows: [], rowCount: 0 };
+        /* Nor a catalog photo of its design (18-Oct-2026). */
+        if (sql.includes('FROM vendors.products design')) return { rows: [], rowCount: 0 };
         throw new Error(`Unexpected SQL: ${sql}`);
     };
 
@@ -302,13 +304,20 @@ test('inventory can track a replacement order globally and NULL product_id stays
             'central inventory users retain global access only to replacement orders');
         assert.doesNotMatch(calls[1], /source_line_key/,
             'public order detail SQL does not select the private source occurrence key');
-        /* No vendors.product_photos lookup for a custom replacement line; its
-           photos come from the sold piece, found in the database by the key
-           the line read above never selects. */
-        assert.equal(calls.length, 3, 'no vendors.product_photos lookup runs for a custom replacement line');
+        /* No product_id photo lookup for a custom replacement line; its photos
+           come from the sold piece, found in the database by the key the line
+           read above never selects, and without one from its design's catalog
+           photo, found by the line id. */
+        assert.equal(calls.length, 4, 'no product_id photo lookup runs for a custom replacement line');
         assert.match(calls[2], /FROM sales\.what_is_sold_photos/);
         assert.doesNotMatch(calls[2], /vendors\.product_photos/);
+        assert.match(calls[3], /FROM vendors\.products design/);
         assert.deepEqual(order.items[0].photo_urls, []);
+        /* Staff keep the line's weights. */
+        assert.equal(order.items[0].snapshot_gross_weight, 22.75);
+        assert.equal(order.items[0].snapshot_net_weight, 20.5);
+        assert.equal(order.summary.totals.netWeight, 20.5);
+        assert.equal(order.summary.totals.grossWeight, 22.75);
 
         const vendorOrder = await getOrder(88, { vendorId: 12 });
         assert.equal(vendorOrder.source_batch_id, undefined);
@@ -319,6 +328,139 @@ test('inventory can track a replacement order globally and NULL product_id stays
     } finally {
         pool.query = originalQuery;
     }
+});
+
+/* Owner decision 18-Oct-2026: the vendor never sees the gross or net weight of
+   a What Is Sold order, already-sent ones included; diamond carat stays. */
+const replacementOrderRow = {
+    id: 88, order_no: 'VO-202607-0042', vendor_id: 12, vendor_name: 'Vendor Twelve', order_type: 'replacement',
+    status: 'confirmed_by_vendor', sent_at: new Date('2026-07-20T08:00:00Z'), branch_id: 4,
+};
+const replacementLine = (over = {}) => ({
+    id: 501, product_id: null, quantity: 1, cancelled_qty: 0, snapshot_name: 'BANGLE', snapshot_vendor_tag_id: 'VPC-991',
+    snapshot_master_category: 'pjws', snapshot_gross_weight: 22.75, snapshot_net_weight: 20.5, snapshot_diamond_carat: null,
+    snapshot_primary_photo: null, ...over,
+});
+const withOrderQuery = async ({ row = replacementOrderRow, lines, piecePhotos = [], designPhotos = [], calls = [] }, work) => {
+    const originalQuery = pool.query;
+    pool.query = async (sql, params = []) => {
+        calls.push({ sql, params });
+        if (sql.includes('FROM vendors.orders o')) return { rows: [{ ...row }], rowCount: 1 };
+        if (sql.includes('FROM vendors.order_items')) return { rows: lines.map((line) => ({ ...line })), rowCount: lines.length };
+        if (sql.includes('FROM vendors.product_photos pp')) {
+            return { rows: params[0].map((productId) => ({ product_id: productId, id: 700 + productId, product_status: 'approved' })) };
+        }
+        if (sql.includes('FROM sales.what_is_sold_photos')) return { rows: piecePhotos, rowCount: piecePhotos.length };
+        if (sql.includes('FROM vendors.products design')) {
+            return { rows: designPhotos.filter((photo) => params[0].includes(photo.order_item_id)) };
+        }
+        throw new Error(`Unexpected SQL: ${sql}`);
+    };
+    try { return await work(); } finally { pool.query = originalQuery; }
+};
+const hasWeightFigure = (bucket) => Object.hasOwn(bucket, 'netWeight') || Object.hasOwn(bucket, 'grossWeight');
+
+test('the vendor projection of a replacement order has no gross or net weight on any line or in its summary', async () => {
+    const lines = [
+        replacementLine(),
+        replacementLine({ id: 502, snapshot_name: 'SOLITAIRE', snapshot_vendor_tag_id: 'VPC-77', snapshot_master_category: 'diamond-jewellery',
+            quantity: 2, cancelled_qty: 1, snapshot_gross_weight: 3.4, snapshot_net_weight: 3.1, snapshot_diamond_carat: 0.5 }),
+    ];
+    const vendor = await withOrderQuery({ lines }, () => getOrder(88, { vendorId: 12 }));
+    for (const item of vendor.items) {
+        assert.equal(Object.hasOwn(item, 'snapshot_gross_weight'), false, `${item.snapshot_name}: no gross weight`);
+        assert.equal(Object.hasOwn(item, 'snapshot_net_weight'), false, `${item.snapshot_name}: no net weight`);
+    }
+    assert.equal(vendor.items[1].snapshot_diamond_carat, 0.5, 'diamond carat stays');
+    assert.equal(vendor.items[1].cancelled_qty, 1, 'what is still owed stays');
+
+    const { summary } = vendor;
+    assert.equal(hasWeightFigure(summary.totals), false);
+    assert.deepEqual(
+        { lines: summary.totals.lines, pieces: summary.totals.pieces, orderedPieces: summary.totals.orderedPieces,
+            cancelledPieces: summary.totals.cancelledPieces, diamondCarat: summary.totals.diamondCarat },
+        { lines: 2, pieces: 2, orderedPieces: 3, cancelledPieces: 1, diamondCarat: 0.5 },
+    );
+    for (const category of summary.categories) {
+        assert.equal(hasWeightFigure(category), false, category.label);
+        for (const product of category.products) assert.equal(hasWeightFigure(product), false, product.name);
+    }
+    assert.deepEqual(summary.categories.map(({ key, measure, unit }) => ({ key, measure, unit })), [
+        { key: 'diamond-jewellery', measure: 'carat', unit: 'ct' },
+        { key: 'pjws', measure: 'pieces', unit: 'pcs' },
+    ], 'a category that led with its weight leads with its pieces');
+    assert.doesNotMatch(JSON.stringify(vendor), /weight/i, 'no weight field anywhere in the vendor response');
+
+    /* Staff read the same order with every weight. */
+    const staff = await withOrderQuery({ lines }, () => getOrder(88, {
+        actor: { role: 'inventory', account_type: 'employee', sub: 19, branch_ids: [] },
+    }));
+    assert.equal(staff.items[0].snapshot_net_weight, 20.5);
+    assert.equal(staff.items[1].snapshot_gross_weight, 3.4);
+    assert.equal(staff.summary.totals.netWeight, 23.6, '20.5 + 3.1 x 1 to supply');
+});
+
+test('the vendor projection of a catalog order keeps its weights', async () => {
+    const lines = [replacementLine({ id: 601, product_id: 5, snapshot_vendor_tag_id: 'CAT-5' })];
+    const vendor = await withOrderQuery({ row: { ...replacementOrderRow, order_type: 'catalog' }, lines },
+        () => getOrder(88, { vendorId: 12 }));
+    assert.equal(vendor.items[0].snapshot_net_weight, 20.5);
+    assert.equal(vendor.items[0].snapshot_gross_weight, 22.75);
+    assert.equal(vendor.summary.totals.netWeight, 20.5);
+    assert.equal(vendor.summary.categories[0].measure, 'weight');
+});
+
+test('a replacement line without a piece photo shows the vendor\'s own catalog photo of the design; piece photos win', async () => {
+    const calls = [];
+    const lines = [
+        replacementLine({ id: 501, snapshot_vendor_tag_id: ' vpc-991 ' }),
+        replacementLine({ id: 502, snapshot_vendor_tag_id: 'VPC-500' }),
+        replacementLine({ id: 503, snapshot_vendor_tag_id: 'VPC-NONE' }),
+    ];
+    const scenario = {
+        lines,
+        calls,
+        piecePhotos: [{ order_item_id: 502, photo_id: '41' }],
+        designPhotos: [
+            { order_item_id: 501, photo_id: 77, product_status: 'approved' },
+            /* Line 502 has a piece photo, so the design is never asked for it. */
+            { order_item_id: 502, photo_id: 78, product_status: 'approved' },
+        ],
+    };
+    const vendor = await withOrderQuery(scenario, () => getOrder(88, { vendorId: 12 }));
+    const design = calls.find(({ sql }) => sql.includes('FROM vendors.products design'));
+    assert.deepEqual(design.params, [[501, 503]], 'only the lines without a piece photo look up their design');
+    /* The rule the SQL carries (executed on PGlite with synthetic rows in the
+       track's scratch check): the order's own vendor, the normalized code,
+       approved or ordered products only, the lowest id, then THAT product's
+       first photo — never a photo of another product. */
+    const sql = design.sql.replace(/\s+/g, ' ');
+    assert.ok(sql.includes('JOIN vendors.orders o ON o.id = oi.order_id'));
+    assert.ok(sql.includes('JOIN line ON line.vendor_id = design.vendor_id AND line.code = UPPER(BTRIM(design.vendor_tag_id))'),
+        'only the order\'s own vendor\'s products, matched on the trimmed, upper-cased code');
+    assert.ok(sql.includes('UPPER(BTRIM(oi.snapshot_vendor_tag_id)) AS code'));
+    assert.ok(sql.includes('WHERE design.vendor_id = ANY (ARRAY(SELECT DISTINCT line.vendor_id FROM line))'),
+        'the vendor scope reaches the (vendor_id, status) index');
+    assert.ok(sql.includes("AND design.status IN ('approved', 'ordered') ORDER BY line.id, design.id"),
+        'only an approved or ordered product stands for the design; the lowest id wins');
+    assert.doesNotMatch(sql, /draft|submitted|under_review|rejected|cancelled/, 'no lower status is ever a fallback');
+    assert.ok(sql.includes('FROM design JOIN vendors.product_photos photo ON photo.product_id = design.id ORDER BY design.order_item_id, photo.sort_order, photo.id'),
+        'the picked product\'s first photo, or none');
+
+    const [fromDesign, fromPiece, none] = vendor.items;
+    /* A catalog photo, on the vendor's own catalog photo route, exactly like a catalog line. */
+    assert.match(fromDesign.primary_photo_url, /^\/api\/vendor\/products\/photos\/77(?:\?|$)/);
+    assert.deepEqual(fromDesign.photo_urls, [fromDesign.primary_photo_url]);
+    assert.match(fromPiece.primary_photo_url, /^\/api\/sales\/what-is-sold\/vendor-photos\/41\/image/);
+    assert.equal(fromPiece.photo_urls.length, 1);
+    assert.equal(none.primary_photo_url, null);
+    assert.deepEqual(none.photo_urls, []);
+
+    const staff = await withOrderQuery({ ...scenario, calls: [] }, () => getOrder(88, {
+        actor: { role: 'inventory', account_type: 'employee', sub: 19, branch_ids: [] },
+    }));
+    assert.match(staff.items[0].primary_photo_url, /^\/api\/vendors\/products\/photos\/77(?:\?|$)/, 'staff get the staff route');
+    assert.match(staff.items[1].primary_photo_url, /^\/api\/sales\/what-is-sold\/photos\/41\/image/);
 });
 
 test('vendor schema is idempotent and supports mapped replacement orders without weakening catalog uniqueness', async () => {

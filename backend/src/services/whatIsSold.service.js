@@ -511,36 +511,136 @@ work_items AS (
                ELSE r.attention_reason
            END AS resolved_attention_reason
       FROM readiness_items r
+)`;
+
+/* The source_line_key buildReplacementLine computes for a piece (and so the
+   key its What Is Sold photos are stored under), in SQL: the same four parts
+   joined by the unit separator, sha256, first 32 hex digits upper-cased. */
+const pieceSourceLineKeySql = (alias) => `'WIS-' || UPPER(SUBSTRING(ENCODE(SHA256(CONVERT_TO(CONCAT_WS(CHR(31),
+               COALESCE(${alias}.source_sale_date::text, ''), COALESCE(${alias}.branch_code, ''),
+               COALESCE(${alias}.invoice_no, ''), COALESCE(${alias}.normalized_tag_id, '')), 'UTF8')), 'hex') FROM 1 FOR 32))`;
+
+/* Whether the piece has What Is Sold photos. The list and the send's
+   findResolvedEligibleItems both use it, so they pick the same
+   representative. */
+const piecePhotoExistsSql = (alias) => `EXISTS (
+               SELECT 1
+                 FROM sales.what_is_sold_photos piece_photo
+                WHERE piece_photo.source_line_key = ${pieceSourceLineKeySql(alias)}
+           )`;
+
+/* Whether an ordered piece is itself a line of its portal order (its key is
+   that line's source_line_key; idx_voi_order_source_line). A sent design's
+   row stays on its line's piece, so a photo added there reaches the vendor. */
+const pieceIsOrderLineSql = (alias) => `CASE
+               WHEN ${alias}.workflow_status = 'ordered' AND ${alias}.vendor_order_id IS NOT NULL THEN EXISTS (
+                   SELECT 1
+                     FROM vendors.order_items order_line
+                    WHERE order_line.order_id = ${alias}.vendor_order_id
+                      AND order_line.source_line_key = ${pieceSourceLineKeySql(alias)}
+               )
+               ELSE FALSE
+           END`;
+
+/*
+ * Unique vendor tag id (owner decision 18-Oct-2026, "hame vendor tag id
+ * unique leni h yaha"): the pieces of one showroom, one recipient and one
+ * vendor tag id in one queue bucket are ONE row, and the other pieces are not
+ * shown. The showroom is the branch (its code only when no branch is mapped),
+ * as orders are; the recipient is the portal vendor when resolved, else the
+ * sales vendor name; the bucket keeps pending, skipped and each portal order
+ * apart. A piece with no vendor tag id is never grouped. replenishmentGroupKey
+ * is the same key in JS.
+ *
+ * The row is its representative piece (representativeOrder in JS is the same
+ * rule): ready to send first, then still eligible (a returned piece never
+ * hides its design's Reopen), then the piece that is its portal order's line,
+ * then a piece with What Is Sold photos, then the earliest sale date, invoice
+ * no and tag id. Every filter but the date range
+ * keeps a group when ANY of its pieces matches, and a group always carries
+ * all of its pieces in the range, so a filter never splits one. The photo
+ * rule needs sales.what_is_sold_photos; before its migration it is skipped.
+ * The counts never read piece_keys, so they leave it out (pieceKeys: false).
+ */
+const groupedWorkItemCtes = ({ photos = true, pieceKeys = true } = {}) => `${RESOLVED_WORK_ITEM_CTES},
+keyed_items AS (
+    SELECT w.*,
+           CASE
+               WHEN NULLIF(BTRIM(COALESCE(w.vendor_tag_id, '')), '') IS NULL
+                   THEN CONCAT_WS(CHR(31), 'piece', w.source_sale_date::text, w.branch_code, w.invoice_no, w.normalized_tag_id)
+               ELSE CONCAT_WS(CHR(31), 'design', COALESCE(w.branch_id::text, 'code:' || w.branch_code),
+                        CASE
+                            WHEN w.portal_vendor_id IS NOT NULL THEN 'portal:' || w.portal_vendor_id::text
+                            ELSE 'sales:' || UPPER(BTRIM(COALESCE(w.vendor_name, '')))
+                        END,
+                        UPPER(BTRIM(w.vendor_tag_id)),
+                        w.workflow_status,
+                        CASE WHEN w.workflow_status = 'ordered' THEN COALESCE(w.vendor_order_id::text, '') ELSE '' END)
+           END AS group_key,
+           ${photos ? piecePhotoExistsSql('w') : 'FALSE'} AS has_piece_photos,
+           ${pieceIsOrderLineSql('w')} AS is_order_line,
+           (    ($3::text IS NULL OR w.category = $3::text)
+            AND ($4::text IS NULL OR w.branch_code = UPPER($4::text))
+            AND ($5::text IS NULL OR UPPER(COALESCE(w.vendor_name, '')) = UPPER($5::text))
+            AND (
+                 NULLIF($6::text, '') IS NULL
+              OR w.tag_id ILIKE ('%' || $6::text || '%')
+              OR COALESCE(w.vendor_tag_id, '') ILIKE ('%' || $6::text || '%')
+              OR w.invoice_no ILIKE ('%' || $6::text || '%')
+              OR COALESCE(w.product_name, '') ILIKE ('%' || $6::text || '%')
+              OR COALESCE(w.vendor_name, '') ILIKE ('%' || $6::text || '%')
+              OR COALESCE(w.portal_vendor_name, '') ILIKE ('%' || $6::text || '%')
+              OR COALESCE(w.vendor_order_no, '') ILIKE ('%' || $6::text || '%')
+            )
+           ) AS matches_filters
+      FROM work_items w
+),
+/* Every fact of a group is a window aggregate over its pieces in
+   representative order, in the one pass that ranks them. A join of the
+   pieces to a grouped copy of themselves is planned as a nested loop (the
+   eligibility CTEs are estimated at one row) and re-aggregates the pieces
+   once per row; this never does. */
+ranked_items AS (
+    SELECT k.*,
+           ROW_NUMBER() OVER design_pieces AS group_rank,
+           COALESCE(BOOL_OR(k.matches_filters) OVER design_pieces, FALSE) AS group_matches_filters,
+           COALESCE(BOOL_OR(k.needs_attention) OVER design_pieces, FALSE) AS group_needs_attention,
+           (ARRAY_AGG(k.resolved_attention_reason) FILTER (WHERE k.needs_attention) OVER design_pieces)[1] AS group_attention_reason,
+           ${pieceKeys ? `JSONB_AGG(JSONB_BUILD_OBJECT(
+               'saleDate', k.source_sale_date::text,
+               'branchCode', k.branch_code,
+               'invoiceNo', k.invoice_no,
+               'tagId', k.tag_id
+           )) OVER design_pieces` : 'NULL::jsonb'} AS piece_keys,
+           (COUNT(*) OVER design_pieces)::int AS piece_count
+      FROM keyed_items k
+    WINDOW design_pieces AS (
+        PARTITION BY k.group_key COLLATE "C"
+        ORDER BY k.ready_to_send DESC, k.current_eligible DESC, k.is_order_line DESC, k.has_piece_photos DESC, k.source_sale_date ASC,
+                 k.invoice_no COLLATE "C" ASC, k.tag_id COLLATE "C" ASC, k.normalized_tag_id COLLATE "C" ASC
+        ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
+    )
+),
+work_groups AS (
+    SELECT *
+      FROM ranked_items
+     WHERE group_rank = 1
 ),
 base_filtered AS (
-    SELECT w.*
-      FROM work_items w
-     WHERE ($3::text IS NULL OR w.category = $3::text)
-       AND ($4::text IS NULL OR w.branch_code = UPPER($4::text))
-       AND ($5::text IS NULL OR UPPER(COALESCE(w.vendor_name, '')) = UPPER($5::text))
-       AND (
-            NULLIF($6::text, '') IS NULL
-         OR w.tag_id ILIKE ('%' || $6::text || '%')
-         OR COALESCE(w.vendor_tag_id, '') ILIKE ('%' || $6::text || '%')
-         OR w.invoice_no ILIKE ('%' || $6::text || '%')
-         OR COALESCE(w.product_name, '') ILIKE ('%' || $6::text || '%')
-         OR COALESCE(w.vendor_name, '') ILIKE ('%' || $6::text || '%')
-         OR COALESCE(w.portal_vendor_name, '') ILIKE ('%' || $6::text || '%')
-         OR COALESCE(w.vendor_order_no, '') ILIKE ('%' || $6::text || '%')
-        )
+    SELECT *
+      FROM work_groups
+     WHERE group_matches_filters
 ),
 status_filtered AS (
     SELECT *
       FROM base_filtered
       WHERE $7::text = 'all'
-         OR ($7::text = 'attention' AND needs_attention)
+         OR ($7::text = 'attention' AND group_needs_attention)
          OR ($7::text = 'open' AND queue_status IN ('ready', 'blocked') AND workflow_status = 'pending')
          OR ($7::text = 'ordered' AND workflow_status = 'ordered')
          OR ($7::text = 'skipped' AND queue_status = 'skipped')
          OR ($7::text = queue_status)
 )`;
-
-const WORK_ITEM_CTES = RESOLVED_WORK_ITEM_CTES;
 
 const filtersToParams = (filters) => [
     filters.from,
@@ -569,8 +669,8 @@ const rowSelect = `
     age,
     age_in_ho,
     workflow_status,
-    needs_attention AS attention,
-    resolved_attention_reason AS attention_reason,
+    group_needs_attention AS attention,
+    group_attention_reason AS attention_reason,
     order_reference,
     skip_reason,
     note,
@@ -599,12 +699,22 @@ const rowSelect = `
     queue_status,
     ready_to_send,
     block_reason_code,
-    block_reason`;
+    block_reason,
+    piece_keys,
+    piece_count`;
 
-export const buildWhatIsSoldRowsQuery = (filters, { paginate = true } = {}) => {
-    const orderSql = SORT_SQL[filters.sortBy] || SORT_SQL.vendor;
+/* A sort can tie (two rows of one tag id); the representative's piece key
+   breaks the tie, so a page, and "Select all ready", never shows a row twice
+   or skips one. */
+const listOrderSql = (filters) => `${SORT_SQL[filters.sortBy] || SORT_SQL.vendor},
+                  source_sale_date ASC, branch_code ASC, invoice_no ASC, normalized_tag_id ASC`;
+
+/* One row per group (unique vendor tag id); `photos: false` only before the
+   photo migration (piecePhotoTableExists). */
+export const buildWhatIsSoldRowsQuery = (filters, { paginate = true, photos = true } = {}) => {
+    const orderSql = listOrderSql(filters);
     const params = filtersToParams(filters);
-    let text = `${WORK_ITEM_CTES}
+    let text = `${groupedWorkItemCtes({ photos })}
         SELECT ${rowSelect}
           FROM status_filtered
          ORDER BY ${orderSql}`;
@@ -615,13 +725,49 @@ export const buildWhatIsSoldRowsQuery = (filters, { paginate = true } = {}) => {
     return { text, params };
 };
 
-const METADATA_QUERY = `${WORK_ITEM_CTES}
+/* "Select all ready" reads every Ready row of the current filters, across
+   pages, up to this many. */
+export const READY_ROWS_LIMIT = 1000;
+
+/* Every Ready group of the filters (status and page do not apply), in the
+   list's sort, at most READY_ROWS_LIMIT; ready_total counts them all. */
+/* filters.portalVendorId (optional) keeps one portal vendor's rows, before
+   the limit: a row's "Send order" brings in all of that vendor's designs. */
+export const buildWhatIsSoldReadyRowsQuery = (filters, { photos = true } = {}) => {
+    const orderSql = listOrderSql(filters);
+    const params = [
+        ...filtersToParams({ ...filters, status: 'all' }),
+        READY_ROWS_LIMIT,
+        filters.portalVendorId ?? null,
+    ];
+    const text = `${groupedWorkItemCtes({ photos })}
+        SELECT ${rowSelect},
+               COUNT(*) OVER ()::int AS ready_total
+          FROM base_filtered
+         WHERE ready_to_send
+           AND ($9::int IS NULL OR portal_vendor_id = $9::int)
+         ORDER BY ${orderSql}
+         LIMIT $8::int`;
+    return { text, params };
+};
+
+/* The ready-rows portalVendorId: absent or a positive whole number. */
+export const normalizeReadyRowsPortalVendor = (value) => {
+    const text = String(value ?? '').trim();
+    if (!text) return null;
+    if (!/^\d+$/.test(text) || Number(text) <= 0 || !Number.isSafeInteger(Number(text))) {
+        throw errorWith(400, 'portalVendorId must be a positive whole number.', 'INVALID_FILTER');
+    }
+    return Number(text);
+};
+
+const metadataQueryText = ({ photos = true } = {}) => `${groupedWorkItemCtes({ photos, pieceKeys: false })}
 SELECT
     (SELECT COUNT(*)::int FROM base_filtered WHERE current_eligible) AS eligible_count,
     (SELECT COUNT(*)::int FROM base_filtered WHERE current_eligible AND workflow_status = 'pending') AS pending_count,
     (SELECT COUNT(*)::int FROM base_filtered WHERE workflow_status = 'ordered') AS ordered_count,
     (SELECT COUNT(*)::int FROM base_filtered WHERE workflow_status = 'skipped') AS skipped_count,
-    (SELECT COUNT(*)::int FROM base_filtered WHERE needs_attention) AS attention_count,
+    (SELECT COUNT(*)::int FROM base_filtered WHERE group_needs_attention) AS attention_count,
     (SELECT COUNT(*)::int FROM base_filtered WHERE queue_status = 'ready') AS ready_count,
     (SELECT COUNT(*)::int FROM base_filtered WHERE queue_status = 'blocked') AS blocked_count,
     (SELECT COUNT(*)::int FROM base_filtered WHERE queue_status = 'sent') AS sent_count,
@@ -679,8 +825,9 @@ SELECT
          WHERE vendor_account.is_active
     ), '[]'::jsonb) AS portal_vendors`;
 
-export const buildWhatIsSoldMetadataQuery = (filters) => ({
-    text: METADATA_QUERY,
+/* Every count is of groups (rows of the list), never of pieces. */
+export const buildWhatIsSoldMetadataQuery = (filters, { photos = true } = {}) => ({
+    text: metadataQueryText({ photos }),
     params: filtersToParams(filters),
 });
 
@@ -710,69 +857,96 @@ export const isPortalOrderReopenable = (portalOrderStatus) => (
     portalOrderStatus === 'rejected_by_vendor' || portalOrderStatus === 'cancelled_by_manager'
 );
 
-export const mapWhatIsSoldRow = (row) => ({
-    sourceKey: {
+const mapPieceKey = (key) => ({
+    saleDate: String(key?.saleDate ?? ''),
+    branchCode: String(key?.branchCode ?? ''),
+    invoiceNo: String(key?.invoiceNo ?? ''),
+    tagId: String(key?.tagId ?? ''),
+});
+
+/* pieceKeys: every piece of the row's group, representative first. A send,
+   preview or action names all of them; the screen never shows the count. */
+const rowPieceKeys = (row, sourceKey) => {
+    const keys = typeof row.piece_keys === 'string' ? JSON.parse(row.piece_keys) : row.piece_keys;
+    if (!Array.isArray(keys) || !keys.length) return [sourceKey];
+    const own = mapPieceKey(sourceKey);
+    const isOwn = (key) => key.saleDate === own.saleDate && key.branchCode === own.branchCode
+        && key.invoiceNo === own.invoiceNo && key.tagId === own.tagId;
+    const mapped = keys.map(mapPieceKey);
+    return [...mapped.filter(isOwn), ...mapped.filter((key) => !isOwn(key))];
+};
+
+/* A list row is its group's representative piece (unique vendor tag id). */
+export const mapWhatIsSoldRow = (row) => {
+    const sourceKey = {
         saleDate: row.source_sale_date,
         branchCode: row.branch_code,
         invoiceNo: row.invoice_no,
         tagId: row.tag_id,
-    },
-    saleDate: row.source_sale_date,
-    branchId: numericOrNull(row.branch_id),
-    branchCode: row.branch_code,
-    showroomName: row.showroom_name || row.branch_code,
-    category: row.category,
-    categoryLabel: CATEGORY_LABELS[row.category] || row.category,
-    productName: row.product_name || '',
-    vendorName: row.vendor_name || '',
-    invoiceNo: row.invoice_no,
-    tagId: row.tag_id,
-    vendorTagId: row.vendor_tag_id || '',
-    vendorProductCode: row.vendor_tag_id || '',
-    netWeight: numericOrNull(row.net_weight),
-    grossWeight: numericOrNull(row.gross_weight),
-    diamondCarat: numericOrNull(row.diamond_carat),
-    age: numericOrNull(row.age),
-    ageInHo: numericOrNull(row.age_in_ho),
-    status: row.workflow_status,
-    queueStatus: row.queue_status || deriveQueueStatus({
-        workflowStatus: row.workflow_status,
-        portalOrderId: row.vendor_order_id,
-        portalOrderStatus: row.portal_order_status,
-        blocked: Boolean(row.block_reason_code),
-    }),
-    readyToSend: Boolean(row.ready_to_send),
-    blockReasonCode: row.block_reason_code || null,
-    blockReason: row.block_reason || null,
-    currentEligible: Boolean(row.current_eligible),
-    attention: Boolean(row.attention),
-    attentionReason: row.attention_reason || null,
-    orderReference: row.order_reference || null,
-    reason: row.skip_reason || null,
-    note: row.note || null,
-    actorName: row.actor_name || null,
-    actorRole: row.actor_role || null,
-    actedAt: row.acted_at || null,
-    batchId: row.batch_id || null,
-    portalVendorId: numericOrNull(row.portal_vendor_id),
-    portalVendorName: row.portal_vendor_name || '',
-    mappingSource: row.mapping_source || null,
-    suggestedPortalVendorId: numericOrNull(row.suggested_portal_vendor_id),
-    suggestedPortalVendorName: row.suggested_portal_vendor_name || '',
-    portalOrderId: numericOrNull(row.vendor_order_id),
-    portalOrderNo: row.vendor_order_no || null,
-    portalOrderStatus: row.portal_order_status || null,
-    portalOrderStatusLabel: PORTAL_ORDER_STATUS_LABELS[row.portal_order_status] || null,
-    vendorInstructions: row.vendor_instructions || null,
-    vendorRemarks: row.vendor_remarks || null,
-    portalSentAt: row.portal_sent_at || null,
-    portalConfirmedAt: row.portal_confirmed_at || null,
-    portalDispatchedAt: row.portal_dispatched_at || null,
-    portalDispatchReference: row.portal_dispatch_reference || null,
-    portalRejectedAt: row.portal_rejected_at || null,
-    portalCancelledAt: row.portal_cancelled_at || null,
-    portalCompletedAt: row.portal_completed_at || null,
-});
+    };
+    const pieceKeys = rowPieceKeys(row, sourceKey);
+    return { sourceKey, pieceKeys, pieceCount: pieceKeys.length, ...representativeFields(row) };
+};
+
+function representativeFields(row) {
+    return {
+        saleDate: row.source_sale_date,
+        branchId: numericOrNull(row.branch_id),
+        branchCode: row.branch_code,
+        showroomName: row.showroom_name || row.branch_code,
+        category: row.category,
+        categoryLabel: CATEGORY_LABELS[row.category] || row.category,
+        productName: row.product_name || '',
+        vendorName: row.vendor_name || '',
+        invoiceNo: row.invoice_no,
+        tagId: row.tag_id,
+        vendorTagId: row.vendor_tag_id || '',
+        vendorProductCode: row.vendor_tag_id || '',
+        netWeight: numericOrNull(row.net_weight),
+        grossWeight: numericOrNull(row.gross_weight),
+        diamondCarat: numericOrNull(row.diamond_carat),
+        age: numericOrNull(row.age),
+        ageInHo: numericOrNull(row.age_in_ho),
+        status: row.workflow_status,
+        queueStatus: row.queue_status || deriveQueueStatus({
+            workflowStatus: row.workflow_status,
+            portalOrderId: row.vendor_order_id,
+            portalOrderStatus: row.portal_order_status,
+            blocked: Boolean(row.block_reason_code),
+        }),
+        readyToSend: Boolean(row.ready_to_send),
+        blockReasonCode: row.block_reason_code || null,
+        blockReason: row.block_reason || null,
+        currentEligible: Boolean(row.current_eligible),
+        attention: Boolean(row.attention),
+        attentionReason: row.attention_reason || null,
+        orderReference: row.order_reference || null,
+        reason: row.skip_reason || null,
+        note: row.note || null,
+        actorName: row.actor_name || null,
+        actorRole: row.actor_role || null,
+        actedAt: row.acted_at || null,
+        batchId: row.batch_id || null,
+        portalVendorId: numericOrNull(row.portal_vendor_id),
+        portalVendorName: row.portal_vendor_name || '',
+        mappingSource: row.mapping_source || null,
+        suggestedPortalVendorId: numericOrNull(row.suggested_portal_vendor_id),
+        suggestedPortalVendorName: row.suggested_portal_vendor_name || '',
+        portalOrderId: numericOrNull(row.vendor_order_id),
+        portalOrderNo: row.vendor_order_no || null,
+        portalOrderStatus: row.portal_order_status || null,
+        portalOrderStatusLabel: PORTAL_ORDER_STATUS_LABELS[row.portal_order_status] || null,
+        vendorInstructions: row.vendor_instructions || null,
+        vendorRemarks: row.vendor_remarks || null,
+        portalSentAt: row.portal_sent_at || null,
+        portalConfirmedAt: row.portal_confirmed_at || null,
+        portalDispatchedAt: row.portal_dispatched_at || null,
+        portalDispatchReference: row.portal_dispatch_reference || null,
+        portalRejectedAt: row.portal_rejected_at || null,
+        portalCancelledAt: row.portal_cancelled_at || null,
+        portalCompletedAt: row.portal_completed_at || null,
+    };
+}
 
 const monthRequirements = (from, to) => {
     const requirements = [];
@@ -848,8 +1022,21 @@ export const getSyncFreshness = async (from, to, executor = pool, now = new Date
     };
 };
 
-const getMetadata = async (filters, executor = pool) => {
-    const query = buildWhatIsSoldMetadataQuery(filters);
+/* sales.what_is_sold_photos comes with its own migration (2026_10_04). Until
+   it exists a group's representative skips the photo rule, so the queue keeps
+   working; once seen it never goes away, so a found table is remembered. */
+let piecePhotoTableSeen = false;
+export const piecePhotoTableExists = async (executor = pool) => {
+    if (piecePhotoTableSeen) return true;
+    const { rows } = await executor.query(
+        `SELECT to_regclass('sales.what_is_sold_photos') IS NOT NULL AS present`,
+    );
+    piecePhotoTableSeen = rows?.[0]?.present === true;
+    return piecePhotoTableSeen;
+};
+
+const getMetadata = async (filters, executor = pool, { photos = true } = {}) => {
+    const query = buildWhatIsSoldMetadataQuery(filters, { photos });
     const { rows } = await executor.query(query.text, query.params);
     const row = rows[0] || {};
     return {
@@ -879,8 +1066,8 @@ const getMetadata = async (filters, executor = pool) => {
     };
 };
 
-const getRows = async (filters, { paginate = true, executor = pool } = {}) => {
-    const query = buildWhatIsSoldRowsQuery(filters, { paginate });
+const getRows = async (filters, { paginate = true, executor = pool, photos = true } = {}) => {
+    const query = buildWhatIsSoldRowsQuery(filters, { paginate, photos });
     const { rows } = await executor.query(query.text, query.params);
     return rows.map(mapWhatIsSoldRow);
 };
@@ -893,9 +1080,10 @@ const publicRules = () => ({
 export const listWhatIsSold = async (rawFilters = {}) => {
     await ensureSchema();
     const filters = normalizeWhatIsSoldFilters(rawFilters);
+    const photos = await piecePhotoTableExists();
     const [metadata, rows, freshness] = await Promise.all([
-        getMetadata(filters),
-        getRows(filters),
+        getMetadata(filters, pool, { photos }),
+        getRows(filters, { photos }),
         getSyncFreshness(filters.from, filters.to),
     ]);
     return {
@@ -911,6 +1099,32 @@ export const listWhatIsSold = async (rawFilters = {}) => {
             total: metadata.total,
             pages: Math.max(1, Math.ceil(metadata.total / filters.perPage)),
         },
+    };
+};
+
+/**
+ * Every Ready row of the list's filters across all pages, for "Select all
+ * ready" and a vendor's one-click send (owner decision 18-Oct-2026: one
+ * vendor's designs go together). Same rows, fields and sort as the list;
+ * status and page do not apply, and an optional portalVendorId keeps one
+ * portal vendor's rows. Returns { rows, total, truncated, limit }: total
+ * counts every Ready row, rows stop at READY_ROWS_LIMIT.
+ */
+export const listWhatIsSoldReadyRows = async (rawFilters = {}) => {
+    await ensureSchema();
+    const filters = {
+        ...normalizeWhatIsSoldFilters({ ...rawFilters, status: 'all', page: 1 }),
+        portalVendorId: normalizeReadyRowsPortalVendor(rawFilters.portalVendorId),
+    };
+    const photos = await piecePhotoTableExists();
+    const query = buildWhatIsSoldReadyRowsQuery(filters, { photos });
+    const { rows } = await pool.query(query.text, query.params);
+    const total = Number(rows[0]?.ready_total) || 0;
+    return {
+        rows: rows.map(mapWhatIsSoldRow),
+        total,
+        truncated: total > rows.length,
+        limit: READY_ROWS_LIMIT,
     };
 };
 
@@ -940,12 +1154,18 @@ const publicKey = (item) => ({
     tagId: item.tagId,
 });
 
+/* A request names every piece of each selected row (pieceKeys), so it may
+   carry more pieces than an order has lines; an order stays at most
+   MAX_ORDER_LINES lines (vendorOrder.service.js). */
+export const MAX_REQUEST_PIECES = 2000;
+export const MAX_ORDER_LINES = 500;
+
 const normalizeRequestedItems = (body, now, { requireExpectedPortalVendor = false } = {}) => {
     if (!Array.isArray(body.items) || body.items.length === 0) {
         throw errorWith(400, 'Select at least one item.', 'INVALID_ITEMS');
     }
-    if (body.items.length > 500) {
-        throw errorWith(400, 'A maximum of 500 items can be updated at once.', 'TOO_MANY_ITEMS');
+    if (body.items.length > MAX_REQUEST_PIECES) {
+        throw errorWith(400, `A maximum of ${MAX_REQUEST_PIECES} pieces can be updated at once.`, 'TOO_MANY_ITEMS');
     }
 
     const unique = new Map();
@@ -1184,29 +1404,40 @@ SELECT e.*,
     return rows;
 };
 
-const findResolvedEligibleItems = async (client, items) => {
+/* One row per requested piece (never grouped): the send and the preview group
+   them themselves with the list's rule (groupWhatIsSoldDesigns), and
+   has_piece_photos is the list's photo test, so both pick the list's
+   representative. */
+const findResolvedItems = async (client, items, { eligibleOnly = true } = {}) => {
     const from = items[0].saleDate;
     const to = items[items.length - 1].saleDate;
-    const valueList = valuesSql(items.length, 4, 8);
-    const params = [from, to, null, null, null, '', 'all', ...sourceKeyParams(items)];
-    const { rows } = await client.query(`${WORK_ITEM_CTES},
+    const valueList = valuesSql(items.length, 4, 3);
+    const params = [from, to, ...sourceKeyParams(items)];
+    const photos = await piecePhotoTableExists(client);
+    const { rows } = await client.query(`${RESOLVED_WORK_ITEM_CTES},
 requested(source_sale_date, branch_code, invoice_no, normalized_tag_id) AS (
     VALUES ${valueList}
 )
 SELECT w.*,
-       w.source_sale_date::text AS source_sale_date_text
+       w.source_sale_date::text AS source_sale_date_text,
+       ${photos ? piecePhotoExistsSql('w') : 'FALSE'} AS has_piece_photos,
+       ${pieceIsOrderLineSql('w')} AS is_order_line
   FROM work_items w
   JOIN requested r
     ON w.source_sale_date = r.source_sale_date::date
    AND w.branch_code = r.branch_code
    AND w.invoice_no = r.invoice_no
    AND w.normalized_tag_id = r.normalized_tag_id
- WHERE w.current_eligible
+ ${eligibleOnly ? 'WHERE w.current_eligible' : ''}
  ORDER BY w.source_sale_date, w.branch_code, w.invoice_no, w.normalized_tag_id`, params);
     return rows;
 };
 
-const normalizedVendor = (value) => String(value || '').trim().toUpperCase();
+const findResolvedEligibleItems = (client, items) => findResolvedItems(client, items);
+
+/* Every requested piece the list shows, a returned (no longer eligible)
+   piece's retained snapshot too: an action reads its design from it. */
+const findResolvedWorkItems = (client, items) => findResolvedItems(client, items, { eligibleOnly: false });
 
 const staleKeysFor = (requested, eligibleRows) => {
     const found = new Set(eligibleRows.map((row) => keyOf({
@@ -1247,7 +1478,13 @@ const normalizePortalOrder = (order) => ({
     sentAt: order?.sent_at || order?.sentAt || null,
 });
 
-const insertTransitions = async (client, rows, request, actor, batchId, ordersByGroup = new Map()) => {
+/* A request may carry MAX_REQUEST_PIECES pieces; at 32 columns a row, one
+   INSERT of them all would come near PostgreSQL's 65535-parameter limit. */
+const TRANSITION_INSERT_CHUNK = 500;
+
+/* ordersByRow: rowKeyOf(piece) → the portal order the piece went out in. A
+   duplicate piece of a design gets the order of its design's one line. */
+const insertTransitions = async (client, rows, request, actor, batchId, ordersByRow = new Map()) => {
     const columns = [
         'batch_id', 'source_sale_date', 'source_branch_id', 'source_branch_code', 'source_invoice_no',
         'source_tag_id', 'normalized_tag_id', 'category', 'product_name', 'showroom_name',
@@ -1259,79 +1496,133 @@ const insertTransitions = async (client, rows, request, actor, batchId, ordersBy
         'actor_role', 'is_current',
     ];
     const actorName = actor?.full_name || actor?.email || actor?.emp_code || actor?.role || 'Unknown user';
-    const params = [];
-    for (const row of rows) {
-        const portalOrder = ordersByGroup.get(replacementGroupKey(row)) || null;
-        const normalizedOrder = portalOrder ? normalizePortalOrder(portalOrder) : null;
-        params.push(
-            batchId,
-            row.source_sale_date_text,
-            row.branch_id || null,
-            row.branch_code,
-            row.invoice_no,
-            row.tag_id,
-            row.normalized_tag_id,
-            row.category,
-            row.product_name || null,
-            row.showroom_name,
-            row.vendor_name || null,
-            row.vendor_tag_id || null,
-            row.gross_weight,
-            row.net_weight,
-            row.diamond_carat,
-            row.age,
-            row.age_in_ho,
-            request.action,
-            normalizedOrder?.orderNo || request.orderReference || null,
-            request.reason,
-            request.note,
-            normalizedOrder?.vendorId || null,
-            normalizedOrder?.vendorName || row.portal_vendor_name || null,
-            normalizedOrder?.id || null,
-            normalizedOrder?.orderNo || null,
-            normalizedOrder?.sentAt || null,
-            request.vendorInstructions || null,
-            actor?.account_type || null,
-            actor?.sub === null || actor?.sub === undefined ? null : String(actor.sub),
-            actorName,
-            actor?.role || 'unknown',
-            true,
-        );
+    let rowCount = 0;
+    for (let start = 0; start < rows.length; start += TRANSITION_INSERT_CHUNK) {
+        const chunk = rows.slice(start, start + TRANSITION_INSERT_CHUNK);
+        const params = [];
+        for (const row of chunk) {
+            const portalOrder = ordersByRow.get(rowKeyOf(row)) || null;
+            const normalizedOrder = portalOrder ? normalizePortalOrder(portalOrder) : null;
+            params.push(
+                batchId,
+                row.source_sale_date_text,
+                row.branch_id || null,
+                row.branch_code,
+                row.invoice_no,
+                row.tag_id,
+                row.normalized_tag_id,
+                row.category,
+                row.product_name || null,
+                row.showroom_name,
+                row.vendor_name || null,
+                row.vendor_tag_id || null,
+                row.gross_weight,
+                row.net_weight,
+                row.diamond_carat,
+                row.age,
+                row.age_in_ho,
+                request.action,
+                normalizedOrder?.orderNo || request.orderReference || null,
+                request.reason,
+                request.note,
+                normalizedOrder?.vendorId || null,
+                normalizedOrder?.vendorName || row.portal_vendor_name || null,
+                normalizedOrder?.id || null,
+                normalizedOrder?.orderNo || null,
+                normalizedOrder?.sentAt || null,
+                request.vendorInstructions || null,
+                actor?.account_type || null,
+                actor?.sub === null || actor?.sub === undefined ? null : String(actor.sub),
+                actorName,
+                actor?.role || 'unknown',
+                true,
+            );
+        }
+        const valueList = valuesSql(chunk.length, columns.length);
+        const result = await client.query(`
+            INSERT INTO sales.replenishment_action_log (${columns.join(', ')})
+            VALUES ${valueList}
+        `, params);
+        rowCount += result.rowCount;
     }
-    const valueList = valuesSql(rows.length, columns.length);
-    return client.query(`
-        INSERT INTO sales.replenishment_action_log (${columns.join(', ')})
-        VALUES ${valueList}
-        RETURNING acted_at
-    `, params);
+    return { rowCount };
 };
 
-export const applyWhatIsSoldActions = async (body, actor) => {
+const defaultActionDependencies = Object.freeze({
+    ensureSchema,
+    connect: () => pool.connect(),
+    getSyncFreshness,
+    lockSalesTransactionsForDecision,
+    lockRequestedItems,
+    lockCurrentActions,
+    findEligibleItems,
+    findResolvedWorkItems,
+    retireCurrentRows,
+    insertTransitions,
+    createBatchId: () => crypto.randomUUID(),
+});
+
+/* A requested piece an action leaves as it is (see applyWhatIsSoldActions). */
+const unchangedPiece = (item) => ({
+    ...publicKey(item),
+    code: 'NO_LONGER_ELIGIBLE',
+    message: 'This piece was returned after its order, so it is left as it is.',
+});
+
+/**
+ * Skip or reopen requested pieces (the screen names every piece of each
+ * row). A row can hold a piece returned after its order: its retained
+ * snapshot is no longer eligible. Such a piece is left as it is, and listed
+ * in `unchanged`, while another requested piece of its design is eligible,
+ * so it never blocks its design's action and is never reopened itself; a
+ * piece with no eligible piece of its design is still STALE_ITEMS. The
+ * pieces must go to one recipient (pieceRecipientKey), as one row's do.
+ */
+export const applyWhatIsSoldActions = async (body, actor, overrides = {}) => {
+    const dependencies = { ...defaultActionDependencies, ...overrides };
     const request = normalizeActionRequest(body);
-    await ensureSchema();
-    const client = await pool.connect();
+    await dependencies.ensureSchema();
+    const client = await dependencies.connect();
     try {
         await client.query('BEGIN');
 
         const from = request.items.reduce((value, item) => item.saleDate < value ? item.saleDate : value, request.items[0].saleDate);
         const to = request.items.reduce((value, item) => item.saleDate > value ? item.saleDate : value, request.items[0].saleDate);
-        const freshness = await getSyncFreshness(from, to, client);
+        const freshness = await dependencies.getSyncFreshness(from, to, client);
         if (!freshness.ready) {
             throw errorWith(409, 'The selected closed-date sales sync is not ready yet.', 'SYNC_NOT_READY', { freshness });
         }
 
-        await lockSalesTransactionsForDecision(client);
-        await lockRequestedItems(client, request.items);
-        await lockCurrentActions(client, request.items);
-        const eligibleRows = await findEligibleItems(client, request.items);
-        const staleKeys = staleKeysFor(request.items, eligibleRows);
+        await dependencies.lockSalesTransactionsForDecision(client);
+        await dependencies.lockRequestedItems(client, request.items);
+        await dependencies.lockCurrentActions(client, request.items);
+        const eligibleRows = await dependencies.findEligibleItems(client, request.items);
+        const eligibleKeys = new Set(eligibleRows.map(rowKeyOf));
+        const resolvedRows = await dependencies.findResolvedWorkItems(client, request.items);
+        const resolvedByKey = new Map(resolvedRows.map((row) => [rowKeyOf(row), row]));
+        const eligibleDesigns = new Set(resolvedRows
+            .filter((row) => eligibleKeys.has(rowKeyOf(row)))
+            .map(replenishmentGroupKey));
+        const staleKeys = [];
+        const unchanged = [];
+        for (const item of request.items) {
+            if (eligibleKeys.has(keyOf(item))) continue;
+            const snapshot = resolvedByKey.get(keyOf(item));
+            if (snapshot && !snapshot.current_eligible && eligibleDesigns.has(replenishmentGroupKey(snapshot))) {
+                unchanged.push(unchangedPiece(item));
+            } else {
+                staleKeys.push(publicKey(item));
+            }
+        }
         if (staleKeys.length) {
             throw errorWith(409, 'Some selected pieces are no longer eligible. Refresh and try again.', 'STALE_ITEMS', { staleKeys });
         }
 
         if (eligibleRows.length > 1) {
-            const vendors = new Set(eligibleRows.map((row) => normalizedVendor(row.vendor_name)));
-            if (vendors.has('') || vendors.size !== 1) {
+            /* One recipient, not one spelling: "S.K. Jewellers" and "SK
+               JEWELLERS" of one portal account are one row of the list. */
+            const recipients = new Set(eligibleRows.map((row) => pieceRecipientKey(resolvedByKey.get(rowKeyOf(row)) || row)));
+            if (recipients.has('') || recipients.size !== 1) {
                 throw errorWith(400, 'Bulk actions can contain pieces from one non-empty vendor only.', 'MIXED_VENDOR_BULK');
             }
         }
@@ -1377,9 +1668,10 @@ export const applyWhatIsSoldActions = async (body, actor) => {
             });
         }
 
-        const batchId = crypto.randomUUID();
-        await retireCurrentRows(client, request.items);
-        const inserted = await insertTransitions(client, eligibleRows, request, actor, batchId);
+        const batchId = dependencies.createBatchId();
+        /* Only the pieces that change: a returned piece keeps its snapshot. */
+        await dependencies.retireCurrentRows(client, request.items.filter((item) => eligibleKeys.has(keyOf(item))));
+        const inserted = await dependencies.insertTransitions(client, eligibleRows, request, actor, batchId);
         await client.query('COMMIT');
         return {
             batchId,
@@ -1391,6 +1683,7 @@ export const applyWhatIsSoldActions = async (body, actor) => {
                 invoiceNo: row.invoice_no,
                 tagId: row.tag_id,
             })),
+            unchanged,
         };
     } catch (err) {
         await client.query('ROLLBACK').catch(() => {});
@@ -1438,15 +1731,120 @@ const rowPublicKey = (row) => ({
     tagId: row.tag_id,
 });
 
-/** sourceLineKey → the sold piece behind each line of one replacement group.
- * group.rows and group.lines are built in the same order. */
+/** sourceLineKey → the sold piece behind each line of one replacement group
+ * (a design's representative). group.rows and group.lines are built in the
+ * same order. */
 export const replacementSourceItems = (group) => new Map(
     group.rows.map((row, index) => [group.lines[index].sourceLineKey, rowPublicKey(row)]),
 );
 
-export const groupReplacementRows = (rows) => {
-    const groups = new Map();
+/* The unit separator keyOf joins a key's parts with. */
+const KEY_PART_SEPARATOR = String.fromCharCode(31);
+
+/* PostgreSQL's BTRIM: spaces only. */
+const btrim = (value) => String(value ?? '').replace(/^ +| +$/g, '');
+
+/**
+ * The list row a piece belongs to (owner decision 18-Oct-2026, unique vendor
+ * tag id), the same key as keyed_items.group_key in the list SQL: one
+ * showroom (the branch, as an order has; its code only when unmapped), one
+ * recipient (pieceRecipientKey), one vendor tag id and one queue bucket
+ * (pending, skipped, each portal order). A piece with no vendor tag id is a
+ * row of its own.
+ */
+export const replenishmentGroupKey = (row) => {
+    const vendorTag = btrim(row.vendor_tag_id);
+    if (!vendorTag) {
+        return ['piece', row.source_sale_date_text || row.source_sale_date, row.branch_code, row.invoice_no, row.normalized_tag_id]
+            .join(KEY_PART_SEPARATOR);
+    }
+    const branchId = numericOrNull(row.branch_id);
+    return [
+        'design',
+        branchId === null ? `code:${row.branch_code}` : String(branchId),
+        pieceRecipientKey(row) || 'sales:',
+        vendorTag.toUpperCase(),
+        row.workflow_status,
+        row.workflow_status === 'ordered' ? String(row.vendor_order_id ?? '') : '',
+    ].join(KEY_PART_SEPARATOR);
+};
+
+/* Who a piece goes to: its portal vendor when resolved, else its sales vendor
+   name (the recipient part of the list's group key). '' when it has neither. */
+export function pieceRecipientKey(row) {
+    const portalVendorId = numericOrNull(row.portal_vendor_id);
+    if (portalVendorId !== null) return `portal:${portalVendorId}`;
+    const name = btrim(row.vendor_name).toUpperCase();
+    return name ? `sales:${name}` : '';
+}
+
+/* Plain code-unit order, as COLLATE "C" compares the list's keys. */
+const compareText = (left, right) => {
+    const a = String(left ?? '');
+    const b = String(right ?? '');
+    if (a < b) return -1;
+    return a > b ? 1 : 0;
+};
+
+/**
+ * The representative of a row's pieces comes first (ranked_items in the list
+ * SQL is the same rule): ready to send, then still eligible, then its portal
+ * order's line (is_order_line), then with What Is Sold photos
+ * (has_piece_photos), then the earliest sale date, invoice no and tag id. Its
+ * fields are the row's, its key the row's key and its line the order line.
+ */
+export const representativeOrder = (left, right) => (
+    Number(Boolean(right.ready_to_send)) - Number(Boolean(left.ready_to_send))
+    || Number(Boolean(right.current_eligible)) - Number(Boolean(left.current_eligible))
+    || Number(Boolean(right.is_order_line)) - Number(Boolean(left.is_order_line))
+    || Number(Boolean(right.has_piece_photos)) - Number(Boolean(left.has_piece_photos))
+    || compareText(left.source_sale_date_text || left.source_sale_date, right.source_sale_date_text || right.source_sale_date)
+    || compareText(left.invoice_no, right.invoice_no)
+    || compareText(left.tag_id, right.tag_id)
+    || compareText(left.normalized_tag_id, right.normalized_tag_id)
+);
+
+/**
+ * Requested pieces as the list's rows ("designs"): { key, representative,
+ * pieces } with the pieces in representativeOrder, in the order each
+ * design's first piece comes.
+ */
+export const groupWhatIsSoldDesigns = (rows) => {
+    const designs = new Map();
     for (const row of rows) {
+        const key = replenishmentGroupKey(row);
+        if (!designs.has(key)) designs.set(key, []);
+        designs.get(key).push(row);
+    }
+    return [...designs.entries()].map(([key, pieces]) => {
+        const ordered = [...pieces].sort(representativeOrder);
+        return { key, representative: ordered[0], pieces: ordered };
+    });
+};
+
+/* A piece blocked only by its own details goes with its design's ready
+   representative as a covered duplicate (its own line is never made). */
+const PIECE_SPEC_BLOCK_CODES = new Set([
+    'MISSING_PRODUCT_NAME', 'INVALID_PRODUCT_NAME', 'INVALID_DIAMOND_SPEC', 'INVALID_PRODUCT_SPEC',
+]);
+
+/* The pieces that stop a design from being sent: all of them when none is
+   ready, else the pieces blocked for more than their own details. */
+const designBlockingPieces = (design) => (design.representative.ready_to_send
+    ? design.pieces.filter((row) => !row.ready_to_send && !PIECE_SPEC_BLOCK_CODES.has(row.block_reason_code))
+    : design.pieces);
+
+/*
+ * One replacement order per portal vendor and showroom (owner decision
+ * 18-Oct-2026: one vendor's designs go together, like a catalog order), one
+ * line of quantity 1 per design from its representative. group.rows[i] is the
+ * representative behind group.lines[i], group.designs[i] every piece of that
+ * line, and group.pieces every piece the order covers.
+ */
+const replacementOrdersFromDesigns = (designs) => {
+    const groups = new Map();
+    for (const design of designs) {
+        const row = design.representative;
         const key = replacementGroupKey(row);
         const group = groups.get(key) || {
             key,
@@ -1455,14 +1853,28 @@ export const groupReplacementRows = (rows) => {
             branchId: Number(row.branch_id),
             rows: [],
             lines: [],
+            designs: [],
+            pieces: [],
         };
         group.rows.push(row);
         group.lines.push(buildReplacementLine(row));
+        group.designs.push(design.pieces);
+        group.pieces.push(...design.pieces);
         groups.set(key, group);
     }
     return [...groups.values()].sort((left, right) => (
         left.vendorId - right.vendorId || left.branchId - right.branchId
     ));
+};
+
+/** The replacement orders of sendable pieces: one line per design (groupWhatIsSoldDesigns). */
+export const groupReplacementRows = (rows) => replacementOrdersFromDesigns(groupWhatIsSoldDesigns(rows));
+
+/* An order holds at most MAX_ORDER_LINES lines (vendorOrder.service.js). */
+const tooManyOrderLinesMessage = (group) => {
+    const showroom = group.rows[0]?.showroom_name || group.rows[0]?.branch_code || 'one showroom';
+    return `A vendor order holds at most ${MAX_ORDER_LINES} designs. ${group.vendorName || 'One vendor'} has `
+        + `${group.lines.length} for ${showroom} in this send; send fewer at once.`;
 };
 
 /* A send keeps the recipient it resolved by exact name (owner decision
@@ -1589,6 +2001,7 @@ const defaultSendDependencies = Object.freeze({
    are not capacity rejections and are not written to the capacity audit. */
 const QUEUE_DECISION_CODES = new Set([
     'SYNC_NOT_READY', 'STALE_ITEMS', 'VENDOR_MAPPING_CHANGED', 'INVALID_TRANSITION', 'ORDER_BLOCKED',
+    'TOO_MANY_ORDER_LINES',
 ]);
 
 export const sendWhatIsSoldToVendors = async (body, actor, overrides = {}) => {
@@ -1738,7 +2151,11 @@ export const sendWhatIsSoldToVendors = async (body, actor, overrides = {}) => {
             });
         }
 
-        const blockedItems = eligibleRows.filter((row) => !row.ready_to_send);
+        /* A row of the list is one design (owner decision 18-Oct-2026): its
+           representative becomes the order line and its other pieces go with
+           it. A design with no ready piece is refused, as one piece was. */
+        const designs = groupWhatIsSoldDesigns(eligibleRows);
+        const blockedItems = designs.flatMap(designBlockingPieces);
         if (blockedItems.length) {
             const items = blockedItems.map((row) => ({
                 saleDate: row.source_sale_date_text,
@@ -1754,12 +2171,18 @@ export const sendWhatIsSoldToVendors = async (body, actor, overrides = {}) => {
             });
         }
 
-        const groups = groupReplacementRows(eligibleRows);
+        const groups = replacementOrdersFromDesigns(designs);
+        const oversized = groups.find((group) => group.lines.length > MAX_ORDER_LINES);
+        if (oversized) {
+            throw errorWith(400, tooManyOrderLinesMessage(oversized), 'TOO_MANY_ORDER_LINES');
+        }
         /* No norm mapping is needed: a What Is Sold order is not limited by the
            norm (owner decision 4-Oct-2026, OWNER_DECISIONS batch 25). */
         await persistExactNameMappings(client, eligibleRows, actor);
         const batchId = dependencies.createBatchId();
-        const ordersByGroup = new Map();
+        /* Every piece, the covered duplicates too, is marked ordered with the
+           order its design's line went out in. */
+        const ordersByRow = new Map();
         for (const group of groups) {
             const sourceItems = replacementSourceItems(group);
             let order;
@@ -1779,7 +2202,7 @@ export const sendWhatIsSoldToVendors = async (body, actor, overrides = {}) => {
                 throw attachReplacementFailureItems(error, sourceItems);
             }
             createdOrders.push(order);
-            ordersByGroup.set(group.key, order);
+            for (const piece of group.pieces) ordersByRow.set(rowKeyOf(piece), order);
         }
 
         await dependencies.retireCurrentRows(client, request.items);
@@ -1795,7 +2218,7 @@ export const sendWhatIsSoldToVendors = async (body, actor, overrides = {}) => {
             },
             actor,
             batchId,
-            ordersByGroup,
+            ordersByRow,
         );
         response = {
             batchId,
@@ -1852,8 +2275,8 @@ const defaultPreviewDependencies = Object.freeze({
     previewCapacity: previewReplacementOrderCapacityTx,
 });
 
-/* The queue checks sendWhatIsSoldToVendors makes before creating any order,
-   reported per piece instead of failing the whole batch. */
+/* The queue checks sendWhatIsSoldToVendors makes on each piece alone before
+   creating any order, reported per piece instead of failing the whole batch. */
 const previewQueueBlock = (item, row) => {
     if (!row) {
         return { code: 'STALE_ITEMS', message: 'This piece is no longer eligible. Refresh the queue before sending.' };
@@ -1864,14 +2287,13 @@ const previewQueueBlock = (item, row) => {
     if (numericOrNull(row.portal_vendor_id) !== item.expectedPortalVendorId) {
         return { code: 'VENDOR_MAPPING_CHANGED', message: 'The portal recipient changed after the queue loaded. Refresh before sending.' };
     }
-    if (!row.ready_to_send) {
-        return {
-            code: row.block_reason_code || 'ORDER_BLOCKED',
-            message: row.block_reason || 'This piece is not ready to send.',
-        };
-    }
     return null;
 };
+
+const previewReadinessBlock = (row) => ({
+    code: row.block_reason_code || 'ORDER_BLOCKED',
+    message: row.block_reason || 'This piece is not ready to send.',
+});
 
 /**
  * Send preview for What Is Sold: a dry run that is always rolled back and
@@ -1885,12 +2307,13 @@ const previewQueueBlock = (item, row) => {
  * For the figures it maps a design code with no norm mapping to the norm
  * product of the same name (autoMapReplacementCodesTx), so its transaction
  * is not READ ONLY; the rollback discards that mapping with everything else.
- * It resolves the selected pieces exactly as a send does, groups them by
- * portal vendor and showroom, and reads capacity over lines that are never
- * inserted. Pieces of one norm scope are summed across vendor groups. Each
- * item reports { saleDate, branchCode, invoiceNo, tagId, ready, code,
- * message, normCode, normMessage, norm, stock, commitments, requested,
- * allowance }.
+ * It resolves the selected pieces exactly as a send does, groups them into
+ * designs (one line each) and the designs by portal vendor and showroom, and
+ * reads capacity over lines that are never inserted. Pieces of one norm
+ * scope are summed across vendor groups. Each requested piece reports
+ * { saleDate, branchCode, invoiceNo, tagId, ready, code, message, normCode,
+ * normMessage, norm, stock, commitments, requested, allowance }; a design's
+ * other pieces repeat its representative's answer.
  */
 export const previewWhatIsSoldCapacity = async (body, actor, overrides = {}) => {
     const dependencies = { ...defaultPreviewDependencies, ...overrides };
@@ -1917,7 +2340,29 @@ export const previewWhatIsSoldCapacity = async (body, actor, overrides = {}) => 
             else candidates.push(row);
         }
 
-        const groups = groupReplacementRows(candidates);
+        /* One staged line per design, as the send makes it. Every other
+           piece of a design carries its representative's outcome, except a
+           piece the send would refuse on its own (designBlockingPieces). */
+        const sendableDesigns = [];
+        for (const design of groupWhatIsSoldDesigns(candidates)) {
+            const ready = Boolean(design.representative.ready_to_send);
+            const representativeBlock = ready ? null : previewReadinessBlock(design.representative);
+            for (const piece of designBlockingPieces(design)) {
+                outcomes.set(rowKeyOf(piece), { row: piece, ...(representativeBlock || previewReadinessBlock(piece)) });
+            }
+            if (ready) sendableDesigns.push(design);
+        }
+        const groups = [];
+        for (const group of replacementOrdersFromDesigns(sendableDesigns)) {
+            if (group.lines.length <= MAX_ORDER_LINES) {
+                groups.push(group);
+                continue;
+            }
+            const block = { code: 'TOO_MANY_ORDER_LINES', message: tooManyOrderLinesMessage(group) };
+            for (const piece of group.pieces) {
+                if (!outcomes.has(rowKeyOf(piece))) outcomes.set(rowKeyOf(piece), { row: piece, ...block });
+            }
+        }
         if (groups.length) await dependencies.autoMapCodes(client, groups, actor);
         const capacity = groups.length
             ? await dependencies.previewCapacity(client, {
@@ -1927,10 +2372,12 @@ export const previewWhatIsSoldCapacity = async (body, actor, overrides = {}) => 
             : { lines: [], scopes: [] };
         const lineByKey = new Map((capacity.lines || []).map((line) => [line.sourceLineKey, line]));
         for (const group of groups) {
-            group.rows.forEach((row, index) => {
+            group.designs.forEach((pieces, index) => {
                 const line = lineByKey.get(group.lines[index].sourceLineKey);
                 if (!line) throw new Error('The capacity preview did not return a decision for every piece.');
-                outcomes.set(rowKeyOf(row), { row, ...line });
+                for (const piece of pieces) {
+                    if (!outcomes.has(rowKeyOf(piece))) outcomes.set(rowKeyOf(piece), { row: piece, ...line });
+                }
             });
         }
 
@@ -2065,19 +2512,20 @@ const addAutoFilter = (sheet, rowCount, columnCount) => {
     };
 };
 
+/* Rows are the screen's rows (one per design), so the counts are designs. */
 const aggregateRows = (rows, keyFor) => {
     const map = new Map();
     for (const row of rows) {
         const keyParts = keyFor(row);
-        const key = keyParts.join('\u001f');
+        const key = keyParts.join(KEY_PART_SEPARATOR);
         const existing = map.get(key) || {
             keyParts,
-            pieces: 0,
+            designs: 0,
             netWeight: 0,
             grossWeight: 0,
             diamondCarat: 0,
         };
-        existing.pieces += 1;
+        existing.designs += 1;
         existing.netWeight += row.netWeight || 0;
         existing.grossWeight += row.grossWeight || 0;
         existing.diamondCarat += row.diamondCarat || 0;
@@ -2179,19 +2627,19 @@ export const buildWhatIsSoldWorkbook = ({ filters, freshness, metadata, rows }) 
         wch: Math.min(32, Math.max(10, header.length + 2)),
     }));
     addAutoFilter(soldSheet, soldRows.length, soldHeaders.length);
-    XLSX.utils.book_append_sheet(workbook, soldSheet, 'Sold Pieces');
+    XLSX.utils.book_append_sheet(workbook, soldSheet, 'Sold Designs');
 
-    const showroomHeaders = ['Showroom', 'Branch Code', 'Category', 'Queue Status', 'Pieces', 'Net Weight', 'Gross Weight', 'Diamond Carat'];
+    const showroomHeaders = ['Showroom', 'Branch Code', 'Category', 'Queue Status', 'Designs', 'Net Weight', 'Gross Weight', 'Diamond Carat'];
     const showroomRows = aggregateRows(rows, (row) => [row.showroomName, row.branchCode, row.categoryLabel, row.queueStatus])
-        .map((row) => [...row.keyParts, row.pieces, row.netWeight, row.grossWeight, row.diamondCarat]);
+        .map((row) => [...row.keyParts, row.designs, row.netWeight, row.grossWeight, row.diamondCarat]);
     const showroomSheet = XLSX.utils.aoa_to_sheet([showroomHeaders, ...showroomRows]);
     showroomSheet['!cols'] = [{ wch: 24 }, { wch: 14 }, { wch: 22 }, { wch: 12 }, { wch: 10 }, { wch: 14 }, { wch: 14 }, { wch: 15 }];
     addAutoFilter(showroomSheet, showroomRows.length, showroomHeaders.length);
     XLSX.utils.book_append_sheet(workbook, showroomSheet, 'By Showroom');
 
-    const vendorHeaders = ['Vendor', 'Category', 'Queue Status', 'Pieces', 'Net Weight', 'Gross Weight', 'Diamond Carat'];
+    const vendorHeaders = ['Vendor', 'Category', 'Queue Status', 'Designs', 'Net Weight', 'Gross Weight', 'Diamond Carat'];
     const vendorRows = aggregateRows(rows, (row) => [row.portalVendorName || row.vendorName || 'Unspecified', row.categoryLabel, row.queueStatus])
-        .map((row) => [...row.keyParts, row.pieces, row.netWeight, row.grossWeight, row.diamondCarat]);
+        .map((row) => [...row.keyParts, row.designs, row.netWeight, row.grossWeight, row.diamondCarat]);
     const vendorSheet = XLSX.utils.aoa_to_sheet([vendorHeaders, ...vendorRows]);
     vendorSheet['!cols'] = [{ wch: 30 }, { wch: 22 }, { wch: 12 }, { wch: 10 }, { wch: 14 }, { wch: 14 }, { wch: 15 }];
     addAutoFilter(vendorSheet, vendorRows.length, vendorHeaders.length);
@@ -2235,8 +2683,9 @@ export const exportWhatIsSoldXlsx = async (rawFilters = {}) => {
         if (!freshness.ready) {
             throw errorWith(409, 'The selected closed-date sales sync is not ready yet.', 'SYNC_NOT_READY', { freshness });
         }
-        metadata = await getMetadata(filters, client);
-        rows = await getRows(filters, { paginate: false, executor: client });
+        const photos = await piecePhotoTableExists(client);
+        metadata = await getMetadata(filters, client, { photos });
+        rows = await getRows(filters, { paginate: false, executor: client, photos });
         await client.query('COMMIT');
     } catch (err) {
         await client.query('ROLLBACK').catch(() => {});

@@ -1290,3 +1290,62 @@ The rules as built, with their fields, are in `docs/target-vs-achievement.md` §
 - **Everything listed as still open after batches 27, 28 and 29** stays open.
 
 Tested locally on 16-Oct-2026, on invented data: the whole backend suite (1978 tests: 1668 pass, 0 fail, 310 skipped because there is no local PostgreSQL); the Kitty tests on PGlite (37 of 37, among them the database end-to-end test, which reads the carry month as on the 16th, last cycle not started, and as on the 21st, the same as at month end); the web tests (976 of 976 pass); the web build; and the browser check of Set RSO Incentive and Incentive (₹) at 1440 and 360 px (the owner's −9,000 example, and a mid-month RSO whose P3 has not started). A scratch run broke the new code 17 ways on a copy (10 for the "not started" rule, 7 for the last-cycle cut), and each break made a test fail. Nothing in this batch was checked on real data, and nothing was deployed by the AI. The lead's final runs are recorded in `docs/implementation/RSO_KITTY_CARRY_PROGRESS.md`.
+
+## Thirty-first batch (18-Oct-2026, What Is Sold: one vendor tag id once, no weights for the vendor)
+
+The owner sent a screenshot of What Is Sold (17-Oct-2026, 59 eligible, 58 ready). The owner's words, in order:
+
+1. **"yaha se hum jo order krte h usme vendor ko na to gross waight jaye na he net waight. or abhi tak jo jaa chuke h unmese bhi muje remove krna h vendor ko nhi dikhana."** (In what we order from here, the vendor should get neither gross weight nor net weight. And from the orders already sent I also want it removed: do not show it to the vendor.)
+2. **"sath he manlo ek vedor ko 10 pcs ka order gya to 10 pcs alag alag na jaye ek sath 10 lag ajye. same wese jese unke catlog se order lgta h wese pdf and all sab same chaiye."** (Also, if a vendor gets an order of 10 pcs, the 10 pcs should not go separately; all 10 should be placed together, the same way an order from their catalog is placed. The PDF and everything else should be the same.)
+3. **"ek or baat manlo ek vendor tag id 10 bar aa rhi h to wo ek baar he count ho yaha mtlb duplicate vendor tag id nhi chaiye hame ."** (One more thing: if one vendor tag id comes 10 times, it should be counted only once here. We do not want duplicate vendor tag ids.)
+4. After the answers below: **"yaha bhi mt dikaho bhai ye manlo ki hame vendor tag id unique leni h yaha"** (Do not show them here either. Take it that we want the vendor tag id unique here.)
+
+**The questions asked and the owner's answers.** Each was asked with a worked example; the answers are copied as chosen.
+
+| # | Asked | The owner's answer |
+|---|---|---|
+| 1 | A vendor tag id (e.g. AB-101) sold 10 times: what goes to the vendor? "One line, Qty 10" (the vendor makes 10) or "One line, Qty 1" (the vendor makes 1; the other 9 pieces are also marked Sent and leave the queue). | **"Ek line, Qty 1"** |
+| 2 | On the What Is Sold cards (Eligible 59, Ready 58), how many times is that design counted? Once per tag id (one row per tag id) or 10 times (pieces, as today)? | **"1 baar (tag id)"**, and then message 4: the duplicates are not shown at all. |
+| 3 | The same tag id sold at Lajpat Nagar and at Karol Bagh: once per showroom (catalog-like: each showroom's own order, AB-101 x1 in each) or once on the whole screen (only the showroom where it sold first)? | **"Har showroom 1 baar (Recommended)"** |
+
+| Topic | Decision |
+|---|---|
+| D1. No weights for the vendor | **A vendor never sees the gross weight or net weight of a What Is Sold order**, new or already sent (message 1): not on the vendor's order page or peek drawer, not in the order PDF, item PDF, items ZIP or the vendor Excel, not in any vendor reply (confirm, reject, dispatch). It is hidden when the order is read, so orders already sent show no weights from their next view or download. Nothing stored changes. A PDF or Excel a vendor downloaded before the publish cannot be recalled. Diamond carat stays: the owner named only gross and net. Catalog orders are unchanged; their weights are the vendor's own catalog figures. |
+| D2. One vendor tag id, once | **Pieces of one showroom, one vendor and one vendor tag id are one row on What Is Sold** (answers 2 and 3, message 4). The other pieces are not shown anywhere on the screen, and every card and count counts these rows (designs), not pieces. A piece with no vendor tag id is never grouped. |
+| D3. Qty 1 | **Sending such a row puts one line, quantity 1, in the vendor's order** (answer 1). Every other piece of that row is marked ordered with the same order and leaves the queue. Skip and reopen also act on every piece of the row. |
+| D4. Per showroom | **The same tag id at two showrooms is two rows and two lines**, each in that showroom's own order (answer 3), as catalog orders are one order per vendor and showroom. |
+| D5. Together | **One vendor's designs go together**: one order per vendor and showroom per send (message 2). |
+
+**Decided by the builder without asking.** None of them is an owner decision.
+
+| Topic | What was built |
+|---|---|
+| B1. Documents hide weights for everyone | The order PDF, item PDF and items ZIP of a What Is Sold order print no gross or net weight for staff either, because staff forward these files to vendors. The staff order screen still shows the weights. |
+| B2. Old orders keep their lines | Lines of orders already sent are not merged or rewritten: an old order whose pieces of one tag went as several lines keeps them, without weights. |
+| B3. What makes "the same" | Showroom + recipient (the portal vendor account, or the sales vendor name while unmapped) + vendor tag id ignoring capital/small letters and outer spaces + its queue state (open, skipped, or one portal order). Pieces in two different portal orders stay two rows. |
+| B4. Which piece stands for the row | A piece that can be sent first, then one that has What Is Sold photos, then the earliest sale (date, invoice, tag). Its key becomes the order line, so its photos go to the vendor. |
+| B5. Filters do not split a row | Search, category and vendor filters keep a row whole when any of its pieces matches; only the date range limits which pieces belong to it. |
+| B6. Select all ready, vendor send | "Select all ready (N)" selects every ready row of the current filters across all pages (up to 1,000), not only the 50 on screen. A row's "Send order" opens the send drawer with all ready rows of that row's vendor, so one click sends them together (one order per showroom). The drawer still lists them before sending. |
+| B7. Catalog photo | A What Is Sold line with no piece photo shows the vendor's own catalog photo of the same design (same vendor, same vendor tag id, an approved or ordered product), on the order screens and in the PDF, as a catalog order does. Piece photos always win. |
+| B8. Wording | Counts say "designs": "59 designs in current filters", "Rule-matched designs", "N designs → M portal orders". The send drawer's vendor box lists only what is sent and says gross and net weight are not sent. The staff Excel sheet is "Sold Designs". |
+| B9. Limits | One request takes up to 2,000 pieces; one vendor and showroom take up to 500 designs in one send, and more is refused before any order is made (not split into two orders). |
+
+**Found while building and left for the owner (not changed).**
+
+1. **Photos already on a hidden duplicate.** A row shows the piece that has photos first (B4), so photos added before this change still lead. A photo on a second duplicate of the same row is not shown on the screen and does not go to the vendor.
+2. **The order list thumbnail** of a What Is Sold order is still the plain box icon (the list only reads catalog product photos). The order page and PDF do show the photo (B7).
+3. **Photos may show the price tag.** If a staff photo of the sold piece shows the shop tag with its printed weight, the vendor can read it off the photo. Code cannot hide that.
+4. **The vendor still sees the staff member's name** in the order timeline ("sent by …"), and a catalog send carries it in the live notice. This was not part of this request.
+5. **"Once" is per showroom on the screen's dates**, as asked ("yaha"). A tag sold again on a later day is a new row on that day and is ordered again (Qty 1). A piece of the same tag from a day outside the dates on screen is not marked with today's send: if 6-Sep's piece was never sent and staff send 7-Sep's, then viewing 6–7 Sep shows the 6-Sep piece as its own Ready row, and sending it puts the tag in a second order. Widening the dates before sending makes it one row.
+6. **A returned piece of a rejected order.** "Reopen" on such a design reopens its other pieces. The returned piece is left as it is, with the code NO_LONGER_ELIGIBLE, and stays in its own row under Attention.
+
+**Still open after this batch:** the builder's decisions B1 to B9 (no owner answer to them is on record), items 1 to 6 above, and real data. Nothing was checked on real data. The first real send after the publish is the first real check (`docs/deploy/PUBLISH_STEPS_2026-10-19.md`, "Publish ke baad: pehla asli send").
+
+Tested locally on 19-Oct-2026, on invented data:
+- the whole backend suite: 2005 tests, 1695 pass, 0 fail, 310 skipped because there is no local PostgreSQL;
+- the What Is Sold and catalog-photo SQL on PGlite: the list 29/29 checks, the reviewer's cases 12/12, `whatIsSold.postgres.test.js` 2/2, and the photo SQL on a 60,000-product catalog;
+- the web tests: 976 of 976;
+- the web build;
+- 15 browser fixtures, among them `what-is-sold-designs` (also 5 runs in a row), `what-is-sold-photos`, `replacement-retry`, `vendor-replacement-weights` and `vendor-order-detail`.
+
+Three independent reviewers tried to break it. Their 5 major and 11 minor findings were fixed, except the date-range reading (item 5 above) and the list thumbnail (item 2). No database change, no migration. Nothing was deployed by the AI.

@@ -13,7 +13,9 @@ const base = process.env.SUNAAR_QA_BASE || 'http://127.0.0.1:5174';
 const output = evidenceDir('replacement-retry-browser.json');
 clearStaleFailure(evidenceDir(), 'replacement-retry-failure.png');
 const user = { id: 999999, role: 'super_admin', account_type: 'admin', branch_ids: [4], full_name: 'Replacement QA' };
-const row = { id: 'QA-TAG', saleDate: '2026-09-12', branchCode: 'QA', invoiceNo: 'QA-INVOICE', tagId: 'QA-TAG', showroomName: 'Fixture Showroom', category: 'pjws', productName: 'Fixture Ring', vendorName: 'Fixture Vendor', portalVendorId: 2, portalVendorName: 'Fixture Vendor', vendorProductCode: 'PRODUCT-QA', netWeight: 5, grossWeight: 5, age: 10, ageInHo: 10, queueStatus: 'ready', readyToSend: true, currentEligible: true };
+/* A row is one design (owner, 18-Oct-2026); this one has a single piece, named in pieceKeys. */
+const row = { id: 'QA-TAG', saleDate: '2026-09-12', branchCode: 'QA', invoiceNo: 'QA-INVOICE', tagId: 'QA-TAG', showroomName: 'Fixture Showroom', category: 'pjws', productName: 'Fixture Ring', vendorName: 'Fixture Vendor', portalVendorId: 2, portalVendorName: 'Fixture Vendor', vendorProductCode: 'PRODUCT-QA', netWeight: 5, grossWeight: 5, age: 10, ageInHo: 10, queueStatus: 'ready', readyToSend: true, currentEligible: true,
+    pieceKeys: [{ saleDate: '2026-09-12', branchCode: 'QA', invoiceNo: 'QA-INVOICE', tagId: 'QA-TAG' }], pieceCount: 1 };
 const report = { fixtureOnly: true, checks: [], viewports: [], errors: [] };
 const requests = [];
 const previews = [];
@@ -54,6 +56,8 @@ try {
             return route.fulfill({ json: { batchId: 'QA-BATCH', updated: 1, orders: [{ id: 99, orderNo: 'QA-ORDER', vendorId: 2, vendorName: 'Fixture Vendor', branchId: 4, status: 'sent_to_vendor' }], replayed: true } });
         }
         if (url.pathname === '/api/sales/what-is-sold') return route.fulfill({ json: { rows: [row], freshness: { ready: true }, summary: { eligible: 1, pending: 1, readyToSend: 1 }, facets: { showrooms: [{ code: 'QA', name: 'Fixture Showroom' }], vendors: ['Fixture Vendor'], portalVendors: [{ id: 2, name: 'Fixture Vendor' }] }, pagination: { page: 1, perPage: 15, pages: 1, total: 1 } } });
+        /* A row's Send order reads the vendor's ready designs first (owner, 18-Oct-2026). */
+        if (url.pathname === '/api/sales/what-is-sold/ready-rows') return route.fulfill({ json: { rows: [row], total: 1, truncated: false, limit: 1000 } });
         if (request.method() !== 'GET') {
             unexpectedWrites.push(`${request.method()} ${url.pathname}`);
             return route.fulfill({ status: 405, json: { message: 'The fixture refuses unexpected writes.' } });
@@ -175,7 +179,7 @@ try {
     await page.setViewportSize({ width: 1440, height: 900 });
     await sendOrder();
     /* One line, and the reasons in a dialog (owner request 4-Oct-2026). */
-    await page.getByText('1 of 1 piece cannot be sent.', { exact: true }).waitFor();
+    await page.getByText('1 of 1 design cannot be sent.', { exact: true }).waitFor();
     assert.equal(previews.length, 2);
     assert.equal(await page.getByRole('button', { name: /Create & Send 1 Order/ }).isDisabled(), true);
     assert.equal(await page.getByText('Fixture piece is no longer eligible.', { exact: true }).count(), 0, 'the reason waits in the dialog');

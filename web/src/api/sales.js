@@ -183,10 +183,22 @@ export const salesApi = {
     rsoAuditUnmarkReviewed: (body) =>
         api.delete('/sales/rso-audit/review', { data: body, timeout: 20_000 }).then(r => r.data),
 
-    /* What Is Sold — next-day Diamond / PJWS replenishment queue. */
+    /* What Is Sold — next-day Diamond / PJWS replenishment queue. A row is one
+     * design: the pieces of one showroom, recipient and vendor tag id
+     * (owner, 18-Oct-2026); row.pieceKeys names every piece, its own first. */
     whatIsSold: ({ from, to, category, branch, vendor, status, q, page, perPage, sortBy } = {}) =>
         api.get(`/sales/what-is-sold${buildQS({
                     from, to, category, branch, vendor, status, q, page, perPage, sortBy,
+                })}`,
+                { timeout: 90_000 }).then((r) => r.data),
+
+    /* Every ready design (one row per vendor tag id) of the list's filters, on
+     * all pages, in the list's order: { rows, total, truncated, limit }. status
+     * and page do not apply; rows past the limit are dropped and truncated is set.
+     * portalVendorId (optional) keeps one portal vendor's designs, before the limit. */
+    whatIsSoldReadyRows: ({ from, to, category, branch, vendor, q, sortBy, portalVendorId } = {}) =>
+        api.get(`/sales/what-is-sold/ready-rows${buildQS({
+                    from, to, category, branch, vendor, q, sortBy, portalVendorId,
                 })}`,
                 { timeout: 90_000 }).then((r) => r.data),
 

@@ -3,6 +3,7 @@ import {
     exportWhatIsSoldXlsx,
     getWhatIsSoldHistory,
     listWhatIsSold,
+    listWhatIsSoldReadyRows,
     previewWhatIsSoldCapacity,
     sendWhatIsSoldToVendors,
     setWhatIsSoldVendorMapping,
@@ -31,6 +32,16 @@ export const list = async (req, res) => {
         return res.json(await listWhatIsSold(req.query));
     } catch (err) {
         return sendError(res, err, 'list');
+    }
+};
+
+/* Every Ready row of the list's filters across pages ("Select all ready";
+   with portalVendorId, one vendor's send): { rows, total, truncated, limit }. */
+export const readyRows = async (req, res) => {
+    try {
+        return res.json(await listWhatIsSoldReadyRows(req.query));
+    } catch (err) {
+        return sendError(res, err, 'ready rows');
     }
 };
 

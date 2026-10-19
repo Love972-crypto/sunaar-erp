@@ -170,3 +170,52 @@ export const buildOrderSummary = (items = []) => {
 
     return { totals: finalise(totals), categories };
 };
+
+/* ─── Weights a vendor never sees (owner decision 18-Oct-2026) ──────────
+   A What Is Sold order (order_type 'replacement') is made to a sold piece,
+   and its vendor must never see that piece's gross or net weight, on orders
+   already sent too. Diamond carat stays. Nothing stored changes: the vendor's
+   view of such an order drops the two snapshot fields from every line and
+   every net / gross figure from the summary, and its documents (order PDF,
+   item PDF, ZIP, Excel) print none for ANY viewer, because staff forward
+   those files to vendors. Staff screens keep the weights. A catalog order's
+   weights are the vendor's own catalog figures and stay everywhere. */
+export const orderHidesWeights = (order) => order?.order_type === 'replacement';
+
+const WEIGHT_ITEM_FIELDS = Object.freeze(['snapshot_gross_weight', 'snapshot_net_weight']);
+
+/** An order line without its gross and net weight. */
+export const itemWithoutWeights = (item) => Object.fromEntries(
+    Object.entries(item ?? {}).filter(([key]) => !WEIGHT_ITEM_FIELDS.includes(key)),
+);
+
+const bucketWithoutWeights = ({ netWeight: _netWeight, grossWeight: _grossWeight, ...bucket }) => bucket;
+
+/** A buildOrderSummary result with no net or gross figure anywhere. Lines,
+ *  pieces (ordered, cancelled, to supply) and diamond carat stay; a category
+ *  that led with its weight is measured in pieces instead. Idempotent. */
+export const summaryWithoutWeights = (summary) => ({
+    ...summary,
+    totals: bucketWithoutWeights(summary?.totals ?? blankTotals()),
+    categories: (summary?.categories ?? []).map(({ products = [], ...category }) => ({
+        ...bucketWithoutWeights(category),
+        ...(category.measure === 'carat' ? {} : { measure: 'pieces', unit: 'pcs' }),
+        products: products.map(bucketWithoutWeights),
+    })),
+});
+
+/** False for a summary summaryWithoutWeights produced. */
+export const summaryHasWeights = (summary) => Object.hasOwn(summary?.totals ?? {}, 'netWeight');
+
+/** The order as its vendor and its documents show it: a What Is Sold order
+ *  without a gross or net weight on any line or in its summary; any other
+ *  order exactly as given. */
+export const withoutHiddenWeights = (order) => {
+    if (!orderHidesWeights(order)) return order;
+    const items = Array.isArray(order.items) ? order.items : [];
+    return {
+        ...order,
+        items: items.map(itemWithoutWeights),
+        summary: summaryWithoutWeights(order.summary || buildOrderSummary(items)),
+    };
+};

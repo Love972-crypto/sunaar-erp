@@ -2116,6 +2116,42 @@
     color: var(--ink);
 }
 
+/* What the vendor reads on a What Is Sold line (owner, 18-Oct-2026): Qty and
+   Diamond side by side, Category across both columns, so "Diamond
+   Jewellery" never breaks into lines beside a carat. */
+.wis-order-line__specs--vendor {
+    grid-auto-flow: row dense;
+}
+
+.wis-order-line__specs--vendor > .wis-order-line__spec--wide {
+    grid-column: 1 / -1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* "Leave these out" and "See why" side by side in the send check line. */
+.wis-send-check__actions {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+}
+
+/* A row's Send order shows "Loading…" in the same box: both labels share one
+   grid cell, so the wider one sets the width and nothing in the row moves. */
+.wis-btn-swap {
+    display: inline-grid;
+}
+
+.wis-btn-swap > span {
+    grid-area: 1 / 1;
+    text-align: center;
+}
+
+.wis-btn-swap > .is-hidden {
+    visibility: hidden;
+}
+
 .wis-send-success__head {
     border-color: var(--success);
     background: var(--success-soft);
