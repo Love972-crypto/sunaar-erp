@@ -1352,7 +1352,7 @@ Three independent reviewers tried to break it. Their 5 major and 11 minor findin
 
 ## Thirty-second batch (22-Oct-2026, Incentive (₹): Download Excel, and what every slab and condition would pay)
 
-The owner committed batch 31 as `76e8d18` (19-Oct-2026, 06:38 IST by the commit's own date). On 22-Oct-2026 the owner sent three messages about Sales → Incentive (₹). As of 22-Oct-2026, 12:40 IST, the batch is built, reviewed and checked: three browser fixtures pass (the new payout-excel-what-if, rso-incentive, payout-scoring-unavailable), three sample workbooks opened in Excel 16 on the owner's laptop with no repair (five sheets each), and the lead's own runs gave backend 2,032 tests / 1,721 pass / 0 fail / 311 skipped (PostgreSQL suites, no local cluster), web 1,018 / 1,018, build clean. It is not committed or published (`docs/deploy/PUBLISH_STEPS_2026-10-22.md`).
+The owner committed batch 31 as `76e8d18` (19-Oct-2026, 06:38 IST by the commit's own date). On 22-Oct-2026 the owner sent three messages about Sales → Incentive (₹). As of 22-Oct-2026, 12:40 IST, the batch is built, reviewed and checked: three browser fixtures pass (the new payout-excel-what-if, rso-incentive, payout-scoring-unavailable), three sample workbooks opened in Excel 16 on the owner's laptop with no repair (five sheets each), and the lead's own runs gave backend 2,032 tests / 1,721 pass / 0 fail / 311 skipped (PostgreSQL suites, no local cluster), web 1,018 / 1,018, build clean. It is not committed or published (`docs/deploy/PUBLISH_STEPS_2026-10-22.md`). [22-Oct-2026, afternoon: the owner committed this batch as `c618359` (12:57 IST by the commit's own date) and pushed it. At 13:05 the owner found it too hard to read; batch 33 replaces how the what-if is shown (D3, B1, B9, B10, B11) and shows it only while the month is running (D12).]
 
 1. **10:30 IST,** as written, with three screenshots (the payout page, the CSV in Excel, Nimra's expanded row): **"Incenitve Se Jab m Download krta hu Muje Image 2 jesa data mil jata h yaha muje ek or sheet mil jaye jaha Image 3 dekho puri details bhi mil jaye. agar scoring h to scoing ke sath ye daymanic rhe as per incentive condections muje wese he report mile. Sathe he main yaha ye bhi chata hu ki incentive agar ye krloge to itna ho jayega page pr bhi or excel me bhi jo new sheet muje doge or haa abhi jese donload ho rha h wo to chiaye he chiaye."** (When I download from Incentive I get data like image 2; here I want one more sheet where, see image 3, the full details come too. If there is scoring, with scoring; it should be dynamic as per the incentive conditions, that is how I want the report. I also want here "if you do this, the incentive becomes this much", on the page and in the Excel's new sheet. And yes, the download as it is today I definitely still want.)
 2. **10:50 IST,** as written: **"aap samjhe na m yaha ye bhi chata hu ki agar store 80% kr leta to is value pr kitna earn hota agar (5 pr ye mil rha h to 10 pr kitna milat 11 pr kitan  or ese har incentoive pr chiaye muje ui me bhi or excel me bhi sabhi condetions ko leke bs special tage jese mt krna haa agar usne bescha h to dikhn to rha h or report me abhi aa jaye sb joki already h"** (you understand: here I also want this: if the store had made 80%, how much would have been earned on this value; if at 5 this is paid, how much at 10, how much at 11; and like this on every incentive, on the screen and in the Excel, with every condition; just do not do it for things like special tags: if he sold one, it is already shown; and everything that is already there should come into the report now).
@@ -1422,3 +1422,94 @@ Tested locally on 22-Oct-2026, on invented data, before the lead's final runs:
 - Excel files from the new writer opened in Excel 16 on the laptop with no repair message, and read back cleanly with SheetJS.
 
 Three reviewers tried to break the server figures, the Excel writer and the page. Their findings were fixed (B4, B5, a capital `_X0041_` that another reader turned into "A", a condition line shown under the wrong condition, "use View live" told to people who have no such button, and Kitty cycle tables not lined up), except the size of the payout read (found item 2). No database change, no migration. Nothing was deployed by the AI. The lead's final runs are recorded in `docs/implementation/INCENTIVE_EXCEL_WHATIF_PROGRESS.md`.
+
+## Thirty-third batch (22-Oct-2026, 13:05–13:40, Incentive (₹): the what-if made simple)
+
+The owner committed batch 32 as `c618359` (12:57 IST by the commit's own date) and pushed it to `main` and `backup/2026-09-21-erp-rebuild`; whether it is on the server is not recorded here. Eight minutes later the owner wrote that the new Excel and the new lines on the page are too hard to understand. The lead showed a simpler design and asked two questions; the rules below were written at 13:40 and built on top of `c618359`. As of 22-Oct-2026, about 14:30 IST, the round is built and reviewed. The browser check, the Excel check on the owner's laptop and the lead's final runs are recorded in `docs/implementation/INCENTIVE_EXCEL_WHATIF_PROGRESS.md` ("Round 2"). It is not committed or published (`docs/deploy/PUBLISH_STEPS_2026-10-22b.md`).
+
+The owner's four messages, and the one answer, in order:
+
+1. **13:05,** as written: **"BHAI EXCEL WALI REPORT OR UI SAMJHNA BHUT HE NUSHKIL HO EK 10TH CLASS KA BACHA BHI SAMJH JAYE ESA BNAO"** (Brother, the Excel report and the screen are very hard to understand; make it so that even a 10th-class student understands it.)
+2. **13:15,** asked in which language (Hinglish / Simple English / Hindi), after being shown this design of Nimra's Diamond line, the box under the heads and the first new sheet: **Simple English.**
+```
+Diamond                            ₹1,358
+Your Diamond sale: ₹5,43,017
+You get 0.25% now
+(store sale below 80%, so 1 slab down)
+
+  Slab     On this sale
+  0.20%    ₹1,086
+  0.25%    ₹1,358  ← you get this now
+  0.30%    ₹1,629  ← if store sale was 80%
+  0.35%    ₹1,901  (top slab)
+
+Next slab: sell ₹23,52,475 more Diamond
+→ Diamond pays ₹8,686
+
+What you could get            Incentive
+Now                           ₹36,071
+If store sale was 80%         ₹39,212  (+₹3,141)
+If collection was 75%         ₹40,136  (+₹4,065)
+If both were met              ₹43,277  (+₹7,206)
+If every head at top slab     ₹46,418  (+₹10,347)
+
+Name  | Now    | Store 80% | Collection 75% | Both met | All top slab
+Nimra | 36,071 | 39,212    | 40,136         | 43,277   | 46,418
+```
+3. **13:25,** as written: **"kitty wala bhi dikhao"** (show the Kitty one too). The lead showed two Kitty layouts.
+4. **13:35,** chose the **one-table** layout and wrote: **"but agar cycle nikl gya to usko mt cherdo"** (but if a cycle has gone by, do not touch it).
+5. **13:37,** as written: **"curnet opporchunaty ke base pr"** (on the basis of the current opportunity).
+
+No other question was asked. Rows marked "(lead, not asked)" were decided by the lead before the build began; no owner answer to them is on record.
+
+| Topic | Decision |
+|---|---|
+| D1. Simple English | **The owner's 13:15 choice.** Short sentences, the page's own words ("slab", "Final Value", "showroom share"), full rupees with Indian grouping (₹5,43,017), paise rounded to whole rupees on the screen. A thing still possible says "reaches" (not "was"), because of 13:37. |
+| D2. One small table per head | **Each slab-based head** (Diamond, Antique, Collection, Kitty when the month has one cycle; staff: Sale, Diamond, Antique, Kitty) keeps its lines exactly as today and gets under them: what it is paid on ("Your Diamond sale: ₹5,43,017"), "You get 0.25% now (store sale below 80%, so 1 slab down)", a two-column table "Slab / On this sale" with one marker per row ("← you get this now", "← if store sale reaches 80%", "(top slab)"), and one line "Next slab: sell ₹23,52,475 more Diamond → Diamond pays ₹8,686" (or "You are on the top slab."). This replaces batch 32's "If store sale had reached 80%: …" line under a condition's note and the "Slab ladder" table (D3, B9, B10). |
+| D3. Kitty: one table, the running cycle only | **13:35, the one-table layout.** The P1 / P2 / P3 lines stay exactly as today. Only the cycle that is running gets a table, because its value is still being built: "P3 · 21–31 Oct · running · Final Value so far ₹0", then Slab, On this Kitty, Add more Kitty, Then P3 pays. |
+| D4. A cycle that is over is not touched | **"agar cycle nikl gya to usko mt cherdo".** A cycle that is over gets no table and one line: "P1 and P2 are over, so they stay as they are." A cycle not started gets "P3 starts 21 Oct.". "If every head reaches its top slab" (and "Top slab everywhere + best score") puts only the running cycle and the month-level heads on their top slab; a cycle that is over keeps the slab it reached, and a cycle not started stays as it is. On invented data: a row whose P1 ended on its 5% slab now reads ₹37,918 there instead of ₹39,318 (batch 32 had moved P1 to 10%); Nimra's ₹46,418 is unchanged, because her P1 and P2 had already reached the top slab. |
+| D5. Current opportunity only | **"curnet opporchunaty ke base pr".** The what-if is shown only while the month is running, by the date in India. A month that is over shows none, on the page and in the Excel, whose two what-if sheets read "This month is over, so there is nothing more to reach." "View live" on such a month shows none either. This replaces batch 32's D12 ("for any month, past or running") and B1. |
+| D6. Kept on purpose: a month-level condition still lifts the cycles that are over | (lead, not asked) **Money truth.** A month-level condition (collection 75%, store sale 80%, showroom Kitty …) is still a current opportunity, and under today's payout rule it re-prices every cycle of the month, the ones that are over too: the engine applies the month's slab shift to every cycle. So "If collection reaches 75%" stays exactly what the payout would pay (+₹4,065 on Nimra's row, all of it from P1 and P2), with one plain sentence under it: "P1 and P2 also go up: collection is checked on the whole month." Leaving P1 and P2 out would show a figure the payout would never pay. This is the only way a cycle that is over still moves in the what-if, and only because the payout itself moves it. |
+| D7. One box: "What you could get" | **After the heads, before scoring,** only when it has a line besides "Now": Now; one line per condition, "If store sale reaches 80%" with its gain "(+₹3,141)" and one line of what is needed ("MMK needs ₹99,55,570 more sale." / "You need ₹75,000 more collection."); "If both are met" (2 conditions) or "If all 3 are met"; "If every head reaches its top slab"; each scoring tier above today's, "If score reaches 101% (payout 110%)"; "Top slab everywhere + best score". This replaces batch 32's "If conditions met" card. |
+| D8. The hard parts removed | No "If reached" or "If reached, all conditions met" columns, no "pays ₹X at Slab Y" phrases, no long notes. One note only: "Figures use today's sales. Special tags and Kitty on bill are paid as shown." |
+| D9. The Excel | Five sheets, in this order: **Report info**, **Payout** (= the CSV, unchanged), **Details** (batch 32's, without the "If … had reached" lines), **What you could get** (one row per person: Emp Code, Name, Showroom, Now, then one column per line of the box, whole rupees; the note and "As of 22 Oct 2026" on top) and **Slab table** (Emp Code, Name, Showroom, Head, Cycle, Slab, On today's value, Note, Add more to reach, Then pays; every slab of a month-level head, and for Kitty the running cycle's slabs only). They replace "Slab ladder" and "If conditions met". |
+| D10. What does not change | (lead, not asked) Every payout figure and "Download CSV", byte for byte. Who sees it (batch 32, D10), nothing hard-coded (D11), never in a finalized snapshot, the self-check that withholds a row's what-if rather than show a wrong figure (D13), and the Excel built in the browser from the screen's data (D14). |
+
+**Decided by the builders without asking.** None of them is an owner decision, and no answer to them is on record.
+
+| Topic | What was built |
+|---|---|
+| B1. A month that has not begun | Treated like a month that is over: no what-if. The month filter offers no later month; opened by a link, its Excel reads "Not worked out for this payout. Refresh to try again.", because the "month is over" sentence is chosen only for a month before the current one. |
+| B2. A fault in a month not running | Nothing is worked out, so nothing is logged. In a running month a fault still gives the one "[what-if] not worked out; the payout is unchanged: …" line and no what-if, as in batch 32. |
+| B3. The data the page gets | Same shape as batch 32. `running` stays and is now always true when the what-if is there. |
+| B4. A "Next slab" figure that is itself one slab down (after review) | Under a condition that moves the slab down, the pay after adding is one slab lower too: ₹8,686 is 0.3% of ₹28,95,492, not 0.35%. Review found that "Next slab: … → Diamond pays ₹8,686" reads two ways. The line now ends "→ Diamond pays ₹8,686 at 0.3% (store sale below 80%, so 1 slab down)"; Kitty adds one line under the table, "Collection is below 75%, so P3 pays 1 slab down.", or "₹600 at 3%" in a cell when only some rows are down; the Slab table's Note reads "Top slab · Then pays at 0.3% (store sale below 80%, so 1 slab down)". The words are added only when one slab's rate gives the server's figure. It names a rate, not a slab number, but it is longer than D8 asked. |
+| B5. Cycles that are over, when a condition can still lift them (after review) | The page said "P1 and P2 … stay as they are" while the box on the same row said they go up (D6). In that case the Kitty lines now read "P1 and P2 are over, so more Kitty does not change them." and "If collection reaches 75%, P1 and P2 also go up."; with no such condition, "they stay as they are" as designed. |
+| B6. Words the design did not have | Staff Kitty: "On the store's Kitty" and "Next slab: {Showroom} adds ₹X more Kitty". A value of an unknown kind: "{Head} value: ₹X". A negative value: "Below zero, so no slab pays now". "(…, so 1 slab down)" only when the slab paid really moved. |
+| B7. Gains in whole rupees | A gain is the rounded figure less the rounded Now, so the box adds up on the screen. A loss reads "(−₹1,761)", with no colour. |
+| B8. No score lines on a negative incentive | A negative incentive is kept in full at every score (owner 1-Oct-2026), so every tier would equal Now. |
+| B9. Excel columns and empty rows | Columns are grouped by kind: conditions in the order first met, all met, top slab, scoring tiers by score %, best. A person with no what-if among others has one row "Not worked out for this person." in both sheets; "No head on this RSO payout has slabs." when none has slabs. The Slab table also carries the note and "As of" on top. |
+| B10. Month over before finalized | A month that is over and finalized reads "This month is over, so there is nothing more to reach.", for an Admin too. A month that is over shows nothing new on the page; that sentence is only in the Excel. |
+| B11. Phone | The slab table fills the card and its figure columns shrink to their figures, so Nimra's markers stay on one line at 360 px. Below 600 px the running Kitty table stacks one line per slab: "5% · ₹0 · add ₹20,500 → P3 pays ₹615". |
+
+**Found while building and left for the owner (not changed).**
+
+1. **Two lines still wrap on a narrow phone (360–375 px):** the staff marker "← if store sale reaches 80% (top slab)" and the stacked top Kitty line. The amounts do not move, but that row is taller than the others (the owner's rule: rows the same height). A full fix needs shorter phone words.
+2. **"Next slab … at 0.3% (store sale below 80%, so 1 slab down)"** (B4) is longer than the design. Without it the figure reads as if it were the top slab's.
+3. **A month that has not begun** (B1) says "Not worked out … Refresh to try again." in its Excel, which is true but not the reason.
+4. **Batch 32's found items, as they now stand:** an RSO still reads their own slab thresholds and rates (item 1). The bigger payout read (item 2) is now only for the running month; a month that is over is read at its old size. Once October is over, nobody sees its what-if, "View live" included (item 3 now applies to everyone).
+
+**Still open after this batch.**
+
+- **The builders' decisions B1 to B11.** No owner answer to them is on record. B4 and B5 changed the design's words after review.
+- **The browser check, the Excel check on the owner's laptop and the lead's final runs** ("Round 2" in `docs/implementation/INCENTIVE_EXCEL_WHATIF_PROGRESS.md`). The browser test was rewritten to this round's words and had not been run when this was written.
+- **Real data.** Nothing was checked on real data. The first real check is after the publish (`docs/deploy/PUBLISH_STEPS_2026-10-22b.md`, "Publish ke baad").
+- **Everything listed as still open after batches 27 to 32** stays open.
+
+Tested locally on 22-Oct-2026, on invented data, before the lead's final runs:
+- `incentiveWhatIf.test.js` 29 of 29 (with the sample file written), `otherStaffRole.test.js` 13 of 13, `rsoIncentiveMath.test.js` 58 pass and 28 skipped because there is no local PostgreSQL;
+- **no payout figure changed:** the payouts-unchanged test still compares with the engine of `b4a6a69`, the last version without the what-if; compared with `c618359`, every payout and every what-if figure except the two top-slab figures is identical;
+- the top-slab and best-score figures checked against the real engine to the paisa in 9 hand-built cases and 150 seeded Kitty-cycle cases (2 or 3 cycles, all three negative choices, dates in every cycle);
+- the web tests: 1,022 of 1,022, with the CSV checked byte for byte against `b4a6a69`'s on 10 kinds of month;
+- the web build.
+
+Two reviewers tried to break it. The server review found nothing. The page review found five things: the browser test still on batch 32's words, B4, B5, the phone wraps (fixed in part, item 1 above) and two jargon lines in the Excel ("re-checked to the paisa", "slab-based"), now plain. No database change, no migration. Nothing was deployed by the AI.

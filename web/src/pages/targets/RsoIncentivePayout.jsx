@@ -3,7 +3,7 @@ import { Pager, RecordList, Stat } from "../../anvatrix/Data.jsx";
 import { SearchField } from "../../anvatrix/Fields.jsx";
 import { useMedia } from '../../anvatrix/theme.js';
 import { phoneLabel } from '../../components/shared/PhoneLabel.jsx';
-import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Button } from '../../anvatrix/Button.jsx';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
@@ -31,14 +31,14 @@ import {
 import { TargetMonthFilter } from './TargetMonthFilter.jsx';
 import { payoutRowFace } from './payoutRowFace.js';
 /* The row's words the page shares with "Download Excel" (owner 22-Oct-2026):
-   the gate notes, the window labels, a head's line, a cycle's line and the
-   scoring words live in payoutWorkbook.js, so the screen and the file are
-   worded by the same code and cannot drift. */
+   the gate notes, the window labels, a head's line, a cycle's line, the
+   scoring words, each head's slab table and "What you could get" live in
+   payoutWorkbook.js, so the screen and the file are worded by the same code
+   and cannot drift. */
 import {
-  PAYOUT_STALE_NOTE, PAYOUT_WHAT_IF_NOTE, payoutCombinedText, payoutGateIfMetLine, payoutGateLine, payoutGateInfo, payoutGateScenarioText,
-  payoutHeadSubText, payoutLadderView, payoutPeriodText, payoutReconcileNote, payoutScoreLadderText, payoutScoreTierText,
-  payoutScoringUnavailableText, payoutShowroomCodes, payoutShowroomsWorkedText, payoutWindowLabel, payoutWorkbookSheets, scoreNumber,
-  scorePct, scoringMetricDetail, scoringParamLabel, scoringState } from
+  PAYOUT_STALE_NOTE, PAYOUT_WHAT_IF_NOTE, payoutCouldGet, payoutGateLine, payoutGateInfo, payoutHeadSubText, payoutHeadWhatIf,
+  payoutPeriodText, payoutReconcileNote, payoutScoringUnavailableText, payoutShowroomCodes, payoutShowroomsWorkedText, payoutWindowLabel,
+  payoutWorkbookSheets, scoreNumber, scorePct, scoringMetricDetail, scoringParamLabel, scoringState } from
 './payoutWorkbook.js';
 
 
@@ -212,16 +212,11 @@ const KittyBillLine = ({ label, h, rowOpen }) => {
    start na ho tab tak prematur value us cycle me mt dikana") reads only
    "target ₹40,000 · starts 21 Oct" with "—" as its amount: no carried
    negative, Final Value or cut shows in it before its first day. */
-const HeadLine = ({ label, h, showrooms, headKey, rowOpen, whatIf }) => {
+const HeadLine = ({ label, h, showrooms, headKey, rowOpen, whatIfView }) => {
   if (!h) return null;
   if (headKey === 'kitty_bill') return <KittyBillLine label={label} h={h} rowOpen={rowOpen} />;
   const carry = payoutKittyCarries(h);
   const paidByCycle = carry && h.periods?.length > 0;
-  /* Owner 22-Oct-2026: this head's slab ladder (row.what_if, sent with live
-     figures to everyone who sees the row: "Everyone, RSO too"); a head
-     without one, and every row without it (a finalized snapshot, a scorecard
-     not read), reads exactly as before. */
-  const ladder = whatIf ? (whatIf.heads || []).find((item) => item?.head === headKey) : null;
   return (
     <div className="tva-mini">
             <div className="tva-mini__top">
@@ -240,16 +235,10 @@ const HeadLine = ({ label, h, showrooms, headKey, rowOpen, whatIf }) => {
       <div className="tva-mini__gates">
                     {h.gates.map((g, i) => {
           const gi = payoutGateInfo(g, showrooms);
-          /* "Agar store 80% kar leta" (owner 22-Oct-2026): what this head
-             would pay on today's figures were the condition met. */
-          const ifMet = whatIf ? payoutGateIfMetLine(g, headKey, h, whatIf) : null;
           return (
-            <Fragment key={i}>
-                                <span className="ax-list-meta" style={{ color: gi.dir === 'up' ? 'var(--success)' : 'var(--warning)' }}>
-                                    {payoutGateLine(g, showrooms)}
-                                </span>
-                                {ifMet && <span className="ax-list-meta tva-mini__ifmet">{ifMet}</span>}
-                            </Fragment>);
+            <span key={i} className="ax-list-meta" style={{ color: gi.dir === 'up' ? 'var(--success)' : 'var(--warning)' }}>
+                                {payoutGateLine(g, showrooms)}
+                            </span>);
 
         })}
                 </div>
@@ -278,168 +267,130 @@ const HeadLine = ({ label, h, showrooms, headKey, rowOpen, whatIf }) => {
       }
             {h.periods_stale && <div className="tva-mini__note">{PAYOUT_STALE_NOTE}</div>}
             {h.reconcile && <div className="tva-mini__note tva-mini__note--warn">{payoutReconcileNote(h.reconcile)}</div>}
-            {ladder && <SlabLadder label={label} ladder={ladder} rowOpen={rowOpen} />}
+            <HeadWhatIf label={label} view={whatIfView} />
         </div>);
 
 };
 
-/* "Slab ladder" (owner 22-Oct-2026: "agar 5 pr ye mil rha h to 10 pr kitna
-   milta, 11 pr kitna", and at 11:05 "all the slabs there are, all the
-   conditions there are"): every slab of this head, as many as the month's
-   plan has, and on the value the head is paid on today:
-     · At this rate — the slab's own rate on that value;
-     · If reached — what the head and the whole (scored) incentive come to
-       had the measure reached this slab, with today's conditions (a slab
-       down shows here: "pays ₹1,358 at Slab 2 (0.25%)");
-     · If reached, all conditions met — the same with every condition in the
-       person's favour; only on a head where that differs somewhere;
-     · Today — "paid today", "reached (−1 slab)", and while the month (a
-       Kitty cycle) runs, what must be added to reach each higher slab and
-       what it then pays, every condition applied.
-   A Kitty month with cycles has one table per cycle, titled with the cycle
-   and its value today. Worked out on the server; this only words it
-   (payoutLadderView). It opens like "Bill-wise list": built only while
-   open, out of the Tab order while its payout row is closed. On a phone each
-   slab stacks into a small block (targets-bridge.css). */
-const LadderFigure = ({ label, words }) =>
-<td className="is-num tva-ladder__fig" data-label={label}>
-        <span className="tva-ladder__lines">
-            <span className="tva-ladder__line">{words.pays}</span>
-            {words.total ? <span className="tva-ladder__line">{words.total}</span> : null}
-        </span>
-    </td>;
+/* Owner 22-Oct-2026, round 2 (13:05: "ek 10th class ka bacha bhi samjh jaye
+   esa bnao"; 13:15 Simple English; 13:37 "curnet opporchunaty ke base pr"):
+   under a slab-based head's own lines, while the month is running only
+   (row.what_if, sent with live figures to everyone who sees the row:
+   "Everyone, RSO too"):
+     Your Diamond sale: ₹5,43,017
+     You get 0.25% now (store sale below 80%, so 1 slab down)
+     Slab    On this sale
+     0.2%    ₹1,086
+     0.25%   ₹1,358   ← you get this now
+     0.3%    ₹1,629   ← if store sale reaches 80%
+     0.35%   ₹1,901   (top slab)
+     Next slab: sell ₹23,52,475 more Diamond → Diamond pays ₹8,686
+   A Kitty month with cycles (13:35: one table, "agar cycle nikl gya to usko
+   mt cherdo") shows only the running cycle's table, with what adding Kitty
+   does ("Add more Kitty", "Then P3 pays"); a cycle that is over is left as it
+   is and says so in one line, a cycle not started says when it starts.
+   Every slab the plan has, whatever the count; the words come from
+   payoutWorkbook.js (payoutHeadWhatIf), as the Excel's "Slab table" does.
+   The marker has a column of its own after the amount, so a long one wraps
+   in its own cell and never moves the amounts. A head without a what-if
+   (special tags, Kitty on bill, a finalized snapshot, a month that is over,
+   a scorecard not read) shows nothing new. On a phone the Kitty table
+   stacks each slab into one line (targets-bridge.css). */
+const WhatIfHead = ({ amountHeader, cycle }) =>
+<thead>
+        <tr>
+            <th scope="col">Slab</th>
+            <th scope="col" className="is-num">{amountHeader}</th>
+            <th scope="col"><span className="sr-only">Note</span></th>
+            {cycle && <th scope="col" className="is-num">{cycle.addHeader}</th>}
+            {cycle && <th scope="col" className="is-num">{cycle.thenHeader}</th>}
+        </tr>
+    </thead>;
 
-/* The columns get set widths (targets-bridge.css, table-layout: fixed), so a
-   Kitty month's cycle tables, stacked one under another, split the width the
-   same way: P3's long "add ₹…" words no longer push its columns out of line
-   with P1's and P2's (owner's alignment rule). `hasMet` is the ladder's, the
-   same for every cycle, so every table has the same columns. */
-const LadderTable = ({ label, block, hasMet }) =>
-<table className="tva-ladder__table">
-        <caption className={block.title ? 'tva-ladder__caption' : 'sr-only'}>{block.title || `${label} slab ladder`}</caption>
-        <colgroup>
-            <col className="tva-ladder__col--slab" />
-            <col className="tva-ladder__col--needs" />
-            <col className="tva-ladder__col--rate" />
-            <col className="tva-ladder__col--fig" />
-            <col className="tva-ladder__col--if" />
-            {hasMet && <col className="tva-ladder__col--if" />}
-            <col className="tva-ladder__col--today" />
-        </colgroup>
-        <thead>
-            <tr>
-                <th scope="col">Slab</th>
-                <th scope="col">Needs</th>
-                <th scope="col">Rate</th>
-                <th scope="col" className="is-num">At this rate</th>
-                <th scope="col" className="is-num">If reached</th>
-                {hasMet && <th scope="col" className="is-num">If reached, all conditions met</th>}
-                <th scope="col">Today</th>
-            </tr>
-        </thead>
-        <tbody>
-            {block.rows.map((row) =>
-    <tr key={row.key} className={[row.paid ? 'is-paid' : '', row.reached ? 'is-reached' : ''].filter(Boolean).join(' ') || undefined}>
-                    <th scope="row" className="tva-ladder__slab">{row.slab}</th>
-                    <td className="tva-ladder__needs">{row.needs}</td>
-                    <td className="tva-ladder__rate">{row.rate}</td>
-                    <td className="is-num tva-ladder__fig" data-label="At this rate">
-                        <span className="tva-ladder__lines"><span className="tva-ladder__line">{row.onValue}</span></span>
-                    </td>
-                    <LadderFigure label="If reached" words={row.ifReached} />
-                    {hasMet && <LadderFigure label="If reached, all conditions met" words={row.ifReachedAllMet} />}
-                    <td className="tva-ladder__today">{row.status ? <span className="tva-ladder__state">{row.status}</span> : null}{row.reach ? <span className="tva-ladder__reach">{row.reach}</span> : null}</td>
-                </tr>
-    )}
-        </tbody>
-    </table>;
+const WhatIfRows = ({ rows, cycle }) => rows.map((item) =>
+<tr key={item.key} className={item.paid ? 'is-paid' : undefined}>
+        <th scope="row" className="tva-whatif__rate">{item.rate}</th>
+        <td className="is-num tva-whatif__amount">{item.amount}</td>
+        <td className="tva-whatif__mark">{item.marker}</td>
+        {cycle && <td className="is-num tva-whatif__add">{item.add}</td>}
+        {cycle && <td className="is-num tva-whatif__then" data-then={cycle.thenWords}>{item.then}</td>}
+    </tr>
+);
 
-const SlabLadder = ({ label, ladder, rowOpen }) => {
-  const [open, setOpen] = useState(false);
-  const regionId = useId();
-  const view = open ? payoutLadderView(ladder, label) : null;
+const HeadWhatIf = ({ label, view }) => {
+  if (!view) return null;
+  if (view.kind === 'cycles') {
+    const running = view.running;
+    if (!running && !view.lines.length) return null;
+    return (
+      <div className="tva-whatif">
+                {running &&
+        <table className="tva-whatif__table tva-whatif__table--cycle">
+                        <caption className="tva-whatif__caption">{running.title}</caption>
+                        <WhatIfHead amountHeader={running.amountHeader} cycle={running} />
+                        <tbody><WhatIfRows rows={running.rows} cycle={running} /></tbody>
+                    </table>
+        }
+                {view.lines.map((line) => <p className="tva-whatif__line" key={line}>{line}</p>)}
+            </div>);
+  }
   return (
-    <>
-            <DisclosureButton className="tva-mini__prow tva-ladder__toggle" expanded={open} controls={open ? regionId : undefined}
-      /* Out of the Tab order while its payout row is closed: the row's
-         region stays in the document, only clipped from view. */
-      tabIndex={rowOpen === false ? -1 : undefined} onClick={() => setOpen((value) => !value)}>
-                <span className="tva-mini__pmid">Slab ladder</span>
-                <span className="tva-rso-chev">{open ? <IconChevD size={15} /> : <IconChevR size={15} />}</span>
-            </DisclosureButton>
-            {view &&
-      <div id={regionId} className="tva-mini__periods tva-ladder">
-                    <p className="tva-ladder__value">{view.valueText}</p>
-                    {view.blocks.map((block) => <LadderTable key={block.key} label={label} block={block} hasMet={view.hasMet} />)}
-                    <div className="tva-mini__note">{PAYOUT_WHAT_IF_NOTE}</div>
-                </div>
-      }
-        </>);
-
+    <div className="tva-whatif">
+            <p className="tva-whatif__line tva-whatif__value">{view.valueLine}</p>
+            <p className="tva-whatif__line">{view.nowLine}</p>
+            <table className="tva-whatif__table">
+                <caption className="sr-only">{`${label} slabs`}</caption>
+                <WhatIfHead amountHeader={view.amountHeader} />
+                <tbody><WhatIfRows rows={view.rows} /></tbody>
+            </table>
+            {view.nextLine && <p className="tva-whatif__line tva-whatif__next">{view.nextLine}</p>}
+        </div>);
 };
 
-/* One line of the "If conditions met" card: the condition (or the
-   person-level combination), what changes on each head, and the incentive
-   then. A gain is said in words ("+₹3,141"); the colour only rides on top. */
-const IfMetItem = ({ text, gain }) =>
-<div className="tva-ifmet__item">
-        <div className="tva-ifmet__what">{text.what}</div>
-        <div className="tva-mini__sub">{text.effect}</div>
-        <div className="ax-list-meta tva-ifmet__result" style={Number(gain) > 0 ? { color: 'var(--success)' } : undefined}>{text.result}</div>
-    </div>;
-
-/* "If conditions met" (owner 22-Oct-2026: "agar store 80% kr leta to is
-   value pr kitna earn hota"; 11:05: every condition, everything fulfilled,
-   scoring too): every condition that works against this person today, and
-   every up-condition not met, each on its own, with what each head and the
-   whole incentive would come to on today's figures were it met; then the
-   person-level figures ("If every condition were met", "Top slab on every
-   head, every condition met", and at the best scoring tier when scored);
-   then the incentive at each scoring payout tier. Worked out on the server,
-   as many lines as it sends; a row without row.what_if, or with nothing to
-   say, shows no card. */
-const IfConditionsMet = ({ row, headDefs }) => {
-  const whatIf = row.what_if;
-  if (!whatIf) return null;
-  const scenarios = Array.isArray(whatIf.gates) ? whatIf.gates.filter(Boolean) : [];
-  const combined = Array.isArray(whatIf.combined) ? whatIf.combined.filter(Boolean) : [];
-  const score = whatIf.score || null;
-  if (!scenarios.length && !combined.length && !score) return null;
-  const headLabels = Object.fromEntries(headDefs.map((head) => [head.key, head.label]));
-  const words = { headLabels, heads: whatIf.heads };
+/* "What you could get" (owner 22-Oct-2026, round 2): after the heads,
+   before scoring, while the month is running: the incentive now, then each
+   condition met on its own ("If store sale reaches 80%", with what must be
+   added, and, when the condition re-prices a Kitty cycle that is over, one
+   plain sentence that it does: today's rule checks it on the whole month),
+   both / all of them at once, every head at its top slab, each scoring tier
+   above today's, and the top slab with the best score. Every figure is the
+   person's final (scored) incentive from the server, in whole rupees; the
+   gain is in words ("(+₹3,141)"), the colour only on top. Shown only when
+   there is a line besides "Now". The Excel's "What you could get" sheet is
+   worded by the same code (payoutCouldGet). */
+const CouldGet = ({ row }) => {
+  const box = payoutCouldGet(row);
+  if (!box) return null;
   return (
-    <div className="tva-mini tva-ifmet" role="group" aria-label={`If conditions met for ${row.name || row.emp_code || 'this person'}`}>
-            <div className="tva-mini__top">
-                <span className="tva-mini__label">
-                    <span className="tva-mini__head-name">If conditions met</span>
-                </span>
-            </div>
-            {scenarios.map((scenario, index) =>
-      <IfMetItem key={`gate:${scenario.metric}:${scenario.category ?? ''}:${scenario.threshold_pct}:${index}`}
-      text={payoutGateScenarioText(scenario, words)} gain={scenario.gain} />
-      )}
-            {combined.map((entry, index) =>
-      <IfMetItem key={`all:${entry.key}:${index}`} text={payoutCombinedText(entry, words)} gain={entry.gain} />
-      )}
-            {score &&
-      <div className="tva-ifmet__item">
-                    <div className="tva-ifmet__what">{payoutScoreLadderText(score)}</div>
-                    <div className="tva-mini__periods tva-ifmet__tiers">
-                        {(score.tiers || []).map((tier, index) => {
-            const text = payoutScoreTierText(tier);
-            return (
-              <div className={`tva-mini__prow${tier.now ? ' is-now' : ''}`} key={index}>
-                                    <span className="tva-mini__pmid">{text.needs} · payout {text.rate}{text.now ? ' · today' : ''}</span>
-                                    <span className="ax-list-meta">{text.total}</span>
-                                </div>);
-
-          })}
-                    </div>
-                </div>
-      }
+    <div className="tva-mini tva-couldget" role="group" aria-label={`What ${row.name || row.emp_code || 'this person'} could get`}>
+            <table className="tva-couldget__table">
+                <thead>
+                    <tr>
+                        <th scope="col" className="tva-couldget__title">What you could get</th>
+                        <th scope="col" className="is-num">Incentive</th>
+                        <th scope="col"><span className="sr-only">More than now</span></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr className="is-now">
+                        <th scope="row">Now</th>
+                        <td className="is-num">{box.nowText}</td>
+                        <td className="tva-couldget__gain" />
+                    </tr>
+                    {box.lines.map((line) =>
+          <tr key={line.key}>
+                            <th scope="row">
+                                <span className="tva-couldget__what">{line.label}</span>
+                                {line.sub ? <span className="tva-couldget__sub">{line.sub}</span> : null}
+                            </th>
+                            <td className="is-num">{line.amount}</td>
+                            <td className="tva-couldget__gain" style={line.gain > 0 ? { color: 'var(--success)' } : undefined}>{line.gainText}</td>
+                        </tr>
+          )}
+                </tbody>
+            </table>
             <div className="tva-mini__note">{PAYOUT_WHAT_IF_NOTE}</div>
         </div>);
-
 };
 
 /* The scoring words (scoreNumber, scorePct, scoringMetricDetail,
@@ -673,9 +624,9 @@ const PayRow = ({ row, open, onToggle, headDefs }) => {
                         <div className="ax-expand-clip">
 <ShowroomsWorked row={row} />
 <div className="tva-perf-grid">
-                            {headDefs.map((hd) => <HeadLine key={hd.key} headKey={hd.key} label={hd.label} h={row.heads?.[hd.key]} showrooms={row.showrooms} rowOpen={open} whatIf={row.what_if} />)}
+                            {headDefs.map((hd) => <HeadLine key={hd.key} headKey={hd.key} label={hd.label} h={row.heads?.[hd.key]} showrooms={row.showrooms} rowOpen={open} whatIfView={payoutHeadWhatIf(row, hd.key, hd.label)} />)}
                         </div>
-<IfConditionsMet row={row} headDefs={headDefs} />
+<CouldGet row={row} />
                         {row.scoring?.params?.length > 0 ?
           <ScoringBreakdown row={row} /> :
           <ScoringUnavailable row={row} />}
@@ -1111,11 +1062,12 @@ export default function RsoIncentivePayout() {
   };
 
   /* "Download Excel" (owner 22-Oct-2026): the CSV's sheet plus each person's
-     full details, every slab ladder and every "if the condition were met",
+     full details, "What you could get" and each head's slab table (round 2),
      built in the browser from the payout on screen (payoutWorkbookSheets), so
-     the file always equals the screen. The writer is loaded on first use. The
-     ref blocks a second activation that lands before React re-renders the
-     button as busy. */
+     the file always equals the screen. A month before this one (IST) is over:
+     its what-if sheets say so. The writer is loaded on first use. The ref
+     blocks a second activation that lands before React re-renders the button
+     as busy. */
   const downloadExcel = async () => {
     const rowsAll = data?.rows || [];
     if (!rowsAll.length || excelPending.current) return;
@@ -1124,7 +1076,7 @@ export default function RsoIncentivePayout() {
     const name = `incentive-${tab}-${month}.xlsx`;
     try {
       const sheets = payoutWorkbookSheets({ rows: rowsAll, headDefs, csvHeadDefs, meta: reportMeta(rowsAll), tabLabel: tabDef.label,
-        unit: tabDef.unit, isRso, finalized: Boolean(data?.finalized && !live), canViewLive: isAdmin });
+        unit: tabDef.unit, isRso, finalized: Boolean(data?.finalized && !live), canViewLive: isAdmin, monthOver: month < currentMonth() });
       const { buildXlsx, downloadXlsx } = await import('../../utils/xlsxWriter.js');
       downloadXlsx(name, await buildXlsx({ sheets }));
       toast.success(`${rowsAll.length} ${tabDef.unit}${rowsAll.length === 1 ? '' : 's'} downloaded as Excel.`);

@@ -27,15 +27,18 @@ import { payoutRowFace, payoutRs } from './payoutRowFace.js';
    possibility", and "kal ko change ho to ye uske hisab se khud ko adjust kr
    le". Same in Excel.
 
-   So every slab-based head gets its whole ladder ("is value par": what each
-   slab pays on the value the head is paid on today, what the head and the
-   whole incentive come to if that slab is reached, with today's conditions
-   and with every condition met), every condition that works against the
-   person today says what they would earn if it were met, the person gets
-   "every condition met" and "top slab on every head" figures (and at the
-   best scoring tier when scored), and while the month runs each higher slab
-   says what must be added to reach it and what it then pays. Special tags
-   and Kitty on bill get no ladder: they are shown as they are.
+   Owner 22-Oct-2026, 13:05–13:37 IST (round 2): "ek 10th class ka bacha
+   bhi samjh jaye esa bnao", in Simple English, "on the current
+   opportunity". So, while the month is running only, every slab-based head
+   shows its value today, the slab it gets now (and why, when a condition
+   moved it), one small table of what each slab pays on that value with
+   "← you get this now", "← if store sale reaches 80%" and "(top slab)", and
+   the next slab in one line; a Kitty month with cycles shows only the
+   running cycle's table (what adding Kitty does), a cycle that is over is
+   left as it is; and one box "What you could get" lists the incentive now,
+   each condition met, all of them, every head at its top slab and each
+   higher scoring tier. Special tags and Kitty on bill get no ladder: they
+   are shown as they are.
 
    The what-if figures are worked out on the server (row.what_if): only the
    server has the ladders and gates of the month's plan. Every viewer of a
@@ -46,8 +49,8 @@ import { payoutRowFace, payoutRs } from './payoutRowFace.js';
    scoring tiers is worded as it arrives, so a plan edited tomorrow reads
    right with no code change. The page and the Excel both word a row from
    here (the gate notes, the window labels, a head's line, a cycle's line,
-   the scoring words, the ladder and the if-met lines), so the screen and the
-   file cannot drift.
+   the scoring words, each head's slab table and the "What you could get"
+   lines), so the screen and the file cannot drift.
 
    Pure: no DOM and no JSX, so node tests import it. */
 
@@ -55,7 +58,6 @@ const known = (value) => value !== null && value !== undefined && value !== '' &
 /* The page's own rupee format: whole rupees, Indian grouping, "—" unknown. */
 const rs = payoutRs;
 const num = (value) => (known(value) ? Number(value) : null);
-const r2 = (value) => Math.round(Number(value) * 100) / 100;
 const list = (value) => (Array.isArray(value) ? value.filter(Boolean) : []);
 const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -252,50 +254,75 @@ export const payoutScoringUnavailableText = (row) => ({
         : 'No active scoring parameters were returned for this payout.',
 });
 
-/* ─── what-if: the slab ladder (owner 22-Oct-2026) ───────────────────── */
+/* ─── what-if: "what you could get" (owner 22-Oct-2026, round 2) ─────── */
 
-/** The note under the ladder and the if-met lines, and on top of those
- *  sheets: what every what-if figure assumes. Integration 22-Oct-2026: the
- *  server's "add ₹…" figures re-read every condition and the scorecard with
- *  the added amount (as the engine itself would), while a slab reached or a
- *  condition met adds no rupee and stays at today's scoring %; the note says
- *  so, rather than "everything else stays as it is". */
-export const PAYOUT_WHAT_IF_NOTE = 'Every what-if figure starts from today\'s figures. A slab reached or a condition met changes no amount '
-    + 'and keeps today\'s scoring % (unless the line names a scoring tier). An "add ₹…" figure adds that amount the ordinary way '
-    + '(sale not on a special tag, new Kitty New Value, collection) and re-reads every condition and the scoring with it. '
-    + 'Special tags and Kitty on bill are paid as shown and have no ladder. A running month can still move.';
+/* Owner 22-Oct-2026, 13:05 IST: "EXCEL WALI REPORT OR UI SAMJHNA BHUT HE
+   MUSHKIL HO EK 10TH CLASS KA BACHA BHI SAMJH JAYE ESA BNAO". 13:15: Simple
+   English, on the Diamond design (the sale, "You get 0.25% now", one small
+   table of the slabs on this sale with "← you get this now", "← if store
+   sale reaches 80%" and "(top slab)", the next slab in one line, and one box
+   "What you could get" under the heads). 13:35: Kitty in one table, "but agar
+   cycle nikl gya to usko mt cherdo" (a cycle that is over is not touched);
+   13:37: "curnet opporchunaty ke base pr" (on the current opportunity).
+   So the what-if shows only while the month is running (IST); only the
+   RUNNING Kitty cycle gets a table, a cycle that is over gets one line, a
+   cycle not started yet one line. One exception, on purpose (money truth): a
+   month-level condition (collection 75%, store sale 80% …) is still a current
+   opportunity, and today's payout rule applies it to every cycle of the
+   month, the finished ones too, so its line keeps the engine's figure and
+   says so in one plain sentence ("P1 and P2 also go up: collection is
+   checked on the whole month."). Never a figure the payout would not pay.
+   Round 1's "If reached" columns, "pays ₹X at Slab Y" and long notes are
+   gone; one short note stays (PAYOUT_WHAT_IF_NOTE). */
 
-/* What the rate is applied to ("is value par"), per value_kind. A kind this
-   page does not know reads "today's value". */
-const VALUE_WORDS = {
-    own_sale: 'own sale less special-tag sale',
-    kitty_net: 'Kitty net (New Value less PreMature)',
-    kitty_final: 'each cycle\'s Final Value',
-    collection: 'collection',
-    store_sale: 'the showroom\'s sale',
-    store_category_sale: 'the showroom\'s {label} sale',
-    store_kitty_net: 'the showroom\'s Kitty net',
-};
-/* The value word on a Kitty cycle's own line. */
-const CYCLE_VALUE_WORD = { kitty_final: 'Final Value', kitty_net: 'net' };
+/** The one note under "What you could get" and on top of those sheets. */
+export const PAYOUT_WHAT_IF_NOTE = 'Figures use today\'s sales. Special tags and Kitty on bill are paid as shown.';
+/** Why a month over has no what-if (the Excel says it; the page shows none). */
+export const PAYOUT_MONTH_OVER_TEXT = 'This month is over, so there is nothing more to reach.';
+
+/** The row's what-if while its month is running on the server's IST date,
+ *  else null. The server now sends it only then; this still guards. */
+export const payoutLiveWhatIf = (row) => (row?.what_if && row.what_if.running === true ? row.what_if : null);
+
+/* Half away from zero, as the page's ₹ format (Intl) rounds, so a figure in
+   the file reads what the screen reads. */
+const whole = (value) => (known(value) ? Math.sign(Number(value)) * Math.round(Math.abs(Number(value))) : null);
+
+/* "P1", "P1 and P2", "P1, P2 and P3". */
+const namesText = (names) => (names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
 
 /* A slab's rate as its ladder writes it: 0.3% or a flat ₹2,000. */
 const rateText = (rate, rateType) => (!known(rate) ? 'no slab' : rateType === 'flat' ? rs(rate) : `${Number(rate)}%`);
 
-/** "Paid on own sale less special-tag sale: ₹5,43,017 today." — the value
- *  each slab's pay on the ladder is worked on. */
-export const payoutLadderValueText = (ladder, label = '') => {
-    const words = (VALUE_WORDS[ladder?.value_kind] || 'today\'s value').replace('{label}', label || 'category');
-    const parts = list(ladder?.parts);
-    if (parts.some((part) => part.period)) return `Paid on ${words}; a cycle that has not started or is below zero pays no slab.`;
-    const part = parts[0];
-    const slabs = list(part?.slabs);
-    if (slabs.length && slabs.every((slab) => slab.rate_type === 'flat')) {
-        return `Each slab pays a flat amount${part && known(part.value) ? ` (${words} today: ${signedRs(part.value)})` : ''}.`;
-    }
-    if (!part || !known(part.value)) return `Paid on ${words} (not reported).`;
-    if (part.negative) return `Paid on ${words}: ${signedRs(part.value)} today, below zero, so no slab pays on it.`;
-    return `Paid on ${words}: ${rs(part.value)} today.`;
+const CATEGORY_LABEL = { diamond: 'Diamond', antique: 'Antique' };
+const HEAD_CATEGORY = { diamond: 'diamond', antique: 'antique' };
+/* A condition in the owner's short words: "store sale", "collection",
+   "showroom Kitty", "store Diamond sale". A metric this page does not know
+   reads its slug in words, so a condition added tomorrow still reads. */
+const CONDITION_WORDS = {
+    store_total_sale: 'store sale',
+    store_sale_80: 'store sale',
+    collection: 'collection',
+    kitty_vs_store_kitty: 'showroom Kitty',
+};
+const conditionWords = (metric, category) => (metric === 'store_category_sale'
+    ? `store ${CATEGORY_LABEL[category] || 'category'} sale`
+    : CONDITION_WORDS[metric] || String(metric ?? 'the condition').replace(/_/g, ' '));
+
+/** 'If store sale reaches 80%' / 'If collection reaches 75%' / 'If showroom
+ *  Kitty reaches 110%' (an up-condition reads the same: its gain says it). */
+export const payoutGateLabel = (scenario) => `If ${conditionWords(scenario?.metric, scenario?.category)} reaches ${Number(scenario?.threshold_pct)}%`;
+
+/* What the showroom (or the person) must add to meet a condition, while the
+   month runs: 'MMK needs ₹99,55,570 more sale.' / 'You need ₹75,000 more
+   collection.' / 'QA1 needs ₹25,000 more Kitty.'; '' otherwise. */
+const MORE_WORDS = { store_total_sale: ' sale', store_sale_80: ' sale', kitty_vs_store_kitty: ' Kitty' };
+export const payoutGateNeedsText = (scenario) => {
+    if (!known(scenario?.more)) return '';
+    if (scenario.metric === 'collection') return `You need ${rs(scenario.more)} more collection.`;
+    const what = scenario.metric === 'store_category_sale' ? ` ${CATEGORY_LABEL[scenario.category] || 'category'} sale` : MORE_WORDS[scenario.metric] || '';
+    const showrooms = list(scenario.showrooms);
+    return `${showrooms.length ? showrooms.join(' + ') : 'The showroom'} needs ${rs(scenario.more)} more${what}.`;
 };
 
 /** "P1 · 1–10 Oct" for a Kitty cycle part; '' for a head's single part. */
@@ -304,264 +331,92 @@ export const payoutPartLabel = (part) => (part?.period ? `P${part.period.no} · 
 /* "starts 21 Oct" for a cycle not started yet. */
 const startsText = (from) => {
     const match = /^\d{4}-(\d{2})-(\d{2})/.exec(String(from ?? ''));
-    return match ? `starts ${Number(match[2])} ${MONTH_SHORT[Number(match[1]) - 1]}` : 'not started yet';
+    return match ? `starts ${Number(match[2])} ${MONTH_SHORT[Number(match[1]) - 1]}` : 'has not started yet';
 };
 
-/** A Kitty cycle's heading over its ladder: 'P1 · 1–10 Oct · Final Value
- *  ₹99,000', '… · running', 'P3 · 21–31 Oct · starts 21 Oct', or a cycle
- *  below zero '… · Final Value −₹6,000, below zero: no slab pays'. '' for a
- *  head's single part. */
-export const payoutPartTitle = (ladder, part) => {
-    if (!part?.period) return '';
-    const head = payoutPartLabel(part);
-    if (part.period.not_started) return `${head} · ${startsText(part.period.from)}`;
-    const word = CYCLE_VALUE_WORD[ladder?.value_kind] || 'value';
-    const value = known(part.value) ? `${word} ${signedRs(part.value)}` : `${word} not reported`;
-    const below = part.negative ? ', below zero: no slab pays' : '';
-    return `${head} · ${value}${below}${part.period.running ? ' · running' : ''}`;
+/* A Kitty cycle on the what-if's date: 'running', 'over' or 'ahead' (not
+   started). The server's flags decide; a cycle with neither flag is ahead
+   when it starts after that date, else over. */
+const cycleState = (period, asOf) => {
+    if (!period) return null;
+    if (period.not_started === true) return 'ahead';
+    if (period.running === true) return 'running';
+    return asOf && String(period.from ?? '') > String(asOf) ? 'ahead' : 'over';
 };
 
-/* The slab a part's ladder numbers `no`, with its rate: 'Slab 2 (0.25%)'. */
-const slabWithRate = (part, no) => {
-    const slab = list(part?.slabs).find((item) => Number(item.no) === Number(no));
-    return slab ? `Slab ${no} (${rateText(slab.rate, slab.rate_type)})` : `Slab ${no}`;
+/* The cycles of a what-if that are over, as "head:no". */
+const overCycles = (whatIf) => new Set(list(whatIf?.heads).flatMap((ladder) => list(ladder.parts)
+    .filter((part) => cycleState(part.period, whatIf?.as_of) === 'over')
+    .map((part) => `${ladder.head}:${Number(part.period.no)}`)));
+
+/* "P1 and P2 also go up: collection is checked on the whole month." when a
+   condition re-prices a cycle that is over (today's rule: a month-level
+   condition moves every cycle of the month); '' otherwise. */
+const overCyclesText = (scenario, whatIf) => {
+    const over = overCycles(whatIf);
+    const nos = [...new Set(list(scenario?.changes)
+        .filter((change) => change?.period_no != null && over.has(`${change.head}:${Number(change.period_no)}`) && Number(change.to) > Number(change.from))
+        .map((change) => Number(change.period_no)))].sort((a, b) => a - b);
+    if (!nos.length) return '';
+    return `${namesText(nos.map((no) => `P${no}`))} also ${nos.length === 1 ? 'goes' : 'go'} up: ${conditionWords(scenario.metric, scenario.category)} is checked on the whole month.`;
 };
 
-/* "If this slab is reached": what the part then pays and the person's
-   incentive. When a condition moves the slab paid off the one reached, it
-   names the slab paid: 'pays ₹1,358 at Slab 2 (0.25%)'. */
-const ifReachedWords = (part, slab, paidNo, pay, total) => {
-    if (part?.period?.not_started) return { pays: '—', total: '' };
-    if (!known(pay)) return { pays: '—', total: known(total) ? `incentive ${signedRs(total)}` : '' };
-    const moved = known(paidNo) && Number(paidNo) !== Number(slab?.no);
-    return {
-        pays: `pays ${signedRs(pay)}${moved ? ` at ${slabWithRate(part, paidNo)}` : ''}`,
-        total: known(total) ? `incentive ${signedRs(total)}` : '',
-    };
+/* The head's value line, the amount column's name and the next slab's words,
+   by what the rate is applied to (value_kind). */
+const VALUE_LINE = {
+    own_sale: ({ label }) => `Your ${label} sale`,
+    kitty_net: () => 'Your Kitty net',
+    kitty_final: () => 'Your Kitty Final Value',
+    collection: () => 'Your collection',
+    store_sale: ({ showroom }) => `${showroom} sale`,
+    store_category_sale: ({ showroom, label }) => `${showroom} ${label} sale`,
+    store_kitty_net: ({ showroom }) => `${showroom} Kitty net`,
 };
-
-/** Words of one ladder row (a slab of a head part), for the page table and
- *  the sheet: { slab, needs, rate, onValue, status, reach, ifReached,
- *  ifReachedAllMet }.
- *    slab    'Slab 3'
- *    needs   '≥ 90% of target' (own or store target), 'share ≥ 8%' (share),
- *            '≥ 50% of the cycle target' (a Kitty cycle)
- *    rate    '0.3%' or a flat '₹2,000'
- *    onValue this slab's own rate on today's value ('—' when none pays)
- *    status  'paid today', 'reached (−1 slab)' (the slab the measure reached
- *            when a condition moved the paid one; 'reached' when no slab
- *            pays on a value below zero), else ''
- *    reach   while the month (cycle) runs, for a slab above the one reached:
- *            'add ₹1,23,457 → pays ₹2,400 · incentive ₹36,613', else ''
- *    ifReached / ifReachedAllMet
- *            { pays: 'pays ₹1,358 at Slab 2 (0.25%)', total: 'incentive ₹36,071' }:
- *            this slab reached on today's value, with today's conditions /
- *            with every condition met. */
-export const payoutLadderRowText = (ladder, part, slab) => {
-    const from = `${Number(slab?.from_pct)}%`;
-    const needs = ladder?.measure === 'share' ? `share ≥ ${from}`
-        : part?.period ? `≥ ${from} of the cycle target` : `≥ ${from} of target`;
-    const ahead = part?.period?.not_started === true;
-    const no = Number(slab?.no);
-    const paid = num(part?.paid), reached = num(part?.reached);
-    let status = '';
-    if (!ahead && paid != null && no === paid) status = 'paid today';
-    else if (!ahead && reached != null && no === reached) {
-        if (paid == null) status = 'reached';
-        else if (reached !== paid) {
-            const shift = paid - reached;
-            status = `reached (${shift > 0 ? '+' : '−'}${Math.abs(shift)} slab${Math.abs(shift) === 1 ? '' : 's'})`;
-        }
+const AMOUNT_HEADER = {
+    own_sale: 'On this sale',
+    kitty_net: 'On this Kitty',
+    kitty_final: 'On this Kitty',
+    collection: 'On this collection',
+    store_sale: 'On the store\'s sale',
+    store_category_sale: 'On the store\'s sale',
+    store_kitty_net: 'On the store\'s Kitty',
+};
+const nextWords = (kind, { label, showroom }, amount) => {
+    switch (kind) {
+    case 'own_sale': return `sell ${amount} more ${label}`;
+    case 'kitty_net':
+    case 'kitty_final': return `add ${amount} more Kitty`;
+    case 'collection': return `collect ${amount} more`;
+    case 'store_sale': return `${showroom} sells ${amount} more`;
+    case 'store_category_sale': return `${showroom} sells ${amount} more ${label}`;
+    case 'store_kitty_net': return `${showroom} adds ${amount} more Kitty`;
+    default: return `add ${amount} more`;
     }
-    const reach = !ahead && known(slab?.more)
-        ? `add ${rs(slab.more)}${known(slab.pays_after) ? ` → pays ${signedRs(slab.pays_after)}` : ''}${known(slab.total_after) ? ` · incentive ${signedRs(slab.total_after)}` : ''}`
-        : '';
-    return {
-        slab: `Slab ${slab?.no}`,
-        needs,
-        rate: rateText(slab?.rate, slab?.rate_type),
-        onValue: !ahead && !part?.negative && known(slab?.pay_on_value) ? rs(slab.pay_on_value) : '—',
-        status,
-        reach,
-        ifReached: ifReachedWords(part, slab, slab?.paid_if_reached, slab?.pay_if_reached, slab?.total_if_reached),
-        ifReachedAllMet: ifReachedWords(part, slab, slab?.paid_if_reached_all_met, slab?.pay_if_reached_all_met, slab?.total_if_reached_all_met),
-    };
 };
 
-/* Whether "if reached, all conditions met" says something the plain "if
-   reached" does not, on this slab. */
-const allMetDiffers = (slab) => ['paid_if_reached', 'pay_if_reached', 'total_if_reached']
-    .some((key) => String(num(slab?.[key])) !== String(num(slab?.[`${key}_all_met`])));
-
-/** The page's ladder of one head: one block per part (a Kitty month with
- *  cycles has one per cycle, titled with the cycle and its value today),
- *  one row per slab, whatever count the plan has. `hasMet` is whether the
- *  "if reached, all conditions met" column says anything the "if reached"
- *  one does not (a head with no condition shows one column). */
-export const payoutLadderView = (ladder, label = '') => {
-    const parts = list(ladder?.parts);
-    const cycles = parts.some((part) => part.period);
-    const hasMet = parts.some((part) => list(part.slabs).some(allMetDiffers));
-    const blocks = parts.map((part, index) => ({
-        key: part.period ? `p${part.period.no}` : `part${index}`,
-        title: payoutPartTitle(ladder, part),
-        notStarted: part.period?.not_started === true,
-        rows: list(part.slabs).map((slab, at) => {
-            const text = payoutLadderRowText(ladder, part, slab);
-            return { key: `${slab.no ?? at}`, ...text, paid: text.status === 'paid today', reached: text.status.startsWith('reached') };
-        }),
-    }));
-    return { cycles, hasMet, valueText: payoutLadderValueText(ladder, label), blocks };
-};
-
-/* ─── what-if: if a condition were met ────────────────────────────────── */
-
-const CATEGORY_LABEL = { diamond: 'Diamond', antique: 'Antique' };
-const HEAD_CATEGORY = { diamond: 'diamond', antique: 'antique' };
-
-/* How many slabs an up-gate would lift, from the slabs its changes move. */
-const slabsUp = (scenario) => {
-    const steps = list(scenario?.changes)
-        .map((change) => (known(change?.slab_to) && known(change?.slab_from) ? Number(change.slab_to) - Number(change.slab_from) : null))
-        .filter((step) => step != null && step > 0);
-    const most = steps.length ? Math.max(...steps) : null;
-    return most === 1 ? 'one slab up' : most > 1 ? `${most} slabs up` : 'slab up';
-};
-
-/** The condition alone: 'If store sale had reached 80%', 'If MMK's Diamond
- *  sale had reached 80% of target', 'If showroom Kitty had reached 80%',
- *  'If your collection had reached 75%'; an up-gate not met today adds
- *  '(one slab up)'. A metric this page does not know reads its slug in
- *  words. */
-export const payoutGateCondition = (scenario) => {
-    const at = `${Number(scenario?.threshold_pct)}%`;
-    const showrooms = list(scenario?.showrooms);
-    const codes = showrooms.join(' + ');
-    const pooled = showrooms.length > 1 ? ` (${codes})` : '';
-    let what;
-    switch (scenario?.metric) {
-    case 'store_total_sale': what = `If store sale${pooled} had reached ${at}`; break;
-    case 'store_category_sale': {
-        const category = CATEGORY_LABEL[scenario.category] || 'category';
-        what = showrooms.length > 1 ? `If the ${category} sale of ${codes} had reached ${at} of target`
-            : showrooms.length === 1 ? `If ${codes}'s ${category} sale had reached ${at} of target`
-                : `If the showroom's ${category} sale had reached ${at} of target`;
-        break;
+/* The slab this head (or this Kitty cycle) would be paid at if its
+   condition were met: one condition moving it → that condition's words;
+   two or more → the slab with every condition met. null when none moves it. */
+const conditionMark = (whatIf, headKey, periodNo) => {
+    const same = (change) => change?.head === headKey
+        && (periodNo == null ? change.period_no == null : Number(change.period_no) === Number(periodNo));
+    const moving = list(whatIf?.gates)
+        .map((scenario) => ({ scenario, change: list(scenario.changes).find(same) }))
+        .filter((item) => item.change && known(item.change.slab_to));
+    if (moving.length === 1) {
+        const { scenario, change } = moving[0];
+        return { slab: Number(change.slab_to), words: `if ${conditionWords(scenario.metric, scenario.category)} reaches ${Number(scenario.threshold_pct)}%` };
     }
-    case 'kitty_vs_store_kitty': what = `If showroom Kitty${pooled} had reached ${at}`; break;
-    case 'collection': what = `If your collection had reached ${at}`; break;
-    case 'store_sale_80': what = `If store sale had reached ${at}`; break;
-    default: what = `If ${String(scenario?.metric ?? 'the condition').replace(/_/g, ' ')} had reached ${at}`;
+    if (moving.length > 1) {
+        const change = list(list(whatIf?.combined).find((entry) => entry?.key === 'all_conditions')?.changes).find(same);
+        if (change && known(change.slab_to)) return { slab: Number(change.slab_to), words: 'if all conditions are met' };
     }
-    return scenario?.dir === 'up' ? `${what} (${slabsUp(scenario)})` : what;
+    return null;
 };
 
-/** What must be added to meet it, while the month runs: 'MMK needs
- *  ₹45,00,000 more', '₹30,000 more collection needed'; '' otherwise. */
-export const payoutGateNeeds = (scenario) => {
-    if (!known(scenario?.more)) return '';
-    if (scenario.metric === 'collection') return `${rs(scenario.more)} more collection needed`;
-    const showrooms = list(scenario.showrooms);
-    return showrooms.length ? `${showrooms.join(' + ')} needs ${rs(scenario.more)} more` : `needs ${rs(scenario.more)} more`;
-};
-
-/* The rate type of a head's slab, from the ladder the server sent with the
-   row (a flat ₹ slab is written ₹2,000, never 2000%). */
-const slabRateType = (heads, headKey, periodNo, slabNo) => {
-    const ladder = list(heads).find((item) => item.head === headKey);
-    const parts = list(ladder?.parts);
-    const part = parts.find((item) => (periodNo == null ? !item.period : item.period?.no === periodNo)) || parts[0];
-    return list(part?.slabs).find((slab) => Number(slab.no) === Number(slabNo))?.rate_type || 'pct';
-};
-
-/** The changes of a gate scenario or a Combined entry in words:
- *  'Diamond slab 0.25% → 0.3%: ₹1,358 → ₹1,629 · Kitty P1 8.5% → 10%: ₹8,415 → ₹9,900'. */
-export const payoutChangesText = (changes, { headLabels = {}, heads = [] } = {}) => {
-    const items = list(changes);
-    if (!items.length) return 'no head\'s pay changes on today\'s figures';
-    return items.map((change) => {
-        const label = headLabels[change.head] || String(change.head ?? '').replace(/_/g, ' ');
-        const fromRate = rateText(change.rate_from, slabRateType(heads, change.head, change.period_no, change.slab_from));
-        const toRate = rateText(change.rate_to, slabRateType(heads, change.head, change.period_no, change.slab_to));
-        const name = change.period_no != null ? `${label} P${change.period_no}` : `${label} slab`;
-        /* A tag bonus that switches on at its slab, and a Kitty cut, that the
-           change moves too (sent as bonus_ / cut_from and _to only then). */
-        const bonus = known(change.bonus_from) && known(change.bonus_to) ? `, tag bonus ${signedRs(change.bonus_from)} → ${signedRs(change.bonus_to)}` : '';
-        const cut = known(change.cut_from) && known(change.cut_to) ? `, cut ${signedRs(change.cut_from)} → ${signedRs(change.cut_to)}` : '';
-        return `${name} ${fromRate} → ${toRate}: ${signedRs(change.from)} → ${signedRs(change.to)}${bonus}${cut}`;
-    }).join(' · ');
-};
-
-/* What one change moves a head's whole amount by: its slab pay, its tag
-   bonus, less its cut. */
-const changeDelta = (change) => (Number(change.to) || 0) - (Number(change.from) || 0)
-    + (known(change.bonus_from) && known(change.bonus_to) ? Number(change.bonus_to) - Number(change.bonus_from) : 0)
-    - (known(change.cut_from) && known(change.cut_to) ? Number(change.cut_to) - Number(change.cut_from) : 0);
-
-/* 'Incentive ₹36,071 → ₹39,212 (+₹3,141)', or 'Incentive stays ₹36,071'.
-   A scored row also names the figure before scoring, so the head changes
-   (which are before scoring) add up to it. A condition's line (`onToday`)
-   says its figure is on today's figures: the "needs ₹X more" beside it is
-   how far the showroom is from the condition, not an amount that, once
-   added, gives this incentive (added sale also moves a showroom share). */
-const ON_TODAY = ' on today\'s figures';
-const resultText = (entry, { onToday = false } = {}) => {
-    const from = num(entry?.total_from), to = num(entry?.total_to);
-    if (from == null || to == null) return 'Incentive then not worked out';
-    const gain = known(entry?.gain) ? Number(entry.gain) : r2(to - from);
-    let text = signedRs(from) === signedRs(to)
-        ? `Incentive stays ${signedRs(from)}`
-        : `Incentive ${signedRs(from)} → ${signedRs(to)} (${gain < 0 ? '−' : '+'}${rs(Math.abs(gain))})${onToday ? ON_TODAY : ''}`;
-    const baseFrom = num(entry?.base_from), baseTo = num(entry?.base_to);
-    if (baseFrom != null && baseTo != null && (signedRs(baseFrom) !== signedRs(from) || signedRs(baseTo) !== signedRs(to))) {
-        text += signedRs(baseFrom) === signedRs(baseTo)
-            ? ` · before scoring ${signedRs(baseFrom)}`
-            : ` · before scoring ${signedRs(baseFrom)} → ${signedRs(baseTo)}`;
-    }
-    return text;
-};
-
-/** Words of one gate scenario: { what, effect, result }
- *    what   'If store sale had reached 80% (now 72.1%; MMK needs ₹45,00,000 more)'
- *    effect 'Diamond slab 0.25% → 0.3%: ₹1,358 → ₹1,629 · Antique / PJWS slab …',
- *           a Kitty cycle 'Kitty P1 8.5% → 10%: ₹8,415 → ₹9,900'
- *    result 'Incentive ₹36,071 → ₹39,212 (+₹3,141) on today's figures', or 'Incentive stays ₹36,071'
- *  `heads` (the row's what_if.heads) names a flat slab's rate in ₹. */
-export const payoutGateScenarioText = (scenario, { headLabels = {}, heads = [] } = {}) => {
-    const now = known(scenario?.now_pct) ? `now ${Number(scenario.now_pct)}%` : '';
-    const needs = payoutGateNeeds(scenario);
-    const extra = [now, needs].filter(Boolean).join('; ');
-    return {
-        what: `${payoutGateCondition(scenario)}${extra ? ` (${extra})` : ''}`,
-        effect: payoutChangesText(scenario?.changes, { headLabels, heads }),
-        result: resultText(scenario, { onToday: true }),
-    };
-};
-
-/* The person-level "everything fulfilled" figures, by key. A key this page
-   does not know reads in words. */
-const COMBINED_WHAT = {
-    all_conditions: 'If every condition were met',
-    all_top: 'Top slab on every head, every condition met',
-    all_top_best_score: 'Top slab on every head, every condition met, best scoring tier',
-};
-
-/** Words of one Combined entry: { what, effect, result }
- *    what   'If every condition were met' / 'Top slab on every head, every
- *           condition met' / '… , best scoring tier (payout 120%)'
- *    effect the changes, as for a gate scenario
- *    result 'Incentive ₹36,071 → ₹52,400 (+₹16,329)' */
-export const payoutCombinedText = (combined, { headLabels = {}, heads = [] } = {}) => {
-    let what = COMBINED_WHAT[combined?.key] || `If ${String(combined?.key ?? 'everything').replace(/_/g, ' ')}`;
-    if (combined?.key === 'all_top_best_score' && known(combined.payout_pct)) what += ` (payout ${Number(combined.payout_pct)}%)`;
-    return { what, effect: payoutChangesText(combined?.changes, { headLabels, heads }), result: resultText(combined) };
-};
-
-/* A head's gate note → the scenario that meets it. The note is the engine's
-   own string ("store_total_sale < 80%"; a staff head's "store sale < 80%"),
-   matched by metric, direction and threshold, and for a store category gate
-   by the head's category. An up note is a reward already met: it has no
-   scenario. */
+/* A head's condition note → { metric, dir, threshold }. The note is the
+   engine's own string ("store_total_sale < 80%", "collection ≥ 100% ↑1"; a
+   staff head's "store sale < 80%"); null for a note it cannot read. */
 const noteGate = (note) => {
     const text = String(note || '').trim();
     const match = GATE_NOTE.exec(text);
@@ -570,60 +425,315 @@ const noteGate = (note) => {
     return staff ? { metric: 'store_sale_80', dir: 'down', threshold: Number(staff[1]) } : null;
 };
 
-/* Only an exact match counts. The server lists a scenario only for a
-   condition NOT met today (one per measure and threshold), so a met up note
-   never has one of its own; any up scenario on the same measure is a
-   different, higher threshold, and a second down threshold on the same
-   measure is its own scenario too. Borrowing either would print another
-   condition's money under this note, so no match → nothing extra. */
-export const payoutGateScenarioFor = (note, headKey, whatIf) => {
-    const gate = noteGate(note);
-    if (!gate || gate.dir === 'up') return null;
-    return list(whatIf?.gates).find((scenario) => scenario.metric === gate.metric && scenario.dir === gate.dir
-        && Number(scenario.threshold_pct) === gate.threshold
-        && (gate.metric !== 'store_category_sale' || scenario.category == null || scenario.category === HEAD_CATEGORY[headKey])) || null;
+const slabsWord = (n) => `${n} slab${n === 1 ? '' : 's'}`;
+/* Why a head is paid a slab lower (or higher) than the slab it reached, from
+   its own condition notes: "store sale below 80%" ('is' → "store sale is
+   below 80%", for a sentence of its own); a note it cannot read names "a
+   condition". */
+const causeWords = (notes, headKey, dir, { is = false } = {}) => namesText(list(notes).map(noteGate).filter((gate) => gate && gate.dir === dir)
+    .map((gate) => `${conditionWords(gate.metric, HEAD_CATEGORY[headKey])} ${dir === 'down' ? `${is ? 'is ' : ''}below` : 'reached'} ${gate.threshold}%`))
+    || (dir === 'down' ? 'a condition not met' : 'a condition met');
+
+/* "(store sale below 80%, so 1 slab down)" from the head's own condition
+   notes and the shift the engine applied; '' when no slab moved. */
+const shiftReason = (ladder, part, notes, headKey) => {
+    const down = Number(ladder?.shift?.down) || 0, up = Number(ladder?.shift?.up) || 0;
+    if (!down && !up) return '';
+    const reached = num(part?.reached), paid = num(part?.paid);
+    const moved = reached != null && paid != null ? paid - reached : null;
+    const bits = [];
+    if (down > 0) {
+        const n = up > 0 || moved == null ? down : -moved;
+        if (n > 0) bits.push(`${causeWords(notes, headKey, 'down')}, so ${slabsWord(n)} down`);
+    }
+    if (up > 0) {
+        const n = down > 0 || moved == null ? up : moved;
+        if (n > 0) bits.push(`${causeWords(notes, headKey, 'up')}, so ${slabsWord(n)} up`);
+    }
+    return bits.join('; ');
 };
 
-/** The line under a head's gate note, for THAT head:
- *    'If store sale had reached 80%: ₹1,358 → ₹1,629 on today's figures · MMK needs ₹45,00,000 more'
- *  It reads the head's whole amount, as the card above it does: today's
- *  total, and that total moved by every change of this head (its slab pay,
- *  a tag bonus that switches on, a cut; a Kitty head paid by cycle, each
- *  cycle's change). A head the condition does not move reads 'stays' its
- *  amount. null when the note has no scenario (or the row has no what-if). */
-export const payoutGateIfMetLine = (note, headKey, head, whatIf) => {
-    const scenario = payoutGateScenarioFor(note, headKey, whatIf);
-    if (!scenario) return null;
-    const changes = list(scenario.changes).filter((change) => change.head === headKey);
-    const own = changes.find((change) => change.period_no == null);
-    let effect;
-    if (changes.length && known(head?.total)) {
-        const from = Number(head.total);
-        effect = `${signedRs(from)} → ${signedRs(r2(from + changes.reduce((total, change) => total + changeDelta(change), 0)))}`;
-    } else if (own) effect = `${signedRs(own.from)} → ${signedRs(own.to)}`;
-    else if (changes.length) {
-        const from = changes.reduce((total, change) => total + (Number(change.from) || 0), 0);
-        effect = `${signedRs(from)} → ${signedRs(r2(from + changes.reduce((total, change) => total + changeDelta(change), 0)))}`;
-    } else effect = `stays ${signedRs(head?.total)}`;
-    /* On today's figures, so the "needs ₹X more" after it is not read as
-       the amount that gives this pay (see resultText). */
-    if (changes.length) effect += ON_TODAY;
-    const needs = payoutGateNeeds(scenario);
-    return `${payoutGateCondition(scenario)}: ${effect}${needs ? ` · ${needs}` : ''}`;
+/* The slab whose rate gives `pays_after` on today's value plus `more`: the
+   slab the part is really paid at after adding. Today's conditions still
+   apply then, so it can be a slab below the one the extra reaches (review
+   22-Oct-2026: "Next slab: sell ₹23,52,475 more Diamond → Diamond pays
+   ₹8,686" is 0.3% on ₹28,95,492, not the 0.35% of the slab reached, while
+   store sale stays below 80%). Read from the server's own figures, never
+   assumed: null when no slab's rate gives that pay (a cut, a carry rule, a
+   rounding the page cannot see), and then no words are added. */
+const slabPaidAfter = (part, slab, slabs) => {
+    if (!known(slab?.more) || !known(slab?.pays_after) || !known(part?.value) || part?.negative) return null;
+    const after = Number(part.value) + Number(slab.more);
+    const target = Number(slab.pays_after);
+    const pays = (item) => (item.rate_type === 'flat' ? Number(item.rate) : after * Number(item.rate) / 100);
+    const matches = slabs.filter((item) => known(item.rate) && Math.abs(pays(item) - target) <= 0.011);
+    if (matches.some((item) => Number(item.no) === Number(slab.no))) return slab;
+    return matches.length === 1 ? matches[0] : null;
 };
 
-/** One scoring tier: the score it needs, its payout %, the incentive at it
- *  on today's base, and whether it is today's. */
-export const payoutScoreTierText = (tier) => ({
-    needs: tier?.up_to_pct == null ? `score ${Number(tier?.from_pct)}% or more` : `score ${Number(tier?.from_pct)}%–${Number(tier?.up_to_pct)}%`,
-    rate: `${Number(tier?.payout_pct)}%`,
-    total: signedRs(tier?.total),
-    now: tier?.now ? 'today' : '',
-});
+/* One row per slab, as many as the plan has, ascending: the rate, what it
+   pays on today's value, one marker (the slab paid today, else the slab a
+   condition would move it to) and "(top slab)" on the last; the ₹ to add
+   to reach it and what it then pays, while running, and, when today's
+   conditions keep that pay a slab lower (or higher) than the slab reached,
+   the slab it is paid at and why (`moved`). */
+const PAID_WORDS = 'you get this now';
+const slabRows = (part, ctx, periodNo) => {
+    const slabs = list(part?.slabs);
+    const paid = num(part?.paid);
+    const mark = conditionMark(ctx.whatIf, ctx.headKey, periodNo);
+    return slabs.map((slab, index) => {
+        const no = Number(slab.no);
+        const words = paid != null && no === paid ? PAID_WORDS : mark && no === mark.slab ? mark.words : '';
+        const top = index === slabs.length - 1;
+        const amountValue = part?.negative || part?.period?.not_started ? null : num(slab.pay_on_value);
+        const addValue = num(slab.more), thenValue = num(slab.pays_after);
+        const after = thenValue == null ? null : slabPaidAfter(part, slab, slabs);
+        const moved = after && Number(after.no) !== no ? (() => {
+            const dir = Number(after.no) < no ? 'down' : 'up';
+            const n = Math.abs(no - Number(after.no));
+            return {
+                no: Number(after.no),
+                dir,
+                n,
+                /* " at 0.3%"; a flat slab's pay is its rate, so nothing. */
+                at: after.rate_type === 'flat' ? '' : ` at ${rateText(after.rate, after.rate_type)}`,
+                reason: `${causeWords(ctx.notes, ctx.headKey, dir)}, so ${slabsWord(n)} ${dir}`,
+                cause: causeWords(ctx.notes, ctx.headKey, dir, { is: true }),
+            };
+        })() : null;
+        const markNote = words ? `${words[0].toUpperCase()}${words.slice(1)}${top ? ' (top slab)' : ''}` : top ? 'Top slab' : '';
+        return {
+            key: String(slab.no ?? index),
+            no,
+            rate: rateText(slab.rate, slab.rate_type),
+            amountValue,
+            amount: amountValue == null ? '—' : signedRs(amountValue),
+            marker: words ? `← ${words}${top ? ' (top slab)' : ''}` : top ? '(top slab)' : '',
+            /* The sheet's Note: the marker without the arrow, and, when the
+               pay after adding is at another slab, which one and why. */
+            note: [markNote, moved ? `Then pays${moved.at} (${moved.reason})` : ''].filter(Boolean).join(' · '),
+            paid: words === PAID_WORDS,
+            top,
+            addValue,
+            add: addValue == null ? '' : rs(addValue),
+            thenValue,
+            then: thenValue == null ? '' : signedRs(thenValue),
+            moved,
+        };
+    });
+};
 
-/** The scoring line above the tiers: 'Score 76.5% today · payout 90% of ₹23,500'. */
-export const payoutScoreLadderText = (score) => `Score ${scorePct(score?.score_pct, true)} today · payout ${scorePct(score?.payout_pct, true)} of ${signedRs(score?.base)}`
-    + `${score?.negative ? ' · a negative incentive is kept in full at every score' : ''}`;
+/* A month-level head (Diamond, Antique, Collection, a one-cycle Kitty; staff:
+   Sale, Diamond, Antique, Kitty). */
+const monthView = (ladder, part, ctx) => {
+    const kind = ladder.value_kind;
+    const valueName = VALUE_LINE[kind] ? VALUE_LINE[kind](ctx) : `${ctx.label} value`;
+    const valueLine = `${valueName}: ${known(part.value) ? signedRs(part.value) : 'not reported'}`;
+    const slabs = list(part.slabs);
+    const paidNo = num(part.paid);
+    const paidSlab = paidNo == null ? null : slabs.find((slab) => Number(slab.no) === paidNo);
+    let nowLine;
+    if (part.negative) nowLine = 'Below zero, so no slab pays now';
+    else if (!paidSlab) nowLine = 'You get no slab yet';
+    else {
+        const reason = shiftReason(ladder, part, ctx.notes, ctx.headKey);
+        nowLine = `You get ${rateText(paidSlab.rate, paidSlab.rate_type)} now${reason ? ` (${reason})` : ''}`;
+    }
+    /* The lowest slab above today's paid one that adding brings within
+       reach and that pays more than today. When today's conditions keep
+       that pay a slab lower, the line names the rate it is paid at and why,
+       in the "You get … now" words (review 22-Oct-2026: "→ Diamond pays
+       ₹8,686" alone read as the 0.35% slab's pay; it is 0.3%). */
+    const rows = slabRows(part, ctx, null);
+    const paidAt = paidSlab ? slabs.indexOf(paidSlab) : -1;
+    const pay = num(part.pay) ?? 0;
+    const nextAt = slabs.findIndex((slab, index) => index > paidAt && known(slab.more) && known(slab.pays_after) && Number(slab.pays_after) > pay);
+    let nextLine = '';
+    if (nextAt >= 0) {
+        const next = slabs[nextAt], moved = rows[nextAt]?.moved;
+        nextLine = `Next slab: ${nextWords(kind, ctx, rs(next.more))} → ${ctx.label} pays ${signedRs(next.pays_after)}${moved ? `${moved.at} (${moved.reason})` : ''}`;
+    } else if (paidSlab && paidAt === slabs.length - 1) nextLine = 'You are on the top slab.';
+    return {
+        kind: 'month',
+        valueLine,
+        nowLine,
+        amountHeader: AMOUNT_HEADER[kind] || 'On today\'s value',
+        rows,
+        nextLine,
+    };
+};
+
+/* The over cycles of this head that a condition still lifts (today's rule:
+   a month-level condition re-prices every cycle of the month, the finished
+   ones too), per condition in the box's order: [{ scenario, nos: [1, 2] }]. */
+const overCyclesLifted = (whatIf, headKey, overNos) => list(whatIf?.gates).map((scenario) => ({
+    scenario,
+    nos: [...new Set(list(scenario.changes)
+        .filter((change) => change?.head === headKey && change.period_no != null && overNos.has(Number(change.period_no)) && Number(change.to) > Number(change.from))
+        .map((change) => Number(change.period_no)))].sort((a, b) => a - b),
+})).filter((item) => item.nos.length > 0);
+
+/* A Kitty month with cycles: only the running cycle gets a table, and since
+   its value is still being built the table shows what adding Kitty does. A
+   cycle that is over is never moved by more Kitty; a cycle not started gets
+   one line.
+   Review 22-Oct-2026: "P1 and P2 are over, so they stay as they are." sat
+   on the same opened row as the box's "P1 and P2 also go up: collection is
+   checked on the whole month." So when a condition still lifts a cycle that
+   is over (the money truth, owner rule 2 of round 2), the line says what
+   cannot change it and what still can, in the box's words: "P1 and P2 are
+   over, so more Kitty does not change them. If collection reaches 75%, P1
+   and P2 also go up." With no such condition it reads as before.
+   When today's conditions keep every "Then P3 pays" a slab lower than its
+   row's rate, one line under the table says so ("Collection is below 75%,
+   so P3 pays 1 slab down."); when only some rows are (a big add can meet a
+   condition too), those rows name their rate ("₹600 at 3%"). */
+const cyclesView = (ladder, parts, ctx) => {
+    const asOf = ctx.whatIf?.as_of;
+    const states = parts.map((part) => ({ part, state: cycleState(part.period, asOf) }));
+    const runningPart = states.find((item) => item.state === 'running')?.part || null;
+    const overParts = states.filter((item) => item.state === 'over').map((item) => item.part);
+    const over = overParts.map((part) => `P${part.period.no}`);
+    const lines = [];
+    let running = null;
+    if (runningPart) {
+        const name = `P${runningPart.period.no}`;
+        const word = ladder.value_kind === 'kitty_final' ? 'Final Value' : 'Kitty net';
+        const rows = slabRows(runningPart, ctx, runningPart.period.no);
+        const withThen = rows.filter((item) => item.thenValue != null);
+        const moves = new Set(withThen.map((item) => (item.moved ? `${item.moved.dir}:${item.moved.n}` : '')));
+        const allMoved = withThen.length > 0 && moves.size === 1 && !moves.has('');
+        if (allMoved) {
+            const { dir, n, cause } = withThen[0].moved;
+            lines.push(`${cause[0].toUpperCase()}${cause.slice(1)}, so ${name} pays ${slabsWord(n)} ${dir}.`);
+        } else {
+            for (const item of rows) if (item.moved && item.moved.at) item.then = `${item.then}${item.moved.at}`;
+        }
+        running = {
+            no: Number(runningPart.period.no),
+            label: payoutPartLabel(runningPart),
+            title: `${payoutPartLabel(runningPart)} · running · ${word} so far ${known(runningPart.value) ? signedRs(runningPart.value) : 'not reported'}`,
+            amountHeader: AMOUNT_HEADER[ladder.value_kind] || 'On this Kitty',
+            addHeader: 'Add more Kitty',
+            thenHeader: `Then ${name} pays`,
+            thenWords: `${name} pays`,
+            rows,
+        };
+    }
+    const lifted = overCyclesLifted(ctx.whatIf, ctx.headKey, new Set(overParts.map((part) => Number(part.period.no))));
+    if (over.length && lifted.length) {
+        lines.push(`${namesText(over)} ${over.length === 1 ? 'is over, so more Kitty does not change it.' : 'are over, so more Kitty does not change them.'}`);
+        for (const { scenario, nos } of lifted) {
+            lines.push(`If ${conditionWords(scenario.metric, scenario.category)} reaches ${Number(scenario.threshold_pct)}%, ${namesText(nos.map((no) => `P${no}`))} also ${nos.length === 1 ? 'goes' : 'go'} up.`);
+        }
+    } else if (over.length === 1) lines.push(`${over[0]} is over, so it stays as it is.`);
+    else if (over.length > 1) lines.push(`${namesText(over)} are over, so they stay as they are.`);
+    for (const item of states.filter((entry) => entry.state === 'ahead')) lines.push(`P${item.part.period.no} ${startsText(item.part.period.from)}.`);
+    return { kind: 'cycles', running, lines };
+};
+
+/** One head's what-if, for the page (under the head's own lines) and the
+ *  "Slab table" sheet; null when the row has no live what-if or the head no
+ *  slab ladder (special tags and Kitty on bill never have one).
+ *    month:  { kind: 'month', valueLine: 'Your Diamond sale: ₹5,43,017',
+ *              nowLine: 'You get 0.25% now (store sale below 80%, so 1 slab down)',
+ *              amountHeader: 'On this sale', rows, nextLine: 'Next slab: sell
+ *              ₹23,52,475 more Diamond → Diamond pays ₹8,686 at 0.3% (store
+ *              sale below 80%, so 1 slab down)' | 'You are on the top slab.' | '' }
+ *    cycles: { kind: 'cycles', running: { title: 'P3 · 21–31 Oct · running ·
+ *              Final Value so far ₹0', amountHeader, addHeader, thenHeader:
+ *              'Then P3 pays', rows } | null, lines: ['Collection is below
+ *              75%, so P3 pays 1 slab down.', 'P1 and P2 are over, so they
+ *              stay as they are.' (or, when a condition still lifts them, 'P1
+ *              and P2 are over, so more Kitty does not change them.', 'If
+ *              collection reaches 75%, P1 and P2 also go up.'), 'P3 starts
+ *              21 Oct.'] }
+ *  A row: { rate: '0.25%' | '₹2,500', amount: '₹1,358', marker: '← you get
+ *  this now' | '← if store sale reaches 80%' | '(top slab)' | '', note (the
+ *  marker for the sheet: 'You get this now', 'Top slab', and 'Then pays at
+ *  0.3% (store sale below 80%, so 1 slab down)' when the pay after adding is
+ *  at another slab), add, then, moved, and the figures as numbers }.
+ *  Whatever count of slabs and cycles the plan has. */
+export const payoutHeadWhatIf = (row, headKey, label = '') => {
+    const whatIf = payoutLiveWhatIf(row);
+    const ladder = whatIf ? list(whatIf.heads).find((item) => item?.head === headKey) : null;
+    if (!ladder) return null;
+    const ctx = {
+        whatIf,
+        headKey,
+        label: label || String(headKey ?? '').replace(/_/g, ' '),
+        showroom: row?.branch_code || 'The showroom',
+        notes: row?.heads?.[headKey]?.gates,
+    };
+    const parts = list(ladder.parts);
+    if (parts.some((part) => part.period)) return cyclesView(ladder, parts, ctx);
+    return parts[0] ? monthView(ladder, parts[0], ctx) : null;
+};
+
+/* "(+₹3,141)", "(−₹6,000)", '' for no change: worked on whole rupees, so the
+   box adds up on screen. */
+const gainText = (gain) => (!gain ? '' : `(${gain < 0 ? '−' : '+'}${rs(Math.abs(gain))})`);
+
+/* The "What you could get" lines in their order: each condition, every
+   condition at once, every head at its top slab, each scoring tier above
+   today's, and the top slab with the best score. `group` orders the sheet's
+   columns. */
+const COMBINED_LABEL = {
+    all_top: 'If every head reaches its top slab',
+    all_top_best_score: 'Top slab everywhere + best score',
+};
+const ALL_MET_COLUMN = 'If all conditions are met';
+
+/** "What you could get" of one person: { now, nowText, lines: [{ key, label,
+ *  column, group, total, amount: '₹39,212', gain, gainText: '(+₹3,141)',
+ *  sub: 'MMK needs ₹99,55,570 more sale.' }] }, every figure the person's
+ *  final (scored) incentive in whole rupees; null when the row has no live
+ *  what-if or nothing besides "Now". */
+export const payoutCouldGet = (row) => {
+    const whatIf = payoutLiveWhatIf(row);
+    if (!whatIf) return null;
+    const gates = list(whatIf.gates);
+    const combined = list(whatIf.combined);
+    const nowRaw = known(row?.total) ? row.total : [...gates, ...combined].map((entry) => entry.total_from).find(known);
+    const now = whole(nowRaw);
+    const lines = [];
+    const add = (key, label, column, group, total, sub = '') => {
+        const value = whole(total);
+        if (value == null) return;
+        const gain = now == null ? null : value - now;
+        lines.push({ key, label, column, group, total: value, amount: signedRs(value), gain, gainText: gainText(gain), sub });
+    };
+    gates.forEach((scenario, index) => {
+        const label = payoutGateLabel(scenario);
+        add(`gate:${index}`, label, label, 0, scenario.total_to,
+            [payoutGateNeedsText(scenario), overCyclesText(scenario, whatIf)].filter(Boolean).join(' '));
+    });
+    const allMet = combined.find((entry) => entry?.key === 'all_conditions');
+    if (allMet && gates.length >= 2) add('all_conditions', gates.length === 2 ? 'If both are met' : `If all ${gates.length} are met`, ALL_MET_COLUMN, 1, allMet.total_to);
+    const top = combined.find((entry) => entry?.key === 'all_top');
+    if (top) add('all_top', COMBINED_LABEL.all_top, COMBINED_LABEL.all_top, 2, top.total_to);
+    const score = whatIf.score;
+    if (score && !score.negative) {
+        const tiers = list(score.tiers);
+        const nowAt = tiers.findIndex((tier) => tier.now === true);
+        tiers.forEach((tier, index) => {
+            const above = nowAt >= 0 ? index > nowAt : Number(tier.payout_pct) > Number(score.payout_pct);
+            if (!above) return;
+            const label = `If score reaches ${Number(tier.from_pct)}% (payout ${Number(tier.payout_pct)}%)`;
+            add(`score:${index}`, label, label, 3 + Number(tier.from_pct) / 1e6, tier.total);
+        });
+    }
+    const best = combined.find((entry) => entry?.key === 'all_top_best_score');
+    if (best) add('all_top_best_score', COMBINED_LABEL.all_top_best_score, COMBINED_LABEL.all_top_best_score, 4, best.total_to);
+    /* A person-level entry this page does not know reads in words. */
+    combined.filter((entry) => entry?.key && !['all_conditions', 'all_top', 'all_top_best_score'].includes(entry.key)).forEach((entry) => {
+        const label = `If ${String(entry.key).replace(/_/g, ' ')}`;
+        add(`other:${entry.key}`, label, label, 5, entry.total_to);
+    });
+    if (!lines.length) return null;
+    return { now, nowText: signedRs(now), lines };
+};
 
 /* ─── the Details lines of one person ────────────────────────────────── */
 
@@ -637,15 +747,15 @@ const fileWords = (text) => String(text ?? '').replace(NO_BREAK_SPACE, ' ').repl
 /** Every line of a person's opened row, in the panel's order and in its
  *  words, for the Details sheet: { head, line, detail, target, achieved,
  *  ach, net, rate, amount }. Numbers are numbers, null when not applicable
- *  or unknown (never 0 for unknown). The ladder and the "If conditions met"
- *  card have sheets of their own; the "If … had reached" line under a gate
- *  note is here, as on the panel. */
+ *  or unknown (never 0 for unknown). The what-if (each head's slab table
+ *  and "What you could get") has sheets of its own; round 2 (owner
+ *  22-Oct-2026) took round 1's "If … had reached" line off the gate notes,
+ *  on the panel and here. */
 export const payoutDetailLines = (row, { headDefs = [] } = {}) => {
     const lines = [];
     const add = (head, line, detail, figures = {}) => lines.push({ head, line, detail: fileWords(detail), target: null, achieved: null, ach: null, net: null, rate: null, amount: null, ...figures });
     const worked = payoutShowroomsWorkedText(row);
     if (worked) add('Showrooms', worked.title, worked.text);
-    const whatIf = row?.what_if || null;
     for (const def of headDefs) {
         const h = row?.heads?.[def.key];
         if (!h) continue;
@@ -671,11 +781,7 @@ export const payoutDetailLines = (row, { headDefs = [] } = {}) => {
             rate: num(h.slab_rate),
             amount: num(h.total),
         });
-        for (const note of (Array.isArray(h.gates) ? h.gates : [])) {
-            add(label, 'Condition', payoutGateLine(note, row?.showrooms));
-            const ifMet = payoutGateIfMetLine(note, def.key, h, whatIf);
-            if (ifMet) add(label, 'If met', ifMet);
-        }
+        for (const note of (Array.isArray(h.gates) ? h.gates : [])) add(label, 'Condition', payoutGateLine(note, row?.showrooms));
         (Array.isArray(h.periods) ? h.periods : []).forEach((p, index) => {
             const window = `P${p.no} · ${payoutWindowLabel(p.from, p.to)}`;
             if (carry) {
@@ -725,7 +831,7 @@ export const payoutDetailLines = (row, { headDefs = [] } = {}) => {
 
 /* ─── the workbook ────────────────────────────────────────────────────── */
 
-export const PAYOUT_WORKBOOK_SHEET_NAMES = ['Report info', 'Payout', 'Details', 'Slab ladder', 'If conditions met'];
+export const PAYOUT_WORKBOOK_SHEET_NAMES = ['Report info', 'Payout', 'Details', 'What you could get', 'Slab table'];
 
 /* The CSV's report block as Field / Value, in the CSV's order (toReportMeta):
    the same meta, the same words, the '# ' left off. */
@@ -769,12 +875,15 @@ const dayText = (ymd) => {
 };
 
 /** Why the what-if sheets hold nothing, in plain words; null when a row has
- *  a what-if. A finalized month is a snapshot, and the what-if is worked out
- *  on live figures only. Only an admin has "View live" on the page
- *  (`canViewLive`), so only the admin's file sends them there; everyone else
- *  is told the month is finalized, never pointed at a button they lack. */
-export const payoutWhatIfMissingText = ({ rows = [], finalized = false, canViewLive = false } = {}) => {
-    if (rows.some((row) => row?.what_if)) return null;
+ *  a live what-if. Round 2 (owner 22-Oct-2026, 13:37, "curnet opporchunaty
+ *  ke base pr"): a month that is over has nothing more to reach, and says so
+ *  first (its View live has no what-if either). A finalized month is a
+ *  snapshot, and the what-if is worked out on live figures only; only an
+ *  admin has "View live" on the page (`canViewLive`), so only the admin's
+ *  file sends them there, everyone else is told the month is finalized. */
+export const payoutWhatIfMissingText = ({ rows = [], finalized = false, canViewLive = false, monthOver = false } = {}) => {
+    if (rows.some((row) => payoutLiveWhatIf(row))) return null;
+    if (monthOver || rows.some((row) => row?.what_if && row.what_if.running === false)) return PAYOUT_MONTH_OVER_TEXT;
     if (finalized) {
         return canViewLive ? 'Worked out on live figures only: use View live on the page.'
             : 'Worked out on live figures only, and this month is finalized.';
@@ -784,20 +893,25 @@ export const payoutWhatIfMissingText = ({ rows = [], finalized = false, canViewL
     }
     return 'Not worked out for this payout. Refresh to try again.';
 };
-const NOT_CHECKED = 'Not worked out for this person: the figures could not be re-checked to the paisa.';
+/* Review 22-Oct-2026: plain words (the server's self-check left this
+   person's what-if out; "re-checked to the paisa" was jargon). */
+const NOT_CHECKED = 'Not worked out for this person.';
 
 const textCell = (value) => (value === null || value === undefined || value === '' ? null : String(value));
 const W_CODE = 12, W_NAME = 24, W_ROOM = 10;
 
 /** The five sheets of "Download Excel", for buildXlsx, from exactly what the
  *  page has: the payout rows on screen, the tab's heads (`headDefs`, for
- *  Details and the ladders), the heads the CSV uses (`csvHeadDefs`: the page
- *  drops Kitty on bill in a month without the rule), the CSV's report meta,
- *  whether the month on screen is a finalized snapshot, and whether this
- *  viewer has "View live" (an admin: `canViewLive`), for the words saying why
- *  a finalized month's what-if sheets are empty. */
+ *  Details and the slab tables), the heads the CSV uses (`csvHeadDefs`: the
+ *  page drops Kitty on bill in a month without the rule), the CSV's report
+ *  meta, whether the month on screen is a finalized snapshot, whether this
+ *  viewer has "View live" (an admin: `canViewLive`), and whether the month is
+ *  over (`monthOver`), for the words saying why the what-if sheets are empty.
+ *  "What you could get" and "Slab table" are worded by the same code as the
+ *  page's box and head tables (payoutCouldGet, payoutHeadWhatIf). */
 export const payoutWorkbookSheets = ({
     rows = [], headDefs = [], csvHeadDefs = headDefs, meta = {}, tabLabel = '', unit = '', isRso = true, finalized = false, canViewLive = false,
+    monthOver = false,
 } = {}) => {
     const people = Array.isArray(rows) ? rows : [];
     const headLabels = Object.fromEntries(headDefs.map((head) => [head.key, head.label]));
@@ -840,98 +954,74 @@ export const payoutWorkbookSheets = ({
         }
     });
 
-    const why = payoutWhatIfMissingText({ rows: people, finalized, canViewLive });
-    const first = people.find((row) => row?.what_if)?.what_if;
-    const top = first
-        ? [[PAYOUT_WHAT_IF_NOTE], [`As of ${dayText(first.as_of)}${first.running ? ' (the month is still running)' : ''}`]]
-        : undefined;
+    const why = payoutWhatIfMissingText({ rows: people, finalized, canViewLive, monthOver });
+    const first = people.map(payoutLiveWhatIf).find(Boolean);
+    const top = first ? [[PAYOUT_WHAT_IF_NOTE], [`As of ${dayText(first.as_of)}`]] : undefined;
 
-    const ladder = {
-        name: 'Slab ladder',
-        columns: [
-            ...whoColumns(),
-            { header: 'Head', type: 'text', width: 16 }, { header: 'Cycle', type: 'text', width: 16 }, { header: 'Slab', type: 'text', width: 8 },
-            { header: 'Needs', type: 'text', wrap: true, width: 26 }, { header: 'Rate', type: 'text', width: 10 },
-            { header: 'Today\'s value (₹)', type: 'money' }, { header: 'At this rate (₹)', type: 'money' }, { header: 'Today', type: 'text', width: 22 },
-            { header: 'If reached: pays (₹)', type: 'money' }, { header: 'If reached: incentive (₹)', type: 'money' },
-            { header: 'If reached, all conditions met: pays (₹)', type: 'money' }, { header: 'If reached, all conditions met: incentive (₹)', type: 'money' },
-            { header: '₹ to add', type: 'money' }, { header: 'Then pays (₹)', type: 'money' }, { header: 'Incentive then (₹)', type: 'money' },
-        ],
-        rows: [],
-        ...(top ? { top } : {}),
-    };
-    const ifMet = {
-        name: 'If conditions met',
-        columns: [
-            ...whoColumns(),
-            { header: 'Condition', type: 'text', wrap: true, width: 44 }, { header: 'Now', type: 'text', width: 10 }, { header: 'Needs (₹ to add)', type: 'money' },
-            { header: 'Change', type: 'text', wrap: true, width: 60 }, { header: 'Incentive now (₹)', type: 'money' },
-            { header: 'Incentive then (₹)', type: 'money' }, { header: 'Gain (₹)', type: 'money' },
-        ],
+    /* What you could get: one row per person, Now and one column per line of
+       the box, in the box's order (each condition as first met across the
+       people, every condition at once, every head at its top slab, each
+       scoring tier, the top slab with the best score); blank where a line
+       does not apply to that person. Whole rupees, as on the page. */
+    const boxes = people.map((row) => ({ row, box: payoutCouldGet(row), live: Boolean(payoutLiveWhatIf(row)) }));
+    const lineColumns = [];
+    for (const { box } of boxes) {
+        for (const line of box?.lines || []) {
+            if (!lineColumns.some((column) => column.name === line.column)) lineColumns.push({ name: line.column, group: line.group, at: lineColumns.length });
+        }
+    }
+    lineColumns.sort((a, b) => a.group - b.group || a.at - b.at);
+    const could = {
+        name: 'What you could get',
+        columns: [...whoColumns(), { header: 'Now (₹)', type: 'money', width: 14 },
+            ...lineColumns.map((column) => ({ header: `${column.name} (₹)`, type: 'money', width: Math.max(14, Math.min(40, column.name.length + 6)) }))],
         rows: [],
         ...(top ? { top } : {}),
     };
 
-    const gainOf = (entry) => {
-        const from = num(entry?.total_from), to = num(entry?.total_to);
-        return known(entry?.gain) ? Number(entry.gain) : from != null && to != null ? r2(to - from) : null;
+    const slab = {
+        name: 'Slab table',
+        columns: [
+            ...whoColumns(),
+            { header: 'Head', type: 'text', width: 16 }, { header: 'Cycle', type: 'text', width: 16 }, { header: 'Slab', type: 'text', width: 10 },
+            { header: 'On today\'s value (₹)', type: 'money', width: 18 }, { header: 'Note', type: 'text', wrap: true, width: 36 },
+            { header: 'Add more to reach (₹)', type: 'money', width: 20 }, { header: 'Then pays (₹)', type: 'money', width: 16 },
+        ],
+        rows: [],
+        ...(top ? { top } : {}),
     };
 
     if (why) {
-        ladder.rows.push([why]);
-        ifMet.rows.push([why]);
+        could.rows.push([why]);
+        slab.rows.push([why]);
     } else {
-        for (const row of people) {
-            const whatIf = row?.what_if;
-            if (!whatIf) {
-                ladder.rows.push([...who(row), NOT_CHECKED]);
-                ifMet.rows.push([...who(row), NOT_CHECKED]);
+        for (const { row, box, live } of boxes) {
+            if (!live) {
+                could.rows.push([...who(row), NOT_CHECKED]);
+                slab.rows.push([...who(row), NOT_CHECKED]);
                 continue;
             }
-            const heads = list(whatIf.heads);
-            for (const head of heads) {
-                const label = headLabels[head.head] || String(head.head ?? '').replace(/_/g, ' ');
-                for (const part of list(head.parts)) {
-                    const ahead = part.period?.not_started === true;
-                    for (const slab of list(part.slabs)) {
-                        const text = payoutLadderRowText(head, part, slab);
-                        const today = ahead ? 'not started' : part.negative ? [text.status, 'below zero: no slab pays'].filter(Boolean).join(' · ') : text.status;
-                        const live = (value) => (ahead ? null : num(value));
-                        ladder.rows.push([...who(row), label, payoutPartLabel(part) || null, text.slab, text.needs, text.rate,
-                            ahead ? null : num(part.value), ahead || part.negative ? null : num(slab.pay_on_value), today || null,
-                            live(slab.pay_if_reached), live(slab.total_if_reached), live(slab.pay_if_reached_all_met), live(slab.total_if_reached_all_met),
-                            live(slab.more), live(slab.pays_after), live(slab.total_after)]);
-                    }
+            const byColumn = new Map((box?.lines || []).map((line) => [line.column, line.total]));
+            could.rows.push([...who(row), whole(row.total), ...lineColumns.map((column) => (byColumn.has(column.name) ? byColumn.get(column.name) : null))]);
+            for (const ladder of list(row.what_if.heads)) {
+                const label = headLabels[ladder.head] || String(ladder.head ?? '').replace(/_/g, ' ');
+                const view = payoutHeadWhatIf(row, ladder.head, label);
+                const table = view?.kind === 'cycles' ? view.running : view;
+                for (const item of table?.rows || []) {
+                    slab.rows.push([...who(row), label, view.kind === 'cycles' ? table.label : null, item.rate,
+                        whole(item.amountValue), item.note || null, whole(item.addValue), whole(item.thenValue)]);
                 }
             }
-            if (whatIf.score) {
-                list(whatIf.score.tiers).forEach((tier, index) => {
-                    const text = payoutScoreTierText(tier);
-                    /* The tier's incentive is what its payout % makes of today's base:
-                       "at this rate", and the incentive were that tier reached. */
-                    ladder.rows.push([...who(row), 'Scoring payout', null, `Tier ${index + 1}`, text.needs, text.rate,
-                        num(whatIf.score.base), num(tier.total), text.now || null, null, num(tier.total), null, null, null, null, null]);
-                });
-            }
-            for (const scenario of list(whatIf.gates)) {
-                const text = payoutGateScenarioText(scenario, { headLabels, heads });
-                ifMet.rows.push([...who(row), payoutGateCondition(scenario), known(scenario.now_pct) ? `${Number(scenario.now_pct)}%` : null,
-                    num(scenario.more), text.effect, num(scenario.total_from), num(scenario.total_to), gainOf(scenario)]);
-            }
-            for (const combined of list(whatIf.combined)) {
-                const text = payoutCombinedText(combined, { headLabels, heads });
-                ifMet.rows.push([...who(row), text.what, null, null, text.effect, num(combined.total_from), num(combined.total_to), gainOf(combined)]);
-            }
         }
-        if (!ladder.rows.length) ladder.rows.push([`No slab-based head on this ${tabLabel ? `${tabLabel} ` : ''}payout.`]);
-        if (!ifMet.rows.length) ifMet.rows.push([`No condition works against any ${unit || (isRso ? 'RSO' : 'person')} today.`]);
+        if (!slab.rows.length) slab.rows.push([`No head on this ${tabLabel ? `${tabLabel} ` : ''}payout has slabs.`]);
+        if (!could.rows.length) could.rows.push([`Nothing more to reach for any ${unit || (isRso ? 'RSO' : 'person')}.`]);
     }
 
     return [
         { name: 'Report info', columns: [{ header: 'Field', type: 'text', width: 30 }, { header: 'Value', type: 'text', wrap: true, width: 100 }], rows: payoutReportInfoRows(meta, people.length) },
         payout,
         details,
-        ladder,
-        ifMet,
+        could,
+        slab,
     ];
 };

@@ -1,12 +1,20 @@
 /* Incentive (₹): "Download Excel" and the what-if inside an opened payout row
- * (owner 22-Oct-2026).
+ * (owner 22-Oct-2026), round 2.
  *
  * The owner asked for a second file with each person's full details, and
  * "agar store 80% kr leta to is value pr kitna earn hota · agar 5 pr ye mil
  * rha h to 10 pr kitna milta, 11 pr kitna · or ese har incentive pr chahiye,
  * UI me bhi or Excel me bhi, sabhi conditions ko leke", for everyone who
  * sees the row ("Everyone, RSO too"), while "Download CSV" stays exactly as
- * it was. The payout is mocked with the backend engine's OWN row.what_if:
+ * it was. Round 2 (13:05–13:37: "ek 10th class ka bacha bhi samjh jaye esa
+ * bnao", Simple English, "curnet opporchunaty ke base pr") replaced round 1's
+ * "Slab ladder" tables, "If … had reached" lines and "If conditions met"
+ * card with: under each slab head its value, "You get … now", one small slab
+ * table ("← you get this now", "← if store sale reaches 80%", "(top slab)")
+ * and the next slab in one line; Kitty with cycles shows only the running
+ * cycle's table; one "What you could get" box; the sheets "What you could
+ * get" and "Slab table".
+ * The payout is mocked with the backend engine's OWN row.what_if:
  * test/fixtures/payout-what-if-sample.json is written, unedited, by
  * backend/test/incentiveWhatIf.test.js (the Nimra-like row of the owner's
  * screenshot, MMK, October 2026, as of 22-Oct, and one Showroom Manager row)
@@ -14,21 +22,34 @@
  * figures change. The scripted engine has no branches table, so the RSO
  * row's showroom code (null there) is set to MMK here, as the live API sends
  * it. This fixture holds the page and the file to that payload:
- *   - under each gate note, the "If … had reached" line for that head;
- *   - Diamond's and Kitty's "Slab ladder" (Kitty one table per cycle, the
- *     three tables' columns in line, ₹ to add only on the running cycle);
- *   - the "If conditions met" card: both conditions, the three Combined
- *     lines and the scoring tiers;
+ *   - Diamond and Antique: the sale, the slab now and why, every slab on this
+ *     sale with its marker, the next slab (and, when today's condition keeps
+ *     that pay a slab down, the rate it is paid at and why);
+ *   - Kitty: only the running P3's table (what adding Kitty does), one line
+ *     that every "Then P3 pays" is a slab down while collection is below 75%,
+ *     and P1 / P2 over: more Kitty does not change them, collection can;
+ *   - the "What you could get" box: now, both conditions, both, every top
+ *     slab, the two higher scoring tiers, top + best score, the note;
  *   - a row without a what-if (the self-check dropped it) shows none of it;
+ *   - a month that is over (13:37, "curnet opporchunaty ke base pr": the
+ *     server sends no what-if then; a stale key with running false is
+ *     ignored too) shows no slab table and no box, and its Excel's two
+ *     what-if sheets say "This month is over, so there is nothing more to
+ *     reach.";
  *   - Download CSV and Download Excel: the workbook (read with SheetJS from
  *     backend/node_modules) has the five sheets, Payout equals the CSV cell
  *     for cell, Report info equals the CSV's report block, the row's Details
- *     words are the panel's words, and the ladder and if-met sheets carry the
+ *     words are the panel's words, and the two what-if sheets carry the
  *     panel's figures;
- *   - an RSO ('user') login sees its own row's ladder and card too;
- *   - the Showroom Manager tab: the Sale ladder in flat ₹, the 80% line;
- *   - at 375px no sideways page scroll and each slab stacks into a block,
- *     and the phone probe at 360 / 390 / 430 with the ladders open.
+ *   - an RSO ('user') login sees its own row's tables and box too;
+ *   - the Showroom Manager tab: the flat ₹ Sale slabs, the 80% marker;
+ *   - at 360 / 375 / 390 / 430px no sideways page scroll, the month-level
+ *     tables stay tables with every slab row the same height and the amounts
+ *     in one column, the running Kitty table stacks one line per slab, and
+ *     the phone probe at 360 / 390 / 430 with the row open.
+ * Evidence: the whole page with the row open at 1440 and at 390 (and 375),
+ * plus crops of the opened card (1440, 390) and, at 390, of Diamond, Kitty
+ * and the box, since the opened page is very tall on a phone.
  * Writes: only POST /api/events/ticket (the realtime stream) is answered; any
  * other write fails the run.
  *
@@ -63,7 +84,7 @@ const RSO = { id: 888771, role: 'user', account_type: 'employee', full_name: 'Sy
 const COMPUTED_AT = '2026-10-22T06:50:00.000Z';
 
 const nimra = { ...SAMPLE.rso_payout.rows[0], branch_code: SAMPLE.rso_payout.rows[0].branch_code ?? 'MMK' };
-assert.ok(nimra.what_if, 'the sample row carries the engine\'s what_if');
+assert.ok(nimra.what_if?.running, 'the sample row carries the engine\'s what_if for a running month');
 /* A second RSO whose row the self-check left without a what-if: the page shows it exactly as before. */
 const plain = {
     rso_key: 'E:772', emp_code: '772', name: 'Synthetic RSO 772', branch_code: 'MMK', branch_id: 1,
@@ -76,13 +97,59 @@ const round2 = (value) => Math.round(value * 100) / 100;
 const RSO_PAYOUT = { ...SAMPLE.rso_payout, finalized: false, computed_at: COMPUTED_AT, rows: [nimra, plain], grandTotal: round2(nimra.total + plain.total) };
 /* What the server sends an RSO login: its own row only (the rows are scoped before the what-if is attached). */
 const OWN_PAYOUT = { ...RSO_PAYOUT, rows: [nimra], grandTotal: nimra.total };
+/* A month that is over: the month before the payload's own (always before today's IST month, which is what the page
+   compares with). The server sends no what_if then (round 2); 771 carries a stale key with running false here, so the
+   page's own guard is held too, and 772 has none, as the server sends it. */
+const PAST_MONTH = (() => {
+    const [year, mon] = MONTH.split('-').map(Number);
+    return mon === 1 ? `${year - 1}-12` : `${year}-${String(mon - 1).padStart(2, '0')}`;
+})();
+const PAST_PAYOUT = { ...RSO_PAYOUT, month: PAST_MONTH, rows: [{ ...nimra, what_if: { ...nimra.what_if, running: false } }, plain] };
 const STAFF_PAYOUT = { ...SAMPLE.staff_payout, computed_at: COMPUTED_AT };
 const EMPTY = (staffClass) => ({ month: MONTH, scheme: { status: 'draft' }, locked: false, staff_class: staffClass, grandTotal: 0, rows: [], finalized: false, computed_at: COMPUTED_AT });
 
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-const SHEETS = ['Report info', 'Payout', 'Details', 'Slab ladder', 'If conditions met'];
-const words = (text) => String(text ?? '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+const SHEETS = ['Report info', 'Payout', 'Details', 'What you could get', 'Slab table'];
+const NOTE = 'Figures use today\'s sales. Special tags and Kitty on bill are paid as shown.';
+const NOT_WORKED = 'Not worked out for this person.';
+const MONTH_OVER = 'This month is over, so there is nothing more to reach.';
+const NBSP = new RegExp(String.fromCharCode(160), 'g');
+const BOM = String.fromCharCode(0xfeff);
+const words = (text) => String(text ?? '').replace(NBSP, ' ').replace(/\s+/g, ' ').trim();
 const inr = (value) => `₹${Number(value).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
+
+/* What the page must read for the sample (round 2's words, the engine's figures). */
+const NIMRA_DIAMOND = {
+    value: 'Your Diamond sale: ₹5,43,017',
+    now: 'You get 0.25% now (store sale below 80%, so 1 slab down)',
+    head: ['Slab', 'On this sale', 'Note'],
+    rows: [['0.2%', '₹1,086', ''], ['0.25%', '₹1,358', '← you get this now'], ['0.3%', '₹1,629', '← if store sale reaches 80%'], ['0.35%', '₹1,901', '(top slab)']],
+    /* ₹8,686 is 0.3% of ₹28,95,492: the extra reaches the 0.35% slab, store sale below 80% keeps it one down. */
+    next: 'Next slab: sell ₹23,52,475 more Diamond → Diamond pays ₹8,686 at 0.3% (store sale below 80%, so 1 slab down)',
+};
+const NIMRA_ANTIQUE = {
+    value: 'Your Antique / PJWS sale: ₹57,39,261',
+    now: 'You get 0.2% now (store sale below 80%, so 1 slab down)',
+    head: ['Slab', 'On this sale', 'Note'],
+    rows: [['0.15%', '₹8,609', ''], ['0.2%', '₹11,479', '← you get this now'], ['0.25%', '₹14,348', '← if store sale reaches 80%'], ['0.3%', '₹17,218', '(top slab)']],
+    next: 'Next slab: sell ₹78,56,232 more Antique / PJWS → Antique / PJWS pays ₹33,989 at 0.25% (store sale below 80%, so 1 slab down)',
+};
+const NIMRA_KITTY = {
+    caption: 'P3 · 21–31 Oct · running · Final Value so far ₹0',
+    head: ['Slab', 'On this Kitty', 'Note', 'Add more Kitty', 'Then P3 pays'],
+    rows: [['3%', '₹0', '← you get this now', '', ''], ['5%', '₹0', '', '₹20,500', '₹615'], ['8.5%', '₹0', '', '₹41,000', '₹2,050'], ['10%', '₹0', '(top slab)', '₹61,500', '₹5,228']],
+    lines: ['Collection is below 75%, so P3 pays 1 slab down.', 'P1 and P2 are over, so more Kitty does not change them.', 'If collection reaches 75%, P1 and P2 also go up.'],
+};
+const NIMRA_BOX = [
+    ['Now', '', '₹36,071', ''],
+    ['If store sale reaches 80%', 'MMK needs ₹99,55,570 more sale.', '₹39,212', '(+₹3,141)'],
+    ['If collection reaches 75%', 'You need ₹75,000 more collection. P1 and P2 also go up: collection is checked on the whole month.', '₹40,136', '(+₹4,065)'],
+    ['If both are met', '', '₹43,277', '(+₹7,206)'],
+    ['If every head reaches its top slab', '', '₹46,418', '(+₹10,347)'],
+    ['If score reaches 101% (payout 110%)', '', '₹39,678', '(+₹3,607)'],
+    ['If score reaches 125% (payout 120%)', '', '₹43,285', '(+₹7,214)'],
+    ['Top slab everywhere + best score', '', '₹55,702', '(+₹19,631)'],
+];
 
 const report = { fixtureOnly: true, checks: [], unexpectedWrites: [], pageErrors: [], downloads: [] };
 let session = ADMIN;
@@ -156,7 +223,7 @@ try {
         if (address.pathname === '/api/targets/branches') return route.fulfill({ json: BRANCHES });
         if (address.pathname === '/api/targets/incentive-payout') {
             const staffClass = address.searchParams.get('staff_class');
-            if (!staffClass) return route.fulfill({ json: rsoPayout });
+            if (!staffClass) return route.fulfill({ json: address.searchParams.get('month') === PAST_MONTH ? PAST_PAYOUT : rsoPayout });
             return route.fulfill({ json: staffClass === 'store_manager' ? STAFF_PAYOUT : EMPTY(staffClass) });
         }
         return route.fulfill({ status: 503, json: { message: 'Synthetic unrelated data unavailable' } });
@@ -178,14 +245,35 @@ try {
     const headCard = (panel, label) => panel.locator('.tva-perf-grid > .tva-mini').filter({
         has: panel.page().locator('.tva-mini__head-name', { hasText: new RegExp(`^${label.replace(/[/()]/g, '\\$&')}$`) }),
     });
-    const openLadder = async (card) => {
-        const toggle = card.getByRole('button', { name: 'Slab ladder', exact: true });
-        if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
-        await card.locator('.tva-ladder__table').first().waitFor();
+    const boxOf = (panel, name) => panel.getByRole('group', { name: `What ${name} could get`, exact: true });
+    /* A table's rows as the reader sees them, cell by cell (generated ::before words are not text). */
+    const tableRows = (table) => table.locator('tbody tr').evaluateAll((rows) => rows.map((row) => [...row.children].map((cell) => cell.textContent.replace(/\s+/g, ' ').trim())));
+    const headTexts = (table) => table.locator('thead th').evaluateAll((cells) => cells.map((cell) => cell.textContent.replace(/\s+/g, ' ').trim()));
+    /* One month-level head's what-if: { value, now, head, rows, next }. */
+    const monthWhatIf = async (card) => {
+        const block = card.locator('.tva-whatif');
+        const lines = (await block.locator(':scope > .tva-whatif__line').allTextContents()).map(words);
+        const table = block.locator('.tva-whatif__table');
+        return { value: lines[0], now: lines[1], head: await headTexts(table), rows: await tableRows(table), next: lines[2] ?? '' };
     };
-    /* One table's rows as the reader sees them: [slab, needs, rate, at this rate, if reached, (all met), today]. */
-    const tableRows = (table) => table.locator('tbody tr').evaluateAll((rows) => rows.map((row) => [...row.children].map((cell) => cell.innerText.replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim())));
-    const columnLefts = (table) => table.locator('thead th').evaluateAll((cells) => cells.map((cell) => Math.round(cell.getBoundingClientRect().left)));
+    const cycleWhatIf = async (card) => {
+        const block = card.locator('.tva-whatif');
+        const table = block.locator('.tva-whatif__table--cycle');
+        return {
+            caption: words(await table.locator('caption').textContent()),
+            head: await headTexts(table),
+            rows: await tableRows(table),
+            lines: (await block.locator(':scope > .tva-whatif__line').allTextContents()).map(words),
+        };
+    };
+    /* The box as [what, sub, incentive, gain] per row. */
+    const boxRows = (box) => box.locator('tbody tr').evaluateAll((rows) => rows.map((row) => {
+        const head = row.querySelector('th');
+        const what = head.querySelector('.tva-couldget__what')?.textContent ?? head.textContent;
+        const sub = head.querySelector('.tva-couldget__sub')?.textContent ?? '';
+        const [amount, gain] = [...row.querySelectorAll('td')].map((cell) => cell.textContent);
+        return [what, sub, amount, gain].map((text) => String(text ?? '').replace(/\s+/g, ' ').trim());
+    }));
     const takeDownload = async (p, name, count) => {
         await p.waitForFunction((n) => (window.__sunaarDownloads || []).filter((entry) => entry.name && entry.b64 !== null).length >= n, count);
         const entry = (await p.evaluate(() => window.__sunaarDownloads.filter((item) => item.name))).at(-1);
@@ -193,6 +281,25 @@ try {
         report.downloads.push({ name: entry.name, type: entry.type, bytes: Buffer.from(entry.b64, 'base64').length });
         return { ...entry, bytes: Buffer.from(entry.b64, 'base64') };
     };
+    /* A crop of one part of the page. The Shell scrolls inside .ax-screen-body, so, as phoneShot does, the viewport is
+       made as tall as the page for the shot (a part below the fold is not cut off) and put back afterwards. */
+    const cropShot = async (p, locator, file) => {
+        const viewport = p.viewportSize();
+        const extra = await p.evaluate(() => {
+            const scroller = [...document.querySelectorAll('.ax-screen-body')].find((el) => el.scrollHeight > el.clientHeight + 1);
+            return scroller ? scroller.scrollHeight - scroller.clientHeight : 0;
+        });
+        if (extra > 0) await p.setViewportSize({ width: viewport.width, height: Math.min(viewport.height + extra, 8000) });
+        try {
+            await locator.screenshot({ path: file, animations: 'disabled', timeout: 45000 });
+        } finally {
+            if (extra > 0) {
+                await p.setViewportSize(viewport);
+                await p.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+            }
+        }
+    };
+    const cardOf = (p, emp) => p.locator('.tva-rso-card').filter({ has: p.locator(`#payout-E-${emp}`) });
     const clickAction = async (p, label) => {
         const button = p.getByRole('button', { name: label, exact: true });
         /* Secondary actions sit behind "More actions" on a phone. */
@@ -205,104 +312,57 @@ try {
     await page.goto(url);
     await rowHead(page, '771').waitFor();
     const panel = panelOf(page, nimra.name);
-    /* While the row is closed its ladder toggles are out of the Tab order (the region stays in the document). */
-    const closedTabIndex = await page.locator('#payout-E-771 .tva-ladder__toggle').evaluateAll((buttons) => buttons.map((button) => button.tabIndex));
-    assert.deepEqual(closedTabIndex, [-1, -1, -1], 'Diamond, Antique and Kitty ladders, out of the Tab order while the row is closed');
     await rowHead(page, '771').click();
-    await panel.locator('.tva-ifmet').waitFor();
+    await boxOf(panel, nimra.name).waitFor();
 
-    /* Under each gate note, the line for that head ("agar store 80% kar leta"), on today's figures. */
-    const ifMetLines = (await panel.locator('.tva-mini__ifmet').allInnerTexts()).map(words);
-    assert.deepEqual(ifMetLines, [
-        'If store sale had reached 80%: ₹1,358 → ₹1,629 on today\'s figures · MMK needs ₹99,55,570 more',
-        'If store sale had reached 80%: ₹11,479 → ₹14,348 on today\'s figures · MMK needs ₹99,55,570 more',
-        'If your collection had reached 75%: ₹23,035 → ₹27,100 on today\'s figures · ₹75,000 more collection needed',
-    ]);
-    report.checks.push({ gateIfMetLines: 'pass' });
+    /* Round 1 is gone: no "Slab ladder" disclosure, no "If … had reached" line, no "If conditions met" card. */
+    assert.equal(await page.getByRole('button', { name: 'Slab ladder' }).count(), 0);
+    assert.equal(await page.locator('.tva-ladder, .tva-ifmet, .tva-mini__ifmet').count(), 0);
+    assert.doesNotMatch(words(await panel.innerText()), /had reached|If reached|at Slab|If conditions met/);
 
-    /* Diamond's ladder: every slab on today's own sale ₹5,43,017. */
+    /* Diamond and Antique: the owner's approved design (13:15 IST), under each head's own lines. */
     const diamondCard = headCard(panel, 'Diamond');
-    await openLadder(diamondCard);
-    assert.equal(words(await diamondCard.locator('.tva-ladder__value').innerText()), 'Paid on own sale less special-tag sale: ₹5,43,017 today.');
-    const diamondTable = diamondCard.locator('.tva-ladder__table');
-    assert.deepEqual((await diamondTable.locator('thead th').allInnerTexts()).map(words),
-        ['Slab', 'Needs', 'Rate', 'At this rate', 'If reached', 'If reached, all conditions met', 'Today']);
-    const diamondRows = await tableRows(diamondTable);
-    assert.deepEqual(diamondRows, [
-        ['Slab 1', 'share ≥ 0%', '0.2%', '₹1,086', 'pays ₹1,086 incentive ₹35,800', 'pays ₹1,086 incentive ₹38,669', ''],
-        ['Slab 2', 'share ≥ 5%', '0.25%', '₹1,358', 'pays ₹1,086 at Slab 1 (0.2%) incentive ₹35,800', 'pays ₹1,358 incentive ₹38,941', 'paid today'],
-        ['Slab 3', 'share ≥ 7.5%', '0.3%', '₹1,629', 'pays ₹1,358 at Slab 2 (0.25%) incentive ₹36,071', 'pays ₹1,629 incentive ₹39,212', 'reached (−1 slab)'],
-        ['Slab 4', 'share ≥ 10%', '0.35%', '₹1,901', 'pays ₹1,629 at Slab 3 (0.3%) incentive ₹36,343', 'pays ₹1,901 incentive ₹39,484',
-            'add ₹23,52,475 → pays ₹8,686 · incentive ₹43,400'],
-    ]);
+    const diamond = await monthWhatIf(diamondCard);
+    assert.deepEqual(diamond, NIMRA_DIAMOND);
+    const diamondTable = diamondCard.locator('.tva-whatif__table');
     assert.equal(await diamondTable.locator('tbody tr.is-paid').count(), 1, 'one paid slab, bold');
-    assert.equal(await diamondTable.locator('tbody tr.is-reached').count(), 1, 'the reached slab is marked');
-    report.checks.push({ diamondLadder: 'pass' });
+    assert.deepEqual(await monthWhatIf(headCard(panel, 'Antique / PJWS')), NIMRA_ANTIQUE);
+    /* The head's own lines stay above it, exactly as before (the gate note included). */
+    assert.equal(words(await diamondCard.locator('.tva-mini__gates').innerText()), '▼ Store sale was below 80% → slab down');
+    report.checks.push({ diamondAntique: 'pass' });
 
-    /* Kitty's ladder: one table per cycle, titled with the cycle and its Final Value; ₹ to add on the running P3 only. */
+    /* Kitty: only the running P3 gets a table; P1 and P2 keep their period lines and are not touched by more Kitty. */
     const kittyCard = headCard(panel, 'Kitty');
-    await openLadder(kittyCard);
-    const kittyTables = kittyCard.locator('.tva-ladder__table');
-    assert.equal(await kittyTables.count(), 3);
-    assert.deepEqual((await kittyCard.locator('.tva-ladder__caption').allInnerTexts()).map(words),
-        ['P1 · 1–10 Oct · Final Value ₹99,000', 'P2 · 11–20 Oct · Final Value ₹1,72,000', 'P3 · 21–31 Oct · Final Value ₹0 · running']);
-    const [p1, p2, p3] = [await tableRows(kittyTables.nth(0)), await tableRows(kittyTables.nth(1)), await tableRows(kittyTables.nth(2))];
-    assert.deepEqual(p1.map((row) => row[3]), ['₹2,970', '₹4,950', '₹8,415', '₹9,900']);
-    assert.deepEqual(p2.map((row) => row[3]), ['₹5,160', '₹8,600', '₹14,620', '₹17,200']);
-    assert.deepEqual(p1.map((row) => row.at(-1)), ['', '', 'paid today', 'reached (−1 slab)']);
-    assert.equal([...p1, ...p2].some((row) => /add ₹/.test(row.at(-1))), false, 'a closed cycle has nothing to add');
-    assert.deepEqual(p3.map((row) => row.at(-1)), ['paid today', 'add ₹20,500 → pays ₹615 · incentive ₹36,686',
-        'add ₹41,000 → pays ₹2,050 · incentive ₹38,121', 'add ₹61,500 → pays ₹5,228 · incentive ₹41,299']);
-    assert.deepEqual(p1.map((row) => row[1]), ['≥ 0% of the cycle target', '≥ 50% of the cycle target', '≥ 100% of the cycle target', '≥ 150% of the cycle target']);
-    /* The owner's alignment rule: the three cycle tables split the width the same way. */
-    const lefts = [await columnLefts(kittyTables.nth(0)), await columnLefts(kittyTables.nth(1)), await columnLefts(kittyTables.nth(2))];
-    assert.deepEqual(lefts[1], lefts[0], 'P2 columns in line with P1');
-    assert.deepEqual(lefts[2], lefts[0], 'P3 columns in line with P1');
-    report.checks.push({ kittyLadder: 'pass', kittyColumnsAligned: lefts[0] });
+    assert.equal(await kittyCard.locator('.tva-whatif__table').count(), 1, 'one table: the running cycle');
+    assert.deepEqual(await cycleWhatIf(kittyCard), NIMRA_KITTY);
+    assert.equal(await kittyCard.locator('.tva-mini__periods .tva-mini__prow').count(), 3, 'the P1 / P2 / P3 lines stay');
+    report.checks.push({ kittyRunningCycle: 'pass' });
 
-    /* Kitty on bill and a special pay get no ladder ("special tag jese mt krna"). */
-    assert.equal(await headCard(panel, 'Kitty on bill').getByRole('button', { name: 'Slab ladder' }).count(), 0);
+    /* Kitty on bill and a special pay get no what-if ("special tag jese mt krna"). */
+    assert.equal(await headCard(panel, 'Kitty on bill').locator('.tva-whatif').count(), 0);
 
-    /* "If conditions met": both conditions, the three Combined lines, the scoring tiers. */
-    const card = panel.getByRole('group', { name: `If conditions met for ${nimra.name}`, exact: true });
-    const items = await card.locator('.tva-ifmet__item').evaluateAll((nodes) => nodes.map((node) => ({
-        what: node.querySelector('.tva-ifmet__what')?.innerText ?? '',
-        effect: node.querySelector(':scope > .tva-mini__sub')?.innerText ?? '',
-        result: node.querySelector('.tva-ifmet__result')?.innerText ?? '',
-    })));
-    const itemWords = items.map((item) => ({ what: words(item.what), effect: words(item.effect), result: words(item.result) }));
-    assert.deepEqual(itemWords.slice(0, 5), [
-        { what: 'If store sale had reached 80% (now 72.34%; MMK needs ₹99,55,570 more)',
-            effect: 'Diamond slab 0.25% → 0.3%: ₹1,358 → ₹1,629 · Antique / PJWS slab 0.2% → 0.25%: ₹11,479 → ₹14,348',
-            result: 'Incentive ₹36,071 → ₹39,212 (+₹3,141) on today\'s figures' },
-        { what: 'If your collection had reached 75% (now 60%; ₹75,000 more collection needed)',
-            effect: 'Kitty P1 8.5% → 10%: ₹8,415 → ₹9,900 · Kitty P2 8.5% → 10%: ₹14,620 → ₹17,200',
-            result: 'Incentive ₹36,071 → ₹40,136 (+₹4,065) on today\'s figures' },
-        { what: 'If every condition were met',
-            effect: 'Diamond slab 0.25% → 0.3%: ₹1,358 → ₹1,629 · Antique / PJWS slab 0.2% → 0.25%: ₹11,479 → ₹14,348 · Kitty P1 8.5% → 10%: ₹8,415 → ₹9,900 · Kitty P2 8.5% → 10%: ₹14,620 → ₹17,200',
-            result: 'Incentive ₹36,071 → ₹43,277 (+₹7,206)' },
-        { what: 'Top slab on every head, every condition met',
-            effect: 'Diamond slab 0.25% → 0.35%: ₹1,358 → ₹1,901 · Antique / PJWS slab 0.2% → 0.3%: ₹11,479 → ₹17,218 · Kitty P1 8.5% → 10%: ₹8,415 → ₹9,900 · Kitty P2 8.5% → 10%: ₹14,620 → ₹17,200 · Kitty P3 3% → 10%: ₹0 → ₹0',
-            result: 'Incentive ₹36,071 → ₹46,418 (+₹10,347)' },
-        { what: 'Top slab on every head, every condition met, best scoring tier (payout 120%)',
-            effect: 'Diamond slab 0.25% → 0.35%: ₹1,358 → ₹1,901 · Antique / PJWS slab 0.2% → 0.3%: ₹11,479 → ₹17,218 · Kitty P1 8.5% → 10%: ₹8,415 → ₹9,900 · Kitty P2 8.5% → 10%: ₹14,620 → ₹17,200 · Kitty P3 3% → 10%: ₹0 → ₹0',
-            result: 'Incentive ₹36,071 → ₹55,702 (+₹19,631) · before scoring ₹36,071 → ₹46,418' },
-    ]);
-    assert.equal(itemWords[5].what, 'Score 95% today · payout 100% of ₹36,071');
-    const tierLines = await card.locator('.tva-ifmet__tiers .tva-mini__prow').evaluateAll((rows) => rows.map((row) => [...row.children].map((cell) => cell.textContent.trim())));
-    assert.deepEqual(tierLines, [
-        ['score 0%–90% · payout 90%', '₹32,464'], ['score 90.1%–100.99% · payout 100% · today', '₹36,071'],
-        ['score 101%–124.99% · payout 110%', '₹39,678'], ['score 125% or more · payout 120%', '₹43,285']]);
+    /* "What you could get": after the heads, before scoring, every figure the person's scored incentive. */
+    const box = boxOf(panel, nimra.name);
+    const boxed = await boxRows(box);
+    assert.deepEqual(boxed, NIMRA_BOX);
+    assert.equal(words(await box.locator('.tva-mini__note').textContent()), NOTE);
     /* A gain is said in words; the colour only rides on top. */
-    assert.ok(itemWords.slice(0, 5).every((item) => /\(\+₹[\d,]+\)/.test(item.result)));
-    report.checks.push({ ifConditionsMetCard: 'pass', items: itemWords.length });
+    assert.ok(boxed.slice(1).every((row) => /^\(\+₹[\d,]+\)$/.test(row[3])));
+    /* No line on the row says P1 / P2 "stay as they are" while the box says they go up. */
+    assert.doesNotMatch(words(await panel.innerText()), /stay as they are/);
+    const order = await panel.evaluate((node) => {
+        const at = (selector) => [...node.querySelectorAll('*')].indexOf(node.querySelector(selector));
+        return { grid: at('.tva-perf-grid'), box: at('.tva-couldget'), scoring: at('.tgx-score-block') };
+    });
+    assert.ok(order.grid >= 0 && order.box > order.grid && (order.scoring < 0 || order.scoring > order.box), `heads, then the box, then scoring: ${JSON.stringify(order)}`);
+    report.checks.push({ couldGetBox: 'pass', lines: boxed.length });
+    await cropShot(page, cardOf(page, '771'), path.join(output, 'payout-excel-what-if-1440-row.png'));
 
-    /* A row without a what-if reads exactly as before: no ladder, no if-met line, no card. */
+    /* A row without a what-if reads exactly as before: no slab table, no box. */
     await rowHead(page, '772').click();
     const plainPanel = panelOf(page, plain.name);
     await plainPanel.locator('.tva-mini').first().waitFor();
-    assert.equal(await plainPanel.getByRole('button', { name: 'Slab ladder' }).count(), 0);
-    assert.equal(await plainPanel.locator('.tva-ifmet, .tva-mini__ifmet').count(), 0);
+    assert.equal(await plainPanel.locator('.tva-whatif, .tva-couldget').count(), 0);
     await rowHead(page, '772').click();
     report.checks.push({ rowWithoutWhatIf: 'nothing extra' });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways page scroll at 1440');
@@ -322,12 +382,13 @@ try {
     await clickAction(page, 'Download Excel');
     const xlsxFile = await takeDownload(page, `incentive-rso-${MONTH}.xlsx`, 2);
     assert.equal(xlsxFile.type, XLSX_MIME);
-    const csv = csvFile.bytes.toString('utf8').replace(/^\uFEFF/, '');
+    const csvText = csvFile.bytes.toString('utf8');
+    const csv = csvText.startsWith(BOM) ? csvText.slice(1) : csvText;
     const [block, ...tableParts] = csv.split(/\r?\n\r?\n/);
     const table = tableParts.join('\n').split(/\r?\n/).filter(Boolean).map(parseCsvLine);
     const book = XLSX.read(xlsxFile.bytes, { type: 'buffer' });
     assert.deepEqual(book.SheetNames, SHEETS);
-    const grid = (name) => XLSX.utils.sheet_to_json(book.Sheets[name], { header: 1, defval: null, raw: true, blankrows: true });
+    const grid = (name, from = book) => XLSX.utils.sheet_to_json(from.Sheets[name], { header: 1, defval: null, raw: true, blankrows: true });
     const filled = (row) => row.some((cell) => cell !== null && cell !== '');
 
     /* Payout = the CSV, cell for cell (the CSV itself is pinned byte for byte by the unit tests). */
@@ -339,15 +400,15 @@ try {
     const info = grid('Report info').filter(filled).slice(1);
     const withoutTime = (pairs) => pairs.filter(([key]) => key !== 'Generated at');
     assert.deepEqual(withoutTime(info).slice(0, -1), withoutTime(blockPairs));
-    assert.deepEqual(info.at(-1), ['Sheets', 'Payout · Details · Slab ladder · If conditions met']);
+    assert.deepEqual(info.at(-1), ['Sheets', 'Payout · Details · What you could get · Slab table']);
     report.checks.push({ payoutEqualsCsv: 'pass', reportInfoEqualsCsvBlock: 'pass' });
 
-    /* Details: the row's words are the panel's words. A head line, a gate note, an if-met line, a cycle, a bill are
-       on the panel as they are; a scoring or total line joins the panel's separate figures with " · ". */
+    /* Details: the row's words are the panel's words. A head line, a gate note, a cycle, a bill are on the panel as
+       they are; a scoring or total line joins the panel's separate figures with " · ". Round 2: no "If met" lines. */
     const details = grid('Details');
     assert.deepEqual(details[0], ['Emp Code', 'Name', 'Showroom', 'Head', 'Line', 'Detail', 'Target (₹)', 'Achieved (₹)', 'Ach %', 'Net (₹)', 'Slab rate', 'Amount (₹)']);
     const nimraLines = details.slice(1).filter((row) => row[0] === '771');
-    assert.ok(nimraLines.length >= 15, `Details lines for 771: ${nimraLines.length}`);
+    assert.ok(nimraLines.length >= 12, `Details lines for 771: ${nimraLines.length}`);
     const missing = [];
     for (const row of nimraLines) {
         const [head, line, detail] = [row[3], row[4], words(row[5])];
@@ -361,109 +422,172 @@ try {
         }
     }
     assert.deepEqual(missing, [], 'every Details line of 771 reads on the opened panel');
-    assert.deepEqual(nimraLines.filter((row) => row[4] === 'If met').map((row) => row[5]), ifMetLines);
-    assert.equal(details.slice(1).filter((row) => row[0] === '772' && /If met/.test(String(row[4]))).length, 0);
+    assert.equal(details.slice(1).filter((row) => row[4] === 'If met' || /had reached/.test(String(row[5] ?? ''))).length, 0);
     report.checks.push({ detailsEqualPanel: 'pass', lines: nimraLines.length });
 
-    /* Slab ladder sheet: the panel's figures, to the paisa (the panel rounds to the rupee). */
-    const ladder = grid('Slab ladder');
-    const LH = ladder.findIndex((row) => row[0] === 'Emp Code');
-    const head = ladder[LH];
-    const col = (rows, name) => rows.map((row) => row[head.indexOf(name)]);
-    const ladderRows = ladder.slice(LH + 1).filter((row) => row[0] === '771');
-    const diamondSheet = ladderRows.filter((row) => row[3] === 'Diamond');
-    assert.deepEqual(col(diamondSheet, 'At this rate (₹)'), [1086.03, 1357.54, 1629.05, 1900.56]);
-    assert.deepEqual(col(diamondSheet, 'At this rate (₹)').map(inr), diamondRows.map((row) => row[3]));
-    assert.deepEqual(col(diamondSheet, 'If reached, all conditions met: incentive (₹)'), [38669.19, 38940.7, 39212.2, 39483.71]);
-    assert.deepEqual(col(diamondSheet, '₹ to add'), [null, null, null, 2352475]);
-    const kittySheet = ladderRows.filter((row) => row[3] === 'Kitty');
-    assert.deepEqual([...new Set(col(kittySheet, 'Cycle'))], ['P1 · 1–10 Oct', 'P2 · 11–20 Oct', 'P3 · 21–31 Oct']);
-    assert.deepEqual(col(kittySheet.filter((row) => row[4] !== 'P3 · 21–31 Oct'), '₹ to add').filter((value) => value !== null), []);
-    assert.deepEqual(col(kittySheet.filter((row) => row[4] === 'P3 · 21–31 Oct'), '₹ to add'), [null, 20500, 41000, 61500]);
-    /* The row without a what-if gets one line saying why, no slab rows. */
-    const plainLadder = ladder.slice(LH + 1).filter((row) => row[0] === '772');
-    assert.equal(plainLadder.length, 1);
-    assert.match(String(plainLadder[0][3]), /could not be re-checked/);
-    /* If conditions met sheet: the card's words. */
-    const ifMet = grid('If conditions met');
-    const IH = ifMet.findIndex((row) => row[0] === 'Emp Code');
-    const metRows = ifMet.slice(IH + 1).filter((row) => row[0] === '771');
-    assert.deepEqual(metRows.map((row) => row[6]), itemWords.slice(0, 5).map((item) => item.effect));
-    assert.deepEqual(metRows.map((row) => row[8]), [39212.2, 40136.06, 43277.2, 46418.34, 55702.01]);
-    report.checks.push({ ladderSheetEqualsPanel: 'pass', ifMetSheetEqualsCard: 'pass' });
+    /* What you could get: the note and the as-of day on top, then Now and one column per box line; the box's figures. */
+    const could = grid('What you could get');
+    assert.deepEqual([could[0][0], could[1][0]], [NOTE, 'As of 22 Oct 2026']);
+    const CH = could.findIndex((row) => row[0] === 'Emp Code');
+    assert.deepEqual(could[CH].filter((cell) => cell !== null), ['Emp Code', 'Name', 'Showroom', 'Now (₹)',
+        'If store sale reaches 80% (₹)', 'If collection reaches 75% (₹)', 'If all conditions are met (₹)', 'If every head reaches its top slab (₹)',
+        'If score reaches 101% (payout 110%) (₹)', 'If score reaches 125% (payout 120%) (₹)', 'Top slab everywhere + best score (₹)']);
+    const couldNimra = could.slice(CH + 1).find((row) => row[0] === '771');
+    assert.deepEqual(couldNimra.slice(0, 11), ['771', nimra.name, 'MMK', 36071, 39212, 40136, 43277, 46418, 39678, 43285, 55702]);
+    assert.deepEqual(couldNimra.slice(3, 11).map(inr), boxed.map((row) => row[2]), 'the sheet = the box, line for line');
+    const couldPlain = could.slice(CH + 1).find((row) => row[0] === '772');
+    assert.deepEqual(couldPlain.filter((cell) => cell !== null), ['772', plain.name, 'MMK', NOT_WORKED]);
+
+    /* Slab table: Diamond every slab, Kitty the running P3 only; the marker words without the arrow, ₹ to add, then pays. */
+    const slab = grid('Slab table');
+    assert.deepEqual([slab[0][0], slab[1][0]], [NOTE, 'As of 22 Oct 2026']);
+    const SH = slab.findIndex((row) => row[0] === 'Emp Code');
+    assert.deepEqual(slab[SH].filter((cell) => cell !== null),
+        ['Emp Code', 'Name', 'Showroom', 'Head', 'Cycle', 'Slab', 'On today\'s value (₹)', 'Note', 'Add more to reach (₹)', 'Then pays (₹)']);
+    const slabRows = slab.slice(SH + 1).filter((row) => row[0] === '771');
+    const diamondSheet = slabRows.filter((row) => row[3] === 'Diamond').map((row) => row.slice(5, 10));
+    assert.deepEqual(diamondSheet, [
+        ['0.2%', 1086, null, null, null], ['0.25%', 1358, 'You get this now', null, null], ['0.3%', 1629, 'If store sale reaches 80%', null, null],
+        ['0.35%', 1901, 'Top slab · Then pays at 0.3% (store sale below 80%, so 1 slab down)', 2352475, 8686],
+    ]);
+    assert.deepEqual(diamondSheet.map((row) => [row[0], inr(row[1])]), NIMRA_DIAMOND.rows.map((row) => [row[0], row[1]]), 'the sheet = the panel');
+    const kittySheet = slabRows.filter((row) => row[3] === 'Kitty');
+    assert.deepEqual([...new Set(kittySheet.map((row) => row[4]))], ['P3 · 21–31 Oct'], 'the running cycle only');
+    assert.deepEqual(kittySheet.map((row) => row.slice(5, 10)), [
+        ['3%', 0, 'You get this now', null, null],
+        ['5%', 0, 'Then pays at 3% (collection below 75%, so 1 slab down)', 20500, 615],
+        ['8.5%', 0, 'Then pays at 5% (collection below 75%, so 1 slab down)', 41000, 2050],
+        ['10%', 0, 'Top slab · Then pays at 8.5% (collection below 75%, so 1 slab down)', 61500, 5228],
+    ]);
+    assert.deepEqual(kittySheet.filter((row) => row[9] !== null).map((row) => inr(row[9])), NIMRA_KITTY.rows.filter((row) => row[4]).map((row) => row[4]));
+    assert.equal(slabRows.some((row) => /Kitty on bill|Special/.test(String(row[3]))), false);
+    /* The row without a what-if gets one plain line, no slab rows. */
+    const plainSlab = slab.slice(SH + 1).filter((row) => row[0] === '772');
+    assert.equal(plainSlab.length, 1);
+    assert.equal(plainSlab[0][3], NOT_WORKED);
+    report.checks.push({ couldGetSheetEqualsBox: 'pass', slabTableEqualsPanel: 'pass' });
     fs.writeFileSync(path.join(output, `payout-excel-what-if-incentive-rso-${MONTH}.xlsx`), xlsxFile.bytes);
 
-    /* ── 3. Showroom Manager tab: flat ₹ Sale ladder, the 80% line ───── */
+    /* ── 3. Showroom Manager tab: flat ₹ Sale slabs, the 80% marker ───── */
     await page.getByRole('tab', { name: 'Showroom Manager', exact: true }).click();
     await rowHead(page, '901').waitFor();
     await rowHead(page, '901').click();
     const staffRow = STAFF_PAYOUT.rows[0];
     const staffPanel = panelOf(page, staffRow.name);
-    await staffPanel.locator('.tva-ifmet').waitFor();
-    assert.deepEqual((await staffPanel.locator('.tva-mini__ifmet').allInnerTexts()).map(words), [
-        'If store sale had reached 80%: ₹675 → ₹1,350 on today\'s figures · MMK needs ₹5,00,000 more',
-        'If store sale had reached 80%: ₹500 → ₹1,500 on today\'s figures · MMK needs ₹5,00,000 more']);
-    const saleCard = headCard(staffPanel, 'Sale');
-    await openLadder(saleCard);
-    const saleRows = await tableRows(saleCard.locator('.tva-ladder__table'));
-    assert.deepEqual(saleRows.map((row) => row.slice(0, 4)), [
-        ['Slab 1', '≥ 0% of target', '₹1,000', '₹1,000'], ['Slab 2', '≥ 80% of target', '₹2,500', '₹2,500'], ['Slab 3', '≥ 100% of target', '₹5,000', '₹5,000']]);
-    assert.equal(words(await saleCard.locator('.tva-ladder__value').innerText()), 'Each slab pays a flat amount (the showroom\'s sale today: ₹75,00,000).');
+    await boxOf(staffPanel, staffRow.name).waitFor();
+    assert.deepEqual(await monthWhatIf(headCard(staffPanel, 'Sale')), {
+        value: 'MMK sale: ₹75,00,000',
+        now: 'You get ₹1,000 now',
+        head: ['Slab', 'On the store\'s sale', 'Note'],
+        rows: [['₹1,000', '₹1,000', '← you get this now'], ['₹2,500', '₹2,500', '← if store sale reaches 80%'], ['₹5,000', '₹5,000', '(top slab)']],
+        next: 'Next slab: MMK sells ₹5,00,000 more → Sale pays ₹2,500',
+    });
+    const staffDiamond = await monthWhatIf(headCard(staffPanel, 'Diamond'));
+    assert.equal(staffDiamond.next, 'Next slab: MMK sells ₹83,334 more Diamond → Diamond pays ₹1,517 at 0.2% (store sale below 80%, so 1 slab down)');
+    const staffAntique = await monthWhatIf(headCard(staffPanel, 'Antique / PJWS'));
+    assert.deepEqual(staffAntique.rows, [['₹500', '₹500', '← you get this now'], ['₹1,500', '₹1,500', '← if store sale reaches 80% (top slab)']]);
+    assert.equal(staffAntique.next, '');
+    assert.deepEqual((await boxRows(boxOf(staffPanel, staffRow.name))).slice(0, 2), [
+        ['Now', '', '₹5,675', ''], ['If store sale reaches 80%', 'MMK needs ₹5,00,000 more sale.', '₹8,850', '(+₹3,175)']]);
     await clickAction(page, 'Download Excel');
     const staffXlsx = await takeDownload(page, `incentive-store_manager-${MONTH}.xlsx`, 3);
     const staffBook = XLSX.read(staffXlsx.bytes, { type: 'buffer' });
     assert.deepEqual(staffBook.SheetNames, SHEETS);
-    const staffLadder = XLSX.utils.sheet_to_json(staffBook.Sheets['Slab ladder'], { header: 1, defval: null, raw: true });
-    assert.deepEqual([...new Set(staffLadder.filter((row) => row[0] === '901').map((row) => row[3]))], ['Sale', 'Diamond', 'Antique / PJWS', 'Kitty', 'Scoring payout']);
+    const staffSlab = grid('Slab table', staffBook);
+    assert.deepEqual([...new Set(staffSlab.filter((row) => row[0] === '901').map((row) => row[3]))], ['Sale', 'Diamond', 'Antique / PJWS', 'Kitty']);
     report.checks.push({ staffTab: 'pass' });
+
+    /* ── 3b. A month that is over: no what-if on the page, the Excel says why ── */
+    /* Owner 13:37 ("curnet opporchunaty ke base pr"): only the running month has something to reach. */
+    await page.goto(`${base}/sales/incentive?month=${PAST_MONTH}`);
+    await rowHead(page, '771').waitFor();
+    await rowHead(page, '771').click();
+    const pastPanel = panelOf(page, nimra.name);
+    await headCard(pastPanel, 'Diamond').locator('.tva-mini__gates').waitFor();
+    assert.equal(await page.locator('.tva-whatif, .tva-couldget').count(), 0, 'a month that is over: no slab table, no box');
+    /* The head's own lines read exactly as on a running month. */
+    assert.equal(words(await headCard(pastPanel, 'Diamond').locator('.tva-mini__gates').innerText()), '▼ Store sale was below 80% → slab down');
+    assert.equal(await headCard(pastPanel, 'Kitty').locator('.tva-mini__periods .tva-mini__prow').count(), 3);
+    assert.doesNotMatch(words(await pastPanel.innerText()), /What you could get|you get this now|Next slab|top slab|Add more Kitty|could get/);
+    await clickAction(page, 'Download Excel');
+    const pastXlsx = await takeDownload(page, `incentive-rso-${PAST_MONTH}.xlsx`, 1);
+    const pastBook = XLSX.read(pastXlsx.bytes, { type: 'buffer' });
+    assert.deepEqual(pastBook.SheetNames, SHEETS);
+    for (const name of ['What you could get', 'Slab table']) {
+        const lines = grid(name, pastBook).filter(filled).map((row) => row.filter((cell) => cell !== null));
+        assert.equal(lines.length, 2, `${name}: its header and one line: ${JSON.stringify(lines)}`);
+        assert.deepEqual(lines[1], [MONTH_OVER], `${name}: the month-over line`);
+    }
+    assert.equal(grid('Payout', pastBook).filter(filled).length, 3, 'the Payout sheet still has both RSOs');
+    report.checks.push({ pastMonth: PAST_MONTH, page: 'no what-if', excel: MONTH_OVER });
     await page.context().close();
 
-    /* ── 4. 375px: no sideways scroll, each slab a stacked block ──────── */
+    /* ── 4. 360 / 375 / 390 / 430px: no sideways scroll; the month tables stay tables, the Kitty table stacks ── */
     ({ page } = await openContext(ADMIN, { viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true }));
     await page.goto(url);
     await rowHead(page, '771').click();
     const phonePanel = panelOf(page, nimra.name);
-    await phonePanel.locator('.tva-ifmet').waitFor();
-    await openLadder(headCard(phonePanel, 'Diamond'));
-    await openLadder(headCard(phonePanel, 'Kitty'));
-    const stack = await phonePanel.locator('.tva-ladder__table').evaluateAll((tables) => tables.map((tableNode) => {
+    await boxOf(phonePanel, nimra.name).waitFor();
+    await page.evaluate(async () => { await document.fonts.ready; return true; });
+    const layout = (card) => card.locator('.tva-whatif__table').evaluate((tableNode) => {
+        const card = tableNode.closest('.tva-mini').getBoundingClientRect();
         const box = tableNode.getBoundingClientRect();
         const head = tableNode.querySelector('thead').getBoundingClientRect();
+        const rows = [...tableNode.querySelectorAll('tbody tr')];
+        /* Where the figure's own text ends, not its cell: right-aligned amounts end at one edge. */
+        const textRight = (cell) => { const range = document.createRange(); range.selectNodeContents(cell); return Math.round(range.getBoundingClientRect().right); };
         return {
-            width: Math.round(box.width),
+            display: getComputedStyle(tableNode).display,
+            inside: box.left >= card.left - 1 && box.right <= card.right + 1,
             headHidden: head.width <= 1 && head.height <= 1,
-            rows: [...tableNode.querySelectorAll('tbody tr')].map((row) => {
-                const r = row.getBoundingClientRect();
-                const figures = [...row.querySelectorAll('.tva-ladder__fig')].map((cell) => {
-                    const c = cell.getBoundingClientRect();
-                    const lines = cell.querySelector('.tva-ladder__lines').getBoundingClientRect();
-                    return { full: Math.abs(c.width - r.width) <= 1, rightAligned: Math.abs(lines.right - c.right) <= 1 };
-                });
-                return { display: getComputedStyle(row).display, inside: r.left >= box.left - 1 && r.right <= box.right + 1, figures };
-            }),
+            rows: rows.map((row) => ({ display: getComputedStyle(row).display, height: Math.round(row.getBoundingClientRect().height) })),
+            amountRights: rows.map((row) => textRight(row.querySelector('.tva-whatif__amount'))),
+            markLefts: rows.map((row) => Math.round(row.querySelector('.tva-whatif__mark').getBoundingClientRect().left)),
         };
-    }));
-    assert.equal(stack.length, 4, 'Diamond + three Kitty cycles');
-    for (const tableInfo of stack) {
-        assert.equal(tableInfo.headHidden, true, 'the column heads stay for screen readers only');
-        for (const row of tableInfo.rows) {
-            assert.equal(row.display, 'grid', 'each slab is a stacked block');
-            assert.equal(row.inside, true, 'a slab block stays inside its card');
-            assert.ok(row.figures.length >= 3 && row.figures.every((figure) => figure.full && figure.rightAligned), 'each figure on a line of its own, its amount right-aligned');
+    });
+    /* Owner's alignment rule: every slab row the same height, the amounts in one column, the markers after them, inside the card.
+       Review 22-Oct-2026: at 360-375px the card's content is 246-261px; the phone rules keep Nimra's longest marker
+       ("← if store sale reaches 80%", ~131px) on one line. Every phone width the owner's staff use, row open. */
+    for (const width of [360, 375, 390, 430]) {
+        await page.setViewportSize({ width, height: 812 });
+        await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        for (const label of ['Diamond', 'Antique / PJWS']) {
+            const info = await layout(headCard(phonePanel, label));
+            report.checks.push({ width, phoneMonthTable: label, info });
+            assert.equal(info.display, 'table', `${width} ${label}: the month-level table stays a table`);
+            assert.equal(info.inside, true, `${width} ${label}: inside its card`);
+            assert.ok(info.rows.every((row) => row.display === 'table-row'), `${width} ${label}: table rows`);
+            assert.equal(new Set(info.rows.map((row) => row.height)).size, 1, `${width} ${label}: every slab row the same height (no marker wraps): ${JSON.stringify(info.rows)}`);
+            assert.ok(Math.max(...info.amountRights) - Math.min(...info.amountRights) <= 1, `${width} ${label}: the amounts share one right edge: ${info.amountRights}`);
+            assert.equal(new Set(info.markLefts).size, 1, `${width} ${label}: every marker starts at one left edge`);
+        }
+        const kittyInfo = await layout(headCard(phonePanel, 'Kitty'));
+        report.checks.push({ width, phoneKittyTable: kittyInfo });
+        assert.equal(kittyInfo.headHidden, true, `${width}: the stacked table's column heads stay for screen readers only`);
+        assert.ok(kittyInfo.rows.every((row) => row.display === 'flex'), `${width}: each slab of the running cycle is one stacked line`);
+        assert.equal(kittyInfo.inside, true, `${width}: the stacked table stays inside its card`);
+        const sideways = await page.evaluate(() => ({ doc: document.documentElement.scrollWidth, vw: innerWidth,
+            body: [...document.querySelectorAll('.ax-screen-body')].map((el) => el.scrollWidth - el.clientWidth) }));
+        assert.ok(sideways.doc <= sideways.vw && sideways.body.every((extra) => extra <= 0), `no sideways page scroll at ${width}: ${JSON.stringify(sideways)}`);
+        if (width === 375) await phoneShot(page, path.join(output, 'payout-excel-what-if-375.png'));
+        if (width === 390) {
+            await phoneShot(page, path.join(output, 'payout-excel-what-if-390.png'));
+            /* The opened page is very tall on a phone: the card, and Diamond, Kitty and the box on their own. */
+            await cropShot(page, cardOf(page, '771'), path.join(output, 'payout-excel-what-if-390-row.png'));
+            await cropShot(page, headCard(phonePanel, 'Diamond'), path.join(output, 'payout-excel-what-if-390-diamond.png'));
+            await cropShot(page, headCard(phonePanel, 'Kitty'), path.join(output, 'payout-excel-what-if-390-kitty.png'));
+            await cropShot(page, boxOf(phonePanel, nimra.name), path.join(output, 'payout-excel-what-if-390-box.png'));
         }
     }
-    const sideways = await page.evaluate(() => ({ doc: document.documentElement.scrollWidth, vw: innerWidth,
-        body: [...document.querySelectorAll('.ax-screen-body')].map((el) => el.scrollWidth - el.clientWidth) }));
-    assert.ok(sideways.doc <= sideways.vw && sideways.body.every((extra) => extra <= 0), `no sideways page scroll at 375: ${JSON.stringify(sideways)}`);
-    await phoneShot(page, path.join(output, 'payout-excel-what-if-375.png'));
+    await page.setViewportSize({ width: 375, height: 812 });
     /* On a phone the downloads sit behind "More actions"; the Excel still builds. */
     await clickAction(page, 'Download Excel');
     const phoneXlsx = await takeDownload(page, `incentive-rso-${MONTH}.xlsx`, 1);
     assert.deepEqual(XLSX.read(phoneXlsx.bytes, { type: 'buffer' }).SheetNames, SHEETS);
-    report.checks.push({ width: 375, stacked: 'pass', overflow: 'none' });
+    report.checks.push({ widths: [360, 375, 390, 430], monthTables: 'one line per slab', kitty: 'stacked', overflow: 'none' });
     await page.context().close();
 
-    /* ── 5. An RSO login: its own row, with its ladder and card ─────────── */
+    /* ── 5. An RSO login: its own row, with its tables and box ─────────── */
     session = RSO;
     rsoPayout = OWN_PAYOUT;
     ({ page } = await openContext(RSO, { viewport: { width: 1440, height: 900 } }));
@@ -473,37 +597,31 @@ try {
     assert.deepEqual((await page.getByRole('tab').allInnerTexts()).map(words), ['RSO']);
     await rowHead(page, '771').click();
     const ownPanel = panelOf(page, nimra.name);
-    await ownPanel.locator('.tva-ifmet').waitFor();
-    const ownDiamond = headCard(ownPanel, 'Diamond');
-    await openLadder(ownDiamond);
-    assert.deepEqual(await tableRows(ownDiamond.locator('.tva-ladder__table')), diamondRows, 'the RSO reads the same ladder as the admin');
-    assert.equal(await ownPanel.locator('.tva-ifmet__item').count(), items.length);
+    await boxOf(ownPanel, nimra.name).waitFor();
+    assert.deepEqual(await monthWhatIf(headCard(ownPanel, 'Diamond')), NIMRA_DIAMOND, 'the RSO reads the same table as the admin');
+    assert.deepEqual(await cycleWhatIf(headCard(ownPanel, 'Kitty')), NIMRA_KITTY);
+    assert.deepEqual(await boxRows(boxOf(ownPanel, nimra.name)), NIMRA_BOX);
     await clickAction(page, 'Download Excel');
     const ownXlsx = await takeDownload(page, `incentive-rso-${MONTH}.xlsx`, 1);
     const ownBook = XLSX.read(ownXlsx.bytes, { type: 'buffer' });
-    const ownInfo = XLSX.utils.sheet_to_json(ownBook.Sheets['Report info'], { header: 1, defval: null, raw: true });
-    assert.equal(ownInfo.find((row) => row[0] === 'Scope')?.[1], 'Your own payout');
-    const ownLadder = XLSX.utils.sheet_to_json(ownBook.Sheets['Slab ladder'], { header: 1, defval: null, raw: true });
-    assert.equal(ownLadder.filter((row) => row[0] === '771' && row[3] === 'Diamond').length, 4);
+    assert.equal(grid('Report info', ownBook).find((row) => row[0] === 'Scope')?.[1], 'Your own payout');
+    assert.equal(grid('Slab table', ownBook).filter((row) => row[0] === '771' && row[3] === 'Diamond').length, 4);
     await phoneShot(page, path.join(output, 'payout-excel-what-if-rso-login-1440.png'));
-    report.checks.push({ rsoLogin: 'own row, ladder, card and Excel' });
+    report.checks.push({ rsoLogin: 'own row, tables, box and Excel' });
     await page.context().close();
     session = ADMIN;
     rsoPayout = RSO_PAYOUT;
 
-    /* ── 6. Phone probe at 360 / 390 / 430 with both ladders open ─────── */
+    /* ── 6. Phone probe at 360 / 390 / 430 with the row open ─────────── */
     report.phoneLayout = [];
     await phoneSweep(browser, {
         name: 'payout-excel-what-if', output, results: report.phoneLayout,
         prepare: async (phoneContext) => { await phoneContext.addInitScript(seedSession, ADMIN); await phoneContext.addInitScript(recordDownloads); await phoneContext.route('**/*', answer); },
         onPage: (phone) => phone.on('pageerror', (error) => report.pageErrors.push(error.message)),
-        states: [{ label: 'row open, ladders open', open: async (phone) => {
+        states: [{ label: 'row open, what-if shown', open: async (phone) => {
             await phone.goto(url);
             await rowHead(phone, '771').click();
-            const opened = panelOf(phone, nimra.name);
-            await opened.locator('.tva-ifmet').waitFor();
-            await openLadder(headCard(opened, 'Diamond'));
-            await openLadder(headCard(opened, 'Kitty'));
+            await boxOf(panelOf(phone, nimra.name), nimra.name).waitFor();
         } }],
     });
     report.checks.push({ phoneLayoutProbe: 'pass', widths: [360, 390, 430] });

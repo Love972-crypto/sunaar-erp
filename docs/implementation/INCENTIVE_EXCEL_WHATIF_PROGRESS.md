@@ -1,10 +1,12 @@
 # Incentive (₹): Excel me Details + "agar ye karoge to itna milega" (22-Oct-2026): kaam kahan tak pahuncha
 
-**Aakhri update:** 22-Oct-2026, 12:45 IST
+**Aakhri update:** 22-Oct-2026, 14:40 IST
 
-**Haalat: TAYAAR (12:45).** Code, saari jaanch aur documents poore. Publish: `docs/deploy/PUBLISH_STEPS_2026-10-22.md` (sirf code; backup aur migration nahi). AI ne koi commit, push ya publish nahi kiya hai.
+**Round 2 (saral design) ki haalat: TAYAAR (14:40).** Code, saari jaanch aur documents poore (3:30 PM kaha tha). Publish: `docs/deploy/PUBLISH_STEPS_2026-10-22b.md` (sirf code; backup aur migration nahi). AI ne koi commit, push ya publish nahi kiya hai.
 
-**Time:** 12:45 par poora hua (4:00 PM kaha tha).
+**Round 1 ki haalat: TAYAAR (12:45),** aur aapne `c618359` mein commit aur push kar diya (12:57). Uske publish steps: `docs/deploy/PUBLISH_STEPS_2026-10-22.md`.
+
+**Round 1 ka time:** 12:45 par poora hua (4:00 PM kaha tha).
 
 ## Aapne kya kaha
 
@@ -42,3 +44,35 @@
 | 8 | Aakhri jaanch (AI ne khud chalayi, 12:30–12:45) | ✅ Server ke test: 2,032 me se 1,721 paas, **0 fail**, 311 database wale skip (laptop par test database nahi). Web ke test 1,018/1,018. Build theek. Naya browser test dobara paas. Payout ke code me sirf jodna hua hai, koi purani line nahi badli (khud padh kar dekha). |
 
 AI koi commit, push ya publish nahi karega. Jab sab tayaar hoga tab publish steps doonga.
+
+## Round 2 (saral design), 22-Oct dopahar
+
+### Aapne kya kaha
+
+1. **13:05:** "BHAI EXCEL WALI REPORT OR UI SAMJHNA BHUT HE NUSHKIL HO EK 10TH CLASS KA BACHA BHI SAMJH JAYE ESA BNAO"
+2. **13:15:** bhasha **Simple English** (Diamond ka saral design dekh kar).
+3. **13:25:** "kitty wala bhi dikhao"
+4. **13:35:** Kitty ke liye **ek table** wala design, "but agar cycle nikl gya to usko mt cherdo"
+5. **13:37:** "curnet opporchunaty ke base pr"
+
+### Kya pakka hai
+
+- **Sirf chalta mahina.** Beete mahine mein na table, na box (View live mein bhi nahi). Excel ki do what-if sheet mein ek line: "This month is over, so there is nothing more to reach."
+- **Har slab wale head ke neeche chhoti table:** "Your Diamond sale: ₹5,43,017", "You get 0.25% now (store sale below 80%, so 1 slab down)", Slab / On this sale, "← you get this now", "← if store sale reaches 80%", "(top slab)", aur ek line "Next slab: sell ₹23,52,475 more Diamond → Diamond pays ₹8,686 …".
+- **Kitty: sirf chal rahi cycle ki table** (aaj P3). Beeti cycle ko nahi chhua: na table, na "top slab" mein upar le jaana; ek line "P1 and P2 are over, so they stay as they are." (jab koi condition unhe badal sakti ho to: "P1 and P2 are over, so more Kitty does not change them." + "If collection reaches 75%, P1 and P2 also go up."). Shuru na hui cycle: "P3 starts 21 Oct.".
+- **Ek baat jaan boojh kar rakhi (paise ka sach):** mahine wali condition (collection 75%, store sale 80%, showroom Kitty) payout ke niyam mein poore mahine ki har cycle ko badalti hai, beeti cycles ko bhi. Isliye "If collection reaches 75%" mein P1 aur P2 bhi badhte hain (Nimra par +₹4,065, saara P1 aur P2 se), aur saath mein likha aata hai "P1 and P2 also go up: collection is checked on the whole month." Aisa na karte to wo number dikhta jo payout kabhi deta hi nahi.
+- **Heads ke baad ek box "What you could get":** Now, har condition, "If both are met", "If every head reaches its top slab", scoring ke upar wale tier, "Top slab everywhere + best score". Ek hi note: "Figures use today's sales. Special tags and Kitty on bill are paid as shown."
+- **Hat gaya:** "If store sale had reached 80%: …" line, "Slab ladder", "If conditions met" card aur sheet.
+- **Excel: 5 sheet:** Report info, Payout (CSV jaisa), Details, What you could get, Slab table.
+- **Payout aur "Download CSV" mein kuch nahi badla.**
+
+### Kaam
+
+| # | Kaam | Haalat |
+|---|---|---|
+| 1 | Build: server (sirf chalta mahina; top slab mein beeti cycle nahi chhooti) + page + Excel | ✅ ban gaya. Server ke test: `incentiveWhatIf` 29/29, `otherStaffRole` 13/13, `rsoIncentiveMath` 58 pass (28 database wale skip), **0 fail**. Payout purane code (`b4a6a69`) jaisa, paise tak. Web test 1022/1022, build theek, CSV byte-by-byte same. |
+| 2 | Review (alag jaanch) | ✅ server: koi galti nahi; top slab aur best score wale figure asli engine se paise tak mile (9 haath ke case + 150 Kitty cycle case). Page: 5 baatein mili, 4 theek: browser test purane shabdon par tha (dobara likha); "P1 and P2 … stay as they are" box ki "P1 and P2 also go up" se ulta padhta tha; "Next slab … pays ₹8,686" do tarah padha ja sakta tha (ab "at 0.3% (store sale below 80%, so 1 slab down)"); Excel ki 2 mushkil lines saral ki. Phone wali aadhi theek: staff ka lamba marker "← if store sale reaches 80% (top slab)" aur Kitty ki sabse upar wali line 360–375 px par 2 line leti hai (rakam apni jagah rehti hai; poora theek karne ke liye phone par chhote shabd chahiye). |
+| 3 | Browser test (screen, Excel download, phone) | ✅ teeno paas: naya `payout-excel-what-if` (Diamond/Antique table, Kitty P3 table, "What you could get" box, beeta mahina September me kuch nahi, 5 sheet, RSO login, Showroom Manager, phone 360/375/390/430 par bina side-scroll), `rso-incentive`, `payout-scoring-unavailable`. AI ne naya test khud dobara chalaya: paas. |
+| 4 | Asli Excel mein file kholna (aapke laptop ke Excel 16 mein) | ✅ 3 file (RSO, Showroom Manager, browser se download hui) bina "repair" ke khulin; 5 sheet; "What you could get" me Nimra: 36,071 / 39,212 / 40,136 / 43,277 / 46,418 / 39,678 / 43,285 / 55,702. AI ne apna alag Excel khola aur band kiya; aapka khula Excel nahi chhua. |
+| 5 | Documents + publish steps | ✅ likh diye (14:34): OWNER_DECISIONS (batch 33), RELEASE_NOTES (22-Oct afternoon), `docs/deploy/PUBLISH_STEPS_2026-10-22b.md`. Laptop ki `git add` list 14:38 par `git status` se milayi: 11 file, `.mcp.json` nahi. |
+| 6 | Aakhri jaanch (AI ne khud chalayi, 14:30–14:40) | ✅ Server ke test: 2,034 me se 1,723 paas, **0 fail**, 311 database wale skip (laptop par test database nahi). Web 1,022/1,022, build theek, naya browser test paas, 3 Excel file asli Excel me theek khulin, screenshot (computer + phone 390) dekhe. |

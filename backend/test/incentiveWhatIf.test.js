@@ -27,8 +27,14 @@
        sends none;
      - the self-check: a capture that does not reproduce the payout drops the
        key and warns once; a what-if that throws leaves the payout as it was;
-     - when the key is absent (finalized snapshot, scorecard unread) and who
-       gets it (an RSO login, its own row only);
+     - when the key is absent (finalized snapshot, scorecard unread, a month
+       that is over or has not begun) and who gets it (an RSO login, its own
+       row only);
+     - round 2 (owner 22-Oct-2026, 13:35 "agar cycle nikl gya to usko mt
+       cherdo", 13:37 "curnet opporchunaty ke base pr"): only a running month
+       has a what-if, and "every head at its top slab" leaves a Kitty cycle
+       that is over on the slab it reached (the month's conditions still
+       apply to it, as the payout applies them);
      - a different plan on the same figures changes the what-if by itself;
      - payouts unchanged: with what_if removed, every payload of this file
        deep-equals what the engine without the what-if returns. */
@@ -318,6 +324,8 @@ test('Nimra-like row: the combined figures - every condition met, every head at 
     assert.deepEqual([all.payout_pct, all.base_to, all.total_to, all.gain], [100, 43277.2, 43277.2, 7206.14]);
     assert.deepEqual(all.changes.map((c) => [c.head, c.period_no, c.rate_to, c.to]),
         [['diamond', null, 0.3, 1629.05], ['antique', null, 0.25, 14348.15], ['kitty', 1, 10, 9900], ['kitty', 2, 10, 17200]]);
+    /* Round 2 leaves this as it was: P1 and P2 are over but had already REACHED the top slab (paid a slab down only for
+       the collection condition, which "every condition met" meets); only the running P3 is moved to the top. */
     const top = combined.all_top;
     assert.deepEqual([top.payout_pct, top.base_to, top.total_to], [100, 46418.34, 46418.34]);
     assert.deepEqual(top.changes.map((c) => [c.head, c.period_no, c.slab_to, c.rate_to]),
@@ -724,15 +732,107 @@ test('absent: a finalized snapshot row never carries what_if, packed or loaded; 
     assert.equal(staffUnread.payout.rows.some((r) => 'what_if' in r), false);
 });
 
-test('a past month: what_if is there with running false and every "more", "pays after" and "incentive then" null', async () => {
-    const { by } = await rsoRun(nimraFixture({ today: '2026-11-05' }));
-    const w = by.get('E:771').what_if;
-    assert.deepEqual([w.as_of, w.running], ['2026-11-05', false]);
-    for (const head of w.heads) for (const part of head.parts) for (const slab of part.slabs) {
-        assert.deepEqual([slab.more, slab.pays_after, slab.total_after], [null, null, null], `${head.head} ${part.period?.no ?? ''}`);
+/* Round 2, owner 22-Oct-2026, 13:37: "curnet opporchunaty ke base pr" - a month that is over has nothing more to reach. */
+test('a month that is not running has no what_if: over (5 Nov, 15 Jan) or not begun (30 Sep), RSO and staff alike, nothing warned; the payout is the same; its first and last days are running', async () => {
+    for (const today of ['2026-11-05', '2026-09-30', '2027-01-15']) {
+        const rso = await rsoRun(nimraFixture({ today }));
+        assert.equal(rso.payout.rows.length, 2, today);
+        assert.equal(rso.payout.rows.some((r) => 'what_if' in r), false, today);
+        assert.deepEqual(rso.whatIfWarnings, [], `${today}: not attempted, so nothing to warn about`);
+        const staff = await staffRun(staffFixture({ today }));
+        assert.equal(staff.payout.rows.length, 1, `staff ${today}`);
+        assert.equal(staff.payout.rows.some((r) => 'what_if' in r), false, `staff ${today}`);
+        assert.deepEqual(staff.whatIfWarnings, [], `staff ${today}`);
+        const helper = await staffRun({ ...otherStaffFixture(), today }, { staffClass: 'other_staff' });
+        assert.equal(helper.payout.rows.some((r) => 'what_if' in r), false, `Other Staff ${today}`);
     }
-    for (const g of w.gates) assert.equal(g.more, null);
-    assert.ok(w.heads[0].parts[0].slabs[3].total_if_reached != null, 'what a slab pays if reached is still shown');
+    /* Every Kitty cycle had started by 22 Oct, so read on 5 Nov the payout is the 22 Oct one, figure for figure. */
+    const live = await rsoRun(nimraFixture());
+    assert.deepEqual((await rsoRun(nimraFixture({ today: '2026-11-05' }))).payout, payloadWithout(live.payout));
+    assert.deepEqual((await staffRun(staffFixture({ today: '2026-11-05' }))).payout, payloadWithout((await staffRun(staffFixture())).payout));
+    /* A capture fault in a month that is over is not worked out either: no key, no warning, the payout as it was. */
+    const captureFault = await variant("pools: { sale: storePool(gateBranches, 'sale'),", "pools: { sale: (() => { throw new Error('capture fault'); })(),");
+    const faultPast = await rsoRun(nimraFixture({ today: '2026-11-05' }), { engine: captureFault });
+    assert.deepEqual([faultPast.payout.rows.some((r) => 'what_if' in r), faultPast.whatIfWarnings], [false, []]);
+    /* 1 Oct (P2 and P3 not started) and 31 Oct are the month running. */
+    for (const today of ['2026-10-01', '2026-10-31']) {
+        const run = await rsoRun(nimraFixture({ today }));
+        assert.deepEqual(run.whatIfWarnings, [], today);
+        assert.ok(run.payout.rows.every((r) => r.what_if?.running === true && r.what_if.as_of === today), today);
+        const staff = await staffRun(staffFixture({ today }));
+        assert.ok(staff.payout.rows.every((r) => r.what_if?.running === true), `staff ${today}`);
+    }
+});
+
+/* ─── round 2: a Kitty cycle that is over keeps the slab it reached ───── */
+/* Owner 22-Oct-2026, 13:35: "agar cycle nikl gya to usko mt cherdo"; 13:37: "curnet opporchunaty ke base pr". The
+   Nimra-like row with a weaker P1: New Value 30,000 of its 41,000 target (73.2%, the 5% slab), PreMature 2,000 (Final
+   Value 28,000), paid 3% today (collection 60%, under 75%: one slab down) = 840. P2 reached the top (paid 8.5%), P3 runs. */
+const weakP1Fixture = (over = {}) => {
+    const base = nimraFixture();
+    return nimraFixture({
+        kittyPeriods: base.kittyPeriods.map((p) => (p.rso_key === 'E:771' && p.period_no === 1 ? { ...p, gross: 30000, net: 28000 } : p)),
+        kittyNet: [{ rso_key: 'E:771', v: 200000 }, { rso_key: 'E:772', v: 60000 }],
+        kittyGross: [{ rso_key: 'E:771', _branch_id: 1, v: 205000 }, { rso_key: 'E:772', _branch_id: 2, v: 60000 }],
+        ...over,
+    });
+};
+/** K = 3 on "prev_period_slab" read on 25 Oct with no condition: P1 125% (the 5% slab of three: 3%, 5%, 8%) = 2,500,
+ *  P2 25% (3% of 8,000) = 240, both over; P3 running at 12.5% (3% of 4,000) = 120. */
+const endedPeriodsFixture = () => ({
+    month: '2026-10', today: '2026-10-25',
+    slabs: ladder('kitty', [[0, 3], [100, 5], [150, 8]]),
+    settings: { kitty_periods_count: 3, kitty_negative_basis: 'prev_period_slab', kitty_negative_deduct_pct: '10.00000000' },
+    salaries: [salaryRow(813, 6)],
+    rsoTargets: [target(813, 'kitty', 120000)],
+    kittyWindows: storedWindows(3, 1),
+    kittyPeriods: [[1, 50000, 50000], [2, 10000, 8000], [3, 5000, 4000]].map(([no, gross, net]) => ({ rso_key: 'E:813', period_no: no, gross, net })),
+    kittyNet: [{ rso_key: 'E:813', v: 62000 }], kittyGross: [{ rso_key: 'E:813', _branch_id: 6, v: 65000 }],
+    scores: { 6: 95 },
+});
+const kittyChanges = (entry) => entry.changes.filter((c) => c.head === 'kitty').map((c) => [c.period_no, c.slab_from, c.slab_to, c.rate_from, c.rate_to, c.from, c.to]);
+
+test('round 2, carry: "every head at its top slab" leaves P1 (over, below the top) on the slab it reached with the collection condition met; only the running P3 goes to the top', async () => {
+    const { by, whatIfWarnings } = await rsoRun(weakP1Fixture());
+    assert.deepEqual(whatIfWarnings, []);
+    const row = by.get('E:771');
+    assert.deepEqual(row.heads.kitty.periods.map((p) => [p.final_value, p.slab_rate, p.total]), [[28000, 3, 840], [172000, 8.5, 14620], [0, 3, 0]]);
+    assert.equal(row.base_incentive, 28496.06);
+    const [p1] = headOf(row, 'kitty').parts;
+    assert.deepEqual([p1.period.running, p1.reached, p1.paid], [false, 2, 1]);
+    const combined = Object.fromEntries(row.what_if.combined.map((c) => [c.key, c]));
+    const top = combined.all_top;
+    /* P1 stays on its 5% slab (collection met: no slab down) - never 10%; P2 10% (it reached the top); P3 10% of 0. */
+    assert.deepEqual(kittyChanges(top), [[1, 1, 2, 3, 5, 840, 1400], [2, 3, 4, 8.5, 10, 14620, 17200], [3, 1, 4, 3, 10, 0, 0]]);
+    /* 1,900.56 (Diamond 0.35%) + 17,217.78 (Antique 0.3%) + 1,400 + 17,200 + 0 + 200 (Kitty on bill); the old reading
+       (P1 forced to 10%: 2,800) would have said 39,318.34. */
+    assert.deepEqual([top.base_to, top.total_to, top.gain], [37918.34, 37918.34, 9422.28]);
+    /* P1 in the top figure is exactly P1 with every condition met, and the engine's own P1 with collection at 75%. */
+    assert.deepEqual(kittyChanges(combined.all_conditions)[0], [1, 1, 2, 3, 5, 840, 1400]);
+    const met = await rsoRun(weakP1Fixture({ rsoTargets: [target(771, 'kitty', 123000), target(771, 'collection', 400000), target(772, 'kitty', 90000)] }));
+    assert.equal(met.by.get('E:771').heads.kitty.periods[0].total, 1400);
+    /* The best scoring tier is the same moves at 120%. */
+    assert.deepEqual(kittyChanges(combined.all_top_best_score), kittyChanges(top));
+    assert.equal(combined.all_top_best_score.total_to, 45502.01);
+
+    /* Read on 15 Oct: P1 over (kept on its slab), P2 running (to the top), P3 not started (as it is: no change at all). */
+    const mid = (await rsoRun(weakP1Fixture({ today: '2026-10-15' }))).by.get('E:771');
+    assert.deepEqual(headOf(mid, 'kitty').parts.map((p) => [p.period.no, p.period.running, p.period.not_started]), [[1, false, false], [2, true, false], [3, false, true]]);
+    assert.deepEqual(kittyChanges(mid.what_if.combined.find((c) => c.key === 'all_top')).map(([no, , to]) => [no, to]), [[1, 2], [2, 4]]);
+});
+
+test('round 2, K = 3 on "prev_period_slab": the cycles that are over keep their slabs (5% and 3%), the running one goes to the top (8%)', async () => {
+    const { by, whatIfWarnings } = await rsoRun(endedPeriodsFixture());
+    assert.deepEqual(whatIfWarnings, []);
+    const row = by.get('E:813');
+    assert.deepEqual(row.heads.kitty.periods.map((p) => p.total), [2500, 240, 120]);
+    assert.deepEqual(headOf(row, 'kitty').parts.map((p) => [p.period.running, p.reached, p.paid]), [[false, 2, 2], [false, 1, 1], [true, 1, 1]]);
+    /* No condition, so no "every condition met"; the top slab figure moves P3 alone: 2,500 + 240 + 8% of 4,000. */
+    assert.deepEqual(row.what_if.combined.map((c) => c.key), ['all_top', 'all_top_best_score']);
+    const [top, best] = row.what_if.combined;
+    assert.deepEqual(kittyChanges(top), [[3, 1, 3, 3, 8, 120, 320]]);
+    assert.deepEqual([top.base_from, top.base_to, top.total_to, top.gain], [2860, 3060, 3060, 200]);
+    assert.deepEqual([best.payout_pct, best.total_to], [120, 3672]);
 });
 
 test('who gets it: an RSO login is sent its own row with its own what_if and no one else\'s; a showroom manager their showroom\'s; an admin every row\'s', async () => {
@@ -823,6 +923,8 @@ test('a different plan on the same figures changes the what-if by itself: five D
 /* ─── payouts unchanged ───────────────────────────────────────────────── */
 /* Every scripted fixture of this file, by tab and viewer. */
 const ALL_RSO_RUNS = () => [['Nimra-like', nimraFixture()], ['own target', ownFixture()], ['past month', nimraFixture({ today: '2026-11-05' })],
+    ['month not begun', nimraFixture({ today: '2026-09-30' })], ['first day', nimraFixture({ today: '2026-10-01' })],
+    ['weak P1, read 22 Oct', weakP1Fixture()], ['weak P1, read 15 Oct', weakP1Fixture({ today: '2026-10-15' })], ['K = 3 ended cycles', endedPeriodsFixture()],
     ['Kitty month', kittyMonthFixture()], ['Kitty prev_period_slab', prevSlabFixture()], ['collection', collectionFixture()],
     ['changed plan', changedPlanFixture()], ['scorecard unread', nimraFixture({ scoring: 'fail' })],
     ['RSO login', nimraFixture(), { role: 'user', emp_code: '771' }], ['showroom manager', nimraFixture(), { role: 'manager', branch_ids: [2] }],
@@ -830,20 +932,23 @@ const ALL_RSO_RUNS = () => [['Nimra-like', nimraFixture()], ['own target', ownFi
 const ALL_STAFF_RUNS = () => [['Showroom Manager', staffFixture(), 'store_manager'], ['Showroom Manager, flat Kitty',
     staffFixture({ staffSlabs: staffLadder('store_manager', 'kitty', [[0, 700, 'flat'], [100, 1400, 'flat']]) }), 'store_manager'],
 ['Other Staff', otherStaffFixture(), 'other_staff'], ['scorecard unread', staffFixture({ scoring: 'fail' }), 'store_manager'],
-['Showroom Manager, store sale scorecard', staffFixture({ scoreCards: SALE_KITTY_CARD, scores: { 1: 75 } }), 'store_manager']];
+['Showroom Manager, store sale scorecard', staffFixture({ scoreCards: SALE_KITTY_CARD, scores: { 1: 75 } }), 'store_manager'],
+['Showroom Manager, past month', staffFixture({ today: '2026-11-05' }), 'store_manager']];
+/** The fixture's month is running on its `today` (round 2: only then is there a what-if). */
+const runningOn = (fixture) => String(fixture.today).slice(0, 7) === fixture.month;
 
-test('self-check on every fixture: each row of a payout whose scorecard was read has its what-if, and nothing was warned', async () => {
+test('self-check on every fixture: each row of a payout whose scorecard was read, in a running month, has its what-if, and nothing was warned', async () => {
     for (const [label, fixture, user] of ALL_RSO_RUNS()) {
         const run = await rsoRun(fixture, user ? { user } : {});
         assert.deepEqual(run.whatIfWarnings, [], label);
         assert.ok(run.payout.rows.length > 0, label);
-        assert.ok(run.payout.rows.every((r) => Boolean(r.what_if) === !run.payout.scoring_unavailable), label);
+        assert.ok(run.payout.rows.every((r) => Boolean(r.what_if) === (!run.payout.scoring_unavailable && runningOn(fixture))), label);
     }
     for (const [label, fixture, staffClass] of ALL_STAFF_RUNS()) {
         const run = await staffRun(fixture, { staffClass });
         assert.deepEqual(run.whatIfWarnings, [], label);
         assert.ok(run.payout.rows.length > 0, label);
-        assert.ok(run.payout.rows.every((r) => Boolean(r.what_if) === !run.payout.scoring_unavailable), label);
+        assert.ok(run.payout.rows.every((r) => Boolean(r.what_if) === (!run.payout.scoring_unavailable && runningOn(fixture))), label);
     }
 });
 

@@ -788,42 +788,39 @@
    success; the same tones the pills use on this page). */
 .tgx .tva-mini__gates { margin-top: var(--space-1); display: flex; flex-direction: column; gap: var(--space-1); }
 
-/* ---------- What-if inside an opened payout row (owner 22-Oct-2026) ----------
-   "Agar store 80% kar leta to is value par kitna earn hota": under a gate
-   note, what this head would pay were the condition met. It keeps the
-   note's left edge and size, and wraps (a list meta does not), so on a
-   phone the whole sentence reads. */
-.tgx .tva-mini__ifmet,
-.tgx .tva-ifmet__result {
-    white-space: normal;
-    overflow: visible;
-    text-overflow: clip;
-    overflow-wrap: anywhere;
-}
-
-/* "Slab ladder" sits at the foot of its head card, as "Bill-wise list" does
-   on Kitty on bill. */
-.tgx .tva-ladder__toggle { margin-top: var(--space-2); }
-.tgx .tva-ladder__value { margin: 0; font-size: var(--fs-caption); color: var(--ink-muted); }
-
-/* One row per slab, as many as the plan has: the slab, what it needs, its
-   rate, then the figures (right-aligned, tabular): what the rate pays on
-   today's value, what the head and the incentive come to if the slab is
-   reached (and with every condition met, on a head with a condition), and
-   today's words. A figure cell is always the same two lines (pays /
-   incentive), so the rows keep one height. The paid slab is bold and says
-   "paid today"; the slab the measure reached when a condition moved the
-   paid one says so in words too. Colour only rides on top of the words.
-   A Kitty month with cycles has one table per cycle, its visible caption
-   the cycle and its value today. */
-.tgx .tva-ladder__table {
-    width: 100%;
-    border-collapse: collapse;
+/* ---------- What-if inside an opened payout row (owner 22-Oct-2026, round 2) ----------
+   "Ek 10th class ka bacha bhi samjh jaye esa bnao": under a slab-based
+   head's own lines, its value today, the slab it gets now, one small table
+   of the slabs on that value and the next slab in one line. It starts at
+   the card's own left edge, under a dashed rule like the Kitty cycles above
+   it, in the card's caption size. */
+.tgx .tva-whatif {
+    margin-top: var(--space-3);
+    padding-top: var(--space-3);
+    border-top: var(--app-border-width) dashed var(--border-strong);
+    display: grid;
+    gap: var(--space-1);
+    min-width: 0;
     font-size: var(--fs-caption);
     color: var(--ink-muted);
     font-variant-numeric: tabular-nums;
 }
-.tgx .tva-ladder__caption {
+.tgx .tva-whatif__line { margin: 0; overflow-wrap: anywhere; }
+.tgx .tva-whatif__value,
+.tgx .tva-whatif__next { color: var(--ink); }
+
+/* The slab table: as wide as its words (never wider than the card), so the
+   rate, the amount and the marker sit together at the card's left edge.
+   The amount column is right-aligned and never wraps; the marker has a
+   column of its own after it, so a long marker wraps in its own cell and
+   never moves an amount (owner's alignment rule). The paid slab is bold and
+   says "← you get this now"; colour only rides on top of words. */
+.tgx .tva-whatif__table {
+    width: auto;
+    max-width: 100%;
+    border-collapse: collapse;
+}
+.tgx .tva-whatif__caption {
     caption-side: top;
     text-align: left;
     padding-bottom: var(--space-1);
@@ -831,83 +828,35 @@
     color: var(--ink);
     overflow-wrap: anywhere;
 }
-.tgx .tva-ladder__table th,
-.tgx .tva-ladder__table td {
-    padding: var(--space-1) var(--space-2);
+.tgx .tva-whatif__table th,
+.tgx .tva-whatif__table td {
+    padding: var(--space-1) var(--space-4) var(--space-1) 0;
     text-align: left;
     vertical-align: top;
     font-weight: var(--font-weight-body);
 }
-.tgx .tva-ladder__table th:first-child,
-.tgx .tva-ladder__table td:first-child { padding-inline-start: 0; }
-.tgx .tva-ladder__table th:last-child,
-.tgx .tva-ladder__table td:last-child { padding-inline-end: 0; }
-.tgx .tva-ladder__table thead th {
+.tgx .tva-whatif__table th:last-child,
+.tgx .tva-whatif__table td:last-child { padding-inline-end: 0; }
+.tgx .tva-whatif__table thead th {
     font-size: var(--fs-label);
     font-weight: var(--font-weight-label);
+    white-space: nowrap;
     border-bottom: var(--app-border-width) solid var(--border);
 }
-.tgx .tva-ladder__table tbody tr + tr > * { border-top: var(--app-border-width) solid var(--border); }
-.tgx .tva-ladder__table .is-num { text-align: right; }
-.tgx .tva-ladder__slab { white-space: nowrap; }
-.tgx .tva-ladder__line,
-.tgx .tva-ladder__state,
-.tgx .tva-ladder__reach { display: block; }
-.tgx .tva-ladder__table tr.is-paid > * { color: var(--ink); font-weight: var(--font-weight-heading); }
-.tgx .tva-ladder__state { color: var(--success); }
-.tgx .tva-ladder__table tr.is-reached .tva-ladder__state { color: var(--warning); }
-.tgx .tva-ladder__reach { font-weight: var(--font-weight-body); color: var(--ink-muted); overflow-wrap: anywhere; }
-/* Set column widths (each table's <colgroup>), so a Kitty month's cycle
-   tables, stacked one under another, split the width the same way whatever
-   each one holds: a running cycle's long "add ₹… → pays ₹…" words wrap in
-   Today instead of pushing that table's Slab / Needs / Rate / figure columns
-   out of line with the closed cycles' (owner's alignment rule). Today takes
-   what is left. Every table of one ladder has the same columns. */
-.tgx .tva-ladder__table { table-layout: fixed; }
-.tgx .tva-ladder__col--slab { width: 9%; }
-.tgx .tva-ladder__col--needs { width: 15%; }
-.tgx .tva-ladder__col--rate { width: 9%; }
-.tgx .tva-ladder__col--fig { width: 11%; }
-.tgx .tva-ladder__col--if { width: 17%; }
-.tgx .tva-ladder__table td,
-.tgx .tva-ladder__table thead th { overflow-wrap: anywhere; }
+.tgx .tva-whatif__table .is-num { text-align: right; white-space: nowrap; }
+.tgx .tva-whatif__rate { white-space: nowrap; }
+.tgx .tva-whatif__mark { overflow-wrap: anywhere; }
+.tgx .tva-whatif__table tr.is-paid > * { color: var(--ink); font-weight: var(--font-weight-heading); }
 
-/* "If conditions met": one block per condition (what, each head's change,
-   the incentive then), then the person-level figures, then the scoring
-   payout tiers. */
-.tgx .tva-ifmet__item {
-    display: grid;
-    gap: var(--space-1);
-    margin-top: var(--space-2);
-    padding-top: var(--space-2);
-    border-top: var(--app-border-width) solid var(--border);
-    min-width: 0;
-}
-.tgx .tva-ifmet__what {
-    font-size: var(--fs-caption);
-    font-weight: var(--font-weight-label);
-    color: var(--ink);
-    overflow-wrap: anywhere;
-}
-.tgx .tva-ifmet .tva-mini__sub { overflow-wrap: anywhere; }
-.tgx .tva-ifmet__tiers { margin-top: 0; padding-top: 0; border-top: 0; gap: 0; }
-.tgx .tva-ifmet__tiers .tva-mini__prow { flex-wrap: nowrap; justify-content: space-between; }
-.tgx .tva-ifmet__tiers .tva-mini__prow > .ax-list-meta { flex: 0 0 auto; text-align: right; }
-.tgx .tva-ifmet__tiers .tva-mini__prow.is-now { color: var(--ink); font-weight: var(--font-weight-heading); }
-
-/* Up to 767px the ladder stacks, each slab a small block, instead of
-   squeezing six or seven columns into a card. A block's first line is the
-   slab, its rate and what it needs, at the card's left edge; then one line
-   per figure, its name at the left and the figure right-aligned at the
-   right; then today's words, when there are any. The column heads stay for
-   screen readers. */
-@media (max-width: 767px) {
-    .tgx .tva-ladder__table,
-    .tgx .tva-ladder__table tbody,
-    .tgx .tva-ladder__caption { display: block; }
-    /* The set column widths are for the table layout only. */
-    .tgx .tva-ladder__table colgroup { display: none; }
-    .tgx .tva-ladder__table thead {
+/* Up to 599px the running Kitty cycle's table (five columns) stacks: one
+   line per slab, "5% · ₹0 · add ₹20,500 → P3 pays ₹615", at the card's
+   left edge; the column heads stay for screen readers. The month-level
+   table keeps its two columns at every width. */
+@media (max-width: 599px) {
+    .tgx .tva-whatif__table--cycle,
+    .tgx .tva-whatif__table--cycle tbody,
+    .tgx .tva-whatif__table--cycle .tva-whatif__caption { display: block; width: 100%; }
+    .tgx .tva-whatif__table--cycle thead {
         position: absolute;
         width: 1px;
         height: 1px;
@@ -915,36 +864,73 @@
         clip-path: inset(50%);
         white-space: nowrap;
     }
-    .tgx .tva-ladder__table tbody tr {
-        display: grid;
-        grid-template-columns: auto auto minmax(0, 1fr);
-        column-gap: var(--space-2);
-        row-gap: var(--space-1);
-        padding-block: var(--space-1-5);
+    .tgx .tva-whatif__table--cycle tbody tr {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        column-gap: 0.35em;
+        padding-block: var(--space-1);
     }
-    .tgx .tva-ladder__table tbody tr + tr { border-top: var(--app-border-width) solid var(--border); }
-    .tgx .tva-ladder__table tbody tr + tr > * { border-top: 0; }
-    .tgx .tva-ladder__table th,
-    .tgx .tva-ladder__table td { padding: 0; }
-    .tgx .tva-ladder__slab { grid-column: 1; grid-row: 1; }
-    .tgx .tva-ladder__rate { grid-column: 2; grid-row: 1; }
-    .tgx .tva-ladder__needs { grid-column: 3; grid-row: 1; min-width: 0; overflow-wrap: anywhere; }
-    .tgx .tva-ladder__table .tva-ladder__fig {
-        grid-column: 1 / -1;
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) auto;
-        column-gap: var(--space-2);
-        text-align: left;
-    }
-    .tgx .tva-ladder__fig::before {
-        content: attr(data-label);
-        min-width: 0;
-        overflow-wrap: anywhere;
-    }
-    .tgx .tva-ladder__lines { text-align: right; }
-    .tgx .tva-ladder__today { grid-column: 1 / -1; }
-    .tgx .tva-ladder__today:empty { display: none; }
+    .tgx .tva-whatif__table--cycle tbody tr + tr { border-top: var(--app-border-width) solid var(--border); }
+    .tgx .tva-whatif__table--cycle th,
+    .tgx .tva-whatif__table--cycle td { padding: 0; text-align: left; white-space: normal; }
+    .tgx .tva-whatif__table--cycle td:empty { display: none; }
+    .tgx .tva-whatif__table--cycle .tva-whatif__amount::before { content: '· '; }
+    .tgx .tva-whatif__table--cycle .tva-whatif__add::before { content: '· add '; }
+    .tgx .tva-whatif__table--cycle .tva-whatif__then::before { content: '→ ' attr(data-then) ' '; }
 }
+
+/* Up to 599px the month-level table stays a table, as wide as the card,
+   with the rate and the amount columns only as wide as their figures (the
+   amount's column name may take two lines; a slab row never does) and a
+   half gap between columns, so the marker column gets the rest of the card
+   and "← if store sale reaches 80%" stays on one line: every slab row the
+   same height (owner's alignment rule; review 22-Oct-2026: at 360px the
+   card's content is 246px, and a 16px gap plus a one-line "On this sale"
+   left the marker 129px for a 131px marker). */
+@media (max-width: 599px) {
+    .tgx .tva-whatif__table:not(.tva-whatif__table--cycle) { width: 100%; }
+    .tgx .tva-whatif__table:not(.tva-whatif__table--cycle) :is(th, td):not(:last-child) { padding-inline-end: var(--space-2); }
+    .tgx .tva-whatif__table:not(.tva-whatif__table--cycle) :is(.tva-whatif__rate, .is-num) { width: 1%; }
+    .tgx .tva-whatif__table:not(.tva-whatif__table--cycle) thead th.is-num { white-space: normal; }
+}
+
+/* "What you could get": one card after the heads, before scoring. The
+   label column takes the width and wraps; the incentive and the gain keep
+   their own narrow columns at every width, so the amounts line up on their
+   right edge, a sub-line ("MMK needs ₹99,55,570 more sale.") sits under its
+   label, and nothing scrolls sideways on a phone. Its title reads like a
+   head card's name. */
+.tgx .tva-couldget__table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--fs-caption);
+    color: var(--ink-muted);
+    font-variant-numeric: tabular-nums;
+}
+.tgx .tva-couldget__table th,
+.tgx .tva-couldget__table td {
+    padding: var(--space-1-5) var(--space-3) var(--space-1-5) 0;
+    text-align: left;
+    vertical-align: top;
+    font-weight: var(--font-weight-body);
+}
+.tgx .tva-couldget__table th:last-child,
+.tgx .tva-couldget__table td:last-child { padding-inline-end: 0; }
+.tgx .tva-couldget__table thead th {
+    padding-top: 0;
+    font-size: var(--fs-label);
+    font-weight: var(--font-weight-label);
+    letter-spacing: var(--ls-label);
+    border-bottom: var(--app-border-width) solid var(--border);
+}
+.tgx .tva-couldget__table thead .tva-couldget__title { color: var(--ink); font-weight: var(--font-weight-heading); }
+.tgx .tva-couldget__table tbody tr + tr > * { border-top: var(--app-border-width) solid var(--border); }
+.tgx .tva-couldget__table .is-num { width: 1%; text-align: right; white-space: nowrap; color: var(--ink); }
+.tgx .tva-couldget__gain { width: 1%; white-space: nowrap; }
+.tgx .tva-couldget__what { display: block; color: var(--ink); overflow-wrap: anywhere; }
+.tgx .tva-couldget__sub { display: block; margin-top: var(--space-1); font-size: var(--fs-label); overflow-wrap: anywhere; }
+.tgx .tva-couldget__table tr.is-now > * { color: var(--ink); font-weight: var(--font-weight-heading); }
 
 /* ---------- Scoring breakdown (inside the RSO payout expand) ---------- */
 /* Score block lives under .ax-expand-clip (not a direct child of .tva-rso-body). */

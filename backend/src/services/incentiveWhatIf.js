@@ -17,6 +17,20 @@
    possibility"; and "kal ko change ho to ye uske hisab se khud ko adjust kr
    le" — a plan changed tomorrow changes this with no code change. Same in
    Excel.
+   Owner 22-Oct-2026, 13:35–13:37 IST (round 2, "make it simple"): a Kitty
+   cycle that is over is left alone ("agar cycle nikl gya to usko mt
+   cherdo"), and everything is "curnet opporchunaty ke base pr" — on the
+   current opportunity. So the what-if is worked out only while the month is
+   running on the IST date `today`: a month that is over, or has not begun,
+   gets no row.what_if at all (the page and the Excel then say "This month is
+   over, so there is nothing more to reach."). And "every head at its top
+   slab" moves only what can still move: a month-level head and a RUNNING
+   Kitty cycle go to their top slab; a cycle that is over keeps the slab it
+   reached and one not started stays as it is. A month-level condition
+   (collection 75%, store sale 80%, showroom Kitty …) is still a current
+   opportunity, and today's payout rule applies the month's condition to
+   every cycle, the finished ones too — so met, it still re-prices them, as
+   the payout would (never a figure the payout would not pay).
 
    So, for one payout row, this module works out row.what_if (the shape is
    the build's contract §A):
@@ -33,9 +47,10 @@
      · gates — every condition working against the person today, and every
        up-condition not met: the incentive on today's values had only that
        condition been met ("agar store 80% kar leta");
-     · combined — every condition met at once; every head (and every started
-       Kitty cycle) on its top slab with every condition met; and that again
-       at the scorecard's best payout tier;
+     · combined — every condition met at once; every head (and the running
+       Kitty cycle — a cycle that is over keeps its slab) on its top slab
+       with every condition met; and that again at the scorecard's best
+       payout tier;
      · score — the incentive on today's base at every payout tier of the
        scorecard.
    Every viewer of a row is sent its what-if (owner, 11:05: "Everyone, RSO
@@ -135,6 +150,7 @@ const monthRunning = (month, today) => {
 };
 const windowRunning = (win, today) => Boolean(today) && String(win.from) <= today && today <= String(win.to);
 const windowNotStarted = (win, today) => Boolean(today) && String(win.from) > today;
+const windowEnded = (win, today) => Boolean(today) && String(win.to) < today;
 
 /* ═══════════════════════════ scenarios ═══════════════════════════
    One mini-engine run applies one scenario, any of:
@@ -154,8 +170,9 @@ const windowNotStarted = (win, today) => Boolean(today) && String(win.from) > to
      force    — { head, period, idx }: that part's reached slab is slab idx,
                 its value unchanged (where a condition reads the measure that
                 picks it, that measure is set to the slab: measureForSlab);
-     top      — every ladder head and every started Kitty cycle reaches its
-                top slab;
+     top      — every ladder head and every RUNNING Kitty cycle reaches its
+                top slab (a cycle that is over keeps the slab it reached, one
+                not started stays as it is: cycleForcedIdx);
      payoutPct — a scoring payout % in place of today's.
    Only `add` puts rupees in, so only `add` re-reads the scorecard. */
 const NO_CHANGE = Object.freeze({});
@@ -165,6 +182,16 @@ const forcedIdx = (sc, head, periodNo, slabs) => {
     if (sc.top) return slabs.length - 1;
     const f = sc.force;
     return f && f.head === head && (f.period ?? null) === (periodNo ?? null) ? f.idx : null;
+};
+/** The slab a Kitty cycle is forced to. `force` as asked; `top` only while
+ *  the cycle can still move (owner 22-Oct-2026, 13:35: "agar cycle nikl gya
+ *  to usko mt cherdo"; 13:37: "curnet opporchunaty ke base pr"): a cycle
+ *  that is over keeps the slab it reached, one not started stays as it is.
+ *  The month's conditions still apply to every cycle (they are the month's,
+ *  as the engine applies them). */
+const cycleForcedIdx = (sc, win, slabs, today) => {
+    if (!sc.top) return forcedIdx(sc, 'kitty', win.no, slabs);
+    return slabs?.length && !windowEnded(win, today) && !windowNotStarted(win, today) ? slabs.length - 1 : null;
 };
 
 /** Direction-aware conditions on one head, as the engine's gateShift: each
@@ -386,7 +413,7 @@ const rsoKittyCarry = (k, w, P, today) => {
     const { down, up, fired } = kittyShift(k, w);
     const windows = kittyWindowsOf(k, w);
     const forcedAt = windows.map((win) => {
-        const f = forcedIdx(w.sc, 'kitty', win.no, k.slabs);
+        const f = cycleForcedIdx(w.sc, win, k.slabs, today);
         return f != null && pickValueFor(k.slabs, f) != null ? f : null;
     });
     const fed = windows.map((win, i) => (forcedAt[i] == null ? win : { ...win, target: 100, gross: pickValueFor(k.slabs, forcedAt[i]) }));
@@ -413,7 +440,7 @@ const rsoKittyPeriods = (k, w, today) => {
         const notStarted = windowNotStarted(win, today);
         const pAch = pctOf(win.gross, win.target);
         let idx = pickIdx(k.slabs, pAch);
-        const forced = w.sc.top && notStarted ? null : forcedIdx(w.sc, 'kitty', win.no, k.slabs);
+        const forced = cycleForcedIdx(w.sc, win, k.slabs, today);
         if (forced != null) idx = forced;
         let pPay = 0, pCut = 0, pRate = null, effIdx = -1;
         if (win.net < 0) {
@@ -717,7 +744,9 @@ const combinedEntries = ({ run, run0, order, ladderHeads, score, scorePct }) => 
     const all = entry('all_conditions', { allMet: true }, scorePct);
     if (!same(all)) out.push(all);
     if (ladderHeads > 0) {
-        out.push(entry('all_top', { top: true, allMet: true }, scorePct));   // always: "the most on today's figures"
+        /* Always: "the most on today's figures" — every month-level head and the running Kitty cycle on its top slab, every
+           condition met; a Kitty cycle that is over keeps the slab it reached (owner 22-Oct-2026, 13:35–13:37). */
+        out.push(entry('all_top', { top: true, allMet: true }, scorePct));
         if (score) {
             const best = entry('all_top_best_score', { top: true, allMet: true, payoutPct: bestPayoutPct(score) }, bestPayoutPct(score));
             if (!same(best)) out.push(best);
@@ -925,9 +954,14 @@ const scorecardReproduced = (ctx) => {
 
 const attach = (build, { rows, inputs, captureError = null, scoreOf, tiers = null, scoreInputsOf = () => null, month, today, primitives }) => {
     try {
-        if (captureError) throw captureError;
+        /* Owner 22-Oct-2026, 13:37 ("curnet opporchunaty ke base pr"): only
+           while the month is running on the IST date `today`. A month that is
+           over, or has not begun, gets no what-if — nothing is worked out, no
+           row is given the key and nothing is warned. */
         const asOf = asOfDate(today);
         const running = monthRunning(month, asOf);
+        if (!running) return;
+        if (captureError) throw captureError;
         const built = [];
         let failed = 0;
         for (const row of rows) {
@@ -948,7 +982,8 @@ const attach = (build, { rows, inputs, captureError = null, scoreOf, tiers = nul
     }
 };
 
-/** Give each live RSO payout row its what_if (contract §A). Never throws.
+/** Give each live RSO payout row its what_if (contract §A), while the month
+ *  is running on `today` (round 2: none for a month over or not begun). Never throws.
  *  inputs: Map(rso_key → captured inputs, or null when a key was seen twice);
  *  scoreOf(row): the row's scorecard entry; tiers: the scorecard's payout
  *  slabs as the scoring engine reads them; scoreInputsOf(row): the addends

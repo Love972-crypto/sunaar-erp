@@ -16,6 +16,8 @@ Plain-language notes for the owner and staff about what changes on screen. Nothi
 
 **Note of 22-Oct-2026.** The owner committed "16-Oct-2026 (second publish)" as `b4a6a69` (11:04 IST by the commit's own date); whether it is on the server is not recorded here. The What Is Sold change of 19-Oct-2026 (committed as `76e8d18`) has no part in these notes; it is described in `OWNER_DECISIONS_2026-09-14.md`, batch 31, and in `docs/deploy/PUBLISH_STEPS_2026-10-19.md`. These notes now end with "22-Oct-2026: Incentive (₹), Download Excel, and what every slab and condition would pay", which is not published yet. It changes no payout.
 
+**Note of 22-Oct-2026, afternoon.** The owner committed "22-Oct-2026: Incentive (₹), Download Excel, and what every slab and condition would pay" as `c618359` (12:57 IST by the commit's own date) and pushed it; whether it is on the server is not recorded here. At 13:05 the owner found its new lines and sheets too hard to read. These notes now end with "22-Oct-2026 (afternoon): Incentive (₹), the what-if made simple", which is not published yet. It changes how that part looks, so the lines there that it replaces carry a note pointing to it. It changes no payout.
+
 ## Scheme Calling is simpler (owner request, 2-Oct-2026)
 
 Staff said the Scheme Calling screen was too complex for calling. It now shows only what a caller needs.
@@ -582,7 +584,7 @@ The owner asked for the full details of every person in the downloaded file, and
 
 **Where this stands**
 
-- **Implemented:** yes, on 22-Oct-2026, on the laptop. It has not been committed or sent to the server.
+- **Implemented:** yes, on 22-Oct-2026, on the laptop. It has not been committed or sent to the server. [22-Oct-2026, afternoon: committed and pushed by the owner as `c618359`.]
 - **Tested locally:** on the laptop, with invented data. The whole backend suite and the web tests pass. With the new part taken out, every payout the tests produce is the same as before, to the paisa. Files from the new Excel writer opened in Excel on the laptop with no repair message. The browser check and the check of a downloaded file on the owner's laptop were still to come when this was written; see `docs/implementation/INCENTIVE_EXCEL_WHATIF_PROGRESS.md`.
 - **Verified in production:** no. Nothing of this was checked on the live system or on real data.
 
@@ -595,7 +597,8 @@ The owner asked for the full details of every person in the downloaded file, and
   - **Details:** every line of each person's opened row, in the same words: Diamond and Antique with showroom share or target and achieved, the slab, notes such as "Store sale was below 80% → slab down", Kitty with each cycle (P1, P2, P3), Kitty on bill with its bills, Collection, Special, the scoring block, then a Total line. Whatever the month's plan uses decides which lines appear.
   - **Slab ladder:** every slab of every slab-based head, for each person (below).
   - **If conditions met:** every condition, for each person (below).
-- **Inside each opened row on Incentive (₹), three new things:**
+  - [22-Oct-2026, afternoon: the last two sheets are now "What you could get" and "Slab table", and Details no longer has the "If … had reached" lines. See the last part of these notes.]
+- **Inside each opened row on Incentive (₹), three new things:** [22-Oct-2026, afternoon: all three are replaced by one small slab table under each head and one "What you could get" box, shown only while the month is running. See the last part of these notes.]
   - **Under a condition's note** ("Store sale was below 80% → slab down"), what that head would pay had the condition been met, on today's figures, e.g. "If store sale had reached 80%: ₹1,358 → ₹1,629 · MMK needs ₹45,00,000 more". While the month runs it also says how much the showroom or the person must add.
   - **"Slab ladder"** at the foot of Diamond, Antique, Kitty and Collection (staff tabs: Sale, Diamond, Antique, Kitty). Press it to open a table of every slab of that head, as many as the month's plan has:
     - **At this rate:** that slab's rate on the value the head is paid on today ("at 5% this, at 10% that"). For example, own sale ₹5,43,017 at 0.25% is ₹1,358, at 0.3% ₹1,629.
@@ -613,7 +616,7 @@ The owner asked for the full details of every person in the downloaded file, and
 
 - **No payout changes.** Every amount, total and finalized figure stays exactly as it is. The new figures are worked out beside the payout and never change it.
 - **Never a wrong figure:** before a row gets these figures, the server works the row out again and must get its payout back to the paisa. If it does not, that row shows no ladder and no if-met lines at all, rather than a wrong figure.
-- **A finalized month** shows none of this on its saved figures, and the Excel's last two sheets say why. An Admin or a Super admin sees it with "View live". After October is finalized, RSOs see October without it.
+- **A finalized month** shows none of this on its saved figures, and the Excel's last two sheets say why. An Admin or a Super admin sees it with "View live". After October is finalized, RSOs see October without it. [22-Oct-2026, afternoon: a month that is over now shows none of this, "View live" included.]
 - **The database is not changed.** No new table, no new column, nothing to migrate, nothing to save.
 - **The page's data is larger.** For about 200 RSOs it is about 2.3 MB instead of 0.4 MB before compression, about 160 KB over the network after the compression the server already applies, and the server takes about 30 ms more. The page reads it every 10 minutes, as before. Not tried on a slow phone connection.
 
@@ -635,3 +638,56 @@ Nothing has to be saved. Refresh the page, open an RSO row of October 2026 on In
 - The phone app, as before.
 
 Sources: `backend/src/services/incentiveWhatIf.js` (new: the figures and the check against the payout), `backend/src/services/targets.service.js` (additions only: the inputs it hands over, and the what-if on each live row), `web/src/utils/xlsxWriter.js` (new: the Excel writer), `web/src/pages/targets/payoutWorkbook.js` (new: the five sheets and the words), `web/src/pages/targets/RsoIncentivePayout.jsx` (the button, the condition lines, "Slab ladder", "If conditions met"), `web/src/pages/targets/targetEditorModel.js` (the CSV's columns, shared with the Payout sheet; the CSV is unchanged), `web/src/anvatrix/targets-bridge.css` (the ladder at desktop and phone width). Owner decisions: `OWNER_DECISIONS_2026-09-14.md`, batch 32.
+
+## 22-Oct-2026 (afternoon): Incentive (₹), the what-if made simple
+
+At 13:05 the owner wrote: "BHAI EXCEL WALI REPORT OR UI SAMJHNA BHUT HE NUSHKIL HO EK 10TH CLASS KA BACHA BHI SAMJH JAYE ESA BNAO" (the Excel report and the screen are very hard to understand; make them so that even a 10th-class student understands). Shown a simpler design, the owner chose Simple English, chose one table for Kitty "but agar cycle nikl gya to usko mt cherdo" (if a cycle has gone by, do not touch it), and added "curnet opporchunaty ke base pr" (on the basis of the current opportunity). This is built. It is not published yet.
+
+**Where this stands**
+
+- **Implemented:** yes, on 22-Oct-2026, on the laptop, on top of the morning's part. It has not been committed or sent to the server.
+- **Tested locally:** on the laptop, with invented data. The payout tests and the web tests pass; every payout is the same as before, to the paisa, and "Download CSV" is the same file byte for byte. The browser check and a downloaded file opened on the owner's laptop are recorded in `docs/implementation/INCENTIVE_EXCEL_WHATIF_PROGRESS.md` ("Round 2").
+- **Verified in production:** no. Nothing of this was checked on the live system or on real data.
+
+**What changes**
+
+- **Only while the month is running.** A month that is over shows nothing more to reach, on the page and in the Excel ("This month is over, so there is nothing more to reach."), "View live" included.
+- **Under each slab-based head** (Diamond, Antique, Collection, Kitty with one cycle; staff: Sale, Diamond, Antique, Kitty), below its lines of today, which do not change:
+
+  ```
+  Your Diamond sale: ₹5,43,017
+  You get 0.25% now (store sale below 80%, so 1 slab down)
+    Slab     On this sale
+    0.2%     ₹1,086
+    0.25%    ₹1,358   ← you get this now
+    0.3%     ₹1,629   ← if store sale reaches 80%
+    0.35%    ₹1,901   (top slab)
+  Next slab: sell ₹23,52,475 more Diamond → Diamond pays ₹8,686 at 0.3% (store sale below 80%, so 1 slab down)
+  ```
+  Each amount is that slab's rate on today's value. On the top slab the last line reads "You are on the top slab."
+- **Kitty with cycles:** the P1 / P2 / P3 lines stay as they are. Only the running cycle gets a table: Slab, On this Kitty, Add more Kitty, Then P3 pays. A cycle that is over gets one line, "P1 and P2 are over, so they stay as they are."; a cycle not started, "P3 starts 21 Oct.". When a month-level condition would still lift them, the lines read "P1 and P2 are over, so more Kitty does not change them." and "If collection reaches 75%, P1 and P2 also go up.", because the payout checks such a condition on the whole month.
+- **One box after the heads, "What you could get":** Now; "If store sale reaches 80%" with the gain, e.g. "(+₹3,141)", and what is needed ("MMK needs ₹99,55,570 more sale."); "If both are met"; "If every head reaches its top slab"; each scoring tier above today's; "Top slab everywhere + best score". It ends with one note: "Figures use today's sales. Special tags and Kitty on bill are paid as shown."
+- **"If every head reaches its top slab" leaves a cycle that is over on the slab it reached.** Only the running cycle and the month-level heads go to their top slab.
+- **Gone:** the "If store sale had reached 80%: …" line under a condition's note, the "Slab ladder" button and table, and the "If conditions met" card.
+- **Download Excel:** five sheets, Report info, Payout, Details, **What you could get** (one row per person: Now and one column per line of the box) and **Slab table** (every slab of each head; for Kitty the running cycle only). "Slab ladder" and "If conditions met" are gone, and Details has no "If … had reached" lines.
+
+**What does not change**
+
+- **No payout changes,** and "Download CSV" is the same file. Who sees it is as in the morning's part: everyone who sees the row.
+- **The database is not changed.** Nothing to migrate, nothing to save.
+
+**What the Super admin or the Admin does after the publish**
+
+Nothing has to be saved. Refresh the page, open an RSO row of October 2026 on Incentive (₹), and press "Download Excel" once. The steps in full are in `docs/deploy/PUBLISH_STEPS_2026-10-22b.md`.
+
+**A page left open from before the publish** shows the older lines (or none, if the morning's part was not published either) until it is refreshed. The installed Android app shows them until a new app (APK) is installed. The rupees are right.
+
+**Decided while building and not asked of the owner** (batch 33 has the list): a month that has not begun is treated like one that is over; under a slab down, "Next slab" names the rate and the reason, so its figure reads one way; the Kitty lines change when a condition still lifts a cycle that is over; gains are worked in whole rupees; no scoring lines on a negative incentive.
+
+**Not checked yet**
+
+- Anything on the live system or on real data.
+- On a phone of 360–375 px, two long markers still take two lines (the amounts do not move).
+- The phone app, as before.
+
+Sources: `backend/src/services/incentiveWhatIf.js` (only while the month runs; the top slab leaves a cycle that is over alone), `web/src/pages/targets/payoutWorkbook.js` (the words, the box and the two new sheets), `web/src/pages/targets/RsoIncentivePayout.jsx` (the table under each head and the box), `web/src/anvatrix/targets-bridge.css` (desktop and phone). Owner decisions: `OWNER_DECISIONS_2026-09-14.md`, batch 33.
