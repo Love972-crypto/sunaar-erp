@@ -218,6 +218,35 @@ test('worksheet elements are in schema order, with a dimension and a frozen head
     assert.match(frozen.get('xl/worksheets/sheet2.xml').xml, /<pane ySplit="5" topLeftCell="A6" /);
 });
 
+test('freezeCols: Emp Code / Name / Showroom stay on screen — columns frozen beside the rows, alone, or not at all', async () => {
+    /* Owner 22-Oct-2026 (round 3): one sheet per head, many columns, so the three who-columns are frozen too.
+       Written as Excel saves a frozen pane: xSplit / ySplit, the first free cell, and each pane's selection. */
+    const parts = unzip(await buildXlsx({ sheets: [
+        { name: 'Both', top: [['Possibility columns are worked out only while the month is running.']], columns: [{ header: 'Emp Code' }, { header: 'Name' }, { header: 'Showroom' }, { header: 'Diamond (₹)' }], rows: [['0012', 'Asha', 'QA1', 1358]], freezeCols: 3 },
+        { name: 'Cols only', columns: [{ header: 'a' }, { header: 'b' }], rows: [[1, 2]], freeze: 0, freezeCols: 1 },
+        { name: 'Rows only', columns: [{ header: 'a' }], rows: [[1]], freezeCols: 0 },
+        { name: 'Bad', columns: [{ header: 'a' }], rows: [[1]], freezeCols: -2 },
+        { name: 'Fraction', columns: [{ header: 'a' }], rows: [[1]], freezeCols: 1.5 },
+    ] }));
+    assertWellFormed(parts);
+    const both = parts.get('xl/worksheets/sheet1.xml').xml;
+    assert.match(both, /<sheetView workbookViewId="0" tabSelected="1"><pane xSplit="3" ySplit="2" topLeftCell="D3" activePane="bottomRight" state="frozen"\/>/);
+    assert.match(both, /<selection pane="topRight" activeCell="D1" sqref="D1"\/><selection pane="bottomLeft" activeCell="A3" sqref="A3"\/><selection pane="bottomRight" activeCell="D3" sqref="D3"\/><\/sheetView>/);
+    assert.equal((both.match(/<pane /g) || []).length, 1);
+    assert.match(parts.get('xl/worksheets/sheet2.xml').xml,
+        /<sheetView workbookViewId="0"><pane xSplit="1" topLeftCell="B1" activePane="topRight" state="frozen"\/><selection pane="topRight" activeCell="B1" sqref="B1"\/><\/sheetView>/);
+    // No column freeze (0, a negative, a fraction): exactly the row freeze it always wrote.
+    for (const index of [3, 4, 5]) {
+        assert.match(parts.get(`xl/worksheets/sheet${index}.xml`).xml,
+            /<sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"\/><selection pane="bottomLeft" activeCell="A2" sqref="A2"\/><\/sheetView>/);
+        assert.doesNotMatch(parts.get(`xl/worksheets/sheet${index}.xml`).xml, /xSplit/);
+    }
+    // The bytes of a sheet without freezeCols are what they were before the option.
+    const plain = { name: 'P', columns: [{ header: 'x' }], rows: [[1]] };
+    assert.deepEqual(await buildXlsx({ sheets: [plain] }), await buildXlsx({ sheets: [{ ...plain, freezeCols: 0 }] }));
+    if (XLSX) assert.deepEqual(read(await buildXlsx({ sheets: [{ ...plain, freezeCols: 3 }] })).SheetNames, ['P']);
+});
+
 test('read back: sheet names and order, top rows, header, text, numbers and formats', { skip: NEEDS_SHEETJS }, async () => {
     const book = read(await buildXlsx(SAMPLE()));
     assert.deepEqual(book.SheetNames, ['Report info', 'Payout', 'Details']);

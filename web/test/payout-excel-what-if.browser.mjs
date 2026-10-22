@@ -12,8 +12,10 @@
  * card with: under each slab head its value, "You get … now", one small slab
  * table ("← you get this now", "← if store sale reaches 80%", "(top slab)")
  * and the next slab in one line; Kitty with cycles shows only the running
- * cycle's table; one "What you could get" box; the sheets "What you could
- * get" and "Slab table".
+ * cycle's table; one "What you could get" box. Round 3 (14:55–15:00: "Muje
+ * Diamond, PJWS, Kitty ka alag alag sheet bna do … colon wise chaiye",
+ * "purani 2 sheet hata do") made the Excel one sheet per head, column-wise,
+ * and removed "Details" and "Slab table".
  * The payout is mocked with the backend engine's OWN row.what_if:
  * test/fixtures/payout-what-if-sample.json is written, unedited, by
  * backend/test/incentiveWhatIf.test.js (the Nimra-like row of the owner's
@@ -33,14 +35,17 @@
  *   - a row without a what-if (the self-check dropped it) shows none of it;
  *   - a month that is over (13:37, "curnet opporchunaty ke base pr": the
  *     server sends no what-if then; a stale key with running false is
- *     ignored too) shows no slab table and no box, and its Excel's two
- *     what-if sheets say "This month is over, so there is nothing more to
- *     reach.";
+ *     ignored too) shows no slab table and no box; its Excel's "What you
+ *     could get" says "This month is over, so there is nothing more to
+ *     reach." and each head sheet has no possibility column and one top row
+ *     saying why;
  *   - Download CSV and Download Excel: the workbook (read with SheetJS from
- *     backend/node_modules) has the five sheets, Payout equals the CSV cell
- *     for cell, Report info equals the CSV's report block, the row's Details
- *     words are the panel's words, and the two what-if sheets carry the
- *     panel's figures;
+ *     backend/node_modules) has Report info, Payout, one sheet per head
+ *     (Diamond, Antique - PJWS, Kitty, Kitty on bill), Scoring and What you
+ *     could get; Payout equals the CSV cell for cell, Report info equals the
+ *     CSV's report block, and every head sheet's figures are the panel's
+ *     (each slab on this sale, the condition met, the next slab and the rate
+ *     it is paid at, each Kitty cycle, each bill, the scoring tiers);
  *   - an RSO ('user') login sees its own row's tables and box too;
  *   - the Showroom Manager tab: the flat ₹ Sale slabs, the 80% marker;
  *   - at 360 / 375 / 390 / 430px no sideways page scroll, the month-level
@@ -49,7 +54,8 @@
  *     the phone probe at 360 / 390 / 430 with the row open.
  * Evidence: the whole page with the row open at 1440 and at 390 (and 375),
  * plus crops of the opened card (1440, 390) and, at 390, of Diamond, Kitty
- * and the box, since the opened page is very tall on a phone.
+ * and the box, since the opened page is very tall on a phone; and the three
+ * workbooks the page built (RSO this month, Showroom Manager, RSO last month).
  * Writes: only POST /api/events/ticket (the realtime stream) is answered; any
  * other write fails the run.
  *
@@ -109,7 +115,10 @@ const STAFF_PAYOUT = { ...SAMPLE.staff_payout, computed_at: COMPUTED_AT };
 const EMPTY = (staffClass) => ({ month: MONTH, scheme: { status: 'draft' }, locked: false, staff_class: staffClass, grandTotal: 0, rows: [], finalized: false, computed_at: COMPUTED_AT });
 
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-const SHEETS = ['Report info', 'Payout', 'Details', 'What you could get', 'Slab table'];
+const SHEETS = ['Report info', 'Payout', 'Diamond', 'Antique - PJWS', 'Kitty', 'Kitty on bill', 'Scoring', 'What you could get'];
+const STAFF_SHEETS = ['Report info', 'Payout', 'Sale', 'Diamond', 'Antique - PJWS', 'Kitty', 'Scoring', 'What you could get'];
+const POSSIBLE_BLANK = 'Blank possibility columns: not worked out for that person.';
+const POSSIBLE_OVER = 'This month is over, so there are no possibility columns.';
 const NOTE = 'Figures use today\'s sales. Special tags and Kitty on bill are paid as shown.';
 const NOT_WORKED = 'Not worked out for this person.';
 const MONTH_OVER = 'This month is over, so there is nothing more to reach.';
@@ -369,14 +378,10 @@ try {
     await phoneShot(page, path.join(output, 'payout-excel-what-if-1440.png'));
 
     /* ── 2. The downloads ─────────────────────────────────────────────── */
-    /* Open the bill-wise list, so every Details line has its words on the panel. */
+    /* Open the bill-wise list, so each bill of the Kitty on bill sheet has its number on the panel. */
     await headCard(panel, 'Kitty on bill').getByRole('button', { name: 'Bill-wise list', exact: true }).click();
     await headCard(panel, 'Kitty on bill').locator('.tva-mini__periods').waitFor();
     const panelText = words(await panel.innerText());
-    /* The scoring block and the row's face (Actual / Final) lay their figures out in separate cells, so a scoring or
-       total line is matched piece by piece on the whole card's text, spaces and case aside. */
-    const squash = (text) => words(text).replace(/\s+/g, '').toLowerCase();
-    const cardText = squash(await page.locator('.tva-rso-card').filter({ has: page.locator('#payout-E-771') }).textContent());
     await clickAction(page, 'Download CSV');
     const csvFile = await takeDownload(page, `incentive-rso-${MONTH}.csv`, 1);
     await clickAction(page, 'Download Excel');
@@ -400,30 +405,69 @@ try {
     const info = grid('Report info').filter(filled).slice(1);
     const withoutTime = (pairs) => pairs.filter(([key]) => key !== 'Generated at');
     assert.deepEqual(withoutTime(info).slice(0, -1), withoutTime(blockPairs));
-    assert.deepEqual(info.at(-1), ['Sheets', 'Payout · Details · What you could get · Slab table']);
+    assert.deepEqual(info.at(-1), ['Sheets', SHEETS.slice(1).join(' · ')]);
     report.checks.push({ payoutEqualsCsv: 'pass', reportInfoEqualsCsvBlock: 'pass' });
 
-    /* Details: the row's words are the panel's words. A head line, a gate note, a cycle, a bill are on the panel as
-       they are; a scoring or total line joins the panel's separate figures with " · ". Round 2: no "If met" lines. */
-    const details = grid('Details');
-    assert.deepEqual(details[0], ['Emp Code', 'Name', 'Showroom', 'Head', 'Line', 'Detail', 'Target (₹)', 'Achieved (₹)', 'Ach %', 'Net (₹)', 'Slab rate', 'Amount (₹)']);
-    const nimraLines = details.slice(1).filter((row) => row[0] === '771');
-    assert.ok(nimraLines.length >= 12, `Details lines for 771: ${nimraLines.length}`);
-    const missing = [];
-    for (const row of nimraLines) {
-        const [head, line, detail] = [row[3], row[4], words(row[5])];
-        if (head !== 'Scoring' && head !== 'Total') {
-            if (!panelText.includes(detail)) missing.push(`${head} / ${line}: ${detail}`);
-            continue;
-        }
-        /* "weight 100" / "score 95": the panel shows the figure under its column. */
-        for (const piece of detail.split(' · ').map((item) => item.replace(/^(weight|score) /, ''))) {
-            if (!cardText.includes(squash(piece))) missing.push(`${head} / ${line}: ${piece}`);
-        }
-    }
-    assert.deepEqual(missing, [], 'every Details line of 771 reads on the opened panel');
-    assert.equal(details.slice(1).filter((row) => row[4] === 'If met' || /had reached/.test(String(row[5] ?? ''))).length, 0);
-    report.checks.push({ detailsEqualPanel: 'pass', lines: nimraLines.length });
+    /* Round 3 (owner 22-Oct-2026, 14:55: "Diamond, PJWS, Kitty ka alag alag sheet bna do … colon wise chaiye … target ach
+       posibilty ke sath"; 15:00: "purani 2 sheet hata do"): one sheet per head, one row per person, one thing per column.
+       Every figure is the panel's: the slab now, each "At" slab = the panel's slab table, "If store sale reaches 80%" the
+       head then, the next slab = the panel's Next slab line, the slab it is paid at too. */
+    const records = (name, from = book) => {
+        const rows = grid(name, from).filter(filled);
+        const at = rows.findIndex((row) => row[0] === 'Emp Code');
+        return {
+            top: rows.slice(0, at).map((row) => row.filter((cell) => cell !== null)),
+            headers: rows[at],
+            rows: rows.slice(at + 1).map((row) => Object.fromEntries(rows[at].map((header, index) => [header, row[index] ?? null]))),
+        };
+    };
+    const ofEmp = (sheet, emp) => sheet.rows.filter((row) => row['Emp Code'] === emp);
+    const diamondSheet = records('Diamond');
+    /* 772 has no what-if (the self-check left it out): its possibility cells are blank, and the one top row says so. */
+    assert.deepEqual(diamondSheet.top, [[POSSIBLE_BLANK]]);
+    const [diamondRow] = ofEmp(diamondSheet, '771');
+    assert.deepEqual([diamondRow['Showroom Diamond sale (₹)'], diamondRow['Showroom total sale (₹)'], diamondRow['Showroom share %'], diamondRow['Own sale (₹)'],
+        diamondRow.Condition, diamondRow['Slab now'], diamondRow['Slab pay (₹)'], diamondRow['Diamond incentive (₹)']],
+        [7287216, 94044430, 7.74, 543017, 'Store sale below 80% → 1 slab down', '0.25%', 1358, 1358]);
+    assert.deepEqual(NIMRA_DIAMOND.rows.map(([rate]) => inr(diamondRow[`At ${rate} (₹)`])), NIMRA_DIAMOND.rows.map((row) => row[1]), 'Diamond: every slab = the panel');
+    /* The panel marks 0.3% "← if store sale reaches 80%": Diamond then pays ₹1,629 (no tag bonus or special tags here). */
+    assert.equal(inr(diamondRow['If store sale reaches 80% (₹)']), NIMRA_DIAMOND.rows.find((row) => row[2].startsWith('← if store sale'))[1]);
+    assert.equal(NIMRA_DIAMOND.next, `Next slab: sell ${inr(diamondRow['Next slab: sell more (₹)'])} more Diamond → Diamond pays ${inr(diamondRow['Next slab: you get (₹)'])}`
+        + ' at 0.3% (store sale below 80%, so 1 slab down)');
+    assert.equal(diamondRow['Next slab: paid at'], '0.3% (1 slab down)');
+    /* 772 on its own target: the figures, no possibility. */
+    const [plainDiamond] = ofEmp(diamondSheet, '772');
+    assert.deepEqual([plainDiamond['Target (₹)'], plainDiamond['Achieved (₹)'], plainDiamond['Ach %'], plainDiamond['Slab now'], plainDiamond['Diamond incentive (₹)']],
+        [100000, 250000, 250, '2%', 5000]);
+    assert.equal(Object.entries(plainDiamond).some(([header, cell]) => /^(At |If |Next slab)/.test(String(header)) && cell !== null), false);
+    const [antiqueRow] = ofEmp(records('Antique - PJWS'), '771');
+    assert.deepEqual(NIMRA_ANTIQUE.rows.map(([rate]) => inr(antiqueRow[`At ${rate} (₹)`])), NIMRA_ANTIQUE.rows.map((row) => row[1]), 'Antique: every slab = the panel');
+    assert.equal(NIMRA_ANTIQUE.next, `Next slab: sell ${inr(antiqueRow['Next slab: sell more (₹)'])} more Antique / PJWS → Antique / PJWS pays `
+        + `${inr(antiqueRow['Next slab: you get (₹)'])} at 0.25% (store sale below 80%, so 1 slab down)`);
+    assert.equal(antiqueRow['Next slab: paid at'], '0.25% (1 slab down)');
+    /* Kitty: P1 / P2 / P3 in their own columns; the running P3's next slab = the panel's first add / then row, at 3% while
+       collection is below 75%; P1 and P2 are over and get no possibility (owner 13:35, "agar cycle nikl gya to usko mt cherdo"). */
+    const kittySheet = records('Kitty');
+    const [kittyRow] = ofEmp(kittySheet, '771');
+    assert.deepEqual(['P1', 'P2', 'P3'].map((P) => [kittyRow[`${P} Final Value (₹)`], kittyRow[`${P} Slab`], kittyRow[`${P} Pays (₹)`]]),
+        [[99000, '8.5%', 8415], [172000, '8.5%', 14620], [0, '3%', 0]]);
+    assert.equal(kittyRow['Kitty incentive (₹)'], 8415 + 14620 + 0);
+    assert.equal(kittyRow['If collection reaches 75% (₹)'], 23035 + (9900 - 8415) + (17200 - 14620));
+    const firstThen = NIMRA_KITTY.rows.find((row) => row[4]);
+    assert.deepEqual([inr(kittyRow['P3 next slab: add Kitty (₹)']), inr(kittyRow['P3 next slab: you get (₹)'])], [firstThen[3], firstThen[4]]);
+    assert.equal(kittyRow['P3 next slab: paid at'], '3% (1 slab down)');
+    assert.equal(kittySheet.headers.some((header) => /^P[12] next slab/.test(String(header))), false);
+    /* Kitty on bill: one row per bill, each on the panel's bill-wise list; the shares add up to the head. */
+    const bills = ofEmp(records('Kitty on bill'), '771');
+    assert.equal(bills.length, nimra.heads.kitty_bill.list.length);
+    for (const bill of bills) assert.ok(panelText.includes(String(bill['Bill no'])), `bill ${bill['Bill no']} is on the panel`);
+    assert.equal(bills.reduce((sum, bill) => sum + bill['Your share (₹)'], 0), nimra.heads.kitty_bill.total);
+    /* Scoring: score, payout %, base and final; the tiers above today = the box's score lines. */
+    const [scoreRow] = ofEmp(records('Scoring'), '771');
+    assert.deepEqual([scoreRow['Score %'], scoreRow['Payout %'], scoreRow['Base incentive (₹)'], scoreRow['Final incentive (₹)']], [95, 100, 36071, 36071]);
+    assert.deepEqual(['If score reaches 101% (payout 110%) (₹)', 'If score reaches 125% (payout 120%) (₹)'].map((header) => inr(scoreRow[header])),
+        boxed.filter((row) => row[0].startsWith('If score')).map((row) => row[2]));
+    report.checks.push({ headSheetsEqualPanel: 'pass', sheets: book.SheetNames.length });
 
     /* What you could get: the note and the as-of day on top, then Now and one column per box line; the box's figures. */
     const could = grid('What you could get');
@@ -438,34 +482,7 @@ try {
     const couldPlain = could.slice(CH + 1).find((row) => row[0] === '772');
     assert.deepEqual(couldPlain.filter((cell) => cell !== null), ['772', plain.name, 'MMK', NOT_WORKED]);
 
-    /* Slab table: Diamond every slab, Kitty the running P3 only; the marker words without the arrow, ₹ to add, then pays. */
-    const slab = grid('Slab table');
-    assert.deepEqual([slab[0][0], slab[1][0]], [NOTE, 'As of 22 Oct 2026']);
-    const SH = slab.findIndex((row) => row[0] === 'Emp Code');
-    assert.deepEqual(slab[SH].filter((cell) => cell !== null),
-        ['Emp Code', 'Name', 'Showroom', 'Head', 'Cycle', 'Slab', 'On today\'s value (₹)', 'Note', 'Add more to reach (₹)', 'Then pays (₹)']);
-    const slabRows = slab.slice(SH + 1).filter((row) => row[0] === '771');
-    const diamondSheet = slabRows.filter((row) => row[3] === 'Diamond').map((row) => row.slice(5, 10));
-    assert.deepEqual(diamondSheet, [
-        ['0.2%', 1086, null, null, null], ['0.25%', 1358, 'You get this now', null, null], ['0.3%', 1629, 'If store sale reaches 80%', null, null],
-        ['0.35%', 1901, 'Top slab · Then pays at 0.3% (store sale below 80%, so 1 slab down)', 2352475, 8686],
-    ]);
-    assert.deepEqual(diamondSheet.map((row) => [row[0], inr(row[1])]), NIMRA_DIAMOND.rows.map((row) => [row[0], row[1]]), 'the sheet = the panel');
-    const kittySheet = slabRows.filter((row) => row[3] === 'Kitty');
-    assert.deepEqual([...new Set(kittySheet.map((row) => row[4]))], ['P3 · 21–31 Oct'], 'the running cycle only');
-    assert.deepEqual(kittySheet.map((row) => row.slice(5, 10)), [
-        ['3%', 0, 'You get this now', null, null],
-        ['5%', 0, 'Then pays at 3% (collection below 75%, so 1 slab down)', 20500, 615],
-        ['8.5%', 0, 'Then pays at 5% (collection below 75%, so 1 slab down)', 41000, 2050],
-        ['10%', 0, 'Top slab · Then pays at 8.5% (collection below 75%, so 1 slab down)', 61500, 5228],
-    ]);
-    assert.deepEqual(kittySheet.filter((row) => row[9] !== null).map((row) => inr(row[9])), NIMRA_KITTY.rows.filter((row) => row[4]).map((row) => row[4]));
-    assert.equal(slabRows.some((row) => /Kitty on bill|Special/.test(String(row[3]))), false);
-    /* The row without a what-if gets one plain line, no slab rows. */
-    const plainSlab = slab.slice(SH + 1).filter((row) => row[0] === '772');
-    assert.equal(plainSlab.length, 1);
-    assert.equal(plainSlab[0][3], NOT_WORKED);
-    report.checks.push({ couldGetSheetEqualsBox: 'pass', slabTableEqualsPanel: 'pass' });
+    report.checks.push({ couldGetSheetEqualsBox: 'pass' });
     fs.writeFileSync(path.join(output, `payout-excel-what-if-incentive-rso-${MONTH}.xlsx`), xlsxFile.bytes);
 
     /* ── 3. Showroom Manager tab: flat ₹ Sale slabs, the 80% marker ───── */
@@ -491,10 +508,21 @@ try {
         ['Now', '', '₹5,675', ''], ['If store sale reaches 80%', 'MMK needs ₹5,00,000 more sale.', '₹8,850', '(+₹3,175)']]);
     await clickAction(page, 'Download Excel');
     const staffXlsx = await takeDownload(page, `incentive-store_manager-${MONTH}.xlsx`, 3);
+    fs.writeFileSync(path.join(output, `payout-excel-what-if-incentive-store_manager-${MONTH}.xlsx`), staffXlsx.bytes);
     const staffBook = XLSX.read(staffXlsx.bytes, { type: 'buffer' });
-    assert.deepEqual(staffBook.SheetNames, SHEETS);
-    const staffSlab = grid('Slab table', staffBook);
-    assert.deepEqual([...new Set(staffSlab.filter((row) => row[0] === '901').map((row) => row[3]))], ['Sale', 'Diamond', 'Antique / PJWS', 'Kitty']);
+    assert.deepEqual(staffBook.SheetNames, STAFF_SHEETS);
+    /* Round 3: Sale, Diamond, Antique / PJWS and Kitty on their own sheets, the panel's figures: the flat ₹ Sale slabs named by
+       their threshold, the next slab as the panel says it (and the slab it is paid at). */
+    const [staffSale] = ofEmp(records('Sale', staffBook), '901');
+    assert.deepEqual([staffSale['Slab now'], staffSale['At ≥ 0% (₹)'], staffSale['At ≥ 80% (₹)'], staffSale['At ≥ 100% (₹)'], staffSale['If store sale reaches 80% (₹)']],
+        ['₹1,000', 1000, 2500, 5000, 2500]);
+    assert.deepEqual([inr(staffSale['Next slab: store sells more (₹)']), staffSale['Next slab: paid at'], inr(staffSale['Next slab: you get (₹)'])],
+        ['₹5,00,000', '₹2,500', '₹2,500']);
+    const [staffDiamondRow] = ofEmp(records('Diamond', staffBook), '901');
+    assert.equal(staffDiamond.next, `Next slab: MMK sells ${inr(staffDiamondRow['Next slab: store sells more Diamond (₹)'])} more Diamond → Diamond pays `
+        + `${inr(staffDiamondRow['Next slab: you get (₹)'])} at 0.2% (store sale below 80%, so 1 slab down)`);
+    assert.equal(staffDiamondRow['Next slab: paid at'], '0.2% (1 slab down)');
+    assert.deepEqual(ofEmp(records('Kitty', staffBook), '901').map((row) => [row['Slab now'], row['Kitty incentive (₹)']]), [['1%', 3500]]);
     report.checks.push({ staffTab: 'pass' });
 
     /* ── 3b. A month that is over: no what-if on the page, the Excel says why ── */
@@ -511,13 +539,19 @@ try {
     assert.doesNotMatch(words(await pastPanel.innerText()), /What you could get|you get this now|Next slab|top slab|Add more Kitty|could get/);
     await clickAction(page, 'Download Excel');
     const pastXlsx = await takeDownload(page, `incentive-rso-${PAST_MONTH}.xlsx`, 1);
+    fs.writeFileSync(path.join(output, `payout-excel-what-if-incentive-rso-${PAST_MONTH}.xlsx`), pastXlsx.bytes);
     const pastBook = XLSX.read(pastXlsx.bytes, { type: 'buffer' });
     assert.deepEqual(pastBook.SheetNames, SHEETS);
-    for (const name of ['What you could get', 'Slab table']) {
-        const lines = grid(name, pastBook).filter(filled).map((row) => row.filter((cell) => cell !== null));
-        assert.equal(lines.length, 2, `${name}: its header and one line: ${JSON.stringify(lines)}`);
-        assert.deepEqual(lines[1], [MONTH_OVER], `${name}: the month-over line`);
+    const pastCould = grid('What you could get', pastBook).filter(filled).map((row) => row.filter((cell) => cell !== null));
+    assert.equal(pastCould.length, 2, `What you could get: its header and one line: ${JSON.stringify(pastCould)}`);
+    assert.deepEqual(pastCould[1], [MONTH_OVER], 'What you could get: the month-over line');
+    /* Round 3: each head sheet keeps the month's figures, has no possibility column, and its one top row says why. */
+    for (const name of ['Diamond', 'Antique - PJWS', 'Kitty', 'Scoring']) {
+        const sheet = records(name, pastBook);
+        assert.deepEqual(sheet.top, [[POSSIBLE_OVER]], `${name}: the one top row`);
+        assert.equal(sheet.headers.some((header) => /^(At |If |Next slab|P\d next slab)/.test(String(header))), false, `${name}: no possibility column`);
     }
+    assert.deepEqual(ofEmp(records('Diamond', pastBook), '771').map((row) => [row['Slab now'], row['Diamond incentive (₹)']]), [['0.25%', 1358]]);
     assert.equal(grid('Payout', pastBook).filter(filled).length, 3, 'the Payout sheet still has both RSOs');
     report.checks.push({ pastMonth: PAST_MONTH, page: 'no what-if', excel: MONTH_OVER });
     await page.context().close();
@@ -605,7 +639,9 @@ try {
     const ownXlsx = await takeDownload(page, `incentive-rso-${MONTH}.xlsx`, 1);
     const ownBook = XLSX.read(ownXlsx.bytes, { type: 'buffer' });
     assert.equal(grid('Report info', ownBook).find((row) => row[0] === 'Scope')?.[1], 'Your own payout');
-    assert.equal(grid('Slab table', ownBook).filter((row) => row[0] === '771' && row[3] === 'Diamond').length, 4);
+    const ownDiamond = records('Diamond', ownBook);
+    assert.deepEqual(ownDiamond.rows.map((row) => row['Emp Code']), ['771'], 'its own row only');
+    assert.equal(ownDiamond.headers.filter((header) => String(header).startsWith('At ')).length, NIMRA_DIAMOND.rows.length, 'every Diamond slab');
     await phoneShot(page, path.join(output, 'payout-excel-what-if-rso-login-1440.png'));
     report.checks.push({ rsoLogin: 'own row, tables, box and Excel' });
     await page.context().close();

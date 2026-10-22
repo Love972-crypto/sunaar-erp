@@ -1,8 +1,10 @@
 # Incentive (₹): Excel me Details + "agar ye karoge to itna milega" (22-Oct-2026): kaam kahan tak pahuncha
 
-**Aakhri update:** 22-Oct-2026, 14:40 IST
+**Aakhri update:** 22-Oct-2026, 16:00 IST
 
-**Round 2 (saral design) ki haalat: TAYAAR (14:40).** Code, saari jaanch aur documents poore (3:30 PM kaha tha). Publish: `docs/deploy/PUBLISH_STEPS_2026-10-22b.md` (sirf code; backup aur migration nahi). AI ne koi commit, push ya publish nahi kiya hai.
+**Round 3 (har head ki alag sheet) ki haalat: TAYAAR (16:03).** Code, saari jaanch aur documents poore (4:30 PM kaha tha). Publish: `docs/deploy/PUBLISH_STEPS_2026-10-22c.md` (sirf web code; backup aur migration nahi). AI ne koi commit, push ya publish nahi kiya hai.
+
+**Round 2 (saral design) ki haalat: TAYAAR (14:40),** aur aapne `5211545` mein commit aur push kar diya (14:48) aur publish bhi: 14:55 par aapne usi ki October Excel ka screenshot bheja. Uske publish steps: `docs/deploy/PUBLISH_STEPS_2026-10-22b.md`.
 
 **Round 1 ki haalat: TAYAAR (12:45),** aur aapne `c618359` mein commit aur push kar diya (12:57). Uske publish steps: `docs/deploy/PUBLISH_STEPS_2026-10-22.md`.
 
@@ -76,3 +78,31 @@ AI koi commit, push ya publish nahi karega. Jab sab tayaar hoga tab publish step
 | 4 | Asli Excel mein file kholna (aapke laptop ke Excel 16 mein) | ✅ 3 file (RSO, Showroom Manager, browser se download hui) bina "repair" ke khulin; 5 sheet; "What you could get" me Nimra: 36,071 / 39,212 / 40,136 / 43,277 / 46,418 / 39,678 / 43,285 / 55,702. AI ne apna alag Excel khola aur band kiya; aapka khula Excel nahi chhua. |
 | 5 | Documents + publish steps | ✅ likh diye (14:34): OWNER_DECISIONS (batch 33), RELEASE_NOTES (22-Oct afternoon), `docs/deploy/PUBLISH_STEPS_2026-10-22b.md`. Laptop ki `git add` list 14:38 par `git status` se milayi: 11 file, `.mcp.json` nahi. |
 | 6 | Aakhri jaanch (AI ne khud chalayi, 14:30–14:40) | ✅ Server ke test: 2,034 me se 1,723 paas, **0 fail**, 311 database wale skip (laptop par test database nahi). Web 1,022/1,022, build theek, naya browser test paas, 3 Excel file asli Excel me theek khulin, screenshot (computer + phone 390) dekhe. |
+
+## Round 3 (head-wise Excel sheets), 22-Oct dopahar
+
+### Aapne kya kaha
+
+1. **14:55** (live "Details" sheet ka screenshot ke saath): "excel me kuch samjh he nhi aa rha h yaar Muje Diamond, PJWS, Kitty ka alag alag sheet bna do yaar samjh he nhi aa rha h colon wise chaiye muje or easy to understand chaiye target ach posibilty ke sath abhi gichpich hui h"
+2. **15:00** (design dekh kar): "Aisa banao, purani 2 sheet hata do"
+
+### Kya pakka hai
+
+- **Sirf Excel badlega.** Page, server, payout aur "Download CSV" mein kuch nahi badla. Report info, Payout (CSV jaisa) aur What you could get pehle jaise.
+- **"Details" aur "Slab table" hat gayi.**
+- **Har head ki alag sheet,** har bande ki ek row, har cheez ka alag column. RSO tab: Diamond, Antique - PJWS, Kitty, Collection, Kitty on bill, Scoring. Staff tab: Sale, Diamond, Antique - PJWS, Kitty, Scoring. Sheet tabhi jab file mein kisi ka wo head ho. (Excel sheet ke naam mein "/" nahi leta, isliye "Antique - PJWS".)
+- **Har head sheet:** Target / Achieved / Ach % (ya showroom share wale column), Condition, Slab now, pay, head ka incentive (Payout sheet jaisa), phir possibility: har slab ka "At 0.25% (₹)", "If store sale reaches 80% (₹)", "Next slab: sell more / paid at / you get".
+- **Kitty:** P1 / P2 / P3 ka apna group (Target, New Value, Ach %, PreMature, Old Cycle Premature, Final Value, Slab, Pays); possibility sirf chal rahi cycle (P3) ki. Cut ka apna column.
+- **Kitty on bill:** har bill ki ek row. **Scoring:** har parameter ke column aur upar ke tier.
+- **Beeta / finalized mahina:** figure aate hain, possibility column nahi, upar ek line kyun.
+
+### Kaam
+
+| # | Kaam | Haalat |
+|---|---|---|
+| 1 | Build: har head ki sheet + Excel writer mein column freeze (Emp Code, Name, Showroom) | ✅ ban gaya. Web test 1,027/1,027, build theek. |
+| 2 | Review (alag jaanch) | ✅ 8 baatein mili, 7 theek: "If store sale reaches 80%" mein sirf slab pay aata tha (ab poora head); beete / finalized mahine mein "Slab now" khaali ya "2000%" (ab "₹2,000" ya "Not known"); hisse ₹1 se total se nahi milte the (ab milte hain); special tag sale aur "Slab paid on" ke column; Kitty ki "Period net ≠ month net" chetavani Details ke saath gum ho jaati (ab "Note" column); "Next slab: paid at" column. Web test 1,031/1,031, sheet + writer test 55/55, build theek. Aathvi: browser test purani sheet dhoondhta tha. |
+| 3 | Browser test (Excel download karke sheet page se milana) | ✅ teeno paas: `payout-excel-what-if` (RSO, Showroom Manager, beeta mahina September, RSO login; har sheet ke number page se milaye), `rso-incentive`, `payout-scoring-unavailable`. AI ne naya test khud dobara chalaya: paas. |
+| 4 | Asli Excel mein file kholna (aapke laptop ke Excel 16 mein) | ✅ browser se download hui 3 file (October RSO, October Showroom Manager, September) bina "repair" ke khulin. October RSO: Report info · Payout · Diamond · Antique - PJWS · Kitty · Kitty on bill · Scoring · What you could get. Diamond me RSO 771: share 7.74, own sale 5,43,017, slab 0.25%, 1,358, At 0.3% 1,629, next slab 23,52,475 → 8,686. AI ne apna alag Excel khola aur band kiya; aapka khula Excel nahi chhua. |
+| 5 | Documents + publish steps | ✅ likh diye (16:00): OWNER_DECISIONS (batch 34), RELEASE_NOTES (22-Oct third publish), `docs/deploy/PUBLISH_STEPS_2026-10-22c.md`. Laptop ki `git add` list 16:03 par `git status` se milayi: 10 file, `.mcp.json` nahi. |
+| 6 | Aakhri jaanch (AI ne khud chalayi, 16:00–16:03) | ✅ Web 1,031/1,031, build theek, naya browser test paas, Excel me 3 file theek. Purane comments (hati hui sheets ke naam) page aur Excel writer me theek kiye: sirf comment, code nahi. Server ki koi file is round me nahi badli (server ke what-if test integration me 0 fail). |

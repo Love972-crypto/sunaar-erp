@@ -18,6 +18,8 @@ Plain-language notes for the owner and staff about what changes on screen. Nothi
 
 **Note of 22-Oct-2026, afternoon.** The owner committed "22-Oct-2026: Incentive (₹), Download Excel, and what every slab and condition would pay" as `c618359` (12:57 IST by the commit's own date) and pushed it; whether it is on the server is not recorded here. At 13:05 the owner found its new lines and sheets too hard to read. These notes now end with "22-Oct-2026 (afternoon): Incentive (₹), the what-if made simple", which is not published yet. It changes how that part looks, so the lines there that it replaces carry a note pointing to it. It changes no payout.
 
+**Note of 22-Oct-2026, about 15:50 IST.** The owner committed "22-Oct-2026 (afternoon): Incentive (₹), the what-if made simple" as `5211545` (14:48 IST by the commit's own date), pushed it and published it: at 14:55 the owner sent a screenshot of its Details sheet from a real October file and called that Excel a jumble. These notes now end with "22-Oct-2026 (third publish): Incentive (₹), the Excel with one sheet per head", which is not published yet. It changes only the downloaded Excel: two of its sheets are replaced, so the line there that describes them carries a note pointing to it. It changes no payout, nothing on the page and not "Download CSV".
+
 ## Scheme Calling is simpler (owner request, 2-Oct-2026)
 
 Staff said the Scheme Calling screen was too complex for calling. It now shows only what a caller needs.
@@ -645,7 +647,7 @@ At 13:05 the owner wrote: "BHAI EXCEL WALI REPORT OR UI SAMJHNA BHUT HE NUSHKIL 
 
 **Where this stands**
 
-- **Implemented:** yes, on 22-Oct-2026, on the laptop, on top of the morning's part. It has not been committed or sent to the server.
+- **Implemented:** yes, on 22-Oct-2026, on the laptop, on top of the morning's part. It has not been committed or sent to the server. [22-Oct-2026, about 15:00: committed and pushed by the owner as `5211545`, and published.]
 - **Tested locally:** on the laptop, with invented data. The payout tests and the web tests pass; every payout is the same as before, to the paisa, and "Download CSV" is the same file byte for byte. The browser check and a downloaded file opened on the owner's laptop are recorded in `docs/implementation/INCENTIVE_EXCEL_WHATIF_PROGRESS.md` ("Round 2").
 - **Verified in production:** no. Nothing of this was checked on the live system or on real data.
 
@@ -670,6 +672,7 @@ At 13:05 the owner wrote: "BHAI EXCEL WALI REPORT OR UI SAMJHNA BHUT HE NUSHKIL 
 - **"If every head reaches its top slab" leaves a cycle that is over on the slab it reached.** Only the running cycle and the month-level heads go to their top slab.
 - **Gone:** the "If store sale had reached 80%: …" line under a condition's note, the "Slab ladder" button and table, and the "If conditions met" card.
 - **Download Excel:** five sheets, Report info, Payout, Details, **What you could get** (one row per person: Now and one column per line of the box) and **Slab table** (every slab of each head; for Kitty the running cycle only). "Slab ladder" and "If conditions met" are gone, and Details has no "If … had reached" lines.
+  [22-Oct-2026, 15:00: Details and Slab table are replaced by one sheet per head (Diamond, Antique - PJWS, Kitty and the others). See the last part of these notes.]
 
 **What does not change**
 
@@ -691,3 +694,44 @@ Nothing has to be saved. Refresh the page, open an RSO row of October 2026 on In
 - The phone app, as before.
 
 Sources: `backend/src/services/incentiveWhatIf.js` (only while the month runs; the top slab leaves a cycle that is over alone), `web/src/pages/targets/payoutWorkbook.js` (the words, the box and the two new sheets), `web/src/pages/targets/RsoIncentivePayout.jsx` (the table under each head and the box), `web/src/anvatrix/targets-bridge.css` (desktop and phone). Owner decisions: `OWNER_DECISIONS_2026-09-14.md`, batch 33.
+
+## 22-Oct-2026 (third publish): Incentive (₹), the Excel with one sheet per head
+
+At 14:55 the owner sent a screenshot of the Details sheet of a real October file and wrote: "excel me kuch samjh he nhi aa rha h yaar Muje Diamond, PJWS, Kitty ka alag alag sheet bna do yaar samjh he nhi aa rha h colon wise chaiye muje or easy to understand chaiye target ach posibilty ke sath abhi gichpich hui h" (nothing in the Excel makes sense; make separate sheets for Diamond, PJWS and Kitty, column-wise and easy to understand, with target, achievement and possibility; right now it is a jumble). Shown a preview, the owner answered at 15:00: "Aisa banao, purani 2 sheet hata do" (make it like this, remove the old 2 sheets). This is built. It is not published yet.
+
+**Where this stands**
+
+- **Implemented:** yes, on 22-Oct-2026, on the laptop, on top of the afternoon's part. It has not been committed or sent to the server.
+- **Tested locally:** on the laptop, with invented data. The web tests and the build pass; the Payout sheet, What you could get and "Download CSV" are as before. The browser check and a downloaded file opened on the owner's laptop are recorded in `docs/implementation/INCENTIVE_EXCEL_WHATIF_PROGRESS.md` ("Round 3").
+- **Verified in production:** no. Nothing of this was checked on the live system or on real data.
+
+**What changes: only "Download Excel"**
+
+- **Gone:** the Details and Slab table sheets.
+- **New: one sheet per head,** one row per person and one thing per column. RSO tab: Report info, Payout, **Diamond**, **Antique - PJWS**, **Kitty**, **Collection**, **Kitty on bill**, **Scoring**, What you could get. Staff tabs: Report info, Payout, **Sale**, **Diamond**, **Antique - PJWS**, **Kitty**, **Scoring**, What you could get. A sheet comes only when someone in the file has that head (Scoring only when the month is scored). Excel does not allow "/" in a sheet name, so the sheet is "Antique - PJWS".
+- **Each head sheet, left to right:** Emp Code, Name, Showroom; what the head is measured on (Target, Achieved, Ach %, or for showroom share: Showroom Diamond sale, Showroom total sale, Showroom share %, Own sale); Condition ("Store sale below 80% → 1 slab down"); Slab now ("0.25%"); the pay; the head's incentive, the same as on the Payout sheet. Then the possibility columns: "At 0.2% (₹)", "At 0.25% (₹)" … one per slab on today's value; "If store sale reaches 80% (₹)"; "Next slab: sell more (₹)", "Next slab: paid at" and "Next slab: you get (₹)", the same next slab the page shows.
+- **Kitty:** a group of columns for each cycle (P1, P2, P3: Target, New Value, Ach %, PreMature, Old Cycle Premature, Final Value, Slab, Pays), then Kitty incentive; possibility columns only for the running cycle, e.g. "P3 next slab: add Kitty (₹)". A month with one cycle shows the cut in its own column.
+- **Kitty on bill:** one row per bill (Bill no, Bill showroom, Date, Bill, the month's measure, Paid as, RSOs on bill, Your share with paise).
+- **Scoring:** Score %, Payout %, Base and Final incentive, each parameter's actual, target, ach %, weight and score, and the incentive at each higher score tier.
+- **Easy to read:** numbers are numbers (whole rupees like the Payout sheet), a blank means "does not apply" (never ₹0), and the header row and Emp Code, Name, Showroom stay in place while scrolling.
+- **A month that is over or finalized:** the head sheets show the figures without possibility columns, with one line on top saying why, e.g. "This month is over, so there are no possibility columns."
+
+**What does not change**
+
+- **No payout changes.** "Download CSV", the Payout sheet and What you could get are the same. The page and the server are not changed.
+- **The database is not changed.** Nothing to migrate, nothing to save.
+
+**What the Super admin or the Admin does after the publish**
+
+Nothing has to be saved. Refresh the page, open October 2026 on Incentive (₹) and press "Download Excel" once. The steps in full are in `docs/deploy/PUBLISH_STEPS_2026-10-22c.md`.
+
+**A page left open from before the publish** may still download the old sheets, or no file at all, until it is refreshed.
+
+**Decided while building and not asked of the owner** (batch 34 has the list): "If store sale reaches 80%" shows the head's whole incentive then; parts that would miss their head by ₹1 keep paise; extra columns where the figures need them ("Pn Ach %", "Special tag sale", "Slab paid on", "Next slab: paid at", a Kitty "Note"); a slab that is not known reads "Not known".
+
+**Not checked yet**
+
+- Anything on the live system or on real data.
+- The page still reads "slab ₹2,000 @2000%" for a flat RSO slab; the Excel says "₹2,000".
+
+Sources: `web/src/pages/targets/payoutWorkbook.js` (the sheets and their columns), `web/src/utils/xlsxWriter.js` (Emp Code, Name and Showroom frozen). Owner decisions: `OWNER_DECISIONS_2026-09-14.md`, batch 34.

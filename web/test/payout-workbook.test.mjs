@@ -5,8 +5,9 @@ import { createRequire } from 'node:module';
 import { toReportCsv } from '../src/utils/csv.js';
 import { payoutReportColumns, payoutReportCsv } from '../src/pages/targets/targetEditorModel.js';
 import {
-    PAYOUT_MONTH_OVER_TEXT, PAYOUT_WHAT_IF_NOTE, PAYOUT_WORKBOOK_SHEET_NAMES, payoutCouldGet, payoutDetailLines, payoutGateInfo, payoutGateLabel,
-    payoutGateNeedsText, payoutHeadWhatIf, payoutLiveWhatIf, payoutReportInfoRows, payoutWhatIfMissingText, payoutWindowLabel, payoutWorkbookSheets,
+    PAYOUT_MONTH_OVER_TEXT, PAYOUT_POSSIBILITY_BLANK_TEXT, PAYOUT_WHAT_IF_NOTE, payoutConditionText, payoutCouldGet, payoutGateInfo, payoutGateLabel,
+    payoutGateNeedsText, payoutHeadWhatIf, payoutLiveWhatIf, payoutPossibilityMissingText, payoutReportInfoRows, payoutWhatIfMissingText,
+    payoutWindowLabel, payoutWorkbookSheets,
 } from '../src/pages/targets/payoutWorkbook.js';
 import { buildXlsx } from '../src/utils/xlsxWriter.js';
 
@@ -20,10 +21,16 @@ import { buildXlsx } from '../src/utils/xlsxWriter.js';
    reads "Your Diamond sale: ₹5,43,017 / You get 0.25% now (…) / a small slab
    table with ← you get this now, ← if store sale reaches 80%, (top slab) /
    Next slab: …", Kitty shows only the running cycle's table, one box "What
-   you could get", only while the month is running; the Excel's what-if
-   sheets are "What you could get" and "Slab table". The what-if figures are
-   the server's (row.what_if); these fixtures are hand-made in its shape,
-   with the figures of the owner's approved design. */
+   you could get", only while the month is running.
+   Round 3 (owner 22-Oct-2026, 14:55: "Muje Diamond, PJWS, Kitty ka alag alag
+   sheet bna do … colon wise chaiye … target ach posibilty ke sath"; 15:00:
+   "Aisa banao, purani 2 sheet hata do"): the file is Report info, Payout,
+   one sheet per head (one row per person, one thing per column: target and
+   achievement, condition, slab now, what it paid, then the possibility),
+   Kitty on bill one row per bill, Scoring, and What you could get; Details
+   and Slab table are gone. The what-if figures are the server's
+   (row.what_if); these fixtures are hand-made in its shape, with the
+   figures of the owner's approved design. */
 
 const HEAD_DEFS_RSO = [
     { key: 'diamond', label: 'Diamond' }, { key: 'antique', label: 'Antique / PJWS' }, { key: 'kitty', label: 'Kitty' },
@@ -371,19 +378,50 @@ test('owner 22-Oct-2026: payoutReportCsv is byte-identical to the frozen pre-cha
         [['Mystery audit Score', 'number'], ['Mystery audit Ach %', 'pct'], ['Walk-ins Score', 'number'], ['Walk-ins Ach %', 'pct']]);
 });
 
-/* ---------- the five sheets ---------- */
+/* ---------- round 3: the sheets, their order and presence ---------- */
 
-test('the workbook has the five sheets in order; Report info is the CSV report block as Field / Value', () => {
-    const rows = [nimra(), asha()];
-    const sheets = payoutWorkbookSheets({ rows, headDefs: HEAD_DEFS_RSO, meta: META, tabLabel: 'RSO', unit: 'RSO', isRso: true });
-    assert.deepEqual(sheets.map((sheet) => sheet.name), PAYOUT_WORKBOOK_SHEET_NAMES);
-    assert.deepEqual(PAYOUT_WORKBOOK_SHEET_NAMES, ['Report info', 'Payout', 'Details', 'What you could get', 'Slab table']);
+const sheetsOf = (rows, extra = {}) => payoutWorkbookSheets({ rows, headDefs: HEAD_DEFS_RSO, meta: META, tabLabel: 'RSO', unit: 'RSO', isRso: true, ...extra });
+const staffSheetsOf = (rows, extra = {}) => payoutWorkbookSheets({ rows, headDefs: HEAD_DEFS_STAFF, meta: META, tabLabel: 'Showroom Manager', unit: 'Showroom Manager', isRso: false, ...extra });
+const sheetNamed = (sheets, name) => sheets.find((sheet) => sheet.name === name);
+const headersOf = (sheet) => sheet.columns.map((column) => column.header);
+/* A sheet's rows as { header: cell } with the blank cells left out. */
+const recordsOf = (sheet) => sheet.rows.map((cells) => Object.fromEntries(sheet.columns.map((column, index) => [column.header, cells[index]])
+    .filter(([, cell]) => cell !== null && cell !== undefined)));
+const recordOf = (sheet, name) => recordsOf(sheet).find((record) => record.Name === name);
+
+test('round 3: Report info, Payout, one sheet per head someone has, Kitty on bill, Scoring, What you could get — Details and Slab table gone; Report info names the sheets written', () => {
+    const rows = [nimra(), asha(), ravi()];
+    const sheets = sheetsOf(rows);
+    assert.deepEqual(sheets.map((sheet) => sheet.name),
+        ['Report info', 'Payout', 'Diamond', 'Antique - PJWS', 'Kitty', 'Collection', 'Kitty on bill', 'Scoring', 'What you could get']);
+    assert.equal(sheets.some((sheet) => /Details|Slab table|Special/.test(sheet.name)), false);
+    /* Report info: every CSV block line, in its order, without the '# '; then exactly the sheets written. */
     const csvMeta = payoutReportCsv({ rows, headDefs: HEAD_DEFS_RSO, meta: META }).csv.split('\n\n')[0].split('\n').map((line) => parseCsvLine(line));
     const info = sheets[0].rows;
-    /* Every CSV block line, in its order, without the '# '; then the sheet list. */
     assert.deepEqual(info.slice(0, csvMeta.length), csvMeta.map(([key, value]) => [key.replace(/^# /, ''), value]));
-    assert.deepEqual(info.at(-1), ['Sheets', 'Payout · Details · What you could get · Slab table']);
-    assert.deepEqual(payoutReportInfoRows({}, 0).map(([key]) => key), ['Report', 'Filters', 'Timezone', 'Generated at', 'Coverage', 'Rows', 'Sheets']);
+    assert.deepEqual(info.at(-1), ['Sheets', 'Payout · Diamond · Antique - PJWS · Kitty · Collection · Kitty on bill · Scoring · What you could get']);
+    assert.deepEqual(info.at(-1)[1].split(' · '), sheets.slice(1).map((sheet) => sheet.name));
+    assert.deepEqual(payoutReportInfoRows({}, 0, ['Payout']).map(([key]) => key), ['Report', 'Filters', 'Timezone', 'Generated at', 'Coverage', 'Rows', 'Sheets']);
+    /* A sheet only when someone in the download has the head: Nimra alone has no Collection and is not scored. */
+    assert.deepEqual(sheetsOf([nimra()]).map((sheet) => sheet.name),
+        ['Report info', 'Payout', 'Diamond', 'Antique - PJWS', 'Kitty', 'Kitty on bill', 'What you could get']);
+    /* A month without the Kitty on bill rule has no such sheet. */
+    const noRule = nimra();
+    delete noRule.heads.kitty_bill;
+    assert.deepEqual(sheetsOf([noRule], { csvHeadDefs: HEAD_DEFS_RSO.filter((head) => head.key !== 'kitty_bill') }).map((sheet) => sheet.name),
+        ['Report info', 'Payout', 'Diamond', 'Antique - PJWS', 'Kitty', 'What you could get']);
+    /* Staff tabs: Sale, Diamond, Antique / PJWS, Kitty, Scoring when scored, What you could get. */
+    const scoredManager = manager();
+    scoredManager.scoring = asha().scoring;
+    assert.deepEqual(staffSheetsOf([scoredManager]).map((sheet) => sheet.name),
+        ['Report info', 'Payout', 'Sale', 'Diamond', 'Antique - PJWS', 'Kitty', 'Scoring', 'What you could get']);
+    /* Every new sheet freezes its header and Emp Code / Name / Showroom; Report info, Payout and What you could get are as they were. */
+    for (const sheet of sheets) assert.equal(sheet.freezeCols, ['Report info', 'Payout', 'What you could get'].includes(sheet.name) ? undefined : 3, sheet.name);
+    for (const sheet of sheets.slice(2, -1)) assert.deepEqual(headersOf(sheet).slice(0, 3), ['Emp Code', 'Name', 'Showroom'], sheet.name);
+    /* Short headers, no long sentence in any cell of a head sheet. */
+    for (const sheet of sheets.slice(2, -1)) {
+        for (const cell of sheet.rows.flat()) assert.ok(typeof cell !== 'string' || cell.length <= 60, `${sheet.name}: "${cell}"`);
+    }
 });
 
 test('Payout sheet: the CSV columns and cell values, cell for cell, on the CSV head list (Kitty on bill dropped without the rule)', () => {
@@ -401,111 +439,24 @@ test('Payout sheet: the CSV columns and cell values, cell for cell, on the CSV h
         /* Codes stay text (0012 keeps its zeros), money is a number. */
         assert.equal(typeof sheet.rows[0][0], 'string');
         assert.equal(typeof sheet.rows[0][3], 'number');
+        assert.equal(sheet.freezeCols, undefined);
     }
     const noBill = payoutWorkbookSheets({ rows: [asha()], headDefs: HEAD_DEFS_RSO, csvHeadDefs: HEAD_DEFS_RSO.filter((head) => head.key !== 'kitty_bill'), meta: META });
     assert.equal(noBill[1].columns.some((column) => column.header === 'Kitty on bill (₹)'), false);
-    assert.equal(noBill[2].columns.length, 12);
-    /* An RSO with no showroom on record reads Unassigned, as in the CSV. */
-    const unassigned = payoutWorkbookSheets({ rows: [ravi()], headDefs: HEAD_DEFS_RSO, meta: META });
+    /* An RSO with no showroom on record reads Unassigned, as in the CSV, on every sheet. */
+    const unassigned = sheetsOf([ravi()]);
     assert.equal(unassigned[1].rows[0][2], 'Unassigned');
-    assert.equal(unassigned[2].rows[0][2], 'Unassigned');
-});
-
-/* ---------- Details ---------- */
-
-const detailsOf = (row, headDefs = HEAD_DEFS_RSO) => payoutDetailLines(row, { headDefs });
-const lineOf = (lines, head, line) => lines.find((item) => item.head === head && item.line === line);
-
-test('Details: a showroom-share head with its condition (round 2: no "If … had reached" line); Kitty carry cycles; bills; no scoring', () => {
-    const lines = detailsOf(nimra());
-    const diamond = lineOf(lines, 'Diamond', 'Pay · −1 slab');
-    assert.equal(diamond.detail, 'showroom share 7.74% (Diamond ₹72,87,216 of total sale ₹9,40,44,430) · own sale ₹5,43,017 · slab ₹1,358 @0.25%');
-    assert.deepEqual([diamond.target, diamond.achieved, diamond.ach, diamond.rate, diamond.amount], [null, 543017, 7.74, 0.25, 1357.54]);
-    const diamondLines = lines.filter((line) => line.head === 'Diamond').map((line) => [line.line, line.detail]);
-    assert.deepEqual(diamondLines.slice(1), [['Condition', '▼ Store sale was below 80% → slab down']]);
-    /* Round 2: the what-if has sheets of its own; Details keeps the panel's lines only. */
-    assert.equal(lines.some((line) => line.line === 'If met' || /had reached|reaches/.test(line.detail)), false);
-    assert.equal(lineOf(lines, 'Kitty', 'P1 · 1–10 Oct').detail,
-        'target ₹41,000 · New Value ₹1,25,000 (304.9%) · Old Cycle Premature ₹0 · PreMature ₹26,000 · Final Value ₹99,000 → slab 8.5%');
-    assert.equal(lineOf(lines, 'Kitty', 'P1 · 1–10 Oct').amount, 8415);
-    assert.deepEqual(lines.filter((line) => line.head === 'Kitty on bill').map((line) => [line.line, line.amount]),
-        [['Pay', 200], ['Bill 6851 · MMK · 3 Oct', 100], ['Bill 6902 · MMK · 12 Oct', 100]]);
-    assert.equal(lineOf(lines, 'Kitty on bill', 'Pay').detail, '2 bills with an upsell of 50% or more · Gold Plain 2 bills ₹200');
-    assert.equal(lineOf(lines, 'Kitty on bill', 'Bill 6851 · MMK · 3 Oct').detail, 'bill ₹84,930 · SLS ₹40,000 (upsell 52.9%) · Gold Plain → Gold Plain');
-    assert.deepEqual([lines.at(-2).head, lines.at(-2).line, lines.at(-2).detail], ['Scoring', 'Scoring unavailable', 'No active scoring parameters were returned for this payout.']);
-    assert.deepEqual([lines.at(-1).line, lines.at(-1).detail, lines.at(-1).amount], ['Total', 'Actual ₹36,071 · Final ₹36,071', NIMRA_TOTAL]);
-    /* With or without a what-if, the same lines. */
-    const plain = detailsOf({ ...nimra(), what_if: undefined });
-    assert.deepEqual(plain, lines);
-    assert.equal(plain.filter((line) => line.line === 'Condition').length, 3);
-});
-
-test('Details: own target with tag bonus and special, special (other), Kitty on Previous slab with its cut, collection, scoring with a manual score', () => {
-    const lines = detailsOf(asha());
-    const diamond = lineOf(lines, 'Diamond', 'Pay');
-    assert.match(diamond.detail, /^target ₹15 L · achieved ₹16\.5 L \(110%\) · slab ₹8,000 @0\.5% · tag bonus \+₹450 · special ₹1,200$/);
-    assert.deepEqual([diamond.target, diamond.achieved, diamond.ach, diamond.amount], [1500000, 1650000, 110, 9650]);
-    assert.equal(lineOf(lines, 'Special (other)', 'Pay').detail, 'special ₹600');
-    assert.equal(lineOf(lines, 'Kitty', 'Pay').detail, 'target ₹2 L · achieved ₹1.5 L (75%) · net ₹1.4 L ← paid on this · pay ₹4,200 − cut ₹300');
-    assert.equal(lineOf(lines, 'Kitty', 'P2 · 16–31 Oct').detail, 'target ₹1 L · achieved ₹50k (50%) · net ₹-20k · cut −₹500 @2.5% (P1 slab)');
-    assert.equal(lineOf(lines, 'Kitty', 'P2 · 16–31 Oct').amount, -500);
-    assert.equal(lineOf(lines, 'Collection', 'Pay').amount, 1140);
-    assert.equal(lineOf(lines, 'Scoring', 'Scoring result').detail, '76.5% · Weighted score across 2 active parameters');
-    assert.equal(lineOf(lines, 'Scoring', 'Final incentive').detail, '₹13,761 · ₹15,290 × 90%');
-    assert.match(lineOf(lines, 'Scoring', 'Mystery audit').detail, /^Rate-based · Manual number · calculated 15 · 88\.9% Below target · weight 20 · score 17\.8$/);
-    assert.match(lineOf(lines, 'Scoring', 'Walk-ins').detail, /^Count-based · Actual 120 · Target 150 · 80% Below target/);
-    /* A negative incentive is kept in full (owner 1-Oct-2026). */
-    const kept = detailsOf({ ...asha(), base_incentive: -2000, total: -2000, scoring: { ...asha().scoring, payout_rate_applied: false } });
-    assert.equal(lineOf(kept, 'Scoring', 'Payout rate').detail, '90% · Not applied to a negative incentive');
-    assert.equal(lineOf(kept, 'Scoring', 'Final incentive').detail, '₹-2,000 · ₹-2,000 kept in full');
-});
-
-test('Details: a carry month carried / cut on the last cycle / not started, showrooms worked, bills with "+ N more", stale and reconcile notes, scorecard unread', () => {
-    const lines = detailsOf(ravi());
-    assert.equal(lines[0].head, 'Showrooms');
-    assert.equal(lines[0].line, 'Worked in 2 showrooms this month');
-    assert.match(lines[0].detail, /^QA1 1–12 Oct · QA2 13–31 Oct\. Sales, Kitty, collection and scoring are added up on emp code 0300/);
-    assert.match(lineOf(lines, 'Kitty', 'P1 · 1–10 Oct').detail, /Final Value −₹6,000 → carried to P2$/);
-    assert.match(lineOf(lines, 'Kitty', 'P2 · 11–20 Oct').detail, /Old Cycle Premature −₹6,000 · PreMature ₹51,000 · Final Value −₹9,000 → cut −₹900 @10%$/);
-    const ahead = lineOf(lines, 'Kitty', 'P3 · 21–31 Oct');
-    assert.equal(ahead.detail, 'target ₹40,000 · starts 21 Oct');
-    assert.deepEqual([ahead.target, ahead.achieved, ahead.net, ahead.amount], [40000, null, null, null]);
-    /* Plain spaces in the file (the panel keeps no-break spaces inside a group). */
-    assert.equal(lines.some((line) => line.detail.includes(String.fromCharCode(160))), false);
-    const bills = lines.filter((line) => line.head === 'Kitty on bill');
-    assert.equal(bills.length, 4);
-    assert.match(bills[1].detail, /split between 2 RSOs$/);
-    assert.deepEqual([bills[3].line, bills[3].detail], ['More bills', '+ 101 more bills']);
-
-    const stale = detailsOf({ ...asha(), heads: { kitty: { ...asha().heads.kitty, periods: undefined, periods_stale: true, reconcile: { periods_net: 140000, month_net: 150000 } } } });
-    assert.deepEqual(stale.filter((line) => line.line === 'Note').map((line) => line.detail), [
-        'Period data is syncing — showing the monthly figure for now (switches to period-wise automatically on the next sync).',
-        '⚠ Period net ₹1.4 L ≠ month net ₹1.5 L — sync catch-up pending; verify before finalizing.',
-    ]);
-    const unread = detailsOf({ ...asha(), scoring: { unavailable: true }, scoring_unavailable: true, total: null });
-    assert.equal(lineOf(unread, 'Scoring', 'Scorecard could not be read').detail.startsWith('The scored payout cannot be worked out'), true);
-    assert.equal(unread.at(-1).detail, 'Actual — · Final — · Scorecard could not be read · payout on hold');
-    assert.equal(unread.at(-1).amount, null);
-});
-
-test('Details: staff heads as the panel shows them and the 80% gate note', () => {
-    const lines = detailsOf(manager(), HEAD_DEFS_STAFF);
-    assert.deepEqual(lines.filter((line) => line.line.startsWith('Pay')).map((line) => line.head), ['Sale', 'Diamond', 'Antique / PJWS', 'Kitty']);
-    assert.equal(lineOf(lines, 'Diamond', 'Condition').detail, '▼ store sale < 80%');
-    assert.equal(lines.some((line) => line.line === 'If met'), false);
-    assert.equal(lineOf(lines, 'Kitty', 'Pay').detail, 'target ₹35 L · achieved ₹29.75 L (85%) · net ₹2.71 L ← paid on this · slab ₹2,710 @1%');
-});
-
-test('the Details sheet: one row per line, a blank row between people, numbers or blanks', () => {
-    const sheet = payoutWorkbookSheets({ rows: [nimra(), asha()], headDefs: HEAD_DEFS_RSO, meta: META })[2];
-    assert.deepEqual(sheet.columns.map((column) => column.header),
-        ['Emp Code', 'Name', 'Showroom', 'Head', 'Line', 'Detail', 'Target (₹)', 'Achieved (₹)', 'Ach %', 'Net (₹)', 'Slab rate', 'Amount (₹)']);
-    const blank = sheet.rows.findIndex((row) => row.length === 0);
-    assert.equal(blank, detailsOf(nimra()).length);
-    assert.deepEqual(sheet.rows[0].slice(0, 5), ['0255', 'Nimra', 'MMK', 'Diamond', 'Pay · −1 slab']);
-    assert.deepEqual(sheet.rows[blank + 1].slice(0, 3), ['0012', 'Asha', 'QA1']);
-    /* A share head has no target: blank, never 0. */
-    assert.equal(sheet.rows[0][6], null);
+    assert.equal(sheetNamed(unassigned, 'Kitty').rows[0][2], 'Unassigned');
+    assert.equal(sheetNamed(unassigned, 'Kitty on bill').rows[0][2], 'Unassigned');
+    /* Each head sheet's head column is the Payout sheet's figure for that person. */
+    const all = sheetsOf([nimra(), asha(), ravi()]);
+    const payout = sheetNamed(all, 'Payout');
+    const payoutOf = (name, header) => payout.rows.find((cells) => cells[1] === name)[headersOf(payout).indexOf(header)];
+    for (const [sheetName, label] of [['Diamond', 'Diamond'], ['Antique - PJWS', 'Antique / PJWS'], ['Kitty', 'Kitty'], ['Collection', 'Collection']]) {
+        for (const record of recordsOf(sheetNamed(all, sheetName))) {
+            assert.equal(record[`${label} incentive (₹)`], payoutOf(record.Name, `${label} (₹)`), `${sheetName} · ${record.Name}`);
+        }
+    }
 });
 
 /* ---------- round 2: each head's slab table (owner 22-Oct-2026, 13:15, Simple English) ---------- */
@@ -612,7 +563,7 @@ test('review 22-Oct-2026: a pay after adding that today\'s conditions keep a sla
     flat.slabs.forEach((slab) => { slab.rate_type = 'flat'; slab.pay_on_value = slab.rate; });
     const sale = payoutHeadWhatIf(one(flat, ['store sale < 80%'], { down: 1, up: 0 }), 'sale', 'Sale');
     assert.equal(sale.nextLine, 'Next slab: MMK sells ₹10,00,000 more → Sale pays ₹10,000 (store sale below 80%, so 1 slab down)');
-    assert.equal(sale.rows[2].note, 'Top slab · Then pays (store sale below 80%, so 1 slab down)');
+    assert.deepEqual([sale.rows[2].marker, sale.rows[2].moved.dir, sale.rows[2].moved.at], ['(top slab)', 'down', '']);
     /* An up condition met today: the extra is paid a slab higher than the slab it reaches. */
     const upPart = ladderPart({ value: 500000, reached: 1, paid: 2, pay: 1000, slabs: [[1, 0, 0.1], [2, 80, 0.2], [3, 90, 0.3], [4, 100, 0.4]],
         perSlab: (no) => (no === 3 ? { more: 100000, pays_after: 2400 } : no === 4 ? { more: 200000, pays_after: 2800 } : {}) });
@@ -620,7 +571,7 @@ test('review 22-Oct-2026: a pay after adding that today\'s conditions keep a sla
     assert.equal(up.nextLine, 'Next slab: MMK sells ₹1,00,000 more → Sale pays ₹2,400 at 0.4% (collection reached 100%, so 1 slab up)');
     /* The top slab is clamped: ₹2,800 is 0.4% of ₹7,00,000, the slab itself, so no words. */
     assert.equal(up.rows[3].moved, null);
-    assert.equal(up.rows[3].note, 'Top slab');
+    assert.equal(up.rows[3].marker, '(top slab)');
     /* No condition note the page can read: the reason still names "a condition", never a made-up one. */
     const unread = payoutHeadWhatIf(one(flat, [], { down: 1, up: 0 }), 'sale', 'Sale');
     assert.equal(unread.nextLine, 'Next slab: MMK sells ₹10,00,000 more → Sale pays ₹10,000 (a condition not met, so 1 slab down)');
@@ -671,7 +622,6 @@ test('"You get … now" and "Next slab" in every case: an up condition, two cond
     assert.equal(up.nowLine, 'You get 0.3% now (collection reached 100%, so 1 slab up)');
     assert.equal(up.nextLine, 'You are on the top slab.');
     assert.equal(up.rows[2].marker, '← you get this now (top slab)');
-    assert.equal(up.rows[2].note, 'You get this now (top slab)');
     const two = payoutHeadWhatIf(one(ladderPart({ value: 500000, reached: 3, paid: 1, pay: 500, slabs }), {
         notes: ['store_total_sale < 80%', 'kitty_vs_store_kitty < 80%'], shift: { down: 2, up: 0 } }), 'collection', 'Collection');
     assert.equal(two.nowLine, 'You get 0.1% now (store sale below 80% and showroom Kitty below 80%, so 2 slabs down)');
@@ -748,9 +698,14 @@ test('three conditions: "If all 3 are met", and a head two of them move is marke
         ['', '← you get this now', '', '← if all conditions are met (top slab)']);
     /* Antique is moved by one condition only: that condition's words. */
     assert.equal(payoutHeadWhatIf(row, 'antique', 'Antique / PJWS').rows[2].marker, '← if store sale reaches 80%');
-    const sheet = payoutWorkbookSheets({ rows: [row], headDefs: HEAD_DEFS_RSO, meta: META })[3];
-    assert.deepEqual(sheet.columns.slice(4).map((column) => column.header), ['If store sale reaches 80% (₹)', 'If collection reaches 75% (₹)',
+    const sheets = sheetsOf([row]);
+    assert.deepEqual(sheetNamed(sheets, 'What you could get').columns.slice(4).map((column) => column.header), ['If store sale reaches 80% (₹)', 'If collection reaches 75% (₹)',
         'If showroom Kitty reaches 80% (₹)', 'If all conditions are met (₹)', 'If every head reaches its top slab (₹)']);
+    /* Round 3: each condition that moves Diamond is a column of the Diamond sheet, the Diamond incentive then; Antique only has its one. */
+    assert.deepEqual(headersOf(sheetNamed(sheets, 'Diamond')).filter((header) => header.startsWith('If ')), ['If store sale reaches 80% (₹)', 'If showroom Kitty reaches 80% (₹)']);
+    const nimraDiamond = recordOf(sheetNamed(sheets, 'Diamond'), 'Nimra');
+    assert.deepEqual([nimraDiamond['If store sale reaches 80% (₹)'], nimraDiamond['If showroom Kitty reaches 80% (₹)']], [1629, 1629]);
+    assert.deepEqual(headersOf(sheetNamed(sheets, 'Antique - PJWS')).filter((header) => header.startsWith('If ')), ['If store sale reaches 80% (₹)']);
 });
 
 test('the condition words: every metric, pooled showrooms, a store category, an up condition, a metric the page does not know', () => {
@@ -776,46 +731,71 @@ test('a month that is over shows no what-if, on the page and in the file; a fina
     assert.equal(payoutLiveWhatIf(past), null);
     assert.equal(payoutHeadWhatIf(past, 'diamond', 'Diamond'), null);
     assert.equal(payoutCouldGet(past), null);
-    const over = payoutWorkbookSheets({ rows: [past], headDefs: HEAD_DEFS_RSO, meta: META });
-    assert.deepEqual(over[3].rows, [[PAYOUT_MONTH_OVER_TEXT]]);
-    assert.deepEqual(over[4].rows, [[PAYOUT_MONTH_OVER_TEXT]]);
-    assert.equal(over[3].top, undefined);
+    const over = sheetsOf([past]);
+    assert.deepEqual(sheetNamed(over, 'What you could get').rows, [[PAYOUT_MONTH_OVER_TEXT]]);
+    assert.equal(sheetNamed(over, 'What you could get').top, undefined);
     assert.equal(PAYOUT_MONTH_OVER_TEXT, 'This month is over, so there is nothing more to reach.');
+    /* Round 3: every head sheet keeps the month's figures, has no possibility column and ONE top row saying why. */
+    for (const name of ['Diamond', 'Antique - PJWS', 'Kitty']) {
+        const sheet = sheetNamed(over, name);
+        assert.deepEqual(sheet.top, [['This month is over, so there are no possibility columns.']], name);
+        assert.equal(headersOf(sheet).some((header) => /^(At |If |Next slab|P\d next slab)/.test(header)), false, name);
+    }
+    assert.deepEqual(headersOf(sheetNamed(over, 'Diamond')).slice(-4), ['Condition', 'Slab now', 'Slab pay (₹)', 'Diamond incentive (₹)']);
+    /* The slab now comes from the head itself when there is no what-if. */
+    assert.deepEqual(sheetNamed(over, 'Diamond').rows[0].slice(-3), ['0.25%', 1358, 1358]);
+    /* Kitty on bill has no possibility, so no top row there. */
+    assert.equal(sheetNamed(over, 'Kitty on bill').top, undefined);
     /* The server sends no key for a month over: the page says the month is over. It is said first, before "finalized". */
     const snapshot = [{ ...nimra(), what_if: undefined }, { ...asha(), what_if: undefined }];
     assert.equal(payoutWhatIfMissingText({ rows: snapshot, monthOver: true, finalized: true, canViewLive: true }), PAYOUT_MONTH_OVER_TEXT);
-    assert.deepEqual(payoutWorkbookSheets({ rows: snapshot, headDefs: HEAD_DEFS_RSO, meta: META, monthOver: true })[4].rows, [[PAYOUT_MONTH_OVER_TEXT]]);
+    assert.equal(payoutPossibilityMissingText({ rows: snapshot, monthOver: true, finalized: true, canViewLive: true }), 'This month is over, so there are no possibility columns.');
+    const overSnapshot = sheetsOf(snapshot, { monthOver: true });
+    assert.deepEqual(sheetNamed(overSnapshot, 'What you could get').rows, [[PAYOUT_MONTH_OVER_TEXT]]);
+    assert.deepEqual(sheetNamed(overSnapshot, 'Collection').top, [['This month is over, so there are no possibility columns.']]);
     /* Finalized while the month runs: only an admin has "View live", so only the admin's file points there. */
-    const finalized = payoutWorkbookSheets({ rows: snapshot, headDefs: HEAD_DEFS_RSO, meta: META, finalized: true, canViewLive: true });
-    assert.deepEqual(finalized[3].rows, [['Worked out on live figures only: use View live on the page.']]);
-    assert.deepEqual(finalized[4].rows, [['Worked out on live figures only: use View live on the page.']]);
-    const notAdmin = payoutWorkbookSheets({ rows: snapshot, headDefs: HEAD_DEFS_RSO, meta: META, finalized: true, isRso: true });
-    assert.deepEqual(notAdmin[3].rows, [['Worked out on live figures only, and this month is finalized.']]);
+    const finalized = sheetsOf(snapshot, { finalized: true, canViewLive: true });
+    assert.deepEqual(sheetNamed(finalized, 'What you could get').rows, [['Worked out on live figures only: use View live on the page.']]);
+    for (const name of ['Diamond', 'Kitty', 'Scoring']) {
+        assert.deepEqual(sheetNamed(finalized, name).top, [['Possibility columns are worked out on live figures only: use View live on the page.']], name);
+    }
+    const notAdmin = sheetsOf(snapshot, { finalized: true });
+    assert.deepEqual(sheetNamed(notAdmin, 'What you could get').rows, [['Worked out on live figures only, and this month is finalized.']]);
+    assert.deepEqual(sheetNamed(notAdmin, 'Diamond').top, [['Possibility columns are worked out on live figures only, and this month is finalized.']]);
+    /* A finalized snapshot still lists every figure it has: Asha's own target, her special-tag sale, the slab now, the pay.
+       No "Slab paid on" (that is the what-if's own figure, and a snapshot has none). */
+    assert.deepEqual(recordOf(sheetNamed(notAdmin, 'Diamond'), 'Asha'), { 'Emp Code': '0012', Name: 'Asha', Showroom: 'QA1', 'Target (₹)': 1500000,
+        'Achieved (₹)': 1650000, 'Ach %': 110, 'Special tag sale (₹)': 50000, 'Slab now': '0.5%', 'Slab pay (₹)': 8000, 'Tag bonus (₹)': 450,
+        'Special tags (₹)': 1200, 'Diamond incentive (₹)': 9650 });
+    assert.equal(headersOf(sheetNamed(notAdmin, 'Diamond')).includes('Slab paid on (₹)'), false);
     assert.equal(payoutWhatIfMissingText({ rows: [{ ...asha(), what_if: undefined, scoring_unavailable: true }] }),
         'The scorecard could not be read, so nothing is worked out for this month. Refresh to try again.');
+    assert.equal(payoutPossibilityMissingText({ rows: [{ ...asha(), what_if: undefined, scoring_unavailable: true }] }),
+        'The scorecard could not be read, so no possibility is worked out. Refresh to try again.');
     assert.equal(payoutWhatIfMissingText({ rows: snapshot }), 'Not worked out for this payout. Refresh to try again.');
+    assert.equal(payoutPossibilityMissingText({ rows: snapshot }), 'Possibility columns are not worked out for this payout. Refresh to try again.');
+    assert.equal(payoutPossibilityMissingText({ rows: [nimra()] }), null);
     /* One row without its what-if beside one with: that person's line says why, and the row shows nothing new. */
     assert.equal(payoutHeadWhatIf(ravi(), 'kitty', 'Kitty'), null);
     assert.equal(payoutCouldGet(ravi()), null);
     /* Review 22-Oct-2026: plain words, no "re-checked to the paisa" or "slab-based head". */
-    const mixed = payoutWorkbookSheets({ rows: [nimra(), ravi()], headDefs: HEAD_DEFS_RSO, meta: META });
-    const noLadder = { ...nimra(), what_if: { ...nimra().what_if, heads: [] } };
-    assert.deepEqual(payoutWorkbookSheets({ rows: [noLadder], headDefs: HEAD_DEFS_RSO, meta: META, tabLabel: 'RSO' })[4].rows, [['No head on this RSO payout has slabs.']]);
-    for (const sheet of [...mixed.slice(3), ...payoutWorkbookSheets({ rows: [noLadder], headDefs: HEAD_DEFS_RSO, meta: META })]) {
-        assert.equal(sheet.rows.flat().some((cell) => /paisa|re-checked|slab-based/.test(String(cell ?? ''))), false, sheet.name);
+    const mixed = sheetsOf([nimra(), ravi()]);
+    for (const sheet of mixed.slice(2)) {
+        assert.equal([...(sheet.top || []), ...sheet.rows].flat().some((cell) => /paisa|re-checked|slab-based/.test(String(cell ?? ''))), false, sheet.name);
     }
-    assert.deepEqual(mixed[3].rows.at(-1), ['0300', 'Ravi', 'Unassigned', 'Not worked out for this person.']);
-    assert.deepEqual(mixed[4].rows.at(-1), ['0300', 'Ravi', 'Unassigned', 'Not worked out for this person.']);
+    assert.deepEqual(sheetNamed(mixed, 'What you could get').rows.at(-1), ['0300', 'Ravi', 'Unassigned', 'Not worked out for this person.']);
+    /* Round 3: a head sheet where someone's possibility is blank says so in its one top row. */
+    assert.deepEqual(sheetNamed(mixed, 'Kitty').top, [[PAYOUT_POSSIBILITY_BLANK_TEXT]]);
+    assert.equal(sheetNamed(mixed, 'Diamond').top, undefined, 'Ravi has no Diamond head, so everyone on the Diamond sheet has a what-if');
     const page = fs.readFileSync(new URL('../src/pages/targets/RsoIncentivePayout.jsx', import.meta.url), 'utf8');
     assert.match(page, /\{isAdmin && data\?\.finalized && <Button label=\{\s*live \? 'View saved' : 'View live'\}/);
     assert.match(page, /finalized: Boolean\(data\?\.finalized && !live\), canViewLive: isAdmin, monthOver: month < currentMonth\(\) \}\)/);
 });
 
-/* ---------- round 2: the two what-if sheets ---------- */
+/* ---------- round 2: "What you could get" sheet (unchanged in round 3) ---------- */
 
 test('"What you could get" sheet: the note and the as-of day on top, Now and one column per box line, one row per person, whole rupees, blanks', () => {
-    const sheet = payoutWorkbookSheets({ rows: [nimraScored(), asha()], headDefs: HEAD_DEFS_RSO, meta: META })[3];
-    assert.equal(sheet.name, 'What you could get');
+    const sheet = sheetNamed(sheetsOf([nimraScored(), asha()]), 'What you could get');
     assert.deepEqual(sheet.top, [[PAYOUT_WHAT_IF_NOTE], ['As of 22 Oct 2026']]);
     assert.equal(PAYOUT_WHAT_IF_NOTE, 'Figures use today\'s sales. Special tags and Kitty on bill are paid as shown.');
     assert.deepEqual(sheet.columns.map((column) => column.header), ['Emp Code', 'Name', 'Showroom', 'Now (₹)',
@@ -828,47 +808,407 @@ test('"What you could get" sheet: the note and the as-of day on top, Now and one
         ['0012', 'Asha', 'QA1', 13761, null, null, 14751, null, 18000, 15290, null, 18348, null, 24000],
     ]);
     assert.equal(sheet.columns.slice(3).every((column) => column.type === 'money'), true);
+    assert.equal(sheet.freezeCols, undefined);
 });
 
-test('"Slab table" sheet: every slab of each month-level head, the running Kitty cycle only, the marker words without the arrow, ₹ to add and then pays', () => {
-    const sheet = payoutWorkbookSheets({ rows: [nimraScored()], headDefs: HEAD_DEFS_RSO, meta: META })[4];
-    assert.equal(sheet.name, 'Slab table');
-    assert.deepEqual(sheet.columns.map((column) => column.header), ['Emp Code', 'Name', 'Showroom', 'Head', 'Cycle', 'Slab', 'On today\'s value (₹)', 'Note',
-        'Add more to reach (₹)', 'Then pays (₹)']);
-    assert.deepEqual(sheet.top, [[PAYOUT_WHAT_IF_NOTE], ['As of 22 Oct 2026']]);
-    assert.deepEqual(sheet.rows.map((row) => row.slice(3)), [
-        ['Diamond', null, '0.2%', 1086, null, null, null],
-        ['Diamond', null, '0.25%', 1358, 'You get this now', null, null],
-        ['Diamond', null, '0.3%', 1629, 'If store sale reaches 80%', null, null],
-        /* Review 22-Oct-2026: "Then pays" beside a slab it is not paid at says which slab and why. */
-        ['Diamond', null, '0.35%', 1901, 'Top slab · Then pays at 0.3% (store sale below 80%, so 1 slab down)', 2352475, 8686],
-        ['Antique / PJWS', null, '0.15%', 8609, null, null, null],
-        ['Antique / PJWS', null, '0.2%', 11479, 'You get this now', null, null],
-        ['Antique / PJWS', null, '0.25%', 14348, 'If store sale reaches 80%', null, null],
-        ['Antique / PJWS', null, '0.3%', 17218, 'Top slab', 1234567, 21021],
-        ['Kitty', 'P3 · 21–31 Oct', '3%', 0, 'You get this now', null, null],
-        ['Kitty', 'P3 · 21–31 Oct', '5%', 0, 'Then pays at 3% (collection below 75%, so 1 slab down)', 20500, 615],
-        ['Kitty', 'P3 · 21–31 Oct', '8.5%', 0, 'Then pays at 5% (collection below 75%, so 1 slab down)', 41000, 2050],
-        ['Kitty', 'P3 · 21–31 Oct', '10%', 0, 'Top slab · Then pays at 8.5% (collection below 75%, so 1 slab down)', 61500, 5228],
-    ]);
-    /* Special tags and Kitty on bill have no ladder (owner: "special tag jese mt krna"). */
-    assert.equal(sheet.rows.some((row) => /Special|Kitty on bill/.test(row[3])), false);
-    /* Staff: the flat Sale slabs in ₹. */
-    const staff = payoutWorkbookSheets({ rows: [manager()], headDefs: HEAD_DEFS_STAFF, meta: META })[4];
-    assert.deepEqual(staff.rows.map((row) => row.slice(3)), [
-        ['Sale', null, '₹5,000', 5000, 'You get this now', null, null],
-        ['Sale', null, '₹10,000', 10000, 'Top slab', 22955570, 10000],
-        ['Diamond', null, '0.1%', 7287, 'You get this now', null, null],
-        ['Diamond', null, '0.2%', 14574, 'If store sale reaches 80% (top slab)', null, null],
-    ]);
+/* ---------- round 3: one sheet per head, column-wise (owner 22-Oct-2026, 14:55–15:00) ---------- */
+
+test('Diamond sheet, showroom share: the showroom figures, the condition, the slab now, then every slab on today\'s sale, the condition met and the next slab', () => {
+    const sheet = sheetNamed(sheetsOf([nimra()]), 'Diamond');
+    assert.deepEqual(headersOf(sheet), ['Emp Code', 'Name', 'Showroom',
+        'Showroom Diamond sale (₹)', 'Showroom total sale (₹)', 'Showroom share %', 'Own sale (₹)',
+        'Condition', 'Slab now', 'Slab pay (₹)', 'Diamond incentive (₹)',
+        'At 0.2% (₹)', 'At 0.25% (₹)', 'At 0.3% (₹)', 'At 0.35% (₹)', 'If store sale reaches 80% (₹)', 'Next slab: sell more (₹)', 'Next slab: paid at',
+        'Next slab: you get (₹)']);
+    assert.deepEqual(sheet.rows, [['0255', 'Nimra', 'MMK', 7287216, 94044430, 7.74, 543017, 'Store sale below 80% → 1 slab down', '0.25%', 1358, 1358,
+        1086, 1358, 1629, 1901, 1629, 2352475, '0.3% (1 slab down)', 8686]]);
+    /* Numbers as numbers, % as a number with % in the header, the slab rate and the condition as words. */
+    const types = Object.fromEntries(sheet.columns.map((column) => [column.header, column.type]));
+    assert.deepEqual([types['Own sale (₹)'], types['Showroom share %'], types['Slab now'], types.Condition, types['At 0.3% (₹)']], ['money', 'pct', 'text', 'text', 'money']);
+    /* "At …" is each slab's own rate on today's sale (pay_on_value), the same figures as the page's slab table. */
+    const part = nimra().what_if.heads[0].parts[0];
+    assert.deepEqual(sheet.rows[0].slice(11, 15), part.slabs.map((slab) => Math.round(slab.pay_on_value)));
+    assert.deepEqual(payoutHeadWhatIf(nimra(), 'diamond', 'Diamond').rows.map((item) => item.amount), ['₹1,086', '₹1,358', '₹1,629', '₹1,901']);
+    /* "If store sale reaches 80%" is the Diamond incentive then: today's ₹1,357.54 plus that condition's change (₹1,357.54 →
+       ₹1,629.05; Nimra has no tag bonus or special tags). The next slab is the page's line, the rate it is paid at too:
+       review 22-Oct-2026, beside "At 0.35%" a bare ₹8,686 read as that slab's pay. */
+    assert.equal(nimra().what_if.gates[0].changes[0].to, 1629.05);
+    assert.equal(payoutHeadWhatIf(nimra(), 'diamond', 'Diamond').nextLine,
+        'Next slab: sell ₹23,52,475 more Diamond → Diamond pays ₹8,686 at 0.3% (store sale below 80%, so 1 slab down)');
+    assert.equal(sheet.top, undefined, 'everyone has a live what-if: no top row');
+    /* The owner's live October row (22-Oct-2026, 14:55): share 7.93% of Diamond ₹75,33,345 in a total sale of ₹9,49,62,207. */
+    const live = nimra();
+    Object.assign(live.heads.diamond, { share_pct: 7.93, share_actual: 7533345, share_total: 94962207 });
+    assert.deepEqual(sheetNamed(sheetsOf([live]), 'Diamond').rows[0].slice(3, 7), [7533345, 94962207, 7.93, 543017]);
+    /* Antique / PJWS: its own sheet, the same columns in its name. */
+    const antique = sheetNamed(sheetsOf([nimra()]), 'Antique - PJWS');
+    assert.deepEqual(headersOf(antique).slice(3, 11), ['Showroom Antique / PJWS sale (₹)', 'Showroom total sale (₹)', 'Showroom share %', 'Own sale (₹)',
+        'Condition', 'Slab now', 'Slab pay (₹)', 'Antique / PJWS incentive (₹)']);
+    assert.deepEqual(antique.rows[0].slice(3, 11), [27808941, 94044430, 29.57, 5739261, 'Store sale below 80% → 1 slab down', '0.2%', 11479, 11479]);
+    assert.deepEqual(antique.rows[0].slice(11), [8609, 11479, 14348, 17218, 14348, 1234567, 21021]);
 });
 
-test('nothing assumes a count: a 6-slab ladder and a Kitty month of 2 cycles render with no code change', () => {
+test('Diamond sheet, own target: Target / Achieved / Ach %, Slab pay + Tag bonus + Special tags = the head, a flat slab named by its threshold; both bases side by side', () => {
+    const sheet = sheetNamed(sheetsOf([asha()]), 'Diamond');
+    assert.deepEqual(headersOf(sheet), ['Emp Code', 'Name', 'Showroom', 'Target (₹)', 'Achieved (₹)', 'Ach %', 'Special tag sale (₹)', 'Slab paid on (₹)',
+        'Condition', 'Slab now', 'Slab pay (₹)', 'Tag bonus (₹)', 'Special tags (₹)', 'Diamond incentive (₹)',
+        'At 0.25% (₹)', 'At 0.5% (₹)', 'At ≥ 120% (₹)', 'Next slab: sell more (₹)', 'Next slab: you get (₹)']);
+    /* No condition today: blank, never a made-up word. The flat slab pays ₹2,000 on any sale. The ₹2,000 slab pays less
+       than today's 0.5%, so it is not "the next slab" (as on the page): blank, and no "paid at" column for nobody.
+       Review 22-Oct-2026: the slabs pay on the sale less the special-tag sale (₹16,50,000 − ₹50,000), so "At 0.5%" is
+       0.5% of "Slab paid on" (the page's "Your Diamond sale"), not of "Achieved". */
+    assert.deepEqual(sheet.rows, [['0012', 'Asha', 'QA1', 1500000, 1650000, 110, 50000, 1600000, null, '0.5%', 8000, 450, 1200, 9650, 4000, 8000, 2000, null, null]]);
+    const ashaDiamond = recordOf(sheet, 'Asha');
+    assert.equal(ashaDiamond['At 0.5% (₹)'], ashaDiamond['Slab paid on (₹)'] * 0.5 / 100);
+    assert.equal(ashaDiamond['Slab paid on (₹)'], ashaDiamond['Achieved (₹)'] - ashaDiamond['Special tag sale (₹)']);
+    assert.equal(payoutHeadWhatIf(asha(), 'diamond', 'Diamond').valueLine, 'Your Diamond sale: ₹16,00,000');
+    /* Slab pay + Tag bonus + Special tags = the head total, on every row of every Diamond / Antique sheet. */
+    const all = sheetsOf([nimra(), asha(), ravi()]);
+    for (const [name, label] of [['Diamond', 'Diamond'], ['Antique - PJWS', 'Antique / PJWS']]) {
+        for (const record of recordsOf(sheetNamed(all, name))) {
+            assert.equal((record['Slab pay (₹)'] ?? 0) + (record['Tag bonus (₹)'] ?? 0) + (record['Special tags (₹)'] ?? 0), record[`${label} incentive (₹)`], `${name} · ${record.Name}`);
+        }
+    }
+    /* No one with a tag bonus or a special tag: no such column. */
+    assert.equal(headersOf(sheetNamed(sheetsOf([nimra()]), 'Diamond')).some((header) => /Tag bonus|Special/.test(header)), false);
+    /* Both bases in one download (a guard: a month picks one): both groups, each person blank in the other's; two slabs at one
+       rate on different ladders are told apart by their threshold. */
+    const both = sheetNamed(all, 'Diamond');
+    assert.deepEqual(headersOf(both).slice(3, 10), ['Target (₹)', 'Achieved (₹)', 'Ach %', 'Showroom Diamond sale (₹)', 'Showroom total sale (₹)', 'Showroom share %', 'Own sale (₹)']);
+    assert.equal(recordOf(both, 'Nimra')['Target (₹)'], undefined);
+    assert.equal(recordOf(both, 'Asha')['Own sale (₹)'], undefined);
+    assert.deepEqual(headersOf(both).filter((header) => header.startsWith('At ')),
+        ['At 0.2% (₹)', 'At 0.25% from 0% (₹)', 'At 0.25% from 5% (₹)', 'At 0.3% (₹)', 'At 0.35% (₹)', 'At 0.5% (₹)', 'At ≥ 120% (₹)']);
+    assert.deepEqual([recordOf(both, 'Nimra')['At 0.25% from 5% (₹)'], recordOf(both, 'Asha')['At 0.25% from 0% (₹)']], [1358, 4000]);
+    /* Ravi has no Diamond line: left out of the sheet (the Payout sheet still lists everyone). */
+    assert.deepEqual(recordsOf(both).map((record) => record.Name), ['Nimra', 'Asha']);
+    assert.equal(sheetNamed(all, 'Payout').rows.length, 3);
+    /* Nimra sold no special tag and her slabs pay on her own sale: neither column on her own sheet. */
+    assert.equal(headersOf(sheetNamed(sheetsOf([nimra()]), 'Diamond')).some((header) => /Special tag sale|Slab paid on/.test(header)), false);
+});
+
+test('review 22-Oct-2026: "If {condition} reaches" is the head\'s incentive then — a tag bonus that moves with the slab counts, special tags stay', () => {
+    /* Asha: slab ₹8,000 + tag bonus ₹450 + special tags ₹1,200 = Diamond ₹9,650; store sale below 80% keeps her a slab down.
+       Store sale at 80% lifts the slab to ₹9,600 and the tag bonus to ₹900: Diamond then ₹9,650 + ₹1,600 + ₹450 = ₹11,700.
+       Read as the slab pay alone (₹9,600) it looked like meeting the condition LOWERED her Diamond. */
+    const row = asha();
+    Object.assign(row.heads.diamond, { gates: ['store_total_sale < 80%'], slab_down: 1 });
+    row.what_if.heads[0].shift = { down: 1, up: 0 };
+    row.what_if.gates.push({ metric: 'store_total_sale', category: null, dir: 'down', threshold_pct: 80, now_pct: 70, showrooms: ['QA1'], more: 100000,
+        changes: [{ head: 'diamond', period_no: null, from: 8000, to: 9600, slab_from: 2, slab_to: 3, rate_from: 0.5, rate_to: 0.6, bonus_from: 450, bonus_to: 900 }],
+        base_from: 15290, base_to: 17340, total_from: 13761, total_to: 15606, gain: 1845 });
+    const diamond = recordOf(sheetNamed(sheetsOf([row]), 'Diamond'), 'Asha');
+    assert.deepEqual([diamond['Diamond incentive (₹)'], diamond['If store sale reaches 80% (₹)']], [9650, 11700]);
+    assert.ok(diamond['If store sale reaches 80% (₹)'] > diamond['Diamond incentive (₹)']);
+    /* A condition the person has that does not move this head (Asha's showroom Kitty moves her Kitty only), beside someone
+       whose Diamond it moves: today's head for her, never a lower slab pay. */
+    const second = asha();
+    Object.assign(second, { emp_code: '0013', name: 'Asha 2' });
+    second.what_if.gates[0].changes = [{ head: 'diamond', period_no: null, from: 8000, to: 9600, slab_from: 2, slab_to: 3, rate_from: 0.5, rate_to: 0.6 }];
+    const both = sheetNamed(sheetsOf([asha(), second]), 'Diamond');
+    assert.deepEqual(recordsOf(both).map((record) => record['If showroom Kitty reaches 110% (₹)']), [9650, 11250]);
+    /* Staff heads have no tag bonus: the head then is the slab pay then, as before (₹7,287.22 → ₹14,574.43). */
+    assert.equal(recordOf(sheetNamed(staffSheetsOf([manager()]), 'Diamond'), 'Manager MMK')['If store sale reaches 80% (₹)'], 14574);
+});
+
+test('review 22-Oct-2026: Slab now — an RSO flat slab reads ₹, a slab the row cannot tell is left out (Collection, one-cycle Kitty) or "Not known"', () => {
+    /* An RSO head on a flat ₹2,000 slab sends slab_rate 2000 and no rate type; a month that is over has no what-if. */
+    const flat = asha();
+    delete flat.what_if;
+    Object.assign(flat.heads.diamond, { slab_rate: 2000, slab_pay: 2000, total: 3650, achievement_pct: 125, actual: 1875000 });
+    assert.equal(recordOf(sheetNamed(sheetsOf([flat], { monthOver: true }), 'Diamond'), 'Asha')['Slab now'], '₹2,000');
+    /* The showroom-share head (slab_no sent) the same; a % slab is still a %. */
+    const shareFlat = nimra();
+    delete shareFlat.what_if;
+    Object.assign(shareFlat.heads.diamond, { slab_rate: 1500, slab_pay: 1500, total: 1500 });
+    assert.equal(recordOf(sheetNamed(sheetsOf([shareFlat], { monthOver: true }), 'Diamond'), 'Nimra')['Slab now'], '₹1,500');
+    assert.equal(recordOf(sheetNamed(sheetsOf([{ ...nimra(), what_if: undefined }], { monthOver: true }), 'Diamond'), 'Nimra')['Slab now'], '0.25%');
+    /* A sale of ₹100 at 3% pays ₹3, the same as a flat ₹3 slab: the two cannot be told apart, so the slab is not guessed. */
+    const tiny = asha();
+    delete tiny.what_if;
+    Object.assign(tiny.heads.diamond, { actual: 100, special_sale: 0, slab_rate: 3, slab_pay: 3, tag_bonus_pay: 0, special_pay: 0, total: 3 });
+    const tinySheet = sheetNamed(sheetsOf([tiny], { monthOver: true }), 'Diamond');
+    assert.equal(headersOf(tinySheet).includes('Slab now'), false, 'nobody\'s slab known: no column');
+    /* The engine's Collection head and one-cycle Kitty head carry no slab: in a finalized month (no what-if) their slab is not
+       known, so the column is left out, never a blank that reads "no slab" beside ₹1,140. */
+    const mansi = { rso_key: 'PRA:0412', emp_code: '0412', name: 'Mansi', branch_code: 'PRA', branch_id: 7,
+        heads: {
+            kitty: { target: 132000, actual: 40000, net_value: 32000, achievement_pct: 30.3, slab_down: 0, gates: [], pay: 960, negative_cut: 0, total: 960 },
+            collection: { target: 400000, actual: 380000, achievement_pct: 95, pay: 1140, total: 1140 },
+        }, base_incentive: 2100, total: 2100, scoring: { skipped: true } };
+    const finalized = sheetsOf([mansi], { finalized: true });
+    assert.deepEqual(headersOf(sheetNamed(finalized, 'Collection')), ['Emp Code', 'Name', 'Showroom', 'Target (₹)', 'Collected (₹)', 'Ach %', 'Collection incentive (₹)']);
+    assert.deepEqual(headersOf(sheetNamed(finalized, 'Kitty')), ['Emp Code', 'Name', 'Showroom', 'Month target (₹)', 'New Value (₹)', 'Ach %', 'Net (₹)', 'Condition',
+        'Kitty pay (₹)', 'Kitty incentive (₹)']);
+    /* Beside someone whose slab is known (a live what-if), the one who cannot tell reads "Not known", never blank. */
+    const live = { ...mansi, emp_code: '0413', name: 'Mansi live', what_if: { as_of: '2026-10-22', running: true, gates: [], combined: [], score: null,
+        heads: [{ head: 'collection', basis: 'collection', measure: 'target', value_kind: 'collection', shift: { down: 0, up: 0 },
+            parts: [ladderPart({ value: 380000, reached: 2, paid: 2, pay: 1140, slabs: [[1, 0, 0.2], [2, 90, 0.3], [3, 100, 0.4]] })] }] } };
+    const mixed = sheetNamed(sheetsOf([live, mansi]), 'Collection');
+    assert.deepEqual(recordsOf(mixed).map((record) => record['Slab now']), ['0.3%', 'Not known']);
+    assert.deepEqual(mixed.top, [[PAYOUT_POSSIBILITY_BLANK_TEXT]]);
+});
+
+test('review 22-Oct-2026: the parts add up to the head on the sheet — whole rupees when they do, the paise when whole rupees would miss by one', () => {
+    /* ₹8,000.50 + ₹450.50 + ₹1,200 = ₹9,651: rounded one by one 8,001 + 451 + 1,200 = 9,652, so that person keeps the paise. */
+    const row = asha();
+    delete row.what_if;
+    Object.assign(row.heads.diamond, { slab_pay: 8000.5, tag_bonus_pay: 450.5, special_pay: 1200, total: 9651 });
+    const paise = recordOf(sheetNamed(sheetsOf([row]), 'Diamond'), 'Asha');
+    assert.deepEqual([paise['Slab pay (₹)'], paise['Tag bonus (₹)'], paise['Special tags (₹)'], paise['Diamond incentive (₹)']], [8000.5, 450.5, 1200, 9651]);
+    assert.equal(paise['Slab pay (₹)'] + paise['Tag bonus (₹)'] + paise['Special tags (₹)'], paise['Diamond incentive (₹)']);
+    /* Parts that add up in whole rupees stay whole, paise or not (₹1,357.54 → 1,358 = the head 1,358). */
+    const whole = recordOf(sheetNamed(sheetsOf([nimra()]), 'Diamond'), 'Nimra');
+    assert.deepEqual([whole['Slab pay (₹)'], whole['Diamond incentive (₹)']], [1358, 1358]);
+    /* Kitty pay ₹960.60 − cut ₹100.40 = ₹860.20 (the Payout sheet's 860): 961 − 100 would read 861, so the paise stay. */
+    const kitty = { rso_key: 'PRA:0412', emp_code: '0412', name: 'Mansi', branch_code: 'PRA', branch_id: 7,
+        heads: { kitty: { target: 132000, actual: 40000, net_value: 32020, achievement_pct: 30.3, slab_down: 0, gates: [], pay: 960.6, negative_cut: 100.4, total: 860.2 } },
+        base_incentive: 860.2, total: 860.2, scoring: { skipped: true } };
+    const k = recordOf(sheetNamed(sheetsOf([kitty]), 'Kitty'), 'Mansi');
+    assert.deepEqual([k['Kitty pay (₹)'], k['Cut (₹)'], k['Kitty incentive (₹)']], [960.6, -100.4, 860]);
+    assert.equal(Math.round(k['Kitty pay (₹)'] + k['Cut (₹)']), k['Kitty incentive (₹)']);
+    assert.equal(sheetNamed(sheetsOf([kitty]), 'Payout').rows[0].at(-1), 860, 'the head column is still the Payout sheet\'s figure');
+    /* Each cycle's Pays add up to the Kitty incentive too: ₹8,415.40 + ₹14,620.40 = ₹23,035.80 → 23,036; whole 8,415 + 14,620 would miss. */
+    const cycles = nimra();
+    Object.assign(cycles.heads.kitty.periods[0], { pay: 8415.4, total: 8415.4 });
+    Object.assign(cycles.heads.kitty.periods[1], { pay: 14620.4, total: 14620.4 });
+    Object.assign(cycles.heads.kitty, { pay: 23035.8, total: 23035.8 });
+    const c = recordOf(sheetNamed(sheetsOf([cycles]), 'Kitty'), 'Nimra');
+    assert.deepEqual([c['P1 Pays (₹)'], c['P2 Pays (₹)'], c['P3 Pays (₹)'], c['Kitty incentive (₹)']], [8415.4, 14620.4, 0, 23036]);
+    /* The writer shows a figure with paise as paise, a whole one whole (#,##0.00 / #,##0). */
+    assert.equal(Number.isInteger(c['P3 Pays (₹)']), true);
+});
+
+test('review 22-Oct-2026: the Kitty warnings the page shows (period data syncing, period net ≠ month net) are a Note on the Kitty sheet', () => {
+    const stale = nimra();
+    delete stale.what_if;
+    stale.heads.kitty = { target: 123000, actual: 300000, net_value: 271000, achievement_pct: 243.9, slab_down: 0, gates: [], pay: 8130, negative_cut: 0, total: 8130,
+        periods_stale: true };
+    const off = nimra();
+    off.heads.kitty.reconcile = { periods_net: 271000, month_net: 268500 };
+    const sheet = sheetNamed(sheetsOf([stale, off, ravi()]), 'Kitty');
+    assert.equal(headersOf(sheet)[headersOf(sheet).indexOf('Condition') + 1], 'Note');
+    assert.deepEqual(recordsOf(sheet).map((record) => record.Note), [
+        'Period data syncing: monthly figure for now',
+        'Period net ₹2,71,000 ≠ month net ₹2,68,500: check before finalizing',
+        undefined,
+    ]);
+    /* Nobody has one: no Note column. */
+    assert.equal(headersOf(sheetNamed(sheetsOf([nimra()]), 'Kitty')).includes('Note'), false);
+});
+
+test('Kitty sheet, a carry month of 3 cycles: P1/P2/P3 groups, the Kitty incentive, the condition met on the whole head, the running cycle\'s next slab only', () => {
+    const sheet = sheetNamed(sheetsOf([nimra()]), 'Kitty');
+    const group = (P) => [`${P} Target (₹)`, `${P} New Value (₹)`, `${P} Ach %`, `${P} PreMature (₹)`, `${P} Old Cycle Premature (₹)`, `${P} Final Value (₹)`,
+        `${P} Slab`, `${P} Pays (₹)`];
+    assert.deepEqual(headersOf(sheet), ['Emp Code', 'Name', 'Showroom', 'Month target (₹)', 'New Value (₹)', 'Ach %', 'Net (₹)', 'Condition',
+        ...group('P1'), ...group('P2'), ...group('P3'),
+        'Kitty incentive (₹)', 'If collection reaches 75% (₹)', 'P3 next slab: add Kitty (₹)', 'P3 next slab: paid at', 'P3 next slab: you get (₹)']);
+    assert.deepEqual(sheet.rows, [['0255', 'Nimra', 'MMK', 123000, 300000, 243.9, 271000, 'Collection below 75% → 1 slab down',
+        41000, 125000, 304.9, 26000, 0, 99000, '8.5%', 8415,
+        41000, 175000, 426.8, 3000, 0, 172000, '8.5%', 14620,
+        41000, 0, 0, 0, 0, 0, '3%', 0,
+        23035, 27100, 20500, '3% (1 slab down)', 615]]);
+    /* The cycles add up to the head; the condition met is today's Kitty plus P1's and P2's change (₹8,415 → ₹9,900, ₹14,620 → ₹17,200):
+       a month-level condition moves every cycle of the month (round 2's money-truth rule), the over ones too. */
+    assert.equal(8415 + 14620 + 0, 23035);
+    assert.equal(23035 + (9900 - 8415) + (17200 - 14620), 27100);
+    /* The running cycle's next slab is the page's running-cycle table, first row with a "then": add ₹20,500 → P3 pays ₹615.
+       P1 and P2 are over: no next slab for them (owner 13:35, "agar cycle nikl gya to usko mt cherdo"). */
+    const running = payoutHeadWhatIf(nimra(), 'kitty', 'Kitty');
+    assert.deepEqual([running.running.rows[1].add, running.running.rows[1].then], ['₹20,500', '₹615']);
+    /* … paid at 3%, a slab down while collection is below 75%, as the page's line under the table says. */
+    assert.equal(running.lines[0], 'Collection is below 75%, so P3 pays 1 slab down.');
+    assert.equal(headersOf(sheet).some((header) => /^P[12] next slab/.test(header)), false);
+});
+
+test('Kitty sheet without a what-if: carried, cut on the last cycle and not started in words, the cut a minus, blanks for a cycle not started, the top row says why', () => {
+    const sheet = sheetNamed(sheetsOf([nimra(), ravi()]), 'Kitty');
+    assert.deepEqual(sheet.top, [[PAYOUT_POSSIBILITY_BLANK_TEXT]]);
+    assert.deepEqual(sheet.rows[1], ['0300', 'Ravi', 'Unassigned', 120000, 60000, 50, -15000, null,
+        40000, 12000, 30, 18000, 0, -6000, 'Carried to P2', 0,
+        40000, 48000, 120, 51000, -6000, -9000, 'Cut 10%', -900,
+        40000, null, null, null, null, null, 'Starts 21 Oct', null,
+        -900, null, null, null, null]);
+    /* Nobody in the download has a what-if (and the month is not over): no possibility column, and the one top row. */
+    const alone = sheetNamed(sheetsOf([ravi()]), 'Kitty');
+    assert.deepEqual(alone.top, [['Possibility columns are not worked out for this payout. Refresh to try again.']]);
+    assert.equal(headersOf(alone).at(-1), 'Kitty incentive (₹)');
+    /* A last cycle whose negative is not cut (Deduct % of 0, or a snapshot before the cut) is "Not carried (month ends)". */
+    const uncut = ravi();
+    Object.assign(uncut.heads.kitty.periods[1], { negative_cut: 0, total: 0 });
+    uncut.heads.kitty.periods = uncut.heads.kitty.periods.slice(0, 2);
+    assert.equal(recordOf(sheetNamed(sheetsOf([uncut]), 'Kitty'), 'Ravi')['P2 Slab'], 'Not carried (month ends)');
+});
+
+test('Kitty sheet, one cycle (K = 1) with a cut, and a Previous-slab month of cycles: the cut in its own column, Net in place of Final Value', () => {
+    /* Mansi-like (the owner's October file: "target ₹1.32 L · achieved ₹40k (30.3%) · net … · pay ₹960 − cut ₹100"). */
+    const mansi = () => ({
+        rso_key: 'PRA:0412', emp_code: '0412', name: 'Mansi sharma', branch_code: 'PRA', branch_id: 7,
+        heads: { kitty: { target: 132000, actual: 40000, net_value: 32000, achievement_pct: 30.3, slab_down: 0, gates: [], pay: 960, negative_cut: 100, total: 860 } },
+        base_incentive: 860, total: 860, scoring: { skipped: true },
+        what_if: { as_of: '2026-10-22', running: true, gates: [], combined: [], score: null,
+            heads: [{ head: 'kitty', basis: 'kitty_month', measure: 'target', value_kind: 'kitty_net', shift: { down: 0, up: 0 },
+                parts: [ladderPart({ value: 32000, reached: 1, paid: 1, pay: 960, slabs: KITTY_SLABS,
+                    perSlab: (no) => (no > 1 ? { more: [0, 0, 26000, 92000, 158000][no], pays_after: [0, 0, 2900, 10540, 19000][no] } : {}) })] }] },
+    });
+    const sheet = sheetNamed(sheetsOf([mansi()]), 'Kitty');
+    assert.deepEqual(headersOf(sheet), ['Emp Code', 'Name', 'Showroom', 'Month target (₹)', 'New Value (₹)', 'Ach %', 'Net (₹)', 'Condition',
+        'Slab now', 'Kitty pay (₹)', 'Cut (₹)', 'Kitty incentive (₹)', 'At 3% (₹)', 'At 5% (₹)', 'At 8.5% (₹)', 'At 10% (₹)',
+        'Next slab: add Kitty (₹)', 'Next slab: paid at', 'Next slab: you get (₹)']);
+    /* The next slab is paid at its own 5% (nothing keeps it down): the column names it. */
+    assert.deepEqual(sheet.rows, [['0412', 'Mansi sharma', 'PRA', 132000, 40000, 30.3, 32000, null, '3%', 960, -100, 860, 960, 1600, 2720, 3200, 26000, '5%', 2900]]);
+    /* Kitty pay + Cut = Kitty incentive: the cut is never lost. */
+    assert.equal(960 + -100, 860);
+    /* Nobody cut: no Cut column. */
+    const noCut = mansi();
+    Object.assign(noCut.heads.kitty, { negative_cut: 0, total: 960 });
+    assert.equal(headersOf(sheetNamed(sheetsOf([noCut]), 'Kitty')).includes('Cut (₹)'), false);
+    /* Asha: Previous slab, two cycles, P2 negative and cut at P1's slab; no PreMature / Old Cycle Premature / Final Value on such a month. */
+    const asha2 = sheetNamed(sheetsOf([asha()]), 'Kitty');
+    assert.deepEqual(headersOf(asha2), ['Emp Code', 'Name', 'Showroom', 'Month target (₹)', 'New Value (₹)', 'Ach %', 'Net (₹)', 'Condition',
+        'P1 Target (₹)', 'P1 New Value (₹)', 'P1 Ach %', 'P1 Net (₹)', 'P1 Slab', 'P1 Pays (₹)',
+        'P2 Target (₹)', 'P2 New Value (₹)', 'P2 Ach %', 'P2 Net (₹)', 'P2 Slab', 'P2 Pays (₹)',
+        'Kitty incentive (₹)', 'If showroom Kitty reaches 110% (₹)']);
+    assert.deepEqual(asha2.rows[0].slice(3), [200000, 150000, 75, 140000, null, 100000, 100000, 100, 110000, '4%', 4400,
+        100000, 50000, 50, -20000, 'Cut 2.5% (P1 slab)', -500, 3900, 5000]);
+    /* One cycle and cycles in one download (a guard): both groups. */
+    const mixed = headersOf(sheetNamed(sheetsOf([mansi(), nimra()]), 'Kitty'));
+    for (const header of ['Kitty pay (₹)', 'Cut (₹)', 'P3 Slab', 'At 10% (₹)', 'If collection reaches 75% (₹)', 'Next slab: add Kitty (₹)', 'P3 next slab: you get (₹)']) {
+        assert.ok(mixed.includes(header), header);
+    }
+});
+
+test('Collection sheet: Target / Collected / Ach %, the slab now, then every slab, the next slab "collect more"', () => {
+    const plain = sheetNamed(sheetsOf([asha()]), 'Collection');
+    assert.deepEqual(headersOf(plain), ['Emp Code', 'Name', 'Showroom', 'Target (₹)', 'Collected (₹)', 'Ach %', 'Slab now', 'Collection incentive (₹)']);
+    assert.deepEqual(plain.rows, [['0012', 'Asha', 'QA1', 400000, 380000, 95, '0.3%', 1140]]);
+    const row = asha();
+    row.what_if.heads.push({ head: 'collection', basis: 'collection', measure: 'target', value_kind: 'collection', shift: { down: 0, up: 0 },
+        parts: [ladderPart({ value: 380000, reached: 2, paid: 2, pay: 1140, slabs: [[1, 0, 0.2], [2, 90, 0.3], [3, 100, 0.4]],
+            perSlab: (no) => (no === 3 ? { more: 20000, pays_after: 1600 } : {}) })] });
+    row.heads.collection.gates = ['store_total_sale < 70%'];
+    row.heads.collection.slab_down = 1;
+    const sheet = sheetNamed(sheetsOf([row]), 'Collection');
+    assert.deepEqual(headersOf(sheet), ['Emp Code', 'Name', 'Showroom', 'Target (₹)', 'Collected (₹)', 'Ach %', 'Condition', 'Slab now', 'Collection incentive (₹)',
+        'At 0.2% (₹)', 'At 0.3% (₹)', 'At 0.4% (₹)', 'Next slab: collect more (₹)', 'Next slab: paid at', 'Next slab: you get (₹)']);
+    assert.deepEqual(sheet.rows, [['0012', 'Asha', 'QA1', 400000, 380000, 95, 'Store sale below 70% → 1 slab down', '0.3%', 1140, 760, 1140, 1520, 20000, '0.4%', 1600]]);
+});
+
+test('Kitty on bill sheet: one row per bill, the month\'s measure columns, paid as, RSOs on bill, your share with its paise, "+ N more bills"', () => {
+    const sheet = sheetNamed(sheetsOf([nimra(), ravi()]), 'Kitty on bill');
+    assert.deepEqual(headersOf(sheet), ['Emp Code', 'Name', 'Showroom', 'Bill no', 'Bill showroom', 'Date', 'Bill (₹)', 'SLS (₹)', 'Upsell %',
+        'Kitty (₹)', 'Kitty share %', 'Paid as', 'RSOs on bill', 'Your share (₹)']);
+    assert.deepEqual(sheet.rows, [
+        ['0255', 'Nimra', 'MMK', '6851', 'MMK', '3 Oct 2026', 84930, 40000, 52.9, null, null, 'Gold Plain', 1, 100],
+        ['0255', 'Nimra', 'MMK', '6902', 'MMK', '12 Oct 2026', 50000, 20000, 60, null, null, 'Gold Plain', 1, 100],
+        ['0300', 'Ravi', 'Unassigned', '1', 'QA2', '2 Oct 2026', 1000, null, null, 150, 15, 'Diamond', 2, 50],
+        ['0300', 'Ravi', 'Unassigned', '2', 'QA2', '2 Oct 2026', 1000, null, null, 150, 15, 'Diamond', 1, 100],
+        ['0300', 'Ravi', 'Unassigned', '+ 101 more bills', null, null, null, null, null, null, null, null, null, null],
+    ]);
+    assert.equal(sheet.top, undefined);
+    /* A share split three ways keeps its paise (₹8.33), as on the page; a month by "times": SLS and Times; on MRP: "MRP (₹)". */
+    const row = nimra();
+    Object.assign(row.heads.kitty_bill, { min_multiple: 2, bills: 1, counts: { antique: 1 }, pay: { antique: 8.33 }, total: 8.33 });
+    delete row.heads.kitty_bill.min_upsell_pct;
+    row.heads.kitty_bill.list = [{ invno: '7001', showroom: 'MMK', date: '2026-10-09', bill_value: 90000, sls_amount: 40000, multiple: 2.25,
+        mix: 'antique', paid_as: 'antique', rate: 25, amount: 8.33, rsos: 3 }];
+    const times = sheetNamed(sheetsOf([row]), 'Kitty on bill');
+    assert.deepEqual(headersOf(times).slice(6, 9), ['Bill (₹)', 'SLS (₹)', 'Times']);
+    assert.deepEqual(times.rows, [['0255', 'Nimra', 'MMK', '7001', 'MMK', '9 Oct 2026', 90000, 40000, 2.25, 'Antique', 3, 8.33]]);
+    const mrp = ravi();
+    mrp.heads.kitty_bill.base = 'mrp_with_tax';
+    assert.equal(headersOf(sheetNamed(sheetsOf([mrp]), 'Kitty on bill'))[6], 'MRP (₹)');
+    /* The rule is on but no bill qualified: the sheet is there with one top row. */
+    const none = nimra();
+    Object.assign(none.heads.kitty_bill, { bills: 0, list: [], counts: {}, pay: {}, total: 0 });
+    assert.deepEqual(sheetNamed(sheetsOf([none]), 'Kitty on bill').top, [['No bill qualified this month.']]);
+    assert.deepEqual(sheetNamed(sheetsOf([none]), 'Kitty on bill').rows, []);
+});
+
+test('Scoring sheet: score, payout %, base and final, each parameter in its own unit with a manual score marked, then the incentive at each tier above today', () => {
+    const sheet = sheetNamed(sheetsOf([asha()]), 'Scoring');
+    assert.deepEqual(headersOf(sheet), ['Emp Code', 'Name', 'Showroom', 'Score %', 'Payout %', 'Base incentive (₹)', 'Final incentive (₹)',
+        'Mystery audit actual %', 'Mystery audit target %', 'Mystery audit ach %', 'Mystery audit weight', 'Mystery audit score', 'Mystery audit set by admin',
+        'Walk-ins actual', 'Walk-ins target', 'Walk-ins ach %', 'Walk-ins weight', 'Walk-ins score',
+        'If score reaches 90.1% (payout 100%) (₹)', 'If score reaches 101% (payout 120%) (₹)']);
+    assert.deepEqual(sheet.rows, [['0012', 'Asha', 'QA1', 76.5, 90, 15290, 13761, 80, 90, 88.9, 20, 17.8, 'Yes', 120, 150, 80, 10, 8, 15290, 18348]]);
+    /* The tiers are "What you could get"'s figures. */
+    const box = payoutCouldGet(asha()).lines.filter((line) => line.label.startsWith('If score'));
+    assert.deepEqual(box.map((line) => line.total), [15290, 18348]);
+    /* Two people: the tiers above each one's today, in tier order, blank where a tier is not above that person's. */
+    const two = sheetNamed(sheetsOf([nimraScored(), asha()]), 'Scoring');
+    assert.deepEqual(headersOf(two).filter((header) => header.startsWith('If score')), ['If score reaches 90.1% (payout 100%) (₹)', 'If score reaches 101% (payout 110%) (₹)',
+        'If score reaches 101% (payout 120%) (₹)', 'If score reaches 125% (payout 120%) (₹)']);
+    assert.deepEqual(two.rows.map((cells) => cells.slice(-4)), [[null, 39678, null, 43285], [15290, null, 18348, null]]);
+    /* A rupee parameter: actual and target in ₹ (target = base × target %, as the panel shows it). */
+    const rupee = asha();
+    rupee.scoring.params.push({ param_key: 'avg_bill', label: 'Avg bill', section: 1, source: 'auto', actual: 45210.4, target_pct: 110, base: 40000, ach_pct: 102.8, weightage: 10, score: 10 });
+    const rupeeRecord = recordOf(sheetNamed(sheetsOf([rupee]), 'Scoring'), 'Asha');
+    assert.deepEqual([rupeeRecord['Avg bill actual (₹)'], rupeeRecord['Avg bill target (₹)'], rupeeRecord['Avg bill ach %']], [45210, 44000, 102.8]);
+    /* No manual score anywhere: no "set by admin" column. */
+    const auto = asha();
+    auto.scoring.params[0].manual_score = false;
+    assert.equal(headersOf(sheetNamed(sheetsOf([auto]), 'Scoring')).some((header) => header.endsWith('set by admin')), false);
+    /* "Scorecard could not be read": the sheet holds the one top row saying so, and no figures. */
+    const unread = sheetNamed(sheetsOf([{ ...asha(), scoring: { unavailable: true }, scoring_unavailable: true, total: null, what_if: undefined }]), 'Scoring');
+    assert.deepEqual(unread.top, [['Scorecard could not be read, so the payout is on hold. Refresh to try again.']]);
+    assert.deepEqual(unread.rows, []);
+});
+
+test('staff tabs: Sale on flat slabs named by threshold, Diamond / Antique by the store\'s share with the 80% condition, Kitty on the store\'s net', () => {
+    const sheets = staffSheetsOf([manager()]);
+    const sale = sheetNamed(sheets, 'Sale');
+    assert.deepEqual(headersOf(sale), ['Emp Code', 'Name', 'Showroom', 'Store target (₹)', 'Store sale (₹)', 'Ach %', 'Slab now', 'Sale incentive (₹)',
+        'At ≥ 0% (₹)', 'At ≥ 90% (₹)', 'Next slab: store sells more (₹)', 'Next slab: paid at', 'Next slab: you get (₹)']);
+    assert.deepEqual(sale.rows, [['SM1', 'Manager MMK', 'MMK', 130000000, 94044430, 72.1, '₹5,000', 5000, 5000, 10000, 22955570, '₹10,000', 10000]]);
+    const diamond = sheetNamed(sheets, 'Diamond');
+    assert.deepEqual(headersOf(diamond), ['Emp Code', 'Name', 'Showroom', 'Store total sale (₹)', 'Store Diamond sale (₹)', 'Diamond share %', 'Condition', 'Slab now',
+        'Diamond incentive (₹)', 'At 0.1% (₹)', 'At 0.2% (₹)', 'If store sale reaches 80% (₹)', 'Next slab: store sells more Diamond (₹)', 'Next slab: you get (₹)']);
+    assert.deepEqual(diamond.rows, [['SM1', 'Manager MMK', 'MMK', 94044430, 7287216, 7.7, 'Store sale below 80% → 1 slab down', '0.1%', 7287, 7287, 14574, 14574, null, null]]);
+    /* A head the server sent no ladder for: the figures, no possibility columns. */
+    assert.deepEqual(headersOf(sheetNamed(sheets, 'Antique - PJWS')), ['Emp Code', 'Name', 'Showroom', 'Store total sale (₹)', 'Store Antique / PJWS sale (₹)',
+        'Antique / PJWS share %', 'Condition', 'Slab now', 'Antique / PJWS incentive (₹)']);
+    assert.deepEqual(sheetNamed(sheets, 'Antique - PJWS').rows[0].slice(3), [94044430, 27808941, 29.6, null, '0.05%', 13904]);
+    assert.deepEqual(headersOf(sheetNamed(sheets, 'Kitty')), ['Emp Code', 'Name', 'Showroom', 'Store target (₹)', 'New Value (₹)', 'Ach %', 'Net (₹)', 'Slab now', 'Kitty incentive (₹)']);
+    assert.deepEqual(sheetNamed(sheets, 'Kitty').rows[0].slice(3), [3500000, 2975000, 85, 271000, '1%', 2710]);
+    /* The staff Kitty on the store's net with a ladder: "store adds Kitty". */
+    const row = manager();
+    row.what_if.heads.push({ head: 'kitty', basis: 'store_target', measure: 'target', value_kind: 'store_kitty_net', shift: { down: 0, up: 0 },
+        parts: [ladderPart({ value: 271000, reached: 1, paid: 1, pay: 2710, slabs: [[1, 0, 1], [2, 100, 2]], perSlab: (no) => (no === 2 ? { more: 525000, pays_after: 6920 } : {}) })] });
+    assert.deepEqual(headersOf(sheetNamed(staffSheetsOf([row]), 'Kitty')).slice(-4), ['At 1% (₹)', 'At 2% (₹)', 'Next slab: store adds Kitty (₹)', 'Next slab: you get (₹)']);
+    /* No what-if (a month over): a flat slab now is still read from the head (its pay is its rate). */
+    const past = { ...manager(), what_if: undefined };
+    const pastSale = sheetNamed(staffSheetsOf([past], { monthOver: true }), 'Sale');
+    assert.deepEqual(pastSale.rows, [['SM1', 'Manager MMK', 'MMK', 130000000, 94044430, 72.1, '₹5,000', 5000]]);
+    assert.deepEqual(pastSale.top, [['This month is over, so there are no possibility columns.']]);
+});
+
+test('the Condition words: below / reached with the slabs moved, two on one side named together, pooled showrooms, the staff note, a note it cannot read', () => {
+    assert.equal(payoutConditionText({ gates: ['store_total_sale < 80%'], slab_down: 1 }, 'diamond'), 'Store sale below 80% → 1 slab down');
+    assert.equal(payoutConditionText({ gates: ['collection ≥ 100% ↑1'], slab_up: 1 }, 'kitty'), 'Collection reached 100% → 1 slab up');
+    assert.equal(payoutConditionText({ gates: ['collection ≥ 100% ↑2'] }, 'kitty'), 'Collection reached 100% → 2 slabs up');
+    assert.equal(payoutConditionText({ gates: ['store_total_sale < 80%', 'kitty_vs_store_kitty < 75%'], slab_down: 1 }, 'diamond'),
+        'Store sale below 80% · Showroom Kitty below 75% → 1 slab down');
+    assert.equal(payoutConditionText({ gates: ['store_total_sale < 80%', 'collection ≥ 110% ↑1'], slab_down: 2, slab_up: 1 }, 'antique'),
+        'Store sale below 80% → 2 slabs down · Collection reached 110% → 1 slab up');
+    assert.equal(payoutConditionText({ gates: ['store_category_sale < 60%'], slab_down: 1 }, 'antique'), 'Store Antique sale below 60% → 1 slab down');
+    assert.equal(payoutConditionText({ gates: ['kitty_vs_store_kitty < 80%'], slab_down: 1 }, 'kitty', [{ code: 'QA1' }, { code: 'QA2' }]),
+        'Showroom Kitty (QA1 + QA2) below 80% → 1 slab down');
+    assert.equal(payoutConditionText({ gates: ['store sale < 80%'], slab_down: 1 }, 'diamond'), 'Store sale below 80% → 1 slab down');
+    assert.equal(payoutConditionText({ gates: ['store_gold_sale < 60%'], slab_down: 1 }, 'diamond'), 'Store gold sale below 60% → 1 slab down');
+    assert.equal(payoutConditionText({ gates: ['something new'] }, 'diamond'), 'something new');
+    assert.equal(payoutConditionText({ gates: [] }, 'diamond'), '');
+    assert.equal(payoutConditionText(undefined, 'diamond'), '');
+});
+
+test('nothing assumes a count: a 6-slab ladder, a Kitty month of 2 cycles and a head this page does not know render with no code change', () => {
     const row = nimra();
     const six = [[1, 0, 0.1], [2, 3, 0.15], [3, 5, 0.2], [4, 7, 0.25], [5, 9, 0.3], [6, 11, 0.4]];
     row.what_if.heads[0].parts = [ladderPart({ value: 543017, reached: 4, paid: 3, pay: 1086.03, slabs: six,
         perSlab: (no) => (no > 4 ? { more: [0, 0, 0, 0, 0, 900000, 2000000][no], pays_after: [0, 0, 0, 0, 0, 4329.05, 10172.07][no] } : {}) })];
     row.what_if.gates[0].changes[0] = { head: 'diamond', period_no: null, from: 1086.03, to: 1357.54, slab_from: 3, slab_to: 4, rate_from: 0.2, rate_to: 0.25 };
+    Object.assign(row.heads.diamond, { slab_no: 3, slab_rate: 0.2, slab_pay: 1086.03, total: 1086.03 });
     const diamond = payoutHeadWhatIf(row, 'diamond', 'Diamond');
     assert.deepEqual(tableOf(diamond), [
         ['0.1%', '₹543', ''], ['0.15%', '₹815', ''], ['0.2%', '₹1,086', '← you get this now'], ['0.25%', '₹1,358', '← if store sale reaches 80%'],
@@ -892,16 +1232,31 @@ test('nothing assumes a count: a 6-slab ladder and a Kitty month of 2 cycles ren
     ]);
     assert.deepEqual(kitty.lines, ['P1 is over, so more Kitty does not change it.', 'If collection reaches 75%, P1 also goes up.']);
     assert.equal(payoutCouldGet(row).lines[1].sub, 'You need ₹75,000 more collection. P1 also goes up: collection is checked on the whole month.');
-    const sheet = payoutWorkbookSheets({ rows: [row], headDefs: HEAD_DEFS_RSO, meta: META })[4];
-    assert.equal(sheet.rows.filter((item) => item[3] === 'Diamond').length, 6);
-    assert.deepEqual(sheet.rows.filter((item) => item[3] === 'Kitty').map((item) => item[4]), ['P2 · 16–31 Oct', 'P2 · 16–31 Oct', 'P2 · 16–31 Oct']);
-    /* A head key or a value this page does not know reads in words. */
+    /* The sheets follow: six "At" columns on Diamond; P1 and P2 groups on Kitty (the head's own cycles), P2's next slab. */
+    row.heads.kitty.periods = [
+        { no: 1, from: '2026-10-01', to: '2026-10-15', target: 61500, actual: 150000, net_value: 60000, achievement_pct: 243.9, slab_rate: 5, pay: 3000, negative_cut: 0, carry_in: 0, premature: 90000, final_value: 60000, total: 3000 },
+        { no: 2, from: '2026-10-16', to: '2026-10-31', target: 61500, actual: 15000, net_value: 15000, achievement_pct: 24.4, slab_rate: 3, pay: 450, negative_cut: 0, carry_in: 0, premature: 0, final_value: 15000, total: 450 },
+    ];
+    Object.assign(row.heads.kitty, { periods_count: 2, pay: 3450, total: 3450 });
+    const sheets = sheetsOf([row]);
+    assert.equal(headersOf(sheetNamed(sheets, 'Diamond')).filter((header) => header.startsWith('At ')).length, 6);
+    assert.deepEqual(sheetNamed(sheets, 'Diamond').rows[0].slice(-4), [1358, 900000, '0.3%', 4329]);
+    const kittyHeaders = headersOf(sheetNamed(sheets, 'Kitty'));
+    assert.deepEqual(kittyHeaders.filter((header) => header.endsWith(' Slab')), ['P1 Slab', 'P2 Slab']);
+    assert.deepEqual(kittyHeaders.slice(-5), ['Kitty incentive (₹)', 'If collection reaches 75% (₹)', 'P2 next slab: add Kitty (₹)', 'P2 next slab: paid at',
+        'P2 next slab: you get (₹)']);
+    /* ₹600 is 3% of ₹20,000: the page's "₹600 at 3%", a slab down. */
+    assert.deepEqual(sheetNamed(sheets, 'Kitty').rows[0].slice(-5), [3450, 5550, 5000, '3% (1 slab down)', 600]);
+    /* A head key or a value this page does not know reads in words, on its own sheet. */
     row.what_if.heads.push({ head: 'gold_coin', basis: 'own_target', measure: 'target', value_kind: 'new_kind', shift: { down: 0, up: 0 },
         parts: [ladderPart({ value: 1000, reached: 1, paid: 1, pay: 10, slabs: [[1, 0, 1]] })] });
-    row.heads.gold_coin = { total: 10, gates: [] };
+    row.heads.gold_coin = { target: 1000, actual: 1000, achievement_pct: 100, slab_rate: 1, total: 10, gates: [] };
     const coin = payoutHeadWhatIf(row, 'gold_coin');
     assert.deepEqual([coin.valueLine, coin.nowLine, coin.amountHeader, coin.nextLine], ['gold coin value: ₹1,000', 'You get 1% now', 'On today\'s value', 'You are on the top slab.']);
-    assert.equal(payoutWorkbookSheets({ rows: [row], headDefs: HEAD_DEFS_RSO, meta: META })[4].rows.filter((item) => item[3] === 'gold coin').length, 1);
+    const withCoin = sheetsOf([row], { headDefs: [...HEAD_DEFS_RSO, { key: 'gold_coin', label: 'Gold coin' }] });
+    assert.deepEqual(withCoin.map((sheet) => sheet.name).slice(-3), ['Gold coin', 'Kitty on bill', 'What you could get']);
+    assert.deepEqual(headersOf(sheetNamed(withCoin, 'Gold coin')), ['Emp Code', 'Name', 'Showroom', 'Target (₹)', 'Achieved (₹)', 'Ach %', 'Slab now', 'Gold coin incentive (₹)',
+        'At 1% (₹)', 'Next slab: add more (₹)', 'Next slab: you get (₹)']);
     assert.deepEqual(payoutGateInfo('store_gold_sale < 60%'), { dir: 'down', text: 'store gold sale was below 60% → slab down' });
 });
 
@@ -982,26 +1337,39 @@ test('the what-if styles: the slab table keeps its columns, amounts never wrap, 
 const backendRequire = createRequire(new URL('../../backend/package.json', import.meta.url));
 const XLSX = (() => { try { return backendRequire('xlsx'); } catch { return null; } })();
 
-test('the five sheets build into an .xlsx that SheetJS reads back, figures as numbers and codes as text', { skip: XLSX ? false : 'SheetJS (xlsx) is not installed in backend/node_modules' }, async () => {
+test('the sheets build into an .xlsx that SheetJS reads back: the names in order, figures as numbers, codes and slab rates as text, the panes frozen', { skip: XLSX ? false : 'SheetJS (xlsx) is not installed in backend/node_modules' }, async () => {
     const sheets = payoutWorkbookSheets({ rows: [nimraScored(), asha(), ravi()], headDefs: HEAD_DEFS_RSO, meta: META, tabLabel: 'RSO', unit: 'RSO' });
     const bytes = await buildXlsx({ sheets });
     const book = XLSX.read(bytes, { type: 'array' });
-    assert.deepEqual(book.SheetNames, PAYOUT_WORKBOOK_SHEET_NAMES);
+    assert.deepEqual(book.SheetNames, ['Report info', 'Payout', 'Diamond', 'Antique - PJWS', 'Kitty', 'Collection', 'Kitty on bill', 'Scoring', 'What you could get']);
+    assert.deepEqual(book.SheetNames, sheets.map((sheet) => sheet.name), 'the writer kept every name as built (the Sheets line names them)');
     const grid = (name) => XLSX.utils.sheet_to_json(book.Sheets[name], { header: 1, defval: null, raw: true });
     const payout = grid('Payout');
     assert.equal(payout[1][0], '0255');
     assert.equal(payout[2][0], '0012');
     assert.equal(typeof payout[1][3], 'number');
+    /* Diamond: no top row (everyone on it has a what-if), the header, then one row per person. */
+    const diamond = grid('Diamond');
+    assert.equal(diamond[0][0], 'Emp Code');
+    const nimraRow = diamond.find((row) => row[1] === 'Nimra');
+    const at = (header) => diamond[0].indexOf(header);
+    assert.deepEqual([nimraRow[at('Own sale (₹)')], nimraRow[at('Showroom share %')], nimraRow[at('Slab now')], nimraRow[at('At 0.3% (₹)')], nimraRow[at('Next slab: you get (₹)')]],
+        [543017, 7.74, '0.25%', 1629, 8686]);
+    /* Kitty: Ravi has no what-if, so one top row, then the header. */
+    const kitty = grid('Kitty');
+    assert.equal(kitty[0][0], PAYOUT_POSSIBILITY_BLANK_TEXT);
+    assert.equal(kitty[1][0], 'Emp Code');
+    assert.equal(kitty.find((row) => row[1] === 'Ravi')[kitty[1].indexOf('P3 Slab')], 'Starts 21 Oct');
+    const bills = grid('Kitty on bill');
+    assert.deepEqual(bills.at(-1).slice(0, 4), ['0300', 'Ravi', 'Unassigned', '+ 101 more bills']);
     const could = grid('What you could get');
     assert.equal(could[0][0], PAYOUT_WHAT_IF_NOTE);
     assert.equal(could[1][0], 'As of 22 Oct 2026');
     assert.deepEqual(could[2].slice(0, 5), ['Emp Code', 'Name', 'Showroom', 'Now (₹)', 'If store sale reaches 80% (₹)']);
     assert.deepEqual(could[3].slice(0, 6), ['0255', 'Nimra', 'MMK', 36071, 39212, 40136]);
     assert.deepEqual(could.at(-1).slice(0, 4), ['0300', 'Ravi', 'Unassigned', 'Not worked out for this person.']);
-    const slab = grid('Slab table');
-    assert.deepEqual(slab.filter((row) => row[1] === 'Nimra' && row[3] === 'Diamond').map((row) => [row[5], row[6], row[7]]),
-        [['0.2%', 1086, null], ['0.25%', 1358, 'You get this now'], ['0.3%', 1629, 'If store sale reaches 80%'],
-            ['0.35%', 1901, 'Top slab · Then pays at 0.3% (store sale below 80%, so 1 slab down)']]);
-    const details = grid('Details');
-    assert.equal(details.some((row) => row[4] === 'If met'), false);
+    /* The panes: a head sheet freezes the header and Emp Code / Name / Showroom (below its top row when it has one). */
+    const stored = Buffer.from(await buildXlsx({ sheets, compress: false })).toString('utf8');
+    assert.match(stored, /<pane xSplit="3" ySplit="1" topLeftCell="D2" activePane="bottomRight" state="frozen"\/>/);
+    assert.match(stored, /<pane xSplit="3" ySplit="2" topLeftCell="D3" activePane="bottomRight" state="frozen"\/>/);
 });

@@ -1,8 +1,8 @@
 /* A small .xlsx writer — no external lib (same rule as csv.js).
 
    Owner 22-Oct-2026: Sales → Incentive (₹) keeps its "Download CSV" exactly as
-   it is and gets a "Download Excel" beside it: Report info, Payout, Details,
-   Slab ladder and If conditions met, one sheet each. The workbook is built in
+   it is and gets a "Download Excel" beside it: Report info, Payout, one
+   column-wise sheet per head and What you could get. The workbook is built in
    the browser from the payout already on screen, so the file always equals the
    screen, and no npm package is pulled in for it.
 
@@ -348,11 +348,30 @@ const worksheetXml = (sheet, sheetIndex, sheetName) => {
     const freeze = sheet?.freeze != null && Number.isInteger(freezeGiven) && freezeGiven >= 0
         ? Math.min(freezeGiven, MAX_ROWS - 1)
         : headerRow;
+    /* Owner 22-Oct-2026 (round 3, one sheet per head): Emp Code, Name and
+       Showroom stay on screen while the head's columns scroll sideways, so
+       freezeCols (columns to freeze from the left, default 0 = none) pins
+       them beside the frozen rows. Written as Excel itself saves a frozen
+       pane: one <pane> with xSplit / ySplit and the selection of each pane. */
+    const freezeColsGiven = Number(sheet?.freezeCols);
+    const freezeCols = sheet?.freezeCols != null && Number.isInteger(freezeColsGiven) && freezeColsGiven > 0
+        ? Math.min(freezeColsGiven, MAX_COLUMNS - 1)
+        : 0;
     const selected = sheetIndex === 0 ? ' tabSelected="1"' : '';
-    const view = freeze > 0
-        ? `<sheetView workbookViewId="0"${selected}><pane ySplit="${freeze}" topLeftCell="A${freeze + 1}" activePane="bottomLeft" state="frozen"/>`
-            + `<selection pane="bottomLeft" activeCell="A${freeze + 1}" sqref="A${freeze + 1}"/></sheetView>`
-        : `<sheetView workbookViewId="0"${selected}/>`;
+    const firstFree = xlsxColumnName(freezeCols);
+    let view = `<sheetView workbookViewId="0"${selected}/>`;
+    if (freeze > 0 && freezeCols > 0) {
+        view = `<sheetView workbookViewId="0"${selected}><pane xSplit="${freezeCols}" ySplit="${freeze}" topLeftCell="${firstFree}${freeze + 1}" activePane="bottomRight" state="frozen"/>`
+            + `<selection pane="topRight" activeCell="${firstFree}1" sqref="${firstFree}1"/>`
+            + `<selection pane="bottomLeft" activeCell="A${freeze + 1}" sqref="A${freeze + 1}"/>`
+            + `<selection pane="bottomRight" activeCell="${firstFree}${freeze + 1}" sqref="${firstFree}${freeze + 1}"/></sheetView>`;
+    } else if (freeze > 0) {
+        view = `<sheetView workbookViewId="0"${selected}><pane ySplit="${freeze}" topLeftCell="A${freeze + 1}" activePane="bottomLeft" state="frozen"/>`
+            + `<selection pane="bottomLeft" activeCell="A${freeze + 1}" sqref="A${freeze + 1}"/></sheetView>`;
+    } else if (freezeCols > 0) {
+        view = `<sheetView workbookViewId="0"${selected}><pane xSplit="${freezeCols}" topLeftCell="${firstFree}1" activePane="topRight" state="frozen"/>`
+            + `<selection pane="topRight" activeCell="${firstFree}1" sqref="${firstFree}1"/></sheetView>`;
+    }
     const dimension = lastRow && lastCol && (lastRow > 1 || lastCol > 1)
         ? `A1:${xlsxColumnName(lastCol - 1)}${lastRow}`
         : 'A1';
@@ -539,12 +558,14 @@ const zipArchive = (entries) => {
 
 /* ---------- public ---------- */
 
-/** sheets: [{ name, columns: [{ header, width?, type?, wrap? }], rows: [[cell, ...]], top?, freeze? }]
+/** sheets: [{ name, columns: [{ header, width?, type?, wrap? }], rows: [[cell, ...]], top?, freeze?, freezeCols? }]
  *  type: 'text' | 'number' | 'money' | 'pct' (default: by value — number → number, else text)
  *  cell: string | number | null | undefined | { v, type?, bold? }   (null/undefined/'' → empty cell)
  *  The header row is `columns[].header` (bold), written as row 1 — unless the sheet passes
  *  `top: [[...], ...]`: rows written ABOVE the header (e.g. a note, an as-of line); the header then
  *  follows them. freeze: rows to freeze from the top (default: through the header row; 0 = none).
+ *  freezeCols: columns to freeze from the left (default 0 = none), e.g. 3 keeps Emp Code / Name /
+ *  Showroom on screen while the other columns scroll.
  *  columns[].wrap: true wraps that column's text (long Detail / Needs columns).
  *  A row that is not an array (or has no filled cell) is a blank row.
  *  compress: false stores every part instead of deflating it (tests; the default deflates when it can).

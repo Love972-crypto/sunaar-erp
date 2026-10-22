@@ -91,8 +91,7 @@ const HEAD_DEFS_STAFF = [
 
 /* An RSO who sold in two or more showrooms this month (the engine sends
    row.showrooms only then): which showrooms and when, and that their
-   figures are added up on the emp code (payoutShowroomsWorkedText, the
-   Excel's Details sheet says the same). */
+   figures are added up on the emp code (payoutShowroomsWorkedText). */
 const ShowroomsWorked = ({ row }) => {
   const worked = payoutShowroomsWorkedText(row);
   if (!worked) return null;
@@ -290,7 +289,8 @@ const HeadLine = ({ label, h, showrooms, headKey, rowOpen, whatIfView }) => {
    does ("Add more Kitty", "Then P3 pays"); a cycle that is over is left as it
    is and says so in one line, a cycle not started says when it starts.
    Every slab the plan has, whatever the count; the words come from
-   payoutWorkbook.js (payoutHeadWhatIf), as the Excel's "Slab table" does.
+   payoutWorkbook.js (payoutHeadWhatIf), whose figures the Excel's head
+   sheets (Diamond, Antique - PJWS, Kitty, …) carry column by column.
    The marker has a column of its own after the amount, so a long one wraps
    in its own cell and never moves the amounts. A head without a what-if
    (special tags, Kitty on bill, a finalized snapshot, a month that is over,
@@ -394,8 +394,8 @@ const CouldGet = ({ row }) => {
 };
 
 /* The scoring words (scoreNumber, scorePct, scoringMetricDetail,
-   scoringState, scoringParamLabel) live in payoutWorkbook.js, which the
-   Excel's Details sheet words its scoring lines from too. */
+   scoringState, scoringParamLabel) live in payoutWorkbook.js, beside the
+   Excel's Scoring sheet. */
 const ScoreMetric = ({ param }) => {
   const calculated = scoringMetricDetail(param);
   /* An admin typed this number (owner 1-Oct-2026); what it replaced stays on screen. */
@@ -1061,8 +1061,9 @@ export default function RsoIncentivePayout() {
     toast.success(`${rowsAll.length} ${tabDef.unit}${rowsAll.length === 1 ? '' : 's'} downloaded${hasScoring ? ' (with scoring)' : ''}.`);
   };
 
-  /* "Download Excel" (owner 22-Oct-2026): the CSV's sheet plus each person's
-     full details, "What you could get" and each head's slab table (round 2),
+  /* "Download Excel" (owner 22-Oct-2026): the CSV's sheet, then one
+     column-wise sheet per head (Diamond, Antique - PJWS, Kitty, …; owner
+     14:55 "alag alag sheet … colon wise") and "What you could get",
      built in the browser from the payout on screen (payoutWorkbookSheets), so
      the file always equals the screen. A month before this one (IST) is over:
      its what-if sheets say so. The writer is loaded on first use. The ref
