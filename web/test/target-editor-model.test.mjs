@@ -651,7 +651,10 @@ test('owner 9-Oct-2026: the RSO payout lists Kitty on bill after Kitty, the staf
     assert.equal(lines.some((line) => /sold the most|credited to/.test(line)), false);
     assert.ok(lines.indexOf('# Rows,2') > lines.findIndex((line) => line.startsWith('# Kitty on bill,')), 'the notes sit inside the report block, above the row count');
     /* The page's own download hands these notes to the same report block. */
-    assert.match(payoutPageSource, /notes: \[[\s\S]*?\.\.\.payoutHeadNotes\(rowsAll, headDefs\),[\s\S]*?\]\s*\}\s*\}\);\s*downloadCsv\(/);
+    /* Owner 22-Oct-2026: the block is built once (reportMeta) for the CSV and the Excel's Report info sheet, and the
+       CSV takes it exactly as before. */
+    assert.match(payoutPageSource, /const reportMeta = \(rowsAll\) => \{[\s\S]*?notes: \[[\s\S]*?\.\.\.payoutHeadNotes\(rowsAll, headDefs\),[\s\S]*?\]\s*\};\s*\};/);
+    assert.match(payoutPageSource, /payoutReportCsv\(\{ rows: rowsAll, headDefs: csvHeadDefs, meta: reportMeta\(rowsAll\) \}\);\s*downloadCsv\(/);
 
     /* Both heads on showroom share are named together; a rule whose share was not sent is not given a number. */
     const both = [{ heads: { diamond: SHARE_HEAD, antique: { ...SHARE_HEAD, share_pct: 28.5 }, kitty_bill: { bills: 1, total: 25 } } }];

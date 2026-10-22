@@ -1,0 +1,1567 @@
+{
+  "note": "Synthetic: the Nimra-like row (MMK, Oct 2026, as of 22-Oct) and one Showroom Manager row, as GET /targets/incentive-payout sends them.",
+  "rso_payout": {
+    "month": "2026-10",
+    "scheme": {
+      "id": 1,
+      "status": "draft"
+    },
+    "locked": false,
+    "tagThreshold": 40000,
+    "not_rso": [],
+    "grandTotal": 42621.06,
+    "rows": [
+      {
+        "rso_key": "E:771",
+        "emp_code": "771",
+        "name": "Synthetic RSO 771",
+        "branch_code": null,
+        "branch_id": 1,
+        "total": 36071.06,
+        "heads": {
+          "diamond": {
+            "basis": "showroom_share",
+            "share_pct": 7.74,
+            "share_actual": 7287216,
+            "share_total": 94044430,
+            "actual": 543017,
+            "slab_no": 2,
+            "slab_rate": 0.25,
+            "slab_down": 1,
+            "gates": [
+              "store_total_sale < 80%"
+            ],
+            "slab_pay": 1357.54,
+            "tag_bonus_pay": 0,
+            "special_sale": 0,
+            "special_pay": 0,
+            "total": 1357.54
+          },
+          "antique": {
+            "basis": "showroom_share",
+            "share_pct": 29.57,
+            "share_actual": 27809000,
+            "share_total": 94044430,
+            "actual": 5739261,
+            "slab_no": 2,
+            "slab_rate": 0.2,
+            "slab_down": 1,
+            "gates": [
+              "store_total_sale < 80%"
+            ],
+            "slab_pay": 11478.52,
+            "tag_bonus_pay": 0,
+            "special_sale": 0,
+            "special_pay": 0,
+            "total": 11478.52
+          },
+          "kitty": {
+            "target": 123000,
+            "actual": 300000,
+            "net_value": 271000,
+            "achievement_pct": 243.9,
+            "slab_down": 1,
+            "gates": [
+              "collection < 75%"
+            ],
+            "pay": 23035,
+            "negative_cut": 0,
+            "total": 23035,
+            "negative_basis": "carry_next_period",
+            "carry_dropped": 0,
+            "periods_count": 3,
+            "periods": [
+              {
+                "no": 1,
+                "from": "2026-10-01",
+                "to": "2026-10-10",
+                "days": 10,
+                "target": 41000,
+                "actual": 125000,
+                "net_value": 99000,
+                "achievement_pct": 304.9,
+                "slab_rate": 8.5,
+                "pay": 8415,
+                "negative_cut": 0,
+                "carry_in": 0,
+                "premature": 26000,
+                "final_value": 99000,
+                "total": 8415
+              },
+              {
+                "no": 2,
+                "from": "2026-10-11",
+                "to": "2026-10-20",
+                "days": 10,
+                "target": 41000,
+                "actual": 175000,
+                "net_value": 172000,
+                "achievement_pct": 426.8,
+                "slab_rate": 8.5,
+                "pay": 14620,
+                "negative_cut": 0,
+                "carry_in": 0,
+                "premature": 3000,
+                "final_value": 172000,
+                "total": 14620
+              },
+              {
+                "no": 3,
+                "from": "2026-10-21",
+                "to": "2026-10-31",
+                "days": 11,
+                "target": 41000,
+                "actual": 0,
+                "net_value": 0,
+                "achievement_pct": 0,
+                "slab_rate": 3,
+                "pay": 0,
+                "negative_cut": 0,
+                "carry_in": 0,
+                "premature": 0,
+                "final_value": 0,
+                "total": 0
+              }
+            ]
+          },
+          "kitty_bill": {
+            "bills": 2,
+            "min_share_pct": 50,
+            "counts": {
+              "gold_plain": 0,
+              "antique": 0,
+              "diamond": 2
+            },
+            "amounts": {
+              "gold_plain": 25,
+              "antique": 50,
+              "diamond": 100
+            },
+            "pay": {
+              "gold_plain": 0,
+              "antique": 0,
+              "diamond": 200
+            },
+            "total": 200,
+            "list": [
+              {
+                "invno": "5001",
+                "showroom": "MMK",
+                "date": "2026-10-05",
+                "bill_value": 100000,
+                "kitty_amount": 60000,
+                "share_pct": 60,
+                "mix": "diamond",
+                "paid_as": "diamond",
+                "rate": 100,
+                "amount": 100
+              },
+              {
+                "invno": "5002",
+                "showroom": "MMK",
+                "date": "2026-10-05",
+                "bill_value": 100000,
+                "kitty_amount": 60000,
+                "share_pct": 60,
+                "mix": "diamond",
+                "paid_as": "diamond",
+                "rate": 100,
+                "amount": 100
+              }
+            ]
+          }
+        },
+        "base_incentive": 36071.06,
+        "scoring": {
+          "total_score_pct": 95,
+          "payout_pct": 100,
+          "params": [
+            {
+              "param_key": "mystery_audit",
+              "label": "Mystery Audit",
+              "section": 1,
+              "weightage": 100,
+              "target_pct": 100,
+              "base": 100,
+              "actual": 95,
+              "ach_pct": 95,
+              "score": 95,
+              "source": "manual"
+            }
+          ]
+        },
+        "payout_pct": 100,
+        "what_if": {
+          "as_of": "2026-10-22",
+          "running": true,
+          "heads": [
+            {
+              "head": "diamond",
+              "basis": "showroom_share",
+              "measure": "share",
+              "value_kind": "own_sale",
+              "shift": {
+                "down": 1,
+                "up": 0
+              },
+              "parts": [
+                {
+                  "period": null,
+                  "value": 543017,
+                  "now_pct": 7.74,
+                  "target": null,
+                  "reached": 3,
+                  "paid": 2,
+                  "pay": 1357.54,
+                  "negative": false,
+                  "slabs": [
+                    {
+                      "no": 1,
+                      "from_pct": 0,
+                      "rate": 0.2,
+                      "rate_type": "pct",
+                      "pay_on_value": 1086.03,
+                      "paid_if_reached": 1,
+                      "pay_if_reached": 1086.03,
+                      "total_if_reached": 35799.56,
+                      "paid_if_reached_all_met": 1,
+                      "pay_if_reached_all_met": 1086.03,
+                      "total_if_reached_all_met": 38669.19,
+                      "more": null,
+                      "pays_after": null,
+                      "total_after": null
+                    },
+                    {
+                      "no": 2,
+                      "from_pct": 5,
+                      "rate": 0.25,
+                      "rate_type": "pct",
+                      "pay_on_value": 1357.54,
+                      "paid_if_reached": 1,
+                      "pay_if_reached": 1086.03,
+                      "total_if_reached": 35799.56,
+                      "paid_if_reached_all_met": 2,
+                      "pay_if_reached_all_met": 1357.54,
+                      "total_if_reached_all_met": 38940.7,
+                      "more": null,
+                      "pays_after": null,
+                      "total_after": null
+                    },
+                    {
+                      "no": 3,
+                      "from_pct": 7.5,
+                      "rate": 0.3,
+                      "rate_type": "pct",
+                      "pay_on_value": 1629.05,
+                      "paid_if_reached": 2,
+                      "pay_if_reached": 1357.54,
+                      "total_if_reached": 36071.06,
+                      "paid_if_reached_all_met": 3,
+                      "pay_if_reached_all_met": 1629.05,
+                      "total_if_reached_all_met": 39212.2,
+                      "more": null,
+                      "pays_after": null,
+                      "total_after": null
+                    },
+                    {
+                      "no": 4,
+                      "from_pct": 10,
+                      "rate": 0.35,
+                      "rate_type": "pct",
+                      "pay_on_value": 1900.56,
+                      "paid_if_reached": 3,
+                      "pay_if_reached": 1629.05,
+                      "total_if_reached": 36342.57,
+                      "paid_if_reached_all_met": 4,
+                      "pay_if_reached_all_met": 1900.56,
+                      "total_if_reached_all_met": 39483.71,
+                      "more": 2352475,
+                      "pays_after": 8686.48,
+                      "total_after": 43400
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "head": "antique",
+              "basis": "showroom_share",
+              "measure": "share",
+              "value_kind": "own_sale",
+              "shift": {
+                "down": 1,
+                "up": 0
+              },
+              "parts": [
+                {
+                  "period": null,
+                  "value": 5739261,
+                  "now_pct": 29.57,
+                  "target": null,
+                  "reached": 3,
+                  "paid": 2,
+                  "pay": 11478.52,
+                  "negative": false,
+                  "slabs": [
+                    {
+                      "no": 1,
+                      "from_pct": 0,
+                      "rate": 0.15,
+                      "rate_type": "pct",
+                      "pay_on_value": 8608.89,
+                      "paid_if_reached": 1,
+                      "pay_if_reached": 8608.89,
+                      "total_if_reached": 33201.43,
+                      "paid_if_reached_all_met": 1,
+                      "pay_if_reached_all_met": 8608.89,
+                      "total_if_reached_all_met": 33472.94,
+                      "more": null,
+                      "pays_after": null,
+                      "total_after": null
+                    },
+                    {
+                      "no": 2,
+                      "from_pct": 20,
+                      "rate": 0.2,
+                      "rate_type": "pct",
+                      "pay_on_value": 11478.52,
+                      "paid_if_reached": 1,
+                      "pay_if_reached": 8608.89,
+                      "total_if_reached": 33201.43,
+                      "paid_if_reached_all_met": 2,
+                      "pay_if_reached_all_met": 11478.52,
+                      "total_if_reached_all_met": 36342.57,
+                      "more": null,
+                      "pays_after": null,
+                      "total_after": null
+                    },
+                    {
+                      "no": 3,
+                      "from_pct": 25,
+                      "rate": 0.25,
+                      "rate_type": "pct",
+                      "pay_on_value": 14348.15,
+                      "paid_if_reached": 2,
+                      "pay_if_reached": 11478.52,
+                      "total_if_reached": 36071.06,
+                      "paid_if_reached_all_met": 3,
+                      "pay_if_reached_all_met": 14348.15,
+                      "total_if_reached_all_met": 39212.2,
+                      "more": null,
+                      "pays_after": null,
+                      "total_after": null
+                    },
+                    {
+                      "no": 4,
+                      "from_pct": 35,
+                      "rate": 0.3,
+                      "rate_type": "pct",
+                      "pay_on_value": 17217.78,
+                      "paid_if_reached": 3,
+                      "pay_if_reached": 14348.15,
+                      "total_if_reached": 38940.7,
+                      "paid_if_reached_all_met": 4,
+                      "pay_if_reached_all_met": 17217.78,
+                      "total_if_reached_all_met": 42081.83,
+                      "more": 7856232,
+                      "pays_after": 33988.73,
+                      "total_after": 58309.77
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "head": "kitty",
+              "basis": "kitty_cycles",
+              "measure": "target",
+              "value_kind": "kitty_final",
+              "shift": {
+                "down": 1,
+                "up": 0
+              },
+              "parts": [
+                {
+                  "period": {
+                    "no": 1,
+                    "from": "2026-10-01",
+                    "to": "2026-10-10",
+                    "running": false,
+                    "not_started": false
+                  },
+                  "value": 99000,
+                  "now_pct": 304.9,
+                  "target": 41000,
+                  "reached": 4,
+                  "paid": 3,
+                  "pay": 8415,
+                  "negative": false,
+                  "slabs": [
+                    {
+                      "no": 1,
+                      "from_pct": 0,
+                      "rate": 3,
+                      "rate_type": "pct",
+                      "pay_on_value": 2970,
+                      "paid_if_reached": 1,
+                      "pay_if_reached": 2970,
+                      "total_if_reached": 30626.06,
+                      "paid_if_reached_all_met": 1,
+                      "pay_if_reached_all_met": 2970,
+                      "total_if_reached_all_met": 33206.06,
+                      "more": null,
+                      "pays_after": null,
+                      "total_after": null
+                    },
+                    {
+                      "no": 2,
+                      "from_pct": 50,
+                      "rate": 5,
+                      "rate_type": "pct",
+                      "pay_on_value": 4950,
+                      "paid_if_reached": 1,
+                      "pay_if_reached": 2970,
+                      "total_if_reached": 30626.06,
+                      "paid_if_reached_all_met": 2,
+                      "pay_if_reached_all_met": 4950,
+                      "total_if_reached_all_met": 35186.06,
+                      "more": null,
+                      "pays_after": null,
+                      "total_after": null
+                    },
+                    {
+                      "no": 3,
+                      "from_pct": 100,
+                      "rate": 8.5,
+                      "rate_type": "pct",
+                      "pay_on_value": 8415,
+                      "paid_if_reached": 2,
+                      "pay_if_reached": 4950,
+                      "total_if_reached": 32606.06,
+                      "paid_if_reached_all_met": 3,
+                      "pay_if_reached_all_met": 8415,
+                      "total_if_reached_all_met": 38651.06,
+                      "more": null,
+                      "pays_after": null,
+                      "total_after": null
+                    },
+                    {
+                      "no": 4,
+                      "from_pct": 150,
+                      "rate": 10,
+                      "rate_type": "pct",
+                      "pay_on_value": 9900,
+                      "paid_if_reached": 3,
+                      "pay_if_reached": 8415,
+                      "total_if_reached": 36071.06,
+                      "paid_if_reached_all_met": 4,
+                      "pay_if_reached_all_met": 9900,
+                      "total_if_reached_all_met": 40136.06,
+                      "more": null,
+                      "pays_after": null,
+                      "total_after": null
+                    }
+                  ]
+                },
+                {
+                  "period": {
+                    "no": 2,
+                    "from": "2026-10-11",
+                    "to": "2026-10-20",
+                    "running": false,
+                    "not_started": false
+                  },
+                  "value": 172000,
+                  "now_pct": 426.8,
+                  "target": 41000,
+                  "reached": 4,
+                  "paid": 3,
+                  "pay": 14620,
+                  "negative": false,
+                  "slabs": [
+                    {
+                      "no": 1,
+                      "from_pct": 0,
+                      "rate": 3,
+                      "rate_type": "pct",
+                      "pay_on_value": 5160,
+                      "paid_if_reached": 1,
+                      "pay_if_reached": 5160,
+                      "total_if_reached": 26611.06,
+                      "paid_if_reached_all_met": 1,
+                      "pay_if_reached_all_met": 5160,
+                      "total_if_reached_all_met": 28096.06,
+                      "more": null,
+                      "pays_after": null,
+                      "total_after": null
+                    },
+                    {
+                      "no": 2,
+                      "from_pct": 50,
+                      "rate": 5,
+                      "rate_type": "pct",
+                      "pay_on_value": 8600,
+                      "paid_if_reached": 1,
+                      "pay_if_reached": 5160,
+                      "total_if_reached": 26611.06,
+                      "paid_if_reached_all_met": 2,
+                      "pay_if_reached_all_met": 8600,
+                      "total_if_reached_all_met": 31536.06,
+                      "more": null,
+                      "pays_after": null,
+                      "total_after": null
+                    },
+                    {
+                      "no": 3,
+                      "from_pct": 100,
+                      "rate": 8.5,
+                      "rate_type": "pct",
+                      "pay_on_value": 14620,
+                      "paid_if_reached": 2,
+                      "pay_if_reached": 8600,
+                      "total_if_reached": 30051.06,
+                      "paid_if_reached_all_met": 3,
+                      "pay_if_reached_all_met": 14620,
+                      "total_if_reached_all_met": 37556.06,
+                      "more": null,
+                      "pays_after": null,
+                      "total_after": null
+                    },
+                    {
+                      "no": 4,
+                      "from_pct": 150,
+                      "rate": 10,
+                      "rate_type": "pct",
+                      "pay_on_value": 17200,
+                      "paid_if_reached": 3,
+                      "pay_if_reached": 14620,
+                      "total_if_reached": 36071.06,
+                      "paid_if_reached_all_met": 4,
+                      "pay_if_reached_all_met": 17200,
+                      "total_if_reached_all_met": 40136.06,
+                      "more": null,
+                      "pays_after": null,
+                      "total_after": null
+                    }
+                  ]
+                },
+                {
+                  "period": {
+                    "no": 3,
+                    "from": "2026-10-21",
+                    "to": "2026-10-31",
+                    "running": true,
+                    "not_started": false
+                  },
+                  "value": 0,
+                  "now_pct": 0,
+                  "target": 41000,
+                  "reached": 1,
+                  "paid": 1,
+                  "pay": 0,
+                  "negative": false,
+                  "slabs": [
+                    {
+                      "no": 1,
+                      "from_pct": 0,
+                      "rate": 3,
+                      "rate_type": "pct",
+                      "pay_on_value": 0,
+                      "paid_if_reached": 1,
+                      "pay_if_reached": 0,
+                      "total_if_reached": 36071.06,
+                      "paid_if_reached_all_met": 1,
+                      "pay_if_reached_all_met": 0,
+                      "total_if_reached_all_met": 40136.06,
+                      "more": null,
+                      "pays_after": null,
+                      "total_after": null
+                    },
+                    {
+                      "no": 2,
+                      "from_pct": 50,
+                      "rate": 5,
+                      "rate_type": "pct",
+                      "pay_on_value": 0,
+                      "paid_if_reached": 1,
+                      "pay_if_reached": 0,
+                      "total_if_reached": 36071.06,
+                      "paid_if_reached_all_met": 2,
+                      "pay_if_reached_all_met": 0,
+                      "total_if_reached_all_met": 40136.06,
+                      "more": 20500,
+                      "pays_after": 615,
+                      "total_after": 36686.06
+                    },
+                    {
+                      "no": 3,
+                      "from_pct": 100,
+                      "rate": 8.5,
+                      "rate_type": "pct",
+                      "pay_on_value": 0,
+                      "paid_if_reached": 2,
+                      "pay_if_reached": 0,
+                      "total_if_reached": 36071.06,
+                      "paid_if_reached_all_met": 3,
+                      "pay_if_reached_all_met": 0,
+                      "total_if_reached_all_met": 40136.06,
+                      "more": 41000,
+                      "pays_after": 2050,
+                      "total_after": 38121.06
+                    },
+                    {
+                      "no": 4,
+                      "from_pct": 150,
+                      "rate": 10,
+                      "rate_type": "pct",
+                      "pay_on_value": 0,
+                      "paid_if_reached": 3,
+                      "pay_if_reached": 0,
+                      "total_if_reached": 36071.06,
+                      "paid_if_reached_all_met": 4,
+                      "pay_if_reached_all_met": 0,
+                      "total_if_reached_all_met": 40136.06,
+                      "more": 61500,
+                      "pays_after": 5227.5,
+                      "total_after": 41298.56
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "gates": [
+            {
+              "metric": "store_total_sale",
+              "category": null,
+              "dir": "down",
+              "threshold_pct": 80,
+              "now_pct": 72.34,
+              "showrooms": [
+                "MMK"
+              ],
+              "more": 9955570,
+              "changes": [
+                {
+                  "head": "diamond",
+                  "period_no": null,
+                  "from": 1357.54,
+                  "to": 1629.05,
+                  "slab_from": 2,
+                  "slab_to": 3,
+                  "rate_from": 0.25,
+                  "rate_to": 0.3,
+                  "rate_type_from": "pct",
+                  "rate_type_to": "pct"
+                },
+                {
+                  "head": "antique",
+                  "period_no": null,
+                  "from": 11478.52,
+                  "to": 14348.15,
+                  "slab_from": 2,
+                  "slab_to": 3,
+                  "rate_from": 0.2,
+                  "rate_to": 0.25,
+                  "rate_type_from": "pct",
+                  "rate_type_to": "pct"
+                }
+              ],
+              "base_from": 36071.06,
+              "base_to": 39212.2,
+              "total_from": 36071.06,
+              "total_to": 39212.2,
+              "gain": 3141.14
+            },
+            {
+              "metric": "collection",
+              "category": null,
+              "dir": "down",
+              "threshold_pct": 75,
+              "now_pct": 60,
+              "showrooms": null,
+              "more": 75000,
+              "changes": [
+                {
+                  "head": "kitty",
+                  "period_no": 1,
+                  "from": 8415,
+                  "to": 9900,
+                  "slab_from": 3,
+                  "slab_to": 4,
+                  "rate_from": 8.5,
+                  "rate_to": 10,
+                  "rate_type_from": "pct",
+                  "rate_type_to": "pct"
+                },
+                {
+                  "head": "kitty",
+                  "period_no": 2,
+                  "from": 14620,
+                  "to": 17200,
+                  "slab_from": 3,
+                  "slab_to": 4,
+                  "rate_from": 8.5,
+                  "rate_to": 10,
+                  "rate_type_from": "pct",
+                  "rate_type_to": "pct"
+                }
+              ],
+              "base_from": 36071.06,
+              "base_to": 40136.06,
+              "total_from": 36071.06,
+              "total_to": 40136.06,
+              "gain": 4065
+            }
+          ],
+          "combined": [
+            {
+              "key": "all_conditions",
+              "changes": [
+                {
+                  "head": "diamond",
+                  "period_no": null,
+                  "from": 1357.54,
+                  "to": 1629.05,
+                  "slab_from": 2,
+                  "slab_to": 3,
+                  "rate_from": 0.25,
+                  "rate_to": 0.3,
+                  "rate_type_from": "pct",
+                  "rate_type_to": "pct"
+                },
+                {
+                  "head": "antique",
+                  "period_no": null,
+                  "from": 11478.52,
+                  "to": 14348.15,
+                  "slab_from": 2,
+                  "slab_to": 3,
+                  "rate_from": 0.2,
+                  "rate_to": 0.25,
+                  "rate_type_from": "pct",
+                  "rate_type_to": "pct"
+                },
+                {
+                  "head": "kitty",
+                  "period_no": 1,
+                  "from": 8415,
+                  "to": 9900,
+                  "slab_from": 3,
+                  "slab_to": 4,
+                  "rate_from": 8.5,
+                  "rate_to": 10,
+                  "rate_type_from": "pct",
+                  "rate_type_to": "pct"
+                },
+                {
+                  "head": "kitty",
+                  "period_no": 2,
+                  "from": 14620,
+                  "to": 17200,
+                  "slab_from": 3,
+                  "slab_to": 4,
+                  "rate_from": 8.5,
+                  "rate_to": 10,
+                  "rate_type_from": "pct",
+                  "rate_type_to": "pct"
+                }
+              ],
+              "payout_pct": 100,
+              "base_from": 36071.06,
+              "base_to": 43277.2,
+              "total_from": 36071.06,
+              "total_to": 43277.2,
+              "gain": 7206.14
+            },
+            {
+              "key": "all_top",
+              "changes": [
+                {
+                  "head": "diamond",
+                  "period_no": null,
+                  "from": 1357.54,
+                  "to": 1900.56,
+                  "slab_from": 2,
+                  "slab_to": 4,
+                  "rate_from": 0.25,
+                  "rate_to": 0.35,
+                  "rate_type_from": "pct",
+                  "rate_type_to": "pct"
+                },
+                {
+                  "head": "antique",
+                  "period_no": null,
+                  "from": 11478.52,
+                  "to": 17217.78,
+                  "slab_from": 2,
+                  "slab_to": 4,
+                  "rate_from": 0.2,
+                  "rate_to": 0.3,
+                  "rate_type_from": "pct",
+                  "rate_type_to": "pct"
+                },
+                {
+                  "head": "kitty",
+                  "period_no": 1,
+                  "from": 8415,
+                  "to": 9900,
+                  "slab_from": 3,
+                  "slab_to": 4,
+                  "rate_from": 8.5,
+                  "rate_to": 10,
+                  "rate_type_from": "pct",
+                  "rate_type_to": "pct"
+                },
+                {
+                  "head": "kitty",
+                  "period_no": 2,
+                  "from": 14620,
+                  "to": 17200,
+                  "slab_from": 3,
+                  "slab_to": 4,
+                  "rate_from": 8.5,
+                  "rate_to": 10,
+                  "rate_type_from": "pct",
+                  "rate_type_to": "pct"
+                },
+                {
+                  "head": "kitty",
+                  "period_no": 3,
+                  "from": 0,
+                  "to": 0,
+                  "slab_from": 1,
+                  "slab_to": 4,
+                  "rate_from": 3,
+                  "rate_to": 10,
+                  "rate_type_from": "pct",
+                  "rate_type_to": "pct"
+                }
+              ],
+              "payout_pct": 100,
+              "base_from": 36071.06,
+              "base_to": 46418.34,
+              "total_from": 36071.06,
+              "total_to": 46418.34,
+              "gain": 10347.28
+            },
+            {
+              "key": "all_top_best_score",
+              "changes": [
+                {
+                  "head": "diamond",
+                  "period_no": null,
+                  "from": 1357.54,
+                  "to": 1900.56,
+                  "slab_from": 2,
+                  "slab_to": 4,
+                  "rate_from": 0.25,
+                  "rate_to": 0.35,
+                  "rate_type_from": "pct",
+                  "rate_type_to": "pct"
+                },
+                {
+                  "head": "antique",
+                  "period_no": null,
+                  "from": 11478.52,
+                  "to": 17217.78,
+                  "slab_from": 2,
+                  "slab_to": 4,
+                  "rate_from": 0.2,
+                  "rate_to": 0.3,
+                  "rate_type_from": "pct",
+                  "rate_type_to": "pct"
+                },
+                {
+                  "head": "kitty",
+                  "period_no": 1,
+                  "from": 8415,
+                  "to": 9900,
+                  "slab_from": 3,
+                  "slab_to": 4,
+                  "rate_from": 8.5,
+                  "rate_to": 10,
+                  "rate_type_from": "pct",
+                  "rate_type_to": "pct"
+                },
+                {
+                  "head": "kitty",
+                  "period_no": 2,
+                  "from": 14620,
+                  "to": 17200,
+                  "slab_from": 3,
+                  "slab_to": 4,
+                  "rate_from": 8.5,
+                  "rate_to": 10,
+                  "rate_type_from": "pct",
+                  "rate_type_to": "pct"
+                },
+                {
+                  "head": "kitty",
+                  "period_no": 3,
+                  "from": 0,
+                  "to": 0,
+                  "slab_from": 1,
+                  "slab_to": 4,
+                  "rate_from": 3,
+                  "rate_to": 10,
+                  "rate_type_from": "pct",
+                  "rate_type_to": "pct"
+                }
+              ],
+              "payout_pct": 120,
+              "base_from": 36071.06,
+              "base_to": 46418.34,
+              "total_from": 36071.06,
+              "total_to": 55702.01,
+              "gain": 19630.95
+            }
+          ],
+          "score": {
+            "score_pct": 95,
+            "payout_pct": 100,
+            "base": 36071.06,
+            "negative": false,
+            "tiers": [
+              {
+                "from_pct": 0,
+                "up_to_pct": 90,
+                "payout_pct": 90,
+                "total": 32463.95,
+                "now": false
+              },
+              {
+                "from_pct": 90.1,
+                "up_to_pct": 100.99,
+                "payout_pct": 100,
+                "total": 36071.06,
+                "now": true
+              },
+              {
+                "from_pct": 101,
+                "up_to_pct": 124.99,
+                "payout_pct": 110,
+                "total": 39678.17,
+                "now": false
+              },
+              {
+                "from_pct": 125,
+                "up_to_pct": null,
+                "payout_pct": 120,
+                "total": 43285.27,
+                "now": false
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "staff_payout": {
+    "month": "2026-10",
+    "scheme": {
+      "id": 1,
+      "status": "draft"
+    },
+    "locked": false,
+    "staff_class": "store_manager",
+    "grandTotal": 5675,
+    "rows": [
+      {
+        "rso_key": "store_manager:901",
+        "emp_code": "901",
+        "name": "Synthetic manager",
+        "branch_code": "MMK",
+        "branch_id": 1,
+        "total": 5675,
+        "heads": {
+          "sale": {
+            "achievement_pct": 75,
+            "slab_rate": null,
+            "slab_pay": 1000,
+            "slab_down": 0,
+            "gates": [],
+            "total": 1000,
+            "target": 10000000,
+            "actual": 7500000
+          },
+          "diamond": {
+            "achievement_pct": 9,
+            "slab_rate": 0.1,
+            "slab_pay": 675,
+            "slab_down": 1,
+            "gates": [
+              "store sale < 80%"
+            ],
+            "total": 675,
+            "actual": 675000
+          },
+          "antique": {
+            "achievement_pct": 26.7,
+            "slab_rate": null,
+            "slab_pay": 500,
+            "slab_down": 1,
+            "gates": [
+              "store sale < 80%"
+            ],
+            "total": 500,
+            "actual": 2000000
+          },
+          "kitty": {
+            "achievement_pct": 80,
+            "slab_rate": 1,
+            "slab_pay": 3500,
+            "slab_down": 0,
+            "gates": [],
+            "total": 3500,
+            "target": 500000,
+            "actual": 400000,
+            "net_value": 350000
+          }
+        },
+        "base_incentive": 5675,
+        "scoring": {
+          "total_score_pct": 95,
+          "payout_pct": 100,
+          "params": [
+            {
+              "param_key": "mystery_audit",
+              "label": "Mystery Audit",
+              "section": 1,
+              "weightage": 100,
+              "target_pct": 100,
+              "base": 100,
+              "actual": 95,
+              "ach_pct": 95,
+              "score": 95,
+              "source": "manual"
+            }
+          ]
+        },
+        "payout_pct": 100,
+        "what_if": {
+          "as_of": "2026-10-22",
+          "running": true,
+          "heads": [
+            {
+              "head": "sale",
+              "basis": "store_target",
+              "measure": "target",
+              "value_kind": "store_sale",
+              "shift": {
+                "down": 0,
+                "up": 0
+              },
+              "parts": [
+                {
+                  "period": null,
+                  "value": 7500000,
+                  "now_pct": 75,
+                  "target": 10000000,
+                  "reached": 1,
+                  "paid": 1,
+                  "pay": 1000,
+                  "negative": false,
+                  "slabs": [
+                    {
+                      "no": 1,
+                      "from_pct": 0,
+                      "rate": 1000,
+                      "rate_type": "flat",
+                      "pay_on_value": 1000,
+                      "paid_if_reached": 1,
+                      "pay_if_reached": 1000,
+                      "total_if_reached": 5675,
+                      "paid_if_reached_all_met": 1,
+                      "pay_if_reached_all_met": 1000,
+                      "total_if_reached_all_met": 5675,
+                      "more": null,
+                      "pays_after": null,
+                      "total_after": null
+                    },
+                    {
+                      "no": 2,
+                      "from_pct": 80,
+                      "rate": 2500,
+                      "rate_type": "flat",
+                      "pay_on_value": 2500,
+                      "paid_if_reached": 2,
+                      "pay_if_reached": 2500,
+                      "total_if_reached": 8850,
+                      "paid_if_reached_all_met": 2,
+                      "pay_if_reached_all_met": 2500,
+                      "total_if_reached_all_met": 8850,
+                      "more": 500000,
+                      "pays_after": 2500,
+                      "total_after": 8850
+                    },
+                    {
+                      "no": 3,
+                      "from_pct": 100,
+                      "rate": 5000,
+                      "rate_type": "flat",
+                      "pay_on_value": 5000,
+                      "paid_if_reached": 3,
+                      "pay_if_reached": 5000,
+                      "total_if_reached": 11350,
+                      "paid_if_reached_all_met": 3,
+                      "pay_if_reached_all_met": 5000,
+                      "total_if_reached_all_met": 11350,
+                      "more": 2500000,
+                      "pays_after": 5000,
+                      "total_after": 9675
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "head": "diamond",
+              "basis": "store_share",
+              "measure": "share",
+              "value_kind": "store_category_sale",
+              "shift": {
+                "down": 1,
+                "up": 0
+              },
+              "parts": [
+                {
+                  "period": null,
+                  "value": 675000,
+                  "now_pct": 9,
+                  "target": null,
+                  "reached": 2,
+                  "paid": 1,
+                  "pay": 675,
+                  "negative": false,
+                  "slabs": [
+                    {
+                      "no": 1,
+                      "from_pct": 0,
+                      "rate": 0.1,
+                      "rate_type": "pct",
+                      "pay_on_value": 675,
+                      "paid_if_reached": 1,
+                      "pay_if_reached": 675,
+                      "total_if_reached": 5675,
+                      "paid_if_reached_all_met": 1,
+                      "pay_if_reached_all_met": 675,
+                      "total_if_reached_all_met": 8175,
+                      "more": null,
+                      "pays_after": null,
+                      "total_after": null
+                    },
+                    {
+                      "no": 2,
+                      "from_pct": 8,
+                      "rate": 0.2,
+                      "rate_type": "pct",
+                      "pay_on_value": 1350,
+                      "paid_if_reached": 1,
+                      "pay_if_reached": 675,
+                      "total_if_reached": 5675,
+                      "paid_if_reached_all_met": 2,
+                      "pay_if_reached_all_met": 1350,
+                      "total_if_reached_all_met": 8850,
+                      "more": null,
+                      "pays_after": null,
+                      "total_after": null
+                    },
+                    {
+                      "no": 3,
+                      "from_pct": 10,
+                      "rate": 0.3,
+                      "rate_type": "pct",
+                      "pay_on_value": 2025,
+                      "paid_if_reached": 2,
+                      "pay_if_reached": 1350,
+                      "total_if_reached": 6350,
+                      "paid_if_reached_all_met": 3,
+                      "pay_if_reached_all_met": 2025,
+                      "total_if_reached_all_met": 9525,
+                      "more": 83334,
+                      "pays_after": 1516.67,
+                      "total_after": 6516.67
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "head": "antique",
+              "basis": "store_share",
+              "measure": "share",
+              "value_kind": "store_category_sale",
+              "shift": {
+                "down": 1,
+                "up": 0
+              },
+              "parts": [
+                {
+                  "period": null,
+                  "value": 2000000,
+                  "now_pct": 26.7,
+                  "target": null,
+                  "reached": 2,
+                  "paid": 1,
+                  "pay": 500,
+                  "negative": false,
+                  "slabs": [
+                    {
+                      "no": 1,
+                      "from_pct": 0,
+                      "rate": 500,
+                      "rate_type": "flat",
+                      "pay_on_value": 500,
+                      "paid_if_reached": 1,
+                      "pay_if_reached": 500,
+                      "total_if_reached": 5675,
+                      "paid_if_reached_all_met": 1,
+                      "pay_if_reached_all_met": 500,
+                      "total_if_reached_all_met": 7850,
+                      "more": null,
+                      "pays_after": null,
+                      "total_after": null
+                    },
+                    {
+                      "no": 2,
+                      "from_pct": 25,
+                      "rate": 1500,
+                      "rate_type": "flat",
+                      "pay_on_value": 1500,
+                      "paid_if_reached": 1,
+                      "pay_if_reached": 500,
+                      "total_if_reached": 5675,
+                      "paid_if_reached_all_met": 2,
+                      "pay_if_reached_all_met": 1500,
+                      "total_if_reached_all_met": 8850,
+                      "more": null,
+                      "pays_after": null,
+                      "total_after": null
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "head": "kitty",
+              "basis": "store_target",
+              "measure": "target",
+              "value_kind": "store_kitty_net",
+              "shift": {
+                "down": 0,
+                "up": 0
+              },
+              "parts": [
+                {
+                  "period": null,
+                  "value": 350000,
+                  "now_pct": 80,
+                  "target": 500000,
+                  "reached": 1,
+                  "paid": 1,
+                  "pay": 3500,
+                  "negative": false,
+                  "slabs": [
+                    {
+                      "no": 1,
+                      "from_pct": 0,
+                      "rate": 1,
+                      "rate_type": "pct",
+                      "pay_on_value": 3500,
+                      "paid_if_reached": 1,
+                      "pay_if_reached": 3500,
+                      "total_if_reached": 5675,
+                      "paid_if_reached_all_met": 1,
+                      "pay_if_reached_all_met": 3500,
+                      "total_if_reached_all_met": 5675,
+                      "more": null,
+                      "pays_after": null,
+                      "total_after": null
+                    },
+                    {
+                      "no": 2,
+                      "from_pct": 100,
+                      "rate": 2,
+                      "rate_type": "pct",
+                      "pay_on_value": 7000,
+                      "paid_if_reached": 2,
+                      "pay_if_reached": 7000,
+                      "total_if_reached": 9175,
+                      "paid_if_reached_all_met": 2,
+                      "pay_if_reached_all_met": 7000,
+                      "total_if_reached_all_met": 9175,
+                      "more": 100000,
+                      "pays_after": 9000,
+                      "total_after": 11175
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "gates": [
+            {
+              "metric": "store_sale_80",
+              "category": null,
+              "dir": "down",
+              "threshold_pct": 80,
+              "now_pct": 75,
+              "showrooms": [
+                "MMK"
+              ],
+              "more": 500000,
+              "changes": [
+                {
+                  "head": "sale",
+                  "period_no": null,
+                  "from": 1000,
+                  "to": 2500,
+                  "slab_from": 1,
+                  "slab_to": 2,
+                  "rate_from": 1000,
+                  "rate_to": 2500,
+                  "rate_type_from": "flat",
+                  "rate_type_to": "flat"
+                },
+                {
+                  "head": "diamond",
+                  "period_no": null,
+                  "from": 675,
+                  "to": 1350,
+                  "slab_from": 1,
+                  "slab_to": 2,
+                  "rate_from": 0.1,
+                  "rate_to": 0.2,
+                  "rate_type_from": "pct",
+                  "rate_type_to": "pct"
+                },
+                {
+                  "head": "antique",
+                  "period_no": null,
+                  "from": 500,
+                  "to": 1500,
+                  "slab_from": 1,
+                  "slab_to": 2,
+                  "rate_from": 500,
+                  "rate_to": 1500,
+                  "rate_type_from": "flat",
+                  "rate_type_to": "flat"
+                }
+              ],
+              "base_from": 5675,
+              "base_to": 8850,
+              "total_from": 5675,
+              "total_to": 8850,
+              "gain": 3175
+            }
+          ],
+          "combined": [
+            {
+              "key": "all_conditions",
+              "changes": [
+                {
+                  "head": "sale",
+                  "period_no": null,
+                  "from": 1000,
+                  "to": 2500,
+                  "slab_from": 1,
+                  "slab_to": 2,
+                  "rate_from": 1000,
+                  "rate_to": 2500,
+                  "rate_type_from": "flat",
+                  "rate_type_to": "flat"
+                },
+                {
+                  "head": "diamond",
+                  "period_no": null,
+                  "from": 675,
+                  "to": 1350,
+                  "slab_from": 1,
+                  "slab_to": 2,
+                  "rate_from": 0.1,
+                  "rate_to": 0.2,
+                  "rate_type_from": "pct",
+                  "rate_type_to": "pct"
+                },
+                {
+                  "head": "antique",
+                  "period_no": null,
+                  "from": 500,
+                  "to": 1500,
+                  "slab_from": 1,
+                  "slab_to": 2,
+                  "rate_from": 500,
+                  "rate_to": 1500,
+                  "rate_type_from": "flat",
+                  "rate_type_to": "flat"
+                }
+              ],
+              "payout_pct": 100,
+              "base_from": 5675,
+              "base_to": 8850,
+              "total_from": 5675,
+              "total_to": 8850,
+              "gain": 3175
+            },
+            {
+              "key": "all_top",
+              "changes": [
+                {
+                  "head": "sale",
+                  "period_no": null,
+                  "from": 1000,
+                  "to": 5000,
+                  "slab_from": 1,
+                  "slab_to": 3,
+                  "rate_from": 1000,
+                  "rate_to": 5000,
+                  "rate_type_from": "flat",
+                  "rate_type_to": "flat"
+                },
+                {
+                  "head": "diamond",
+                  "period_no": null,
+                  "from": 675,
+                  "to": 2025,
+                  "slab_from": 1,
+                  "slab_to": 3,
+                  "rate_from": 0.1,
+                  "rate_to": 0.3,
+                  "rate_type_from": "pct",
+                  "rate_type_to": "pct"
+                },
+                {
+                  "head": "antique",
+                  "period_no": null,
+                  "from": 500,
+                  "to": 1500,
+                  "slab_from": 1,
+                  "slab_to": 2,
+                  "rate_from": 500,
+                  "rate_to": 1500,
+                  "rate_type_from": "flat",
+                  "rate_type_to": "flat"
+                },
+                {
+                  "head": "kitty",
+                  "period_no": null,
+                  "from": 3500,
+                  "to": 7000,
+                  "slab_from": 1,
+                  "slab_to": 2,
+                  "rate_from": 1,
+                  "rate_to": 2,
+                  "rate_type_from": "pct",
+                  "rate_type_to": "pct"
+                }
+              ],
+              "payout_pct": 100,
+              "base_from": 5675,
+              "base_to": 15525,
+              "total_from": 5675,
+              "total_to": 15525,
+              "gain": 9850
+            },
+            {
+              "key": "all_top_best_score",
+              "changes": [
+                {
+                  "head": "sale",
+                  "period_no": null,
+                  "from": 1000,
+                  "to": 5000,
+                  "slab_from": 1,
+                  "slab_to": 3,
+                  "rate_from": 1000,
+                  "rate_to": 5000,
+                  "rate_type_from": "flat",
+                  "rate_type_to": "flat"
+                },
+                {
+                  "head": "diamond",
+                  "period_no": null,
+                  "from": 675,
+                  "to": 2025,
+                  "slab_from": 1,
+                  "slab_to": 3,
+                  "rate_from": 0.1,
+                  "rate_to": 0.3,
+                  "rate_type_from": "pct",
+                  "rate_type_to": "pct"
+                },
+                {
+                  "head": "antique",
+                  "period_no": null,
+                  "from": 500,
+                  "to": 1500,
+                  "slab_from": 1,
+                  "slab_to": 2,
+                  "rate_from": 500,
+                  "rate_to": 1500,
+                  "rate_type_from": "flat",
+                  "rate_type_to": "flat"
+                },
+                {
+                  "head": "kitty",
+                  "period_no": null,
+                  "from": 3500,
+                  "to": 7000,
+                  "slab_from": 1,
+                  "slab_to": 2,
+                  "rate_from": 1,
+                  "rate_to": 2,
+                  "rate_type_from": "pct",
+                  "rate_type_to": "pct"
+                }
+              ],
+              "payout_pct": 120,
+              "base_from": 5675,
+              "base_to": 15525,
+              "total_from": 5675,
+              "total_to": 18630,
+              "gain": 12955
+            }
+          ],
+          "score": {
+            "score_pct": 95,
+            "payout_pct": 100,
+            "base": 5675,
+            "negative": false,
+            "tiers": [
+              {
+                "from_pct": 0,
+                "up_to_pct": 90,
+                "payout_pct": 90,
+                "total": 5107.5,
+                "now": false
+              },
+              {
+                "from_pct": 90.1,
+                "up_to_pct": 100.99,
+                "payout_pct": 100,
+                "total": 5675,
+                "now": true
+              },
+              {
+                "from_pct": 101,
+                "up_to_pct": 124.99,
+                "payout_pct": 110,
+                "total": 6242.5,
+                "now": false
+              },
+              {
+                "from_pct": 125,
+                "up_to_pct": null,
+                "payout_pct": 120,
+                "total": 6810,
+                "now": false
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "finalized": false
+  }
+}

@@ -1320,12 +1320,16 @@ export const payoutUndoFinalizeText = ({ classLabel, unit, monthLabel, count, to
     };
 };
 
-/** CSV for the payout list: the report block (month, class, view, as-of,
- *  coverage) and one row per person. Emp code and showroom code are text
- *  columns, so a code such as 0012 keeps its zeros in a spreadsheet. A head
- *  a person has no line for is ₹0 in the CSV, exactly as on screen; the
- *  scoring columns stay blank when that person was not scored. */
-export const payoutReportCsv = ({ rows = [], headDefs = [], meta = {} } = {}) => {
+/** The payout list's columns, one list for the CSV and the Excel's Payout
+ *  sheet (owner 22-Oct-2026: "Download Excel" carries the CSV's sheet as it
+ *  is, so the two files can never disagree on a cell). Each column is the
+ *  toCsv column ({ key, label, text?, format }) plus `type`, the sheet's
+ *  number format ('text' | 'money' | 'pct' | 'number'), which toCsv never
+ *  reads. Emp code and showroom code are text columns, so a code such as
+ *  0012 keeps its zeros in a spreadsheet. A head a person has no line for is
+ *  ₹0, exactly as on screen; the scoring columns stay blank when that person
+ *  was not scored. */
+export const payoutReportColumns = ({ rows = [], headDefs = [] } = {}) => {
     const scoreParams = [];
     const seen = new Set();
     for (const row of rows) {
@@ -1342,21 +1346,28 @@ export const payoutReportCsv = ({ rows = [], headDefs = [], meta = {} } = {}) =>
     const pct = (value) => (value === null || value === undefined ? '' : value);
     const paramOf = (row, key) => (row.scoring?.params || []).find((param) => param.param_key === key);
     const columns = [
-        { key: 'emp_code', label: 'Emp Code', text: true, format: (value) => value ?? '' },
-        { key: 'name', label: 'Name', format: (value) => value ?? '' },
-        { key: 'branch_code', label: 'Showroom', text: true, format: (value, row) => value || (payoutBranchId(row.branch_id) == null ? 'Unassigned' : '') },
-        ...headDefs.map((head) => ({ key: `heads.${head.key}.total`, label: `${head.label} (₹)`, format: headRupees })),
+        { key: 'emp_code', label: 'Emp Code', text: true, type: 'text', format: (value) => value ?? '' },
+        { key: 'name', label: 'Name', type: 'text', format: (value) => value ?? '' },
+        { key: 'branch_code', label: 'Showroom', text: true, type: 'text', format: (value, row) => value || (payoutBranchId(row.branch_id) == null ? 'Unassigned' : '') },
+        ...headDefs.map((head) => ({ key: `heads.${head.key}.total`, label: `${head.label} (₹)`, type: 'money', format: headRupees })),
     ];
-    if (hasScoring) columns.push({ key: 'base_incentive', label: 'Base Incentive (₹)', format: (value, row) => rupees(value ?? row.total) });
-    columns.push({ key: 'total', label: 'Incentive Total (₹)', format: rupees });
+    if (hasScoring) columns.push({ key: 'base_incentive', label: 'Base Incentive (₹)', type: 'money', format: (value, row) => rupees(value ?? row.total) });
+    columns.push({ key: 'total', label: 'Incentive Total (₹)', type: 'money', format: rupees });
     if (hasScoring) {
-        columns.push({ key: 'scoring.total_score_pct', label: 'Score %', format: pct });
-        columns.push({ key: 'scoring.payout_pct', label: 'Payout %', format: pct });
+        columns.push({ key: 'scoring.total_score_pct', label: 'Score %', type: 'pct', format: pct });
+        columns.push({ key: 'scoring.payout_pct', label: 'Payout %', type: 'pct', format: pct });
         for (const param of scoreParams) {
-            columns.push({ key: `score:${param.key}:score`, label: `${param.label} Score`, format: (_value, row) => paramOf(row, param.key)?.score ?? '' });
-            columns.push({ key: `score:${param.key}:ach`, label: `${param.label} Ach %`, format: (_value, row) => pct(paramOf(row, param.key)?.ach_pct) });
+            columns.push({ key: `score:${param.key}:score`, label: `${param.label} Score`, type: 'number', format: (_value, row) => paramOf(row, param.key)?.score ?? '' });
+            columns.push({ key: `score:${param.key}:ach`, label: `${param.label} Ach %`, type: 'pct', format: (_value, row) => pct(paramOf(row, param.key)?.ach_pct) });
         }
     }
+    return { columns, hasScoring };
+};
+
+/** CSV for the payout list: the report block (month, class, view, as-of,
+ *  coverage) and one row per person, in payoutReportColumns. */
+export const payoutReportCsv = ({ rows = [], headDefs = [], meta = {} } = {}) => {
+    const { columns, hasScoring } = payoutReportColumns({ rows, headDefs });
     return { csv: toReportCsv(meta, rows, columns), hasScoring };
 };
 

@@ -14,6 +14,8 @@ Plain-language notes for the owner and staff about what changes on screen. Nothi
 
 **Note of 16-Oct-2026, about 10:30 IST.** The owner committed and published the two parts above as `cd23813` (08:58 IST by the commit's own date), and October 2026 is saved on the new choice. These notes now end with "16-Oct-2026 (second publish): RSO Kitty, the last cycle is cut, and a cycle that has not started is not computed", which is not published yet. It changes two rules of the first 16-Oct-2026 part, so the lines there that it replaces carry a note pointing to it. Unlike that part, it needs no save: October is already on the choice, so its live figures follow the new rules from the publish on.
 
+**Note of 22-Oct-2026.** The owner committed "16-Oct-2026 (second publish)" as `b4a6a69` (11:04 IST by the commit's own date); whether it is on the server is not recorded here. The What Is Sold change of 19-Oct-2026 (committed as `76e8d18`) has no part in these notes; it is described in `OWNER_DECISIONS_2026-09-14.md`, batch 31, and in `docs/deploy/PUBLISH_STEPS_2026-10-19.md`. These notes now end with "22-Oct-2026: Incentive (₹), Download Excel, and what every slab and condition would pay", which is not published yet. It changes no payout.
+
 ## Scheme Calling is simpler (owner request, 2-Oct-2026)
 
 Staff said the Scheme Calling screen was too complex for calling. It now shows only what a caller needs.
@@ -573,3 +575,63 @@ Nothing has to be saved. Refresh the page, then check one RSO of October on Ince
 - The phone app, as before.
 
 Sources: `backend/src/services/targets.service.js` (`kittyCarryWindows`: the last-cycle cut and the cycles not started; `istTodayYmd`; the monthly case; `computeIncentive`'s date), `backend/db/targets-schema.sql`, `backend/db/migrations/2026_10_16_kitty_carry_next_period.sql` and `backend/db/migrate.js` (comments only), `web/src/pages/targets/SetRsoIncentive.jsx` (the name, the tile, the hint and the help), `web/src/pages/targets/targetEditorModel.js` and `RsoIncentivePayout.jsx` (the cycle rows and the Kitty line). The rules in full: `docs/target-vs-achievement.md` §5c, "Kitty — Carry to next cycle, cut on last". Owner decisions: `OWNER_DECISIONS_2026-09-14.md`, batch 30.
+
+## 22-Oct-2026: Incentive (₹), Download Excel, and what every slab and condition would pay
+
+The owner asked for the full details of every person in the downloaded file, and for "agar ye karoge to itna ho jayega" (if you do this, it becomes this much), and wrote: "agar store 80% kr leta to is value pr kitna earn hota agar (5 pr ye mil rha h to 10 pr kitna milat 11 pr kitan  or ese har incentoive pr chiaye muje ui me bhi or excel me bhi sabhi condetions ko leke bs special tage jese mt krna" (if the store had made 80%, how much would have been earned on this value; if at 5 this is paid, how much at 10, how much at 11; like this on every incentive, on the screen and in the Excel, with every condition; just not for things like special tags). The download of today must stay as it is: "abhi jese download ho rha h wo to chahiye he chahiye". Asked who should see it, the owner answered: everyone, the RSO too; every slab and every condition; with scoring when it is on; and "kal ko change ho to ye uske hisab se khud ko adjust kr le" (if it changes tomorrow, it should adjust itself). This is built. It is not published yet.
+
+**Where this stands**
+
+- **Implemented:** yes, on 22-Oct-2026, on the laptop. It has not been committed or sent to the server.
+- **Tested locally:** on the laptop, with invented data. The whole backend suite and the web tests pass. With the new part taken out, every payout the tests produce is the same as before, to the paisa. Files from the new Excel writer opened in Excel on the laptop with no repair message. The browser check and the check of a downloaded file on the owner's laptop were still to come when this was written; see `docs/implementation/INCENTIVE_EXCEL_WHATIF_PROGRESS.md`.
+- **Verified in production:** no. Nothing of this was checked on the live system or on real data.
+
+**What changes**
+
+- **"Download CSV" is unchanged.** The same file, the same columns, the same numbers.
+- **A new button, "Download Excel",** right after "Download CSV", wherever "Download CSV" shows. It saves `incentive-<tab>-<month>.xlsx`, for example `incentive-rso-2026-10.xlsx`, with five sheets:
+  - **Report info:** the lines at the top of the CSV (month, class, view, as-of time, notes), as Field and Value.
+  - **Payout:** exactly the CSV's columns and numbers.
+  - **Details:** every line of each person's opened row, in the same words: Diamond and Antique with showroom share or target and achieved, the slab, notes such as "Store sale was below 80% → slab down", Kitty with each cycle (P1, P2, P3), Kitty on bill with its bills, Collection, Special, the scoring block, then a Total line. Whatever the month's plan uses decides which lines appear.
+  - **Slab ladder:** every slab of every slab-based head, for each person (below).
+  - **If conditions met:** every condition, for each person (below).
+- **Inside each opened row on Incentive (₹), three new things:**
+  - **Under a condition's note** ("Store sale was below 80% → slab down"), what that head would pay had the condition been met, on today's figures, e.g. "If store sale had reached 80%: ₹1,358 → ₹1,629 · MMK needs ₹45,00,000 more". While the month runs it also says how much the showroom or the person must add.
+  - **"Slab ladder"** at the foot of Diamond, Antique, Kitty and Collection (staff tabs: Sale, Diamond, Antique, Kitty). Press it to open a table of every slab of that head, as many as the month's plan has:
+    - **At this rate:** that slab's rate on the value the head is paid on today ("at 5% this, at 10% that"). For example, own sale ₹5,43,017 at 0.25% is ₹1,358, at 0.3% ₹1,629.
+    - **If reached:** what the head and the whole incentive would come to if that slab were reached, with today's conditions; where it differs, also **"If reached, all conditions met"**.
+    - **Today:** "paid today" on today's slab, "reached (−1 slab)" where a condition moved it down, and, while the month runs, on each higher slab how much must be added to reach it and what it then pays, e.g. "add ₹1,23,457 → pays ₹2,400 · incentive ₹36,613".
+    - A Kitty month with cycles has one table per cycle (P1, P2, P3), each titled with its dates and its Final Value. "₹ to add" shows only in the cycle that is running.
+  - **"If conditions met"**, a card after the heads: every condition that works against the person today, and every reward condition not met, each on its own, with what each head and the whole incentive would be had it been met. Then "If every condition were met", "Top slab on every head, every condition met" and, when the month is scored, the same at the best scoring tier. Then the incentive at each scoring payout tier.
+- **Every figure follows the scorecard** when the month is scored, as the payout does.
+- **Special tags, the tag bonus and Kitty on bill get none of this.** They show as today ("bs special tage jese mt krna").
+- **On all four tabs:** RSO, Showroom Manager, Floor Manager and Other Staff. Each tab shows its own heads.
+- **Who sees it: everyone who sees the row.** An RSO sees it on their own row (and in their own Excel), a manager for their showroom's people, an Admin and a Super admin for everyone. An RSO therefore now sees the slab thresholds and rates of their own heads. Set RSO Incentive and the month's plan itself stay with the Super admin and the Admin.
+- **Nothing is fixed in the code.** The slabs, conditions, cycles and scoring tiers come from the month's saved plan. If the plan is changed, these figures follow it at once, with no new publish. The one exception is the staff rule "store sale below 80%", which is in the code today, as before.
+
+**What changes by itself when this is published, and what does not**
+
+- **No payout changes.** Every amount, total and finalized figure stays exactly as it is. The new figures are worked out beside the payout and never change it.
+- **Never a wrong figure:** before a row gets these figures, the server works the row out again and must get its payout back to the paisa. If it does not, that row shows no ladder and no if-met lines at all, rather than a wrong figure.
+- **A finalized month** shows none of this on its saved figures, and the Excel's last two sheets say why. An Admin or a Super admin sees it with "View live". After October is finalized, RSOs see October without it.
+- **The database is not changed.** No new table, no new column, nothing to migrate, nothing to save.
+- **The page's data is larger.** For about 200 RSOs it is about 2.3 MB instead of 0.4 MB before compression, about 160 KB over the network after the compression the server already applies, and the server takes about 30 ms more. The page reads it every 10 minutes, as before. Not tried on a slow phone connection.
+
+**What the Super admin or the Admin does after the publish**
+
+Nothing has to be saved. Refresh the page, open an RSO row of October 2026 on Incentive (₹), and press "Download Excel" once. The steps in full, with the server steps, are in `docs/deploy/PUBLISH_STEPS_2026-10-22.md`.
+
+**A page left open from before the publish**
+
+- **Incentive (₹):** such a page has no "Download Excel", no ladder and no if-met lines. Refresh it.
+- **The installed Android app** has none of them until a new app (APK) is installed. The rupees are right.
+
+**Decided while building and not asked of the owner** (batch 32 has the list): "₹ to add" shows only while the month, or that Kitty cycle, is running; "If reached" is worked out at the slab's threshold; a condition met moves every head that reads the same figure (the staff Sale slab with the 80% rule, the RSO Collection slab with Kitty's collection condition); rupees added are scored again, while a condition met or a slab reached keeps today's payout %; an added sale is an ordinary sale, not on a special tag; a finalized month says why it has no ladder, in words that depend on whether the reader has "View live"; Finalize does not work out these figures.
+
+**Not checked yet**
+
+- Anything on the live system or on real data. The first real check is after the publish.
+- The browser check and a downloaded file opened on the owner's laptop, until the progress file says they are done.
+- The phone app, as before.
+
+Sources: `backend/src/services/incentiveWhatIf.js` (new: the figures and the check against the payout), `backend/src/services/targets.service.js` (additions only: the inputs it hands over, and the what-if on each live row), `web/src/utils/xlsxWriter.js` (new: the Excel writer), `web/src/pages/targets/payoutWorkbook.js` (new: the five sheets and the words), `web/src/pages/targets/RsoIncentivePayout.jsx` (the button, the condition lines, "Slab ladder", "If conditions met"), `web/src/pages/targets/targetEditorModel.js` (the CSV's columns, shared with the Payout sheet; the CSV is unchanged), `web/src/anvatrix/targets-bridge.css` (the ladder at desktop and phone width). Owner decisions: `OWNER_DECISIONS_2026-09-14.md`, batch 32.

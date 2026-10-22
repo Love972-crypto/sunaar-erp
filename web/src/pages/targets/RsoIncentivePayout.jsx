@@ -3,7 +3,7 @@ import { Pager, RecordList, Stat } from "../../anvatrix/Data.jsx";
 import { SearchField } from "../../anvatrix/Fields.jsx";
 import { useMedia } from '../../anvatrix/theme.js';
 import { phoneLabel } from '../../components/shared/PhoneLabel.jsx';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Button } from '../../anvatrix/Button.jsx';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
@@ -20,16 +20,26 @@ import { ConfirmWithReasonDialog } from '../../components/ui/ConfirmWithReasonDi
 import { IconChevR, IconChevD, IconRupee, IconUsers, IconCoins, IconAward, IconChartBars, IconStore } from '../../components/ui/Icons.jsx';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import { useAuth } from '../../context/AuthContext.jsx';
-import { compactRs, fullN, fullRs, prettyMonth } from '../../utils/numberFormat.js';
+import { prettyMonth } from '../../utils/numberFormat.js';
 import { downloadCsv } from '../../utils/csv.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import {
   TargetLoadFailure, TargetLoadingState, istDateTime, istTime, notRsoRoleLabel, payoutBillList, payoutBillRule, payoutBillSummary, payoutBreakdownGap,
-  payoutCarryAmount, payoutCarryWindowText, payoutHeadNotes, payoutKittyCarries, payoutPartRs, payoutPlanNote, payoutReportCsv, payoutShareHeads, payoutShareText,
-  payoutShowroomRows, payoutTargetText, payoutUndoFinalizeText, reasonRefusal, TARGET_REASON_MAX } from
+  payoutCarryAmount, payoutCarryWindowText, payoutHeadNotes, payoutKittyCarries, payoutPartRs, payoutPlanNote, payoutReportCsv, payoutShareHeads,
+  payoutShowroomRows, payoutUndoFinalizeText, reasonRefusal, TARGET_REASON_MAX } from
 './targetEditorModel.js';
 import { TargetMonthFilter } from './TargetMonthFilter.jsx';
 import { payoutRowFace } from './payoutRowFace.js';
+/* The row's words the page shares with "Download Excel" (owner 22-Oct-2026):
+   the gate notes, the window labels, a head's line, a cycle's line and the
+   scoring words live in payoutWorkbook.js, so the screen and the file are
+   worded by the same code and cannot drift. */
+import {
+  PAYOUT_STALE_NOTE, PAYOUT_WHAT_IF_NOTE, payoutCombinedText, payoutGateIfMetLine, payoutGateLine, payoutGateInfo, payoutGateScenarioText,
+  payoutHeadSubText, payoutLadderView, payoutPeriodText, payoutReconcileNote, payoutScoreLadderText, payoutScoreTierText,
+  payoutScoringUnavailableText, payoutShowroomCodes, payoutShowroomsWorkedText, payoutWindowLabel, payoutWorkbookSheets, scoreNumber,
+  scorePct, scoringMetricDetail, scoringParamLabel, scoringState } from
+'./payoutWorkbook.js';
 
 
 
@@ -79,56 +89,21 @@ const HEAD_DEFS_STAFF = [
 { key: 'kitty', label: 'Kitty', tone: 'var(--warning)' }];
 
 
-/* "2026-07-01".."2026-07-10" → "1–10 Jul" (period window label). */
-const fmtWin = (from, to) => {
-  const d1 = Number(String(from).slice(8, 10)),d2 = Number(String(to).slice(8, 10));
-  const mon = new Date(`${String(to).slice(0, 7)}-01T00:00:00`).toLocaleString('en-IN', { month: 'short' });
-  return `${d1}–${d2} ${mon}`;
-};
-
-/* Gate metric slugs → owner-readable labels. The saved note strings
-   ("kitty_vs_store_kitty < 80%", "collection ≥ 100% ↑1") are PARSED for
-   display only — works for live rows and old finalized snapshots alike. */
-const GATE_LABEL = {
-  kitty_vs_store_kitty: 'Showroom kitty',
-  collection: 'Collection',
-  store_total_sale: 'Store sale',
-  store_category_sale: 'Store category sale'
-};
-/* Gates measured on the showroom, not on the RSO's own figures: for an RSO
-   who sold in two or more showrooms the engine pools those showrooms. */
-const SHOWROOM_GATES = new Set(['kitty_vs_store_kitty', 'store_total_sale', 'store_category_sale']);
-const showroomCodes = (showrooms) => (showrooms || []).map((s) => s.code).join(' + ');
-const gateInfo = (s, showrooms) => {
-  const m = /^(\S+)\s*(<|≥)\s*([\d.]+)\s*%(?:\s*↑(\d+))?$/.exec(String(s || '').trim());
-  if (!m) return { dir: 'down', text: s };
-  const where = showrooms?.length > 1 && SHOWROOM_GATES.has(m[1]) ? ` (${showroomCodes(showrooms)})` : '';
-  const name = (GATE_LABEL[m[1]] || m[1].replace(/_/g, ' ')) + where;
-  return m[2] === '<' ?
-  { dir: 'down', text: `${name} was below ${m[3]}% → slab down` } :
-  { dir: 'up', text: `${name} crossed ${m[3]}% → slab up` };
-};
-
 /* An RSO who sold in two or more showrooms this month (the engine sends
    row.showrooms only then): which showrooms and when, and that their
-   figures are added up on the emp code. */
+   figures are added up on the emp code (payoutShowroomsWorkedText, the
+   Excel's Details sheet says the same). */
 const ShowroomsWorked = ({ row }) => {
-  if (!(row.showrooms?.length > 1)) return null;
-  /* A slab picked by showroom share (owner 9-Oct-2026) is one more showroom
-     check, pooled over the same showrooms; named only when this row has one. */
-  const shareBasis = Object.values(row.heads || {}).some((head) => head?.basis === 'showroom_share');
+  const worked = payoutShowroomsWorkedText(row);
+  if (!worked) return null;
   return (
     <div className="tva-mini" role="note">
             <div className="tva-mini__top">
                 <span className="tva-mini__label">
-                    <span className="tva-mini__head-name">Worked in {row.showrooms.length} showrooms this month</span>
+                    <span className="tva-mini__head-name">{worked.title}</span>
                 </span>
             </div>
-            <div className="tva-mini__sub">
-                {row.showrooms.map((s) => `${s.code} ${fmtWin(s.from, s.to)}`).join(' · ')}. Sales, Kitty, collection and scoring
-                are added up on emp code {row.emp_code}, and the showroom checks (store sale, {shareBasis ? 'showroom share, ' : ''}showroom Kitty, manual scores) use
-                these showrooms together.
-            </div>
+            <div className="tva-mini__sub">{worked.text}</div>
         </div>);
 };
 
@@ -237,18 +212,16 @@ const KittyBillLine = ({ label, h, rowOpen }) => {
    start na ho tab tak prematur value us cycle me mt dikana") reads only
    "target ₹40,000 · starts 21 Oct" with "—" as its amount: no carried
    negative, Final Value or cut shows in it before its first day. */
-const HeadLine = ({ label, h, showrooms, headKey, rowOpen }) => {
+const HeadLine = ({ label, h, showrooms, headKey, rowOpen, whatIf }) => {
   if (!h) return null;
   if (headKey === 'kitty_bill') return <KittyBillLine label={label} h={h} rowOpen={rowOpen} />;
-  const share = h.basis === 'showroom_share';
   const carry = payoutKittyCarries(h);
-  const bits = [];
-  if (h.slab_pay) bits.push(`slab ${rs(h.slab_pay)}${h.slab_rate != null ? ` @${h.slab_rate}%` : ''}`);
-  if (h.tag_bonus_pay) bits.push(`tag bonus +${rs(h.tag_bonus_pay)}`);
-  if (h.special_pay) bits.push(`special ${rs(h.special_pay)}`);
-  if (h.negative_cut) bits.push(`pay ${rs(h.pay)} − cut ${rs(h.negative_cut)}`);
-  const netDiffers = known(h.net_value) && Number(h.net_value) !== Number(h.actual);
   const paidByCycle = carry && h.periods?.length > 0;
+  /* Owner 22-Oct-2026: this head's slab ladder (row.what_if, sent with live
+     figures to everyone who sees the row: "Everyone, RSO too"); a head
+     without one, and every row without it (a finalized snapshot, a scorecard
+     not read), reads exactly as before. */
+  const ladder = whatIf ? (whatIf.heads || []).find((item) => item?.head === headKey) : null;
   return (
     <div className="tva-mini">
             <div className="tva-mini__top">
@@ -259,28 +232,24 @@ const HeadLine = ({ label, h, showrooms, headKey, rowOpen }) => {
                 </span>
                 <span className="tva-mini__amount ax-list-meta">{paidByCycle ? payoutCarryAmount({ total: h.total }, rs) : rs(h.total)}</span>
             </div>
-            <div className="tva-mini__sub">
-                {/* Full rupees, not the compact ₹ L / ₹ Cr of the lines below: the share
-                    decides the slab, so the two figures behind it must divide to it. */}
-                {share && payoutShareText(h, label, rs, showrooms?.length > 1 ? showroomCodes(showrooms) : '')}
-                {!share && h.target != null &&
-        <>
-                        target {payoutTargetText(h, compactRs)} · achieved {known(h.actual) ? compactRs(h.actual) : 'not reported'}
-                        {h.achievement_pct != null && <> ({h.achievement_pct}%)</>}
-                        {netDiffers && <> · net {compactRs(h.net_value)}{paidByCycle ? null : ' ← paid on this'}</>}
-                    </>
-        }
-                {!share && h.target == null && h.actual != null && <>value {known(h.actual) ? compactRs(h.actual) : 'not reported'}</>}
-                {bits.length > 0 && <> · {bits.join(' · ')}</>}
-            </div>
+            {/* A share head reads in full rupees, not the compact ₹ L / ₹ Cr of the
+                other lines: the share decides the slab, so the two figures behind
+                it must divide to it (payoutHeadSubText). */}
+            <div className="tva-mini__sub">{payoutHeadSubText(h, label, showrooms)}</div>
             {h.gates?.length > 0 &&
       <div className="tva-mini__gates">
                     {h.gates.map((g, i) => {
-          const gi = gateInfo(g, showrooms);
+          const gi = payoutGateInfo(g, showrooms);
+          /* "Agar store 80% kar leta" (owner 22-Oct-2026): what this head
+             would pay on today's figures were the condition met. */
+          const ifMet = whatIf ? payoutGateIfMetLine(g, headKey, h, whatIf) : null;
           return (
-            <span key={i} className="ax-list-meta" style={{ color: gi.dir === 'up' ? 'var(--success)' : 'var(--warning)' }}>
-                                {gi.dir === 'up' ? '▲' : '▼'} {gi.text}
-                            </span>);
+            <Fragment key={i}>
+                                <span className="ax-list-meta" style={{ color: gi.dir === 'up' ? 'var(--success)' : 'var(--warning)' }}>
+                                    {payoutGateLine(g, showrooms)}
+                                </span>
+                                {ifMet && <span className="ax-list-meta tva-mini__ifmet">{ifMet}</span>}
+                            </Fragment>);
 
         })}
                 </div>
@@ -291,94 +260,191 @@ const HeadLine = ({ label, h, showrooms, headKey, rowOpen }) => {
           if (carry) {
             return (
               <div className="tva-mini__prow tva-mini__prow--carry" key={p.no}>
-                                    <span className="tva-mini__pwin">P{p.no} · {fmtWin(p.from, p.to)}</span>
+                                    <span className="tva-mini__pwin">P{p.no} · {payoutWindowLabel(p.from, p.to)}</span>
                                     <span className="tva-mini__pmid">{payoutCarryWindowText(p, h.periods[i + 1]?.no ?? null, rs, { keepGroups: true })}</span>
                                     <span className="ax-list-meta">{payoutCarryAmount(p, rs)}</span>
                                 </div>);
 
           }
-          const pNetDiffers = known(p.net_value) && Number(p.net_value) !== Number(p.actual);
           return (
             <div className="tva-mini__prow" key={p.no}>
-                                <span className="tva-mini__pwin">P{p.no} · {fmtWin(p.from, p.to)}</span>
-                                <span className="tva-mini__pmid">
-                                    target {known(p.target) ? compactRs(p.target) : 'not set'} · achieved {known(p.actual) ? compactRs(p.actual) : 'not reported'} ({p.achievement_pct}%)
-                                    {pNetDiffers && <> · net {compactRs(p.net_value)}</>}
-                                    {p.negative_cut > 0 || Number(p.net_value) < 0 ?
-                <> · cut −{rs(p.negative_cut)}{p.cut_rate != null && <> @{p.cut_rate}%{p.cut_from_period ? ` (P${p.cut_from_period} slab)` : ''}</>}</> :
-                p.slab_rate != null && <> → slab {p.slab_rate}%</>}
-                                </span>
+                                <span className="tva-mini__pwin">P{p.no} · {payoutWindowLabel(p.from, p.to)}</span>
+                                <span className="tva-mini__pmid">{payoutPeriodText(p)}</span>
                                 <span className="ax-list-meta">{rs(p.total)}</span>
                             </div>);
 
         })}
                 </div>
       }
-            {h.periods_stale && <div className="tva-mini__note">Period data is syncing — showing the monthly figure for now (switches to period-wise automatically on the next sync).</div>}
-            {h.reconcile && <div className="tva-mini__note tva-mini__note--warn">⚠ Period net {compactRs(h.reconcile.periods_net)} ≠ month net {compactRs(h.reconcile.month_net)} — sync catch-up pending; verify before finalizing.</div>}
+            {h.periods_stale && <div className="tva-mini__note">{PAYOUT_STALE_NOTE}</div>}
+            {h.reconcile && <div className="tva-mini__note tva-mini__note--warn">{payoutReconcileNote(h.reconcile)}</div>}
+            {ladder && <SlabLadder label={label} ladder={ladder} rowOpen={rowOpen} />}
         </div>);
 
 };
 
-const PERCENT_ACTUAL_PARAMS = new Set([
-'bill_vs_bandhan',
-'gap_ratio',
-'kitty_upsell',
-'mystery_audit',
-'data_fill_rate']
-);
+/* "Slab ladder" (owner 22-Oct-2026: "agar 5 pr ye mil rha h to 10 pr kitna
+   milta, 11 pr kitna", and at 11:05 "all the slabs there are, all the
+   conditions there are"): every slab of this head, as many as the month's
+   plan has, and on the value the head is paid on today:
+     · At this rate — the slab's own rate on that value;
+     · If reached — what the head and the whole (scored) incentive come to
+       had the measure reached this slab, with today's conditions (a slab
+       down shows here: "pays ₹1,358 at Slab 2 (0.25%)");
+     · If reached, all conditions met — the same with every condition in the
+       person's favour; only on a head where that differs somewhere;
+     · Today — "paid today", "reached (−1 slab)", and while the month (a
+       Kitty cycle) runs, what must be added to reach each higher slab and
+       what it then pays, every condition applied.
+   A Kitty month with cycles has one table per cycle, titled with the cycle
+   and its value today. Worked out on the server; this only words it
+   (payoutLadderView). It opens like "Bill-wise list": built only while
+   open, out of the Tab order while its payout row is closed. On a phone each
+   slab stacks into a small block (targets-bridge.css). */
+const LadderFigure = ({ label, words }) =>
+<td className="is-num tva-ladder__fig" data-label={label}>
+        <span className="tva-ladder__lines">
+            <span className="tva-ladder__line">{words.pays}</span>
+            {words.total ? <span className="tva-ladder__line">{words.total}</span> : null}
+        </span>
+    </td>;
 
-const scoreNumber = (value, maximumFractionDigits = 1) => {
-  if (value == null || value === '') return '—';
-  const number = Number(value);
-  if (!Number.isFinite(number)) return '—';
-  return number.toLocaleString('en-IN', { maximumFractionDigits });
+/* The columns get set widths (targets-bridge.css, table-layout: fixed), so a
+   Kitty month's cycle tables, stacked one under another, split the width the
+   same way: P3's long "add ₹…" words no longer push its columns out of line
+   with P1's and P2's (owner's alignment rule). `hasMet` is the ladder's, the
+   same for every cycle, so every table has the same columns. */
+const LadderTable = ({ label, block, hasMet }) =>
+<table className="tva-ladder__table">
+        <caption className={block.title ? 'tva-ladder__caption' : 'sr-only'}>{block.title || `${label} slab ladder`}</caption>
+        <colgroup>
+            <col className="tva-ladder__col--slab" />
+            <col className="tva-ladder__col--needs" />
+            <col className="tva-ladder__col--rate" />
+            <col className="tva-ladder__col--fig" />
+            <col className="tva-ladder__col--if" />
+            {hasMet && <col className="tva-ladder__col--if" />}
+            <col className="tva-ladder__col--today" />
+        </colgroup>
+        <thead>
+            <tr>
+                <th scope="col">Slab</th>
+                <th scope="col">Needs</th>
+                <th scope="col">Rate</th>
+                <th scope="col" className="is-num">At this rate</th>
+                <th scope="col" className="is-num">If reached</th>
+                {hasMet && <th scope="col" className="is-num">If reached, all conditions met</th>}
+                <th scope="col">Today</th>
+            </tr>
+        </thead>
+        <tbody>
+            {block.rows.map((row) =>
+    <tr key={row.key} className={[row.paid ? 'is-paid' : '', row.reached ? 'is-reached' : ''].filter(Boolean).join(' ') || undefined}>
+                    <th scope="row" className="tva-ladder__slab">{row.slab}</th>
+                    <td className="tva-ladder__needs">{row.needs}</td>
+                    <td className="tva-ladder__rate">{row.rate}</td>
+                    <td className="is-num tva-ladder__fig" data-label="At this rate">
+                        <span className="tva-ladder__lines"><span className="tva-ladder__line">{row.onValue}</span></span>
+                    </td>
+                    <LadderFigure label="If reached" words={row.ifReached} />
+                    {hasMet && <LadderFigure label="If reached, all conditions met" words={row.ifReachedAllMet} />}
+                    <td className="tva-ladder__today">{row.status ? <span className="tva-ladder__state">{row.status}</span> : null}{row.reach ? <span className="tva-ladder__reach">{row.reach}</span> : null}</td>
+                </tr>
+    )}
+        </tbody>
+    </table>;
+
+const SlabLadder = ({ label, ladder, rowOpen }) => {
+  const [open, setOpen] = useState(false);
+  const regionId = useId();
+  const view = open ? payoutLadderView(ladder, label) : null;
+  return (
+    <>
+            <DisclosureButton className="tva-mini__prow tva-ladder__toggle" expanded={open} controls={open ? regionId : undefined}
+      /* Out of the Tab order while its payout row is closed: the row's
+         region stays in the document, only clipped from view. */
+      tabIndex={rowOpen === false ? -1 : undefined} onClick={() => setOpen((value) => !value)}>
+                <span className="tva-mini__pmid">Slab ladder</span>
+                <span className="tva-rso-chev">{open ? <IconChevD size={15} /> : <IconChevR size={15} />}</span>
+            </DisclosureButton>
+            {view &&
+      <div id={regionId} className="tva-mini__periods tva-ladder">
+                    <p className="tva-ladder__value">{view.valueText}</p>
+                    {view.blocks.map((block) => <LadderTable key={block.key} label={label} block={block} hasMet={view.hasMet} />)}
+                    <div className="tva-mini__note">{PAYOUT_WHAT_IF_NOTE}</div>
+                </div>
+      }
+        </>);
+
 };
 
-const scorePct = (value, preserveHighPrecision = false) => {
-  const number = Number(value);
-  if (value == null || !Number.isFinite(number)) return '—';
-  const maximumFractionDigits = preserveHighPrecision || Math.abs(number) < 100 ? 1 : 0;
-  return `${scoreNumber(number, maximumFractionDigits)}%`;
+/* One line of the "If conditions met" card: the condition (or the
+   person-level combination), what changes on each head, and the incentive
+   then. A gain is said in words ("+₹3,141"); the colour only rides on top. */
+const IfMetItem = ({ text, gain }) =>
+<div className="tva-ifmet__item">
+        <div className="tva-ifmet__what">{text.what}</div>
+        <div className="tva-mini__sub">{text.effect}</div>
+        <div className="ax-list-meta tva-ifmet__result" style={Number(gain) > 0 ? { color: 'var(--success)' } : undefined}>{text.result}</div>
+    </div>;
+
+/* "If conditions met" (owner 22-Oct-2026: "agar store 80% kr leta to is
+   value pr kitna earn hota"; 11:05: every condition, everything fulfilled,
+   scoring too): every condition that works against this person today, and
+   every up-condition not met, each on its own, with what each head and the
+   whole incentive would come to on today's figures were it met; then the
+   person-level figures ("If every condition were met", "Top slab on every
+   head, every condition met", and at the best scoring tier when scored);
+   then the incentive at each scoring payout tier. Worked out on the server,
+   as many lines as it sends; a row without row.what_if, or with nothing to
+   say, shows no card. */
+const IfConditionsMet = ({ row, headDefs }) => {
+  const whatIf = row.what_if;
+  if (!whatIf) return null;
+  const scenarios = Array.isArray(whatIf.gates) ? whatIf.gates.filter(Boolean) : [];
+  const combined = Array.isArray(whatIf.combined) ? whatIf.combined.filter(Boolean) : [];
+  const score = whatIf.score || null;
+  if (!scenarios.length && !combined.length && !score) return null;
+  const headLabels = Object.fromEntries(headDefs.map((head) => [head.key, head.label]));
+  const words = { headLabels, heads: whatIf.heads };
+  return (
+    <div className="tva-mini tva-ifmet" role="group" aria-label={`If conditions met for ${row.name || row.emp_code || 'this person'}`}>
+            <div className="tva-mini__top">
+                <span className="tva-mini__label">
+                    <span className="tva-mini__head-name">If conditions met</span>
+                </span>
+            </div>
+            {scenarios.map((scenario, index) =>
+      <IfMetItem key={`gate:${scenario.metric}:${scenario.category ?? ''}:${scenario.threshold_pct}:${index}`}
+      text={payoutGateScenarioText(scenario, words)} gain={scenario.gain} />
+      )}
+            {combined.map((entry, index) =>
+      <IfMetItem key={`all:${entry.key}:${index}`} text={payoutCombinedText(entry, words)} gain={entry.gain} />
+      )}
+            {score &&
+      <div className="tva-ifmet__item">
+                    <div className="tva-ifmet__what">{payoutScoreLadderText(score)}</div>
+                    <div className="tva-mini__periods tva-ifmet__tiers">
+                        {(score.tiers || []).map((tier, index) => {
+            const text = payoutScoreTierText(tier);
+            return (
+              <div className={`tva-mini__prow${tier.now ? ' is-now' : ''}`} key={index}>
+                                    <span className="tva-mini__pmid">{text.needs} · payout {text.rate}{text.now ? ' · today' : ''}</span>
+                                    <span className="ax-list-meta">{text.total}</span>
+                                </div>);
+
+          })}
+                    </div>
+                </div>
+      }
+            <div className="tva-mini__note">{PAYOUT_WHAT_IF_NOTE}</div>
+        </div>);
+
 };
 
-const isPercentageActual = (param) =>
-Number(param.section) === 1 && (
-param.source === 'manual' || PERCENT_ACTUAL_PARAMS.has(param.param_key));
-
-const scoringMetricDetail = (param) => {
-  if (Number(param.section) === 2) {
-    return {
-      display: `Actual ${scoreNumber(param.actual)} · Target ${scoreNumber(param.target)}`,
-      title: `Actual ${fullN(param.actual, 1)}; target ${fullN(param.target, 1)}`
-    };
-  }
-
-  if (isPercentageActual(param)) {
-    return {
-      display: `Actual ${scorePct(param.actual, true)} · Target ${scorePct(param.target_pct, true)}`,
-      title: `Actual ${scorePct(param.actual, true)}; target ${scorePct(param.target_pct, true)}`
-    };
-  }
-
-  const targetValue = Number(param.base || 0) * Number(param.target_pct || 0) / 100;
-  return {
-    display: `Actual ${compactRs(param.actual)} · Target ${compactRs(targetValue)}`,
-    title: `Actual ${fullRs(param.actual)}; target ${fullRs(targetValue)} (${scorePct(param.target_pct, true)} of ${fullRs(param.base)})`
-  };
-};
-
-const scoringState = (value) => {
-  const achievement = Number(value);
-  if (value == null || !Number.isFinite(achievement)) {
-    return { className: 'is-na', label: 'Not scored' };
-  }
-  if (achievement >= 100) {
-    return { className: 'is-good', label: 'Target met' };
-  }
-  return { className: 'is-bad', label: 'Below target' };
-};
-
+/* The scoring words (scoreNumber, scorePct, scoringMetricDetail,
+   scoringState, scoringParamLabel) live in payoutWorkbook.js, which the
+   Excel's Details sheet words its scoring lines from too. */
 const ScoreMetric = ({ param }) => {
   const calculated = scoringMetricDetail(param);
   /* An admin typed this number (owner 1-Oct-2026); what it replaced stays on screen. */
@@ -394,7 +460,7 @@ const ScoreMetric = ({ param }) => {
 
   /* A showroom-level parameter the engine read over two or more showrooms
      (an RSO who moved mid-month) names them. */
-  const label = param.showrooms?.length > 1 ? `${param.label} · ${param.showrooms.join(' + ')}` : param.label;
+  const label = scoringParamLabel(param);
 
   return (
     <div className={`tgx-score-metric ${state.className}`}>
@@ -546,15 +612,14 @@ const ScoringBreakdown = ({ row }) => {
    parameters (normal for a month with no scorecard — payout stays 100%), or
    the scorecard could not be READ at all, in which case there is no payable
    figure for this person and the pre-scoring ₹ must not be mistaken for one. */
-const ScoringUnavailable = ({ row }) =>
-<div className="tgx-score-empty" role="status">
-        <strong>{row?.scoring_unavailable ? 'Scorecard could not be read' : 'Scoring unavailable'}</strong>
-        <span>
-            {row?.scoring_unavailable ?
-    `The scored payout cannot be worked out, so no incentive is shown for this month. Before scoring this row came to ${rs(row?.base_incentive)} — that is not the amount to pay. Refresh to try again.` :
-    'No active scoring parameters were returned for this payout.'}
-        </span>
-    </div>;
+const ScoringUnavailable = ({ row }) => {
+  const words = payoutScoringUnavailableText(row);
+  return (
+    <div className="tgx-score-empty" role="status">
+            <strong>{words.title}</strong>
+            <span>{words.text}</span>
+        </div>);
+};
 
 
 /* Scoring layer already on the row: base_incentive is the pre-scoring ₹
@@ -608,8 +673,9 @@ const PayRow = ({ row, open, onToggle, headDefs }) => {
                         <div className="ax-expand-clip">
 <ShowroomsWorked row={row} />
 <div className="tva-perf-grid">
-                            {headDefs.map((hd) => <HeadLine key={hd.key} headKey={hd.key} label={hd.label} h={row.heads?.[hd.key]} showrooms={row.showrooms} rowOpen={open} />)}
+                            {headDefs.map((hd) => <HeadLine key={hd.key} headKey={hd.key} label={hd.label} h={row.heads?.[hd.key]} showrooms={row.showrooms} rowOpen={open} whatIf={row.what_if} />)}
                         </div>
+<IfConditionsMet row={row} headDefs={headDefs} />
                         {row.scoring?.params?.length > 0 ?
           <ScoringBreakdown row={row} /> :
           <ScoringUnavailable row={row} />}
@@ -756,6 +822,9 @@ export default function RsoIncentivePayout() {
   const [confirmFinalize, setConfirmFinalize] = useState(false);
   const [finalizeFailure, setFinalizeFailure] = useState('');
   const [moreOpen, setMoreOpen] = useState(false);
+  /* "Download Excel" (owner 22-Oct-2026) is building its file. */
+  const [buildingExcel, setBuildingExcel] = useState(false);
+  const excelPending = useRef(false);
   /* A (re-)finalize that moved the frozen grand total stays visible until dismissed. */
   const [totalChange, setTotalChange] = useState(null);
   const finalizePending = useRef(false);
@@ -978,11 +1047,10 @@ export default function RsoIncentivePayout() {
   const undoText = payoutUndoFinalizeText({ classLabel: tabDef.label, unit: tabDef.unit, monthLabel: prettyMonth(month),
     count: allRows.length, total: data?.grandTotal, isRso }, rs);
 
-  /* CSV (SEC-19): the report block names the month, class, view and as-of
-     time, then one row per person; emp and showroom codes are text columns. */
-  const download = () => {
-    const rowsAll = data?.rows || [];
-    if (!rowsAll.length) return;
+  /* The report block of both downloads (SEC-19): the month, class, view and
+     as-of time, and what the figures are. One builder (owner 22-Oct-2026), so
+     the Excel's "Report info" sheet reads exactly what the CSV's block reads. */
+  const reportMeta = (rowsAll) => {
     const snapshot = data?.finalized && !live;
     const scope = ['super_admin', 'admin'].includes(user?.role) ? 'All showrooms' :
     ['user', 'other_staff'].includes(user?.role) ? 'Your own payout' : 'Your assigned showrooms';
@@ -990,14 +1058,7 @@ export default function RsoIncentivePayout() {
     const manualNumbers = rowsAll.reduce((n, r) => n + (r.scoring?.params || []).filter((p) => p.manual_score).length, 0);
     const movers = rowsAll.filter((r) => r.showrooms?.length > 1);
     const planNote = isRso ? payoutPlanNote(data?.plan_source) : null;
-    const { csv, hasScoring } = payoutReportCsv({
-      rows: rowsAll,
-      /* A month without the "Kitty on bill" rule keeps the columns its file
-         always had: an extra column of 0 would read as "earned nothing" where
-         there was no such rule, and would shift Collection for anyone who
-         reads the file by position. */
-      headDefs: billRule ? headDefs : headDefs.filter((head) => head.key !== 'kitty_bill'),
-      meta: {
+    return {
         report: `${tabDef.label} incentive payout`,
         scope,
         filters: [['Month', prettyMonth(month)], ['Class', tabDef.label], ['View', snapshot ? 'Finalized snapshot' : 'Live estimate']],
@@ -1026,15 +1087,51 @@ export default function RsoIncentivePayout() {
         /* What the figure in a showroom-share head's column, and in the
            Kitty on bill column, is (owner 9-Oct-2026). */
         ...payoutHeadNotes(rowsAll, headDefs),
-        ...(movers.length ? [['Worked in two or more showrooms', movers.map((r) => `${r.name || r.emp_code} (${r.emp_code}): ${showroomCodes(r.showrooms)}`).join('; ') +
+        ...(movers.length ? [['Worked in two or more showrooms', movers.map((r) => `${r.name || r.emp_code} (${r.emp_code}): ${payoutShowroomCodes(r.showrooms)}`).join('; ') +
         ' - figures added up on the emp code; showroom checks use these showrooms together.']] : []),
         ...(isRso && data?.not_rso?.length ? [['Not counted (not an RSO)', data.not_rso.map((p) => `${p.rso_name || p.emp_code} (${p.emp_code}): ${notRsoRoleLabel(p.role)}`).join('; ') +
         ' - not an RSO when the month ended, so the saved RSO target is not counted.']] : [])]
+    };
+  };
+  /* A month without the "Kitty on bill" rule keeps the columns its file
+     always had: an extra column of 0 would read as "earned nothing" where
+     there was no such rule, and would shift Collection for anyone who reads
+     the file by position. The Excel's Payout sheet uses the same columns. */
+  const csvHeadDefs = billRule ? headDefs : headDefs.filter((head) => head.key !== 'kitty_bill');
 
-      }
-    });
+  /* CSV (SEC-19): the report block, then one row per person; emp and
+     showroom codes are text columns. Owner 22-Oct-2026: "abhi jese download
+     ho rha h wo to chahiye he chahiye" — this file stays exactly as it was. */
+  const download = () => {
+    const rowsAll = data?.rows || [];
+    if (!rowsAll.length) return;
+    const { csv, hasScoring } = payoutReportCsv({ rows: rowsAll, headDefs: csvHeadDefs, meta: reportMeta(rowsAll) });
     downloadCsv(`incentive-${tab}-${month}.csv`, csv);
     toast.success(`${rowsAll.length} ${tabDef.unit}${rowsAll.length === 1 ? '' : 's'} downloaded${hasScoring ? ' (with scoring)' : ''}.`);
+  };
+
+  /* "Download Excel" (owner 22-Oct-2026): the CSV's sheet plus each person's
+     full details, every slab ladder and every "if the condition were met",
+     built in the browser from the payout on screen (payoutWorkbookSheets), so
+     the file always equals the screen. The writer is loaded on first use. The
+     ref blocks a second activation that lands before React re-renders the
+     button as busy. */
+  const downloadExcel = async () => {
+    const rowsAll = data?.rows || [];
+    if (!rowsAll.length || excelPending.current) return;
+    excelPending.current = true;
+    setBuildingExcel(true);
+    const name = `incentive-${tab}-${month}.xlsx`;
+    try {
+      const sheets = payoutWorkbookSheets({ rows: rowsAll, headDefs, csvHeadDefs, meta: reportMeta(rowsAll), tabLabel: tabDef.label,
+        unit: tabDef.unit, isRso, finalized: Boolean(data?.finalized && !live), canViewLive: isAdmin });
+      const { buildXlsx, downloadXlsx } = await import('../../utils/xlsxWriter.js');
+      downloadXlsx(name, await buildXlsx({ sheets }));
+      toast.success(`${rowsAll.length} ${tabDef.unit}${rowsAll.length === 1 ? '' : 's'} downloaded as Excel.`);
+    } catch (e) {
+      const reason = String(e?.message || '').trim();
+      toast.error(reason ? `Could not build the Excel file: ${reason}` : 'Could not build the Excel file.');
+    } finally {excelPending.current = false;setBuildingExcel(false);}
   };
 
   return (
@@ -1087,6 +1184,7 @@ export default function RsoIncentivePayout() {
 
             }
                         {data?.rows?.length > 0 && <Button label="Download CSV" variant="ghost" size="sm" onClick={download} />}
+                        {data?.rows?.length > 0 && <Button label="Download Excel" variant="ghost" size="sm" onClick={downloadExcel} disabled={buildingExcel} />}
                     </div>
                 </div>
             </div>
