@@ -1,0 +1,36 @@
+{
+  "verifiedAt": "2026-11-01T11:25:33.694Z",
+  "buildFiles": 152,
+  "hashesVerified": true,
+  "sourceFiles": 15,
+  "backup": "/opt/sunaar-verified-runtime-20261101/backup/web-dist-before",
+  "checks": [
+    {
+      "path": "/",
+      "status": 200,
+      "contentType": "text/html",
+      "newEntryPresent": true
+    },
+    {
+      "path": "/sales/sync-health",
+      "status": 200,
+      "contentType": "text/html",
+      "newEntryPresent": true
+    },
+    {
+      "path": "/api/health",
+      "status": 200,
+      "contentType": "application/json; charset=utf-8"
+    },
+    {
+      "path": "/assets/ReportSyncHealth-BdPMl5BN.js",
+      "status": 200,
+      "contentType": "application/javascript"
+    },
+    {
+      "path": "/assets/ReportSyncHealth-C0dQYW-1.css",
+      "status": 200,
+      "contentType": "text/css"
+    }
+  ]
+}

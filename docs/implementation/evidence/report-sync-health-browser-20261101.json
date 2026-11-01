@@ -1,0 +1,337 @@
+{
+  "fixtureOnly": true,
+  "checks": [
+    {
+      "width": 360,
+      "theme": "light",
+      "overflow": "none",
+      "roster": 500,
+      "readOnly": true
+    },
+    {
+      "width": 905,
+      "theme": "light",
+      "overflow": "none",
+      "roster": 500,
+      "readOnly": true
+    },
+    {
+      "width": 1240,
+      "theme": "light",
+      "overflow": "none",
+      "roster": 500,
+      "readOnly": true
+    },
+    {
+      "width": 390,
+      "theme": "light",
+      "overflow": "none",
+      "roster": 500,
+      "readOnly": true
+    },
+    {
+      "width": 430,
+      "theme": "light",
+      "overflow": "none",
+      "roster": 500,
+      "readOnly": true
+    },
+    {
+      "width": 768,
+      "theme": "light",
+      "overflow": "none",
+      "roster": 500,
+      "readOnly": true
+    },
+    {
+      "width": 1024,
+      "theme": "light",
+      "overflow": "none",
+      "roster": 500,
+      "readOnly": true
+    },
+    {
+      "width": 1280,
+      "theme": "light",
+      "overflow": "none",
+      "roster": 500,
+      "readOnly": true
+    },
+    {
+      "width": 1440,
+      "theme": "light",
+      "overflow": "none",
+      "roster": 500,
+      "readOnly": true
+    },
+    {
+      "width": 360,
+      "theme": "dark",
+      "overflow": "none",
+      "roster": 500,
+      "readOnly": true
+    },
+    {
+      "width": 905,
+      "theme": "dark",
+      "overflow": "none",
+      "roster": 500,
+      "readOnly": true
+    },
+    {
+      "width": 1240,
+      "theme": "dark",
+      "overflow": "none",
+      "roster": 500,
+      "readOnly": true
+    },
+    {
+      "width": 390,
+      "theme": "dark",
+      "overflow": "none",
+      "roster": 500,
+      "readOnly": true
+    },
+    {
+      "width": 430,
+      "theme": "dark",
+      "overflow": "none",
+      "roster": 500,
+      "readOnly": true
+    },
+    {
+      "width": 768,
+      "theme": "dark",
+      "overflow": "none",
+      "roster": 500,
+      "readOnly": true
+    },
+    {
+      "width": 1024,
+      "theme": "dark",
+      "overflow": "none",
+      "roster": 500,
+      "readOnly": true
+    },
+    {
+      "width": 1280,
+      "theme": "dark",
+      "overflow": "none",
+      "roster": 500,
+      "readOnly": true
+    },
+    {
+      "width": 1440,
+      "theme": "dark",
+      "overflow": "none",
+      "roster": 500,
+      "readOnly": true
+    },
+    {
+      "width": 360,
+      "theme": "ai",
+      "overflow": "none",
+      "roster": 500,
+      "readOnly": true
+    },
+    {
+      "width": 905,
+      "theme": "ai",
+      "overflow": "none",
+      "roster": 500,
+      "readOnly": true
+    },
+    {
+      "width": 1240,
+      "theme": "ai",
+      "overflow": "none",
+      "roster": 500,
+      "readOnly": true
+    },
+    {
+      "width": 390,
+      "theme": "ai",
+      "overflow": "none",
+      "roster": 500,
+      "readOnly": true
+    },
+    {
+      "width": 430,
+      "theme": "ai",
+      "overflow": "none",
+      "roster": 500,
+      "readOnly": true
+    },
+    {
+      "width": 768,
+      "theme": "ai",
+      "overflow": "none",
+      "roster": 500,
+      "readOnly": true
+    },
+    {
+      "width": 1024,
+      "theme": "ai",
+      "overflow": "none",
+      "roster": 500,
+      "readOnly": true
+    },
+    {
+      "width": 1280,
+      "theme": "ai",
+      "overflow": "none",
+      "roster": 500,
+      "readOnly": true
+    },
+    {
+      "width": 1440,
+      "theme": "ai",
+      "overflow": "none",
+      "roster": 500,
+      "readOnly": true
+    }
+  ],
+  "pageErrors": [],
+  "mutations": [],
+  "sessionBootstrapRequests": 31,
+  "externalRequests": [],
+  "requests": [
+    {
+      "from": "2026-10-03",
+      "to": "2026-11-01"
+    },
+    {
+      "from": "2026-10-03",
+      "to": "2026-11-01"
+    },
+    {
+      "from": "2026-10-03",
+      "to": "2026-11-01"
+    },
+    {
+      "from": "2026-10-03",
+      "to": "2026-11-01"
+    },
+    {
+      "from": "2026-10-03",
+      "to": "2026-11-01"
+    },
+    {
+      "from": "2026-10-03",
+      "to": "2026-11-01"
+    },
+    {
+      "from": "2026-10-03",
+      "to": "2026-11-01"
+    },
+    {
+      "from": "2026-10-03",
+      "to": "2026-11-01"
+    },
+    {
+      "from": "2026-10-03",
+      "to": "2026-11-01"
+    },
+    {
+      "from": "2026-10-03",
+      "to": "2026-11-01"
+    },
+    {
+      "from": "2026-10-03",
+      "to": "2026-11-01"
+    },
+    {
+      "from": "2026-10-03",
+      "to": "2026-11-01"
+    },
+    {
+      "from": "2026-10-03",
+      "to": "2026-11-01"
+    },
+    {
+      "from": "2026-10-03",
+      "to": "2026-11-01"
+    },
+    {
+      "from": "2026-10-03",
+      "to": "2026-11-01"
+    },
+    {
+      "from": "2026-10-03",
+      "to": "2026-11-01"
+    },
+    {
+      "from": "2026-10-03",
+      "to": "2026-11-01"
+    },
+    {
+      "from": "2026-10-03",
+      "to": "2026-11-01"
+    },
+    {
+      "from": "2026-10-03",
+      "to": "2026-11-01"
+    },
+    {
+      "from": "2026-10-03",
+      "to": "2026-11-01"
+    },
+    {
+      "from": "2026-10-03",
+      "to": "2026-11-01"
+    },
+    {
+      "from": "2026-10-03",
+      "to": "2026-11-01"
+    },
+    {
+      "from": "2026-10-03",
+      "to": "2026-11-01"
+    },
+    {
+      "from": "2026-10-03",
+      "to": "2026-11-01"
+    },
+    {
+      "from": "2026-10-03",
+      "to": "2026-11-01"
+    },
+    {
+      "from": "2026-10-03",
+      "to": "2026-11-01"
+    },
+    {
+      "from": "2026-10-03",
+      "to": "2026-11-01"
+    },
+    {
+      "from": "2026-10-03",
+      "to": "2026-11-01"
+    },
+    {
+      "from": "2026-10-03",
+      "to": "2026-11-01"
+    },
+    {
+      "from": "2026-10-03",
+      "to": "2026-11-01"
+    },
+    {
+      "from": "2026-10-03",
+      "to": "2026-11-01"
+    },
+    {
+      "from": "2026-10-03",
+      "to": "2026-11-01"
+    },
+    {
+      "from": "2026-10-03",
+      "to": "2026-11-01"
+    }
+  ],
+  "focus": {
+    "outline": "solid",
+    "shadow": "rgba(0, 229, 255, 0.22) 0px 0px 12px 0px"
+  },
+  "accessibility": []
+}

@@ -1,0 +1,43 @@
+{
+  "format": "codex-tool-run-receipt.v1",
+  "provenance": "Transcribed from successful guarded exec_command outputs. These runs did not use --report; this is an evidence receipt, not an original runner-generated report.",
+  "scope": "Sales observed recovery, legacy recovery and audit regressions",
+  "productionWrites": false,
+  "runs": [
+    {
+      "toolChunkId": "b433c5",
+      "exitCode": 0,
+      "command": "node backend/test/run-tests.mjs salesObservedRecovery salesSourceRecovery salesSourceSafety salesDayRefresh",
+      "environment": {
+        "DOTENV_CONFIG_PATH": "NUL",
+        "DB_HOST": "127.0.0.1",
+        "DB_PORT": "55439",
+        "DB_SSL": "false"
+      },
+      "files": [
+        { "file": "backend/test/salesDayRefresh.test.js", "tests": 7, "pass": 7, "fail": 0, "skip": 0, "kind": "mocked-unit" },
+        { "file": "backend/test/salesObservedRecovery.postgres.test.js", "tests": 12, "pass": 12, "fail": 0, "skip": 0, "kind": "actual-postgresql", "database": "sunaar_sales_observed_test_20261101a" },
+        { "file": "backend/test/salesSourceRecovery.postgres.test.js", "tests": 5, "pass": 5, "fail": 0, "skip": 0, "kind": "actual-postgresql", "database": "sunaar_sales_source_recovery_test_observed20261101a" },
+        { "file": "backend/test/salesSourceSafety.test.js", "tests": 3, "pass": 3, "fail": 0, "skip": 0, "kind": "mocked-unit" }
+      ],
+      "summary": { "files": 4, "tests": 27, "pass": 27, "fail": 0, "skip": 0, "cancelled": 0, "todo": 0, "blocked_network_attempts": 0, "blocked_dotenv_reads": 0, "duration_ms": 7935 }
+    },
+    {
+      "toolChunkId": "ac4ef1",
+      "exitCode": 0,
+      "command": "node backend/test/run-tests.mjs salesAuditIdentity",
+      "environment": {
+        "DOTENV_CONFIG_PATH": "NUL",
+        "DB_HOST": "127.0.0.1",
+        "DB_PORT": "55439",
+        "DB_SSL": "false"
+      },
+      "files": [
+        { "file": "backend/test/salesAuditIdentity.postgres.test.js", "tests": 14, "pass": 14, "fail": 0, "skip": 0, "kind": "actual-postgresql", "database": "sunaar_sales_audit_test_observed20261101a" }
+      ],
+      "summary": { "files": 1, "tests": 14, "pass": 14, "fail": 0, "skip": 0, "cancelled": 0, "todo": 0, "blocked_network_attempts": 0, "blocked_dotenv_reads": 0, "duration_ms": 3903 }
+    }
+  ],
+  "distinctSummary": { "files": 5, "tests": 41, "actualPostgresqlTests": 31, "mockedUnitTests": 10, "pass": 41, "fail": 0, "skip": 0, "blocked_network_attempts": 0, "blocked_dotenv_reads": 0 },
+  "deduplication": "Count each listed file once. Earlier repeated verification runs and the separate real-source compatibility probe are excluded from the 41-test count."
+}

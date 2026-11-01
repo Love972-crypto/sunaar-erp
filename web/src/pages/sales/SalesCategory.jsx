@@ -22,6 +22,7 @@ import { businessToday, reportingFilterError, writeReportingFilters } from '../.
 import { hasSalesNumber, previousReportingDay, dailyShowroomRows, comparableDailySales, categoryExportScope, categoryExportMeta, categoryGridExportRows, categoryBucketColumns, sourceExportColumns, CATEGORY_SCOPE_COLUMNS } from './salesCategoryModel.js';
 import { useClientPager } from '../../components/shared/useClientPager.js';
 import { showroomDetailLink } from './salesDetailNavigation.js';
+import { CERTIFIED_EMPTY_SALES_LABEL } from './salesDashboardModel.js';
 
 const todayYMD = businessToday;
 const prevDateYMD = previousReportingDay;
@@ -32,6 +33,7 @@ const countText = (n, digits = 0) => (known(n)
     : MISSING.noData);
 const percentText = (value) => (known(value) ? `${Number(value).toFixed(1)}%` : 'Not available');
 const observation = (row) => ({
+    certified_empty: CERTIFIED_EMPTY_SALES_LABEL,
     registered: 'Registered · trading date not set',
     not_open: 'Not open in this period',
     missing: 'No observed sales',

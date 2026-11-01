@@ -1,0 +1,109 @@
+{
+  "generated_at": "2026-11-01T09:19:34.308Z",
+  "node": "v24.15.0",
+  "jobs": 1,
+  "env": {
+    "DOTENV_CONFIG_PATH": "NUL",
+    "DB_HOST": "127.0.0.1",
+    "DB_PORT": "55439",
+    "DB_NAME": "sunaar_guard_nonexistent",
+    "DB_NAME_scope": "default only; a file whose *_TEST_URL is set ran with that database as DB_NAME/DB_PORT (files[].db_name)",
+    "DB_SSL": "false",
+    "suite_url_variables_set": [
+      "REPORT_SYNC_JOBS_TEST_URL"
+    ]
+  },
+  "summary": {
+    "files": 3,
+    "pass": 37,
+    "fail": 2,
+    "skip": 0,
+    "tests": 39,
+    "cancelled": 0,
+    "todo": 0,
+    "files_passed": 2,
+    "files_skipped": 0,
+    "files_failed": 1,
+    "failed_files": [
+      "backend/test/observedReportRecovery.test.js"
+    ],
+    "blocked_network_attempts": 0,
+    "blocked_dotenv_reads": 0,
+    "skip_reasons": [],
+    "module_mocks_files": [
+      "backend/test/reportSyncHealth.test.js"
+    ],
+    "duration_ms": 14817
+  },
+  "files": [
+    {
+      "file": "backend/test/observedReportRecovery.test.js",
+      "status": "fail",
+      "tests": 10,
+      "pass": 8,
+      "fail": 2,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "module_mocks_flag": false,
+      "db_name": "sunaar_guard_nonexistent",
+      "db_name_from_suite_url": false,
+      "exit_code": 1,
+      "signal": null,
+      "timed_out": false,
+      "wall_ms": 702,
+      "blocked_network": [],
+      "blocked_dotenv": [],
+      "skip_reasons": [],
+      "reasons": [
+        "2 failing test(s)"
+      ],
+      "notes": [],
+      "output_tail": "TAP version 13\n#   · MSSQL target: undefined:1433 / db=undefined\n# Subtest: one paired source read serves 500 unique showroom jobs without certifying them\nok 1 - one paired source read serves 500 unique showroom jobs without certifying them\n  ---\n  duration_ms: 116.3986\n  type: 'test'\n  ...\n# Subtest: one missing/changing branch does not prevent a stable peer from recovering\nok 2 - one missing/changing branch does not prevent a stable peer from recovering\n  ---\n  duration_ms: 2.6191\n  type: 'test'\n  ...\n# Subtest: source timeout supplies no observations, records retries, and closes the pool\nok 3 - source timeout supplies no observations, records retries, and closes the pool\n  ---\n  duration_ms: 0.7904\n  type: 'test'\n  ...\n# Subtest: scope conflict rolls back one publisher and lets the next branch finish\nok 4 - scope conflict rolls back one publisher and lets the next branch finish\n  ---\n  duration_ms: 0.7954\n  type: 'test'\n  ...\n# Subtest: heartbeat racing a completed publication cannot block another showroom\nnot ok 5 - heartbeat racing a completed publication cannot block another showroom\n  ---\n  duration_ms: 2.0238\n  type: 'test'\n  location: 'D:\\\\Apps\\\\Sunaar The Jeweller ERP\\\\backend\\\\test\\\\observedReportRecovery.test.js:71:1'\n  failureType: 'testCodeFailure'\n  error: |-\n    Expected values to be strictly equal:\n    \n    undefined !== 2\n    \n  code: 'ERR_ASSERTION'\n  name: 'AssertionError'\n  expected: 2\n  operator: 'strictEqual'\n  stack: |-\n    TestContext.<anonymous> (file:///D:/Apps/Sunaar%20The%20Jeweller%20ERP/backend/test/observedReportRecovery.test.js:86:37)\n    async Test.run (node:internal/test_runner/test:1208:7)\n    async Test.processPendingSubtests (node:internal/test_runner/test:831:7)\n  ...\n# Subtest: heartbeat loss fences its pending branch while a healthy peer still publishes\nnot ok 6 - heartbeat loss fences its pending branch while a healthy peer still publishes\n  ---\n  duration_ms: 1.5186\n  type: 'test'\n  location: 'D:\\\\Apps\\\\Sunaar The Jeweller ERP\\\\backend\\\\test\\\\observedReportRecovery.test.js:89:1'\n  failureType: 'testCodeFailure'\n  error: |-\n    Expected values to be strictly equal:\n    \n    undefined !== 2\n    \n  code: 'ERR_ASSERTION'\n  name: 'AssertionError'\n  expected: 2\n  operator: 'strictEqual'\n  stack: |-\n    TestContext.<anonymous> (file:///D:/Apps/Sunaar%20The%20Jeweller%20ERP/backend/test/observedReportRecovery.test.js:100:12)\n    async Test.run (node:internal/test_runner/test:1208:7)\n    async Test.processPendingSubtests (node:internal/test_runner/test:831:7)\n  ...\n# Subtest: old opening/configuration job cannot call the source\nok 7 - old opening/configuration job cannot call the source\n  ---\n  duration_ms: 0.8967\n  type: 'test'\n  ...\n# Subtest: Kitty extra cutoff lacks an RSO: no fallback value is published for that showroom\nok 8 - Kitty extra cutoff lacks an RSO: no fallback value is published for that showroom\n  ---\n  duration_ms: 1.8486\n  type: 'test'\n  ...\n# Subtest: missing metric, duplicate RSO, or cross-cutoff NEW drift cannot become zero\nok 9 - missing metric, duplicate RSO, or cross-cutoff NEW drift cannot become zero\n  ---\n  duration_ms: 0.6133\n  type: 'test'\n  ...\n# Subtest: legacy decimal amounts and SQL dates hash without becoming source completeness proof\nok 10 - legacy decimal amounts and SQL dates hash without becoming source completeness proof\n  ---\n  duration_ms: 0.4192\n  type: 'test'\n  ...\n1..10\n# tests 10\n# suites 0\n# pass 8\n# fail 2\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 646.3955\n"
+    },
+    {
+      "file": "backend/test/reportSyncHealth.test.js",
+      "status": "pass",
+      "tests": 6,
+      "pass": 6,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "module_mocks_flag": true,
+      "db_name": "sunaar_guard_nonexistent",
+      "db_name_from_suite_url": false,
+      "exit_code": 0,
+      "signal": null,
+      "timed_out": false,
+      "wall_ms": 255,
+      "blocked_network": [],
+      "blocked_dotenv": [],
+      "skip_reasons": [],
+      "reasons": [],
+      "notes": []
+    },
+    {
+      "file": "backend/test/reportSyncJobs.postgres.test.js",
+      "status": "pass",
+      "tests": 23,
+      "pass": 23,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "module_mocks_flag": false,
+      "db_name": "sunaar_report_sync_jobs_test_20261101observeda",
+      "db_name_from_suite_url": true,
+      "exit_code": 0,
+      "signal": null,
+      "timed_out": false,
+      "wall_ms": 13811,
+      "blocked_network": [],
+      "blocked_dotenv": [],
+      "skip_reasons": [],
+      "reasons": [],
+      "notes": []
+    }
+  ]
+}

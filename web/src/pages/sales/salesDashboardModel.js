@@ -274,7 +274,9 @@ export const dailyTrendSub = (points) => {
 
 /* A register showroom that is not simply trading says why its figure is
    missing (SD-06); a trading one with records says nothing extra. */
+export const CERTIFIED_EMPTY_SALES_LABEL = 'No sales in verified snapshot';
 const ROSTER_STATES = Object.freeze({
+    certified_empty: CERTIFIED_EMPTY_SALES_LABEL,
     missing: 'No sales data available',
     registered: 'Registered · not yet trading',
     not_open: 'Not open in this range',

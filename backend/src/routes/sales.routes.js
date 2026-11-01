@@ -4,6 +4,7 @@ import { requireExport } from '../middleware/exportPolicy.js';
 import * as ctrl from '../controllers/sales.controller.js';
 import * as whatIsSold from '../controllers/whatIsSold.controller.js';
 import * as wisPhotos from '../services/whatIsSoldPhotos.service.js';
+import { reportSyncHealth } from '../controllers/reportSyncHealth.controller.js';
 
 const router = Router();
 /* What Is Sold photos in a plain <img src>: a short-lived signed link opens
@@ -17,6 +18,7 @@ router.use(requireAuth);
 const allowAdmin = requireRole('super_admin', 'admin');
 
 router.get ('/status',             allowAdmin, ctrl.status);
+router.get ('/sync-health',        allowAdmin, reportSyncHealth);
 router.post('/sync-month',         allowAdmin, ctrl.syncSingleMonth);
 router.post('/sync-current',       allowAdmin, ctrl.syncCurrent);
 router.post('/backfill',           allowAdmin, ctrl.startBackfill);

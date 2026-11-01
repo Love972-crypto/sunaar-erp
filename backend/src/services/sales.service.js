@@ -24,6 +24,8 @@
 import { getPool, resetPool, sql } from '../config/mssql.js';
 import { replaceMonth, replaceDay, ensureSchema, openSalesSyncLog, failSalesSyncLog } from './salesStorage.service.js';
 import { pool as pgPool } from '../config/db.js';
+import { executeCompleteReport } from '../lib/reportSourceGuard.js';
+import { assertLegacyReportPublicationAllowed, verifiedReportPublicationEnabled } from '../utils/reportPublicationMode.js';
 
 const SP_NAME = 'SP_GetTagWiseSaleDetailsHo';
 /* Viewer traffic (dashboards polling every 60 s per tab) may start at most one
@@ -92,13 +94,20 @@ const isTransient = (err) => {
 };
 
 const runSP = async (fromDate, toDate) => {
+    assertLegacyReportPublicationAllowed();
     const exec = async () => {
+        assertLegacyReportPublicationAllowed();
         const pool = await getPool();
-        const r    = await pool.request()
+        const request = pool.request()
             .input('DateFrom', sql.VarChar(20), fromDate)
-            .input('DateTo',   sql.VarChar(20), toDate)
-            .execute(SP_NAME);
-        return r.recordset || [];
+            .input('DateTo',   sql.VarChar(20), toDate);
+        const result = await executeCompleteReport(request, SP_NAME);
+        if (result.recordset.length === 0) {
+            throw Object.assign(new Error('Sales source returned no rows; existing sales were preserved.'), {
+                code: 'SOURCE_REPORT_INCOMPLETE', reason: 'empty-recordset',
+            });
+        }
+        return result.recordset;
     };
     try {
         return await exec();
@@ -115,6 +124,7 @@ const runSP = async (fromDate, toDate) => {
  *  'running' as 'failed' and is rethrown; a failure the replacement already
  *  recorded is kept as written. */
 const withSalesSyncLog = async ({ monthKey, targetDate, kind, source }, work) => {
+    assertLegacyReportPublicationAllowed();
     const logId = await openSalesSyncLog({ monthKey, targetDate, kind, source });
     try {
         return await work(logId);
@@ -129,6 +139,7 @@ const withSalesSyncLog = async ({ monthKey, targetDate, kind, source }, work) =>
 /** Sync one month: fetch SP for full month, replace partition.
  *  yyyyMM = "2026-05" etc. */
 export const syncMonth = async (yyyyMM, { source = 'manual', limitDate = null } = {}) => {
+    assertLegacyReportPublicationAllowed();
     await ensureSchema();
     const { year, month, fromDate, toDate } = monthBounds(yyyyMM);
     /* Optional cap: useful for current-month rolling sync — only pull up to
@@ -154,6 +165,7 @@ export const backfillRange = async (fromMonth, toMonth, {
     force  = false,
     onProgress,
 } = {}) => {
+    assertLegacyReportPublicationAllowed();
     await ensureSchema();
     /* Build list of months. */
     const months = [];
@@ -208,6 +220,7 @@ export const backfillRange = async (fromMonth, toMonth, {
  *  boundary by syncing yesterday's month (which may be the previous one
  *  if today is the 1st). */
 export const syncCurrentMonth = async ({ source = 'daily-cron' } = {}) => {
+    assertLegacyReportPublicationAllowed();
     const now = new Date();
     const ist = new Intl.DateTimeFormat('en-CA', {
         timeZone: 'Asia/Kolkata',
@@ -224,6 +237,7 @@ export const syncCurrentMonth = async ({ source = 'daily-cron' } = {}) => {
 };
 
 export const syncDate = async (yyyyMMdd, { source = 'intraday-cron' } = {}) => {
+    assertLegacyReportPublicationAllowed();
     await ensureSchema();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(yyyyMMdd || ''))) {
         throw new Error(`Invalid date "${yyyyMMdd}" - expected YYYY-MM-DD.`);
@@ -245,6 +259,7 @@ export const syncRecentWindow = async ({
     source = 'intraday-cron',
     days = INTRADAY_WINDOW_DAYS,
 } = {}) => {
+    assertLegacyReportPublicationAllowed();
     const dates = recentWindowDates(days);
     const results = [];
     for (const date of dates) {
@@ -272,6 +287,7 @@ export const syncDateIfStale = (yyyyMMdd, {
     maxAgeSec = REQUEST_REFRESH_MAX_AGE_SEC,
     days = INTRADAY_WINDOW_DAYS,
 } = {}) => {
+    if (verifiedReportPublicationEnabled()) return Promise.resolve({ skipped: 'authoritative-mode', date: yyyyMMdd });
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(yyyyMMdd || ''))) return Promise.resolve({ skipped: 'invalid-date' });
     if (!isInRecentWindow(yyyyMMdd, days)) return Promise.resolve({ skipped: 'outside-live-window', date: yyyyMMdd });
 
@@ -332,6 +348,7 @@ export const syncRecentWindowIfStale = async ({
 /** Re-sync TODAY only — single-day refresh for the 10-minute intraday cron.
  *  Deletes today's rows and re-inserts fresh from MSSQL.  Cheap to run. */
 export const syncToday = async ({ source = 'intraday-cron' } = {}) => {
+    assertLegacyReportPublicationAllowed();
     await ensureSchema();
     const todayIST = new Intl.DateTimeFormat('en-CA', {
         timeZone: 'Asia/Kolkata',

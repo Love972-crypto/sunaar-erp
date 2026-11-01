@@ -1,0 +1,10 @@
+.report-sync-health { min-width: 0; }
+.report-sync-health-region { min-height: calc(var(--space-6) * 20); }
+.report-sync-health-list { min-height: calc(var(--space-6) * 12); }
+.report-sync-health .ax-list-fact-v { overflow-wrap: anywhere; }
+.report-sync-health-stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--space-16) * 2)), 1fr));
+    gap: var(--space-3);
+    margin-block: var(--space-4);
+}

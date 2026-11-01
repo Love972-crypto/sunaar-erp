@@ -89,7 +89,7 @@ export const processHealQueue = async () => {
        from the month it opened, is worked. Same eligibility as
        stockHealing.service.js, at month grain. */
     const dueRes = await pool.query(`
-        SELECT q.sale_date, q.branch_code, q.attempt_count FROM kitty.branch_heal_queue q
+        SELECT q.sale_date::text AS sale_date, q.branch_code, q.attempt_count FROM kitty.branch_heal_queue q
           JOIN core.v_active_branches v ON v.code = q.branch_code AND v.is_active = TRUE
          WHERE q.status='pending' AND q.next_attempt_at <= NOW()
            AND v.active_since IS NOT NULL AND DATE_TRUNC('month', v.active_since) <= q.sale_date
@@ -99,7 +99,7 @@ export const processHealQueue = async () => {
 
     const byMonth = new Map();
     for (const row of dueRes.rows) {
-        const dateKey = row.sale_date.toISOString().slice(0, 10);
+        const dateKey = row.sale_date;
         const monthKey = dateKey.slice(0, 7);
         if (!byMonth.has(monthKey)) byMonth.set(monthKey, []);
         byMonth.get(monthKey).push({ sale_date: dateKey, branch_code: row.branch_code, attempt_count: row.attempt_count });

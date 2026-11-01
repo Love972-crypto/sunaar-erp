@@ -121,7 +121,7 @@ export const detectAndQueueMissing = async () => {
                 ON s.sale_date  = e.sale_date
                AND s.branch_code = e.branch_code
              WHERE s.branch_code IS NULL
-                OR COALESCE(s.value_total, 0) = 0
+                OR (COALESCE(s.value_total, 0) = 0 AND COALESCE(s.last_source,'') <> 'verified-report-sync')
         )
         INSERT INTO sales.branch_heal_queue (sale_date, branch_code)
         SELECT sale_date, branch_code FROM missing
@@ -151,7 +151,9 @@ const reapHealedRows = async () => {
          WHERE q.status     = 'pending'
            AND s.sale_date  = q.sale_date
            AND s.branch_code = q.branch_code
-           AND s.value_total > 0
+           AND (s.value_total > 0 OR s.last_source='verified-report-sync')
+           AND COALESCE(s.last_source,'') NOT ILIKE '%observed%'
+           AND (q.last_attempt_at IS NULL OR s.last_sync_at >= q.last_attempt_at)
     `);
     return r.rowCount || 0;
 };
@@ -171,7 +173,7 @@ export const processHealQueue = async () => {
        showroom closed stays as recorded; the source is never re-run for it.
        Same eligibility as stockHealing.service.js. */
     const dueRes = await pool.query(`
-        SELECT q.sale_date, q.branch_code, q.attempt_count
+        SELECT q.sale_date::text AS sale_date, q.branch_code, q.attempt_count
           FROM sales.branch_heal_queue q
           JOIN core.v_active_branches v ON v.code = q.branch_code AND v.is_active = TRUE
          WHERE q.status = 'pending'
@@ -189,7 +191,7 @@ export const processHealQueue = async () => {
     /* Group by sale_date — one SP call per unique day. */
     const dueByDate = new Map();   // 'YYYY-MM-DD' → [{ branch_code, attempt_count }]
     for (const row of dueRes.rows) {
-        const dateKey = row.sale_date.toISOString().slice(0, 10);
+        const dateKey = row.sale_date;
         if (!dueByDate.has(dateKey)) dueByDate.set(dateKey, []);
         dueByDate.get(dateKey).push({
             branch_code:    row.branch_code,
@@ -212,13 +214,14 @@ export const processHealQueue = async () => {
         /* Post-sync: check branch_day_sync for each cell. */
         for (const cell of cells) {
             const checkRes = await pool.query(`
-                SELECT COALESCE(value_total, 0)::numeric(18,2) AS v
+                SELECT COALESCE(value_total, 0)::numeric(18,2) AS v, last_source
                   FROM sales.branch_day_sync
                  WHERE sale_date = $1 AND branch_code = $2
             `, [date, cell.branch_code]);
             const value = Number(checkRes.rows[0]?.v || 0);
+            const observedOnly = /observed/i.test(checkRes.rows[0]?.last_source || '');
 
-            if (value > 0) {
+            if (!syncError && !observedOnly && value > 0) {
                 /* Healed — value arrived. */
                 await pool.query(`
                     UPDATE sales.branch_heal_queue
@@ -234,7 +237,10 @@ export const processHealQueue = async () => {
             } else {
                 /* Still missing — increment attempts. */
                 const nextAttempt = cell.attempt_count + 1;
-                if (nextAttempt >= MAX_ATTEMPTS) {
+                // A failed source or explicitly observed-only snapshot is
+                // unresolved, even when positive values happen to be stored.
+                // Keep retrying with capped delay rather than certifying it.
+                if (nextAttempt >= MAX_ATTEMPTS && !syncError && !observedOnly) {
                     await pool.query(`
                         UPDATE sales.branch_heal_queue
                            SET status          = 'stuck',
@@ -255,7 +261,8 @@ export const processHealQueue = async () => {
                                last_error      = $5
                          WHERE sale_date = $1 AND branch_code = $2
                     `, [date, cell.branch_code, nextAttempt, minutes,
-                        syncError || `Still empty after attempt ${nextAttempt} — retrying in ${minutes}m.`]);
+                        syncError || (observedOnly ? 'Observed sales remain unverified; source retry is pending.'
+                            : `Still empty after attempt ${nextAttempt} — retrying in ${minutes}m.`)]);
                     stillPending += 1;
                 }
             }

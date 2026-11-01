@@ -70,6 +70,9 @@ const run = async () => {
         'migrations/2026_09_29_floor_no_walking.sql', // Floor gate: "no walking" today and walking band (needs the file above)
         'migrations/2026_09_30_floor_not_purchased_reason.sql', // Floor gate: RSO's reason a customer did not buy (needs 2026_09_27)
         'integrations-schema.sql', // encrypted external-service connections (WhatsApp Business)
+        'migrations/2026_11_01_report_sync_control.sql', // Approved integrations sync control; needs core.branches only
+        'migrations/2026_11_01_report_sync_observed.sql', // Additive partial observations on approved control tables; never verified progress
+        'migrations/2026_11_01_report_sync_verified.sql', // Explicit source binding, recurring verified refresh, retirement and bounded alert state
         'vendors-schema.sql',       // vendor module: accounts, products, orders, audit
         /* Needs identity.admins, hr.employees and vendors.accounts, so it runs
            after vendors-schema.sql. Apply before the auth code that reads it. */

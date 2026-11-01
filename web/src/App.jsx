@@ -32,6 +32,7 @@ const WhatIsSold           = lazy(() => import('./pages/sales/WhatIsSold.jsx'));
 const SalesCategory        = lazy(() => import('./pages/sales/SalesCategory.jsx'));
 const PaymentMethodPage    = lazy(() => import('./pages/payments/PaymentMethodPage.jsx'));
 const SalesAudit           = lazy(() => import('./pages/sales/SalesAudit.jsx'));
+const ReportSyncHealth     = lazy(() => import('./pages/sales/ReportSyncHealth.jsx'));
 const SalesRsoDetail       = lazy(() => import('./pages/sales/SalesRsoDetail.jsx'));
 const SalesBranchDetail    = lazy(() => import('./pages/sales/SalesBranchDetail.jsx'));
 const VendorTurnDashboard  = lazy(() => import('./pages/sales/VendorTurnDashboard.jsx'));
@@ -248,6 +249,9 @@ export default function App() {
                 }/>
                 <Route path="/sales/audit"     element={
                     <ProtectedRoute roles={PRIV_ROLES}><SalesAudit /></ProtectedRoute>
+                }/>
+                <Route path="/sales/sync-health" element={
+                    <ProtectedRoute roles={PRIV_ROLES}><ReportSyncHealth /></ProtectedRoute>
                 }/>
                 <Route path="/sales/rso/:name" element={
                     <ProtectedRoute roles={CORE_STAFF_ROLES}><SalesRsoDetail /></ProtectedRoute>

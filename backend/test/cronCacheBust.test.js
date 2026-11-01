@@ -55,6 +55,31 @@ const IDLE = outcome();
 const RETRIED_STILL_MISSING = outcome({ attempts: 2, stillPending: 2 });
 const HEALED_ONE = outcome({ attempts: 1, healed: 1 });
 
+test('Kitty midnight retries a partial pass and only an explicit successful cycle can satisfy its guard', async () => {
+    let pulls = 0;
+    const restore = setKittyCronDependencies({
+        midnightAlreadySynced: async () => false,
+        syncActive: async () => { pulls += 1; return { months: ['2026-10'], inserted: 1, deleted: 0, complete: false }; },
+        bustAnalyticsCache: () => {},
+    });
+    try {
+        const { lines } = await quietly(runKittyCronNow);
+        assert.ok(lines.some((line) => /midnight failed.*incomplete.*retrying/.test(line)));
+        assert.ok(lines.every((line) => !line.includes('midnight complete')));
+        await quietly(runKittyCronNow);
+        assert.equal(pulls, 2, 'a successful month with failed windows cannot suppress the retry');
+    } finally { stopKittyCron(); restore(); }
+    const previousQuery = pool.query;
+    const sql = [];
+    pool.query = async (text) => { sql.push(text); return { rows: [{ ok: true }] }; };
+    try {
+        await quietly(runKittyCronNow);
+        assert.equal(sql.length, 1);
+        assert.match(sql[0], /sync_kind='cycle'/);
+        assert.doesNotMatch(sql[0], /sync_kind='month'/);
+    } finally { stopKittyCron(); pool.query = previousQuery; }
+});
+
 const HEAL_CRONS = [
     ['sales', runHealingNow, setSalesHealingCronDependencies, '[sales-heal]'],
     ['kitty', runKittyHealingNow, setKittyHealingCronDependencies, '[kitty-heal]'],

@@ -28,6 +28,13 @@ test('a money figure: Loading while pending, its failure when failed, never No d
     assert.equal(exactRs(null), null);
 });
 
+test('certified zero has an explicit snapshot label while missing and ordinary observed zero retain their states',()=>{
+    assert.equal(rosterStatus({coverage_state:'certified_empty',coverage:true,value:0}),'No sales in verified snapshot');
+    assert.equal(rosterStatus({coverage_state:'missing',coverage:false,value:null}),'No sales data available');
+    assert.equal(rosterStatus({coverage_state:'data_present',coverage:true,value:0}),null);
+    assert.equal(rosterStatus({coverage:true,value:0}),null,'Zero/row presence alone cannot claim source verification');
+});
+
 test('the exact rupees ride in a caption only where there is no hover', () => {
     assert.equal(withExact('01-Sep-2026 · IST', '₹1,500', true), '01-Sep-2026 · IST · exact ₹1,500');
     assert.equal(withExact('01-Sep-2026 · IST', '₹1,500', false), '01-Sep-2026 · IST');

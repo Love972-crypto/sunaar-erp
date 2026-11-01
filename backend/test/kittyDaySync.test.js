@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 import { pool } from '../src/config/db.js';
 
 const spCalls = [];                 // { from, to, cutoff }
-const sp = { fail: new Set(), empty: new Set(), failMonth: false };   // dd/mm/yyyy days that throw / answer nothing; month ranges throw
+const sp = { fail: new Set(), empty: new Set(), warnings: new Set(), failMonth: false };   // dd/mm/yyyy days that throw / answer nothing; month ranges throw
 const rowsFor = () => [
     { BO_CODE: 'CHK', RSO_NAME: 'AARZOO-153', 'BDN 20_NEWACC': 2, 'BDN 20_NEWVALUE': 40000, 'BDN 20_PREACC': 0, 'BDN 20_PREVALUE': 0 },
     { BO_CODE: 'DLK', RSO_NAME: 'MEERA-9', 'BDN 20_NEWACC': 1, 'BDN 20_NEWVALUE': 15000, 'BDN 20_PREACC': 1, 'BDN 20_PREVALUE': 5000 },
@@ -26,6 +26,8 @@ mock.module(new URL('../src/config/mssql.js', import.meta.url).href, { namedExpo
         request: () => {
             const inputs = {};
             const request = {
+                on: (_name, listener) => { inputs.info = listener; return request; },
+                removeListener: () => request,
                 input: (name, _type, value) => { inputs[name] = value; return request; },
                 execute: async () => {
                     const call = { from: inputs.FromDateInpuT, to: inputs.ToDateInput, cutoff: inputs.PreMaturedINSTNO };
@@ -33,6 +35,7 @@ mock.module(new URL('../src/config/mssql.js', import.meta.url).href, { namedExpo
                     if (call.from !== call.to && sp.failMonth) throw Object.assign(new Error('JewelDB month range timed out'), { code: 'EREQUEST' });
                     if (call.from === call.to && sp.fail.has(call.from)) throw Object.assign(new Error('JewelDB timeout'), { code: 'EREQUEST' });
                     if (call.from === call.to && sp.empty.has(call.from)) return { recordset: [] };
+                    if (sp.warnings.has(call.from)) inputs.info({ message: 'Error executing dynamic SQL: linked server login timeout expired' });
                     return { recordset: rowsFor() };
                 },
             };
@@ -42,16 +45,20 @@ mock.module(new URL('../src/config/mssql.js', import.meta.url).href, { namedExpo
 } });
 
 const events = [];                  // storage calls in order
-const store = { ready: true, failDayWrite: new Set() };
+const store = { ready: true, failDayWrite: new Set(), repairs: [], windows: [], k: 1, historical: null, configError: null, missingConfig: false };
 mock.module(new URL('../src/services/kittyStorage.service.js', import.meta.url).href, { namedExports: {
     DEFAULT_CUTOFF: 6,
     ensureSchema: async () => {},
     getSchemeCutoffs: async (yyyyMM) => { events.push({ kind: 'cutoffs', yyyyMM }); return { default: 6, perScheme: {} }; },
     upsertSchemes: async () => {},
     replaceMonth: async (yyyyMM, rows, options) => { events.push({ kind: 'month', yyyyMM, rows: rows.length, source: options.source }); return { yyyyMM, inserted: rows.length, deleted: 0 }; },
-    replacePeriod: async () => { throw new Error('no periods in this test (K = 1)'); },
+    replacePeriod: async (yyyyMM, window) => { events.push({ kind: 'period', yyyyMM, no: window.no }); return { inserted: 2, deleted: 0 }; },
     prunePeriodsAbove: async (yyyyMM, keep) => { events.push({ kind: 'prune', yyyyMM, keep }); },
-    getStoredPeriodWindows: async () => [],
+    getStoredPeriodWindows: async () => store.windows,
+    getDayRepairCandidates: async () => store.repairs,
+    getHistoricalPeriodRepair: async () => store.historical,
+    logWindowSyncFailure: async (key, opts) => { events.push({ kind: 'window-failed', key, ...opts }); },
+    logActiveSyncOutcome: async (day, opts) => { events.push({ kind: 'cycle', day, ...opts }); },
     dayWindowStorageReady: async () => store.ready,
     replaceDay: async (day, rows, options) => {
         if (store.failDayWrite.has(day)) throw new Error('column "window_kind" does not exist');
@@ -64,12 +71,15 @@ mock.module(new URL('../src/services/kittyStorage.service.js', import.meta.url).
 /* K lookup (targets.incentive_settings) → no row → K = 1, so periods are off. */
 const originalQuery = pool.query;
 pool.query = async (sql) => {
-    if (/targets\.incentive_settings/.test(sql)) return { rows: [] };
+    if (/targets\.incentive_settings/.test(sql)) {
+        if (store.configError) { const error = store.configError; store.configError = null; throw error; }
+        return { rows: store.missingConfig ? [] : [{ k: store.k }] };
+    }
     throw new Error(`Unexpected SQL in the Kitty day sync test: ${String(sql).slice(0, 80)}`);
 };
 after(async () => { pool.query = originalQuery; await pool.end(); });
 
-const { istDayWindows, syncActive, syncDayWindows } = await import('../src/services/kitty.service.js');
+const { istDayWindows, syncActive, syncDayWindows, syncPeriodsIntraday, syncPeriods, syncMonth, syncDay } = await import('../src/services/kitty.service.js');
 
 /* 00:15 IST on 1-Oct-2026 is 18:45 UTC on 30-Sep: today and yesterday straddle a month end. */
 const MIDNIGHT_IST_OCT_1 = new Date('2026-09-30T18:45:00Z');
@@ -78,8 +88,8 @@ const kinds = () => events.map((e) => e.kind);
 
 beforeEach(() => {
     spCalls.length = 0; events.length = 0;
-    sp.fail.clear(); sp.empty.clear(); sp.failMonth = false;
-    store.ready = true; store.failDayWrite.clear();
+    sp.fail.clear(); sp.empty.clear(); sp.warnings.clear(); sp.failMonth = false;
+    store.ready = true; store.failDayWrite.clear(); store.repairs = []; store.windows = []; store.k = 1; store.historical = null; store.configError = null; store.missingConfig = false;
     delete process.env.KITTY_DAY_WINDOWS;
 });
 
@@ -125,6 +135,8 @@ test('a failed day fetch is logged and isolated: the month stands, the other day
     assert.deepEqual(events.filter((e) => e.kind === 'day-failed'), [{ kind: 'day-failed', day: '2026-09-30', source: 'midnight-cron', error: 'JewelDB timeout' }],
         'one failed sync_log row for the day, so Sync history shows it');
     assert.deepEqual(result.days.find((d) => d.day === '2026-09-30'), { day: '2026-09-30', failed: true, error: 'JewelDB timeout' });
+    assert.equal(result.complete, false, 'the month stands but midnight must not certify the whole pass');
+    assert.equal(events.find((event) => event.kind === 'cycle').complete, false);
 });
 
 test('a failed month sync still records the days, then fails the run with the month error (the midnight retry ladder fires)', async () => {
@@ -164,4 +176,97 @@ test('before the migration, or with KITTY_DAY_WINDOWS=off, no day SP call is mad
     assert.equal(dayCalls().length, 0);
     assert.deepEqual(off.days, []);
     assert.ok(events.some((e) => e.kind === 'month'));
+});
+
+test('resolved partial SP rows accompanied by failure PRINT are logged and never replace a stored day', async () => {
+    sp.warnings.add('30/09/2026');
+    const result = await syncDayWindows({ now: MIDNIGHT_IST_OCT_1 });
+    assert.equal(result.find((day) => day.day === '2026-09-30').failed, true);
+    assert.deepEqual(events.filter((event) => event.kind === 'day').map((event) => event.day), ['2026-10-01']);
+    assert.match(events.find((event) => event.kind === 'day-failed').error, /incomplete/);
+});
+
+test('due historical day gaps are retried beside today and yesterday, and a failure remains incomplete', async () => {
+    store.repairs = ['2026-09-02', '2026-09-04'];
+    sp.fail.add('02/09/2026');
+    const result = await syncActive({ now: MIDNIGHT_IST_OCT_1 });
+    assert.deepEqual(result.days.map((day) => day.day), ['2026-10-01', '2026-09-30', '2026-09-02', '2026-09-04']);
+    assert.equal(result.complete, false);
+    assert.equal(result.days[2].failed, true);
+    assert.equal(result.days[3].inserted, 2);
+});
+
+test('period freshness sees a missing roster branch despite peer rows; only one due historical period runs per tick', async () => {
+    store.k = 3;
+    store.windows = [1, 2, 3].map((no) => ({ period_no: no, period_start: `2026-09-${no === 1 ? '01' : no === 2 ? '11' : '21'}`,
+        period_end: `2026-09-${no * 10}`, row_count: 70, missing_branch_ids: [475], repair_due: true }));
+    await syncPeriodsIntraday('2026-09');
+    assert.deepEqual(events.filter((event) => event.kind === 'period').map((event) => event.no), [1, 3]);
+    events.length = 0; store.windows[0].repair_due = false;
+    await syncPeriodsIntraday('2026-09');
+    assert.deepEqual(events.filter((event) => event.kind === 'period').map((event) => event.no), [2, 3]);
+    events.length = 0; store.windows[1].repair_due = false;
+    await syncPeriodsIntraday('2026-09');
+    assert.deepEqual(events.filter((event) => event.kind === 'period').map((event) => event.no), [3], 'persistent zero-activity absences respect cooldown');
+});
+
+test('period source failures are persisted without blocking the other period attempts', async () => {
+    store.k = 3; sp.failMonth = true;
+    const result = await syncPeriods('2026-09');
+    assert.equal(result.synced.length, 3);
+    assert.ok(result.synced.every((window) => window.failed));
+    assert.deepEqual(events.filter((event) => event.kind === 'window-failed').map((event) => event.key), ['2026-09#P1', '2026-09#P2', '2026-09#P3']);
+    assert.equal(events.some((event) => event.kind === 'period'), false);
+});
+
+test('future period windows are not fetched or mislabelled failed by midnight closure', async () => {
+    store.k = 3;
+    const result = await syncPeriods('2026-11', { source: 'midnight-cron', today: '2026-11-01' });
+    assert.deepEqual(spCalls.map((call) => [call.from, call.to]), [['01/11/2026', '10/11/2026']]);
+    assert.deepEqual(result.synced.map((window) => window.no), [1]);
+    assert.equal(events.some((event) => event.kind === 'window-failed'), false);
+});
+
+test('one old unresolved period is still attempted after an active-month failure', async () => {
+    store.k = 3; sp.failMonth = true;
+    store.historical = { month: '2026-08', period_no: 1, first_open_date: '2024-01-01' };
+    await assert.rejects(syncActive({ now: MIDNIGHT_IST_OCT_1 }), /month range timed out/);
+    assert.ok(spCalls.some((call) => call.from === '01/08/2026' && call.to === '10/08/2026'));
+    assert.equal(spCalls.filter((call) => call.from.endsWith('/08/2026')).length, 1);
+    assert.ok(events.some((event) => event.kind === 'window-failed' && event.key === '2026-08#P1'));
+    assert.equal(events.find((event) => event.kind === 'cycle').complete, false);
+});
+
+test('configuration read failure followed by recovery cannot prune stored periods as if K were one', async () => {
+    store.k = 3;
+    for (const code of ['57014', '42P01', '42703']) {
+        events.length = 0;
+        store.configError = Object.assign(new Error('fixture settings lookup unavailable'), { code });
+        await assert.rejects(syncPeriods('2026-09'), { code });
+        assert.equal(events.some((event) => event.kind === 'prune'), false, 'neither timeout nor missing schema/column means disabled periods');
+        await syncPeriods('2026-09');
+        assert.deepEqual(events.filter((event) => event.kind === 'prune').map((event) => event.keep), [3], 'the next valid lookup keeps K=3');
+    }
+});
+
+test('invalid persisted period counts cannot prune, but a successful absent configuration remains monthly mode', async () => {
+    for (const k of [null, 0, -1, 2.5, 32, 'invalid']) {
+        store.k = k; events.length = 0;
+        await assert.rejects(syncPeriods('2026-09'), { code: 'KITTY_PERIOD_CONFIG_INVALID' });
+        assert.equal(events.some((event) => event.kind === 'prune'), false);
+    }
+    store.missingConfig = true;
+    const result = await syncPeriods('2026-09');
+    assert.equal(result.reason, 'k<=1');
+    assert.deepEqual(events.filter((event) => event.kind === 'prune').map((event) => event.keep), [0]);
+});
+
+test('authoritative mode blocks legacy entrypoints before source calls or log creation', async () => {
+    process.env.REPORT_VERIFIED_SYNC_ENABLED = '1';
+    try {
+        for (const invoke of [() => syncActive(), () => syncDay('2026-10-15'), () => syncMonth('2026-10'),
+            () => syncPeriods('2026-10'), () => syncPeriodsIntraday('2026-10'), () => syncDayWindows()])
+            await assert.rejects(invoke(), { code: 'REPORT_LEGACY_PUBLICATION_DISABLED' });
+        assert.equal(spCalls.length, 0); assert.equal(events.length, 0);
+    } finally { delete process.env.REPORT_VERIFIED_SYNC_ENABLED; }
 });

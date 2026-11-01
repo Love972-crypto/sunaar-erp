@@ -6,6 +6,7 @@ const reportingSelection = (user, branchCode, branchCodes, opts = {}) =>
 import { dateOnly } from '../utils/dateOnly.js';
 import { reportingDateRange, reportingMonthContext, reportingComparisonWindow, reportingDefaultFtdDate, reportingFtdWindow, REPORTING_COMPARISON_RULE } from '../utils/reportingDates.js';
 import { withReportingSnapshot } from './reportingSnapshot.service.js';
+import { loadReportCertifiedCoverage } from './reportCertifiedCoverage.service.js';
 export { normalizeReportingBranches };
 /* ───────────────────────────────────────────────────────────────────────
    Sales insights — analytics over sales.transactions for CEO dashboards.
@@ -176,16 +177,40 @@ const reportingWhere = (user, from, to, cat, selection) => {
         params: [...where.params, selection.ids], nextIdx: idx + 1 };
 };
 const reportDate = dateOnly;
-const reportCoverage = (selection, to, observedIds) => {
+const emptySalesCompleteness = to => to >= new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata'}).format(new Date())
+    ? 'snapshot_verified_empty' : 'verified_empty';
+const reportCoverage = (selection, to, observedIds, certifiedIds = []) => {
     const ids = new Set(observedIds.map(Number));
     const registered = selection.selected.filter((branch) => !reportDate(branch.active_since)).length;
     const future = selection.selected.filter((branch) => reportDate(branch.active_since) > to).length;
     const eligible = selection.selected.length - registered - future;
     const observed = selection.selected.filter((branch) => ids.has(Number(branch.id))).length;
+    const empty = new Set(certifiedIds.map(Number).filter(id => !ids.has(id)));
+    const certified = selection.selected.filter(branch => empty.has(Number(branch.id))).length;
     return { basis: 'observed_records', completeness: 'unverified', showrooms: selection.selected.length,
         eligibleShowrooms: eligible, observedShowrooms: observed, registeredShowrooms: registered,
-        notOpenShowrooms: future, missingShowrooms: Math.max(0, eligible - observed) };
+        notOpenShowrooms: future, missingShowrooms: Math.max(0, eligible - observed - certified),
+        ...(certified ? { basis:'observed_records_and_certified_empty', certifiedEmptyShowrooms:certified,
+            coveredShowrooms:observed+certified, completeness:certified===eligible&&observed===0?emptySalesCompleteness(to):'unverified' } : {}) };
 };
+const certifiedSales = (client, selection, from, to) => loadReportCertifiedCoverage(client, { pipeline:'sales',branchIds:selection.ids,from,to });
+const emptySalesIds = (proofs, selection, from, to) => selection.selected
+    .filter(branch => proofs.emptyRange(Number(branch.id),from,to)).map(branch=>Number(branch.id));
+const emptySalesSelection = (proofs, selection, from, to) => {
+    const eligible=selection.selected.filter(branch=>reportDate(branch.active_since)&&reportDate(branch.active_since)<=to);
+    if(!eligible.length)return null;
+    const evidence=eligible.map(branch=>proofs.emptyRange(Number(branch.id),from,to));
+    if(evidence.some(value=>!value))return null;
+    return {coverageSource:'certified_empty',verifiedAsOf:evidence.map(value=>value.verifiedAsOf).sort()[0]};
+};
+const hasSalesObservation = row => Number(row?.pieces)>0;
+const hasSalesCoverage = row => hasSalesObservation(row)||row?.coverageSource==='certified_empty';
+const emptySalesRow = (row, proof) => !proof||hasSalesObservation(row)?row:({ ...row,
+    ...Object.fromEntries(['pieces','sourceLines','bills','value','qty','branches','active_days','rsos','vendors','tax','discount',
+        'new_cust_rows','existing_cust_rows','net_weight','net_weight_g','dmd_carat','gross_sale_value','return_value',
+        'return_lines','undirected_lines'].map(name=>[name,0])),avg_ticket:null,return_ratio_pct:null,...proof });
+const emptySalesMetadata = row => row?.coverageSource==='certified_empty'
+    ? {coverageSource:row.coverageSource,verifiedAsOf:row.verifiedAsOf}:{};
 const reportNumber = (value) => value == null || !Number.isFinite(Number(value)) ? null : Number(value);
 /* Display labels for the canonical buckets. Antique and PJWS are one category
    (owner definition), so the 'pjws' slug reads 'Antique / PJWS' everywhere. */
@@ -496,7 +521,7 @@ export const overviewInsights = async ({ user, from, to, branchCode = null, bran
              WHERE reporting_expected.is_active = TRUE AND reporting_expected.id = ANY($3::int[])`;
 
         // One transaction client runs one statement at a time: sequential by design.
-        const t = (await client.query(totalsSql, params)).rows[0] || {};
+        let t = (await client.query(totalsSql, params)).rows[0] || {};
         const cats = (await client.query(catSql, params)).rows;
         const branches = (await client.query(branchSql, params)).rows;
         const rsos = (await client.query(rsoSql, params)).rows;
@@ -505,7 +530,9 @@ export const overviewInsights = async ({ user, from, to, branchCode = null, bran
         const freshness = reportFreshness((await client.query(freshnessSql, [range.from, range.to, selection.ids])).rows,
             selection, range.to);
 
-        const observed = Number(t.pieces) > 0;
+        const certified = await certifiedSales(client,selection,range.from,range.to);
+        t = emptySalesRow(t,emptySalesSelection(certified,selection,range.from,range.to));
+        const observed = hasSalesCoverage(t);
         const grandValue = observed ? reportNumber(t.value) : null;
         const branchRowsById = new Map(
             branches
@@ -516,19 +543,21 @@ export const overviewInsights = async ({ user, from, to, branchCode = null, bran
            that sold nothing apart from one that did not exist yet. `traded`
            marks which of the two a zero row is — never let the caller guess. */
         const stableBranchRows = selection.roster.map((branch) => {
-            const hit = branchRowsById.get(Number(branch.id));
+            const original = branchRowsById.get(Number(branch.id));
             const activeSince = reportDate(branch.active_since);
             const selected = selection.ids.includes(Number(branch.id));
-            const traded = selected && Number(hit?.pieces) > 0;
+            const hit = selected ? emptySalesRow(original,certified.emptyRange(Number(branch.id),range.from,range.to)) : original;
+            const traded = selected && hasSalesObservation(hit), covered=selected&&hasSalesCoverage(hit);
             return { branch_id: branch.id, code: branch.code, name: branch.name,
-                pieces: traded ? reportNumber(hit.pieces) : null,
-                value: traded ? reportNumber(hit.value) : null,
-                avg_ticket: traded ? reportNumber(hit.avg_ticket) : null,
-                active_since: activeSince, traded, selected, coverage: traded,
+                pieces: covered ? reportNumber(hit.pieces) : null,
+                value: covered ? reportNumber(hit.value) : null,
+                avg_ticket: covered ? reportNumber(hit.avg_ticket) : null,
+                active_since: activeSince, traded, selected, coverage: covered,...emptySalesMetadata(hit),
                 coverage_state: !selected ? 'not_selected' : !activeSince ? 'registered'
-                    : activeSince > range.to ? 'not_open' : traded ? 'data_present' : 'missing' };
+                    : activeSince > range.to ? 'not_open' : traded ? 'data_present' : covered ? 'certified_empty' : 'missing' };
         });
-        const coverage = reportCoverage(selection, range.to, stableBranchRows.filter((branch) => branch.traded).map((branch) => branch.branch_id));
+        const coverage = reportCoverage(selection, range.to, stableBranchRows.filter((branch) => branch.traded).map((branch) => branch.branch_id),
+            stableBranchRows.filter(branch=>branch.coverageSource==='certified_empty').map(branch=>branch.branch_id));
 
         const pct = (val) => val == null ? null : grandValue > 0 ? Number(((val / grandValue) * 100).toFixed(1)) : null;
 
@@ -564,6 +593,7 @@ export const overviewInsights = async ({ user, from, to, branchCode = null, bran
         return {
             range, selection: selection.public, coverage,
             totals: {
+                ...emptySalesMetadata(t),
                 pieces:    observed ? reportNumber(t.pieces) : null,
                 qty:       observed ? reportNumber(t.qty) : null,
                 value:     grandValue,
@@ -600,7 +630,7 @@ export const overviewInsights = async ({ user, from, to, branchCode = null, bran
                        differently, and neither of them as a plain 0. */
                     activeSince: dateOnly(b.active_since),
                     traded:      !!b.traded,
-                    selected: b.selected, coverage: b.coverage, coverage_state: b.coverage_state,
+                    selected: b.selected, coverage: b.coverage, coverage_state: b.coverage_state,...emptySalesMetadata(b),
                 };
             }),
             rsos: rsos.map((r) => {
@@ -702,7 +732,7 @@ export const pulseInsights = async ({ user, asOf, from, to, cat = null, branchCo
             };
 
             const { sql: whereSql, params } = reportingWhere(user, window.from, window.to, cat, selection);
-            const t = (await client.query(`
+            let t = (await client.query(`
                 SELECT
                     COUNT(*)::int                                  AS pieces,
                     ${billCount()}::int                            AS bills,
@@ -731,15 +761,18 @@ export const pulseInsights = async ({ user, asOf, from, to, cat = null, branchCo
                   FROM core.v_active_branches reporting_expected
                  WHERE reporting_expected.is_active = TRUE AND reporting_expected.id = ANY($${params.length}::int[])`, params)).rows;
             const observedIds = rosterRows.filter((branch) => branch.observed === true).map((branch) => Number(branch.id));
-            const observed = Number(t.pieces) > 0;
+            const certified=await certifiedSales(client,selection,window.from,window.to);
+            t=emptySalesRow(t,emptySalesSelection(certified,selection,window.from,window.to));
+            const observed = hasSalesCoverage(t);
             const grandValue = observed ? reportNumber(t.value) : null;
             /* A legacy line without a sale/return direction makes the split unknown. */
             const directed = observed && Number(t.undirected_lines) === 0;
             return {
                 window: { from: window.from, to: window.to },
-                coverage: reportCoverage(selection, window.to, observedIds),
+                coverage: reportCoverage(selection, window.to, observedIds,emptySalesIds(certified,selection,window.from,window.to)),
                 _observedIds: observedIds, _rosterRows: rosterRows,
                 totals: {
+                    ...emptySalesMetadata(t),
                     pieces:    observed ? reportNumber(t.pieces) : null,
                     bills:     observed ? reportNumber(t.bills) : null,
                     value:     grandValue,
@@ -926,7 +959,7 @@ export const daySnapshot = async ({ user, date, cat = null, branchCode = null, b
         const selection = await reportingSelection(user, branchCode, branchCodes, { client });
         const { sql: whereSql, params } = reportingWhere(user, day, day, cat, selection);
 
-        const t = (await client.query(`
+        let t = (await client.query(`
             SELECT
                 COUNT(*)::int                                  AS pieces,
                 ${billCount()}::int                            AS bills,
@@ -947,13 +980,15 @@ export const daySnapshot = async ({ user, date, cat = null, branchCode = null, b
               FROM core.v_active_branches reporting_expected
              WHERE reporting_expected.is_active = TRUE AND reporting_expected.id = ANY($${params.length}::int[])`, params)).rows;
         const observedIds = rosterRows.filter((branch) => branch.observed === true).map((branch) => branch.id);
-
-        const observed = Number(t.pieces) > 0;
+        const certified=await certifiedSales(client,selection,day,day);
+        t=emptySalesRow(t,emptySalesSelection(certified,selection,day,day));
+        const observed = hasSalesCoverage(t);
         const grandValue = observed ? reportNumber(t.value) : null;
         return {
             date: day, selection: selection.public,
-            coverage: reportCoverage(selection, day, observedIds),
+            coverage: reportCoverage(selection, day, observedIds,emptySalesIds(certified,selection,day,day)),
             totals: {
+                ...emptySalesMetadata(t),
                 pieces:    observed ? reportNumber(t.pieces) : null,
                 bills:     observed ? reportNumber(t.bills) : null,
                 value:     grandValue,
@@ -1019,7 +1054,7 @@ export const branchHeadActuals = async ({ user, from, to, selection, client = po
           GROUP BY _branch_id`,
         [...where.params, diamondSlug, antiqueSlug],
     );
-    return new Map(rows.map((row) => {
+    const result = new Map(rows.map((row) => {
         const categories = Object.fromEntries(CATEGORY_ACTUAL_FILTERS.map(([key]) => [key, reportNumber(row[`category_${key}`])]));
         const unclassified = { value: reportNumber(row.unclassified_value), pieces: reportNumber(row.unclassified_pieces) };
         return [Number(row.branch_id), {
@@ -1035,6 +1070,14 @@ export const branchHeadActuals = async ({ user, from, to, selection, client = po
                 others: reportNumber(row.bucket_others_mapped), unclassified: unclassified.value } } : {}),
         }];
     }));
+    const certified=await certifiedSales(client,selection,range.from,range.to);
+    for(const id of selection.ids)if(!result.has(Number(id))){
+        const proof=certified.emptyRange(Number(id),range.from,range.to);
+        if(proof)result.set(Number(id),{total:0,diamond:0,antique:0,pieces:0,totalExact:'0',...proof,
+            categories:{gold_plain:0,diamond:0,pjws:0,others:0},unclassified:{value:0,pieces:0},
+            ...(withBuckets?{buckets:{gold_plain:0,diamond:0,pjws:0,others:0,unclassified:0}}:{})});
+    }
+    return result;
 };
 
 /* ═══════════════════════════════════════════════════════════════════════
@@ -1292,13 +1335,17 @@ export const branchList = async ({user,from,to,cat=null,branchCode=null,branchCo
         const mix=includeCategoryMix?(await client.query(`SELECT _branch_id AS branch_id,COALESCE(_main_category,'others') AS cat,
             COUNT(*)::int AS pieces,(${sum('finalsalepricewithtax')})::float AS value
             FROM sales.v_transactions ${where.sql} GROUP BY 1,2`,where.params)).rows:[];
-        const grand=reportNumber(aggregated.find(row=>row.all_branches===1)?.value);
+        const scopedSelection={...selection,selected:roster,ids:roster.map(branch=>Number(branch.id))};
+        const certified=await certifiedSales(client,scopedSelection,range.from,range.to);
+        const grandRow=emptySalesRow(aggregated.find(row=>row.all_branches===1),emptySalesSelection(certified,scopedSelection,range.from,range.to));
+        const grand=reportNumber(grandRow?.value);
         const rows=roster.map(branch=>{
-            const row=aggregated.find(row=>row.all_branches===0&&Number(row.branch_id)===Number(branch.id));
-            const observed=Number(row?.pieces)>0,activeSince=dateOnly(branch.active_since),value=observed?reportNumber(row.value):null;
+            const row=emptySalesRow(aggregated.find(row=>row.all_branches===0&&Number(row.branch_id)===Number(branch.id)),
+                certified.emptyRange(Number(branch.id),range.from,range.to));
+            const observed=hasSalesCoverage(row),activeSince=dateOnly(branch.active_since),value=observed?reportNumber(row.value):null;
             const count=observed?Number(row.bills):null;
             return {key:branch.code,code:branch.code,branchId:branch.id,name:`${branch.code} — ${branch.name}`,showroomName:branch.name,activeSince,
-                coverage:observed,coverageState:!activeSince?'registered':activeSince>range.to?'not_open':observed?'data_present':'missing',
+                coverage:observed,...emptySalesMetadata(row),coverageState:!activeSince?'registered':activeSince>range.to?'not_open':row?.coverageSource==='certified_empty'?'certified_empty':observed?'data_present':'missing',
                 value,bills:count,pieces:observed?Number(row.pieces):null,sourceLines:observed?Number(row.pieces):null,
                 avgTicket:count>0&&value!=null?value/count:null,pct:grand>0&&value!=null?Number((value/grand*100).toFixed(1)):null,
                 netWeight:observed?reportNumber(row.net_weight):null,dmdCarat:observed?reportNumber(row.dmd_carat):null,discount:observed?reportNumber(row.discount):null,
@@ -1309,7 +1356,8 @@ export const branchList = async ({user,from,to,cat=null,branchCode=null,branchCo
         const currentPage=Math.max(1,Number.parseInt(page,10)||1),offset=(currentPage-1)*PAGINATION_PAGE_SIZE;
         return {range,page:currentPage,perPage:PAGINATION_PAGE_SIZE,total:rows.length,pages:Math.max(1,Math.ceil(rows.length/PAGINATION_PAGE_SIZE)),
             sortBy,grandValue:grand,rows:rows.slice(offset,offset+PAGINATION_PAGE_SIZE),selection:selection.public,
-            coverage:reportCoverage({...selection,selected:roster},range.to,rows.filter(row=>row.coverage).map(row=>row.branchId)),
+            coverage:reportCoverage(scopedSelection,range.to,rows.filter(row=>row.coverage&&row.coverageSource!=='certified_empty').map(row=>row.branchId),
+                rows.filter(row=>row.coverageSource==='certified_empty').map(row=>row.branchId)),
             metadata:{source:'sales.v_transactions',readConsistency:'repeatable_read_request',category:cat,
                 billIdentity:'fy/branch_id/invoice_no',monetaryBasis:'signed_source_line_amount',monetaryUnit:'INR',
                 piecesBasis:'source_lines_including_returns',completeness:'unverified'}};
@@ -2834,6 +2882,9 @@ const scopedSalesDetail = async ({ user, name, code, from, to, branchCode = null
         const selected = whereFor(range);
         const context = reportingMonthContext(range.to,gridMode?monthsBack:12);
         const trendRange = { from: context.from, to: context.to };
+        const certified=branchMode||categoryMode||gridMode
+            ? await certifiedSales(client,selection,range.from<trendRange.from?range.from:trendRange.from,range.to)
+            : {emptyRange:()=>null};
         const trendWhere = whereFor(trendRange);
         const history = whereFor({ from: '0001-01-01', to: range.to });
         const bills = "COUNT(DISTINCT unique_bill_id) FILTER (WHERE NULLIF(TRIM(invno),'') IS NOT NULL)";
@@ -2869,25 +2920,27 @@ const scopedSalesDetail = async ({ user, name, code, from, to, branchCode = null
             const selectedCats=(await client.query(`SELECT _branch_id AS branch_id,COALESCE(_main_category,'others') AS cat,
                 COUNT(*)::int AS pieces,(${knownSum('finalsalepricewithtax')})::float AS value,${weightColumns()},${unclassifiedColumns()},${bucketColumns()}
                 FROM sales.v_transactions ${selected.sql} GROUP BY 1,2`,selected.params)).rows;
-            const cell=row=>{
-                const coverage=Number(row?.pieces)>0,value=coverage?reportNumber(row.value):null,count=coverage?Number(row.bills):null;
+            const cell=(row,proof=null)=>{
+                row=emptySalesRow(row,proof);
+                const coverage=hasSalesCoverage(row),value=coverage?reportNumber(row.value):null,count=coverage?Number(row.bills):null;
                 return {value,bills:count,pieces:coverage?Number(row.pieces):null,sourceLines:coverage?Number(row.pieces):null,
-                    avgTicket:count>0&&value!=null?value/count:null,coverage};
+                    avgTicket:count>0&&value!=null?value/count:null,coverage,...emptySalesMetadata(row)};
             };
             const eligible=(branch,period)=>dateOnly(branch.active_since)&&dateOnly(branch.active_since)<=period.to;
             const periods=context.months.filter(period=>selection.selected.some(branch=>eligible(branch,period))).reverse();
             const find=(allBranches,allMonths,branchId,month)=>aggregates.find(row=>row.all_branches===allBranches&&row.all_months===allMonths
                 &&(branchId==null||Number(row.branch_id)===Number(branchId))&&(month==null||row.month===month));
             const rows=selection.selected.map(branch=>{
-                const total=cell(find(0,1,branch.id)),activeSince=dateOnly(branch.active_since);
+                const total=cell(find(0,1,branch.id),certified.emptyRange(Number(branch.id),trendRange.from,trendRange.to)),activeSince=dateOnly(branch.active_since);
                 const branchCats=selectedCats.filter(row=>Number(row.branch_id)===Number(branch.id));
-                const selectedValue=branchCats.length&&!branchCats.some(row=>row.value==null)?branchCats.reduce((sum,row)=>sum+Number(row.value),0):null;
+                const selectedEmpty=certified.emptyRange(Number(branch.id),range.from,range.to);
+                const selectedValue=branchCats.length&&!branchCats.some(row=>row.value==null)?branchCats.reduce((sum,row)=>sum+Number(row.value),0):selectedEmpty?0:null;
                 return {branchId:branch.id,code:branch.code,name:branch.name,activeSince,total,coverage:total.coverage,
-                    coverageState:!activeSince?'registered':activeSince>trendRange.to?'not_open':total.coverage?'data_present':'missing',
-                    byCategory:reportCategories(branchCats,branchCats.length>0,selectedValue),
-                    buckets:reportBuckets(branchCats,branchCats.length>0,selectedValue),
+                    ...emptySalesMetadata(total),coverageState:!activeSince?'registered':activeSince>trendRange.to?'not_open':total.coverageSource==='certified_empty'?'certified_empty':total.coverage?'data_present':'missing',
+                    byCategory:reportCategories(branchCats,branchCats.length>0||Boolean(selectedEmpty),selectedValue),
+                    buckets:reportBuckets(branchCats,branchCats.length>0||Boolean(selectedEmpty),selectedValue),
                     monthly:periods.filter(period=>eligible(branch,period)).map(period=>{
-                        const base=cell(find(0,0,branch.id,period.month));
+                        const base=cell(find(0,0,branch.id,period.month),certified.emptyRange(Number(branch.id),period.from,period.to));
                         const cats=monthCats.filter(row=>Number(row.branch_id)===Number(branch.id)&&row.month===period.month);
                         return {month:period.month,...base,byCategory:reportCategories(cats,base.coverage,base.value),
                             buckets:reportBuckets(cats,base.coverage,base.value)};
@@ -2899,10 +2952,11 @@ const scopedSalesDetail = async ({ user, name, code, from, to, branchCode = null
                so a slow or failed founder read held up the 13-month trend and
                the whole Business Insights section with it. The trend no longer
                waits for them and they no longer wait for the trend. */
-            return {months:periods.map(period=>period.month),rows,monthlyTotals:periods.map(period=>({month:period.month,...cell(find(1,0,null,period.month))})),
-                grandTotal:cell(find(1,1)),range,trendRange,selection:selection.public,
+            return {months:periods.map(period=>period.month),rows,monthlyTotals:periods.map(period=>({month:period.month,...cell(find(1,0,null,period.month),emptySalesSelection(certified,selection,period.from,period.to))})),
+                grandTotal:cell(find(1,1),emptySalesSelection(certified,selection,trendRange.from,trendRange.to)),range,trendRange,selection:selection.public,
                 showrooms:selection.roster.map(branch=>({...branch,activeSince:dateOnly(branch.active_since),active_since:dateOnly(branch.active_since)})),
-                coverage:reportCoverage(selection,trendRange.to,rows.filter(row=>row.coverage).map(row=>row.branchId)),
+                coverage:reportCoverage(selection,trendRange.to,rows.filter(row=>row.coverage&&row.coverageSource!=='certified_empty').map(row=>row.branchId),
+                    rows.filter(row=>row.coverageSource==='certified_empty').map(row=>row.branchId)),
                 metadata:{readConsistency:'repeatable_read_request',source:'sales.v_transactions',billIdentity:'fy/branch_id/invoice_no',
                     monetaryBasis:'signed_source_line_amount',monetaryUnit:'INR',piecesBasis:'source_lines_including_returns',
                     completeness:'unverified',category:cat,monthlyTrendPeriod:'context_to_selected_end',monthsBack}};
@@ -2945,8 +2999,9 @@ const scopedSalesDetail = async ({ user, name, code, from, to, branchCode = null
             ${aggregate} FROM sales.v_transactions ${selected.sql} GROUP BY 1 ORDER BY value DESC NULLS LAST,source`,selected.params)).rows : [];
         const materialRows = categoryMode ? (await client.query(`SELECT COALESCE(NULLIF(TRIM(rawmaterial),''),'(UNKNOWN)') AS karat,
             ${aggregate} FROM sales.v_transactions ${selected.sql} GROUP BY 1 ORDER BY value DESC NULLS LAST,karat`,selected.params)).rows : [];
-        const summary = row => {
-            const observed = Number(row?.pieces)>0;
+        const summary = (row,proof=null) => {
+            row=emptySalesRow(row,proof);
+            const observed = hasSalesCoverage(row);
             const value = observed ? reportNumber(row.value) : null;
             const count = observed ? Number(row.bills) : null;
             return { pieces: observed ? Number(row.pieces) : null, sourceLines: observed ? Number(row.pieces) : null,
@@ -2955,25 +3010,25 @@ const scopedSalesDetail = async ({ user, name, code, from, to, branchCode = null
                 dmdCarat: observed ? reportNumber(row.dmd_carat) : null, discount: observed ? reportNumber(row.discount) : null,
                 qty: observed ? reportNumber(row.qty) : null, newCustRows: observed ? reportNumber(row.new_cust_rows) : null,
                 existingCustRows: observed ? reportNumber(row.existing_cust_rows) : null,
-                avgTicket: count>0 && value!=null ? value/count : null, coverage: observed };
+                avgTicket: count>0 && value!=null ? value/count : null, coverage: observed,...emptySalesMetadata(row) };
         };
-        const selectedTotals = summary(totals);
-        const trendTotals = summary(trendTotalsRow);
+        const selectedTotals = summary(totals,emptySalesSelection(certified,selection,range.from,range.to));
+        const trendTotals = summary(trendTotalsRow,emptySalesSelection(certified,selection,trendRange.from,trendRange.to));
         const share = (value,total) => value!=null && total>0 ? Number((value/total*100).toFixed(1)) : null;
         const branchMap = new Map(branches.map(row=>[Number(row.branch_id),row]));
         const monthMap = new Map(months.map(row=>[row.month,row]));
         const trend = [];
-        for (const { month, to: effectiveEnd } of context.months) {
+        for (const { month, from: effectiveStart, to: effectiveEnd } of context.months) {
             // Never chart a month before any selected showroom starts trading.
             if (!selection.selected.some(branch=>dateOnly(branch.active_since) && dateOnly(branch.active_since)<=effectiveEnd)) continue;
-            const row = monthMap.get(month);
+            const row = emptySalesRow(monthMap.get(month),emptySalesSelection(certified,selection,effectiveStart,effectiveEnd));
             const value = row ? reportNumber(row.value) : null;
             const cats = monthCategories.filter(item=>item.month===month);
             trend.push({ month, pieces: row ? Number(row.pieces) : null, sourceLines: row ? Number(row.pieces) : null,
                 bills: row ? Number(row.bills) : null, value,
                 avgTicket: row && Number(row.bills)>0 && value!=null ? value/Number(row.bills) : null, coverage: Boolean(row),
                 netWeight:row?reportNumber(row.net_weight):null,dmdCarat:row?reportNumber(row.dmd_carat):null,
-                byCategory: reportCategories(cats,Boolean(row),value), buckets: reportBuckets(cats,Boolean(row),value) });
+                ...emptySalesMetadata(row),byCategory: reportCategories(cats,Boolean(row),value), buckets: reportBuckets(cats,Boolean(row),value) });
         }
         const result = {
             name: spelling ? parseRso(spelling).name || spelling : parseRso(rsoTrim).name || rsoTrim,
@@ -2983,12 +3038,12 @@ const scopedSalesDetail = async ({ user, name, code, from, to, branchCode = null
                 basis:'latest_observed_sale_in_selected_showrooms_on_or_before_end' } : null,
             totals:selectedTotals, byCategory:reportCategories(categories,selectedTotals.coverage,selectedTotals.value),
             buckets:reportBuckets(categories,selectedTotals.coverage,selectedTotals.value),
-            coverage:reportCoverage(selection,range.to,branches.map(row=>row.branch_id)),
+            coverage:reportCoverage(selection,range.to,branches.map(row=>row.branch_id),emptySalesIds(certified,selection,range.from,range.to)),
             branches:selection.selected.map(branch=>{
-                const activeSince=dateOnly(branch.active_since), row=branchMap.get(Number(branch.id));
-                const state=!activeSince?'registered':activeSince>range.to?'not_open':row?'data_present':'missing';
-                const observed=state==='data_present';
-                return { branchId:branch.id,code:branch.code,name:branch.name,activeSince,coverage:observed,coverageState:state,
+                const activeSince=dateOnly(branch.active_since), row=emptySalesRow(branchMap.get(Number(branch.id)),certified.emptyRange(Number(branch.id),range.from,range.to));
+                const state=!activeSince?'registered':activeSince>range.to?'not_open':row?.coverageSource==='certified_empty'?'certified_empty':row?'data_present':'missing';
+                const observed=state==='data_present'||state==='certified_empty';
+                return { branchId:branch.id,code:branch.code,name:branch.name,activeSince,coverage:observed,coverageState:state,...emptySalesMetadata(row),
                     pieces:observed?Number(row.pieces):null,sourceLines:observed?Number(row.pieces):null,
                     bills:observed?Number(row.bills):null,value:observed?reportNumber(row.value):null,
                     pct:share(observed?reportNumber(row.value):null,selectedTotals.value) };
@@ -3014,7 +3069,7 @@ const scopedSalesDetail = async ({ user, name, code, from, to, branchCode = null
         const branch = result.branches[0];
         return {
             code: codeTrim, name: branch?.name ?? '', activeSince: branch?.activeSince ?? null,
-            coverageState: branch?.coverageState ?? 'unavailable', coverage: branch?.coverage ?? false,
+            coverageState: branch?.coverageState ?? 'unavailable', coverage: branch?.coverage ?? false,...emptySalesMetadata(branch),
             cat, range, trendRange, selection: result.selection, showrooms: result.showrooms,
             totals: result.totals, byCategory: result.byCategory, buckets: result.buckets, subCategories: result.subCategories,
             trend: result.trend, trendTotals: result.trendTotals,
@@ -3180,8 +3235,11 @@ export const showroomsByRange = async ({
         const admin = ['super_admin', 'admin'].includes(user?.role);
         const allowedIds = admin ? null : (Array.isArray(user?.branch_ids)
             ? user.branch_ids.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0) : []);
-        const params = [range.from, range.to, allowedIds];
-        const scope = branchScope(user, 4, 'ss.');
+        const authorized=await reportingSelection(user,null,null,{client});
+        const certified=await certifiedSales(client,authorized,range.from,range.to);
+        const certifiedIds=emptySalesIds(certified,authorized,range.from,range.to);
+        const params = [range.from, range.to, allowedIds, certifiedIds];
+        const scope = branchScope(user, 5, 'ss.');
         params.push(...scope.params);
         const grandParams = params.slice();
         let idx = scope.nextIdx;
@@ -3229,14 +3287,15 @@ export const showroomsByRange = async ({
                 SELECT b.id AS _branch_id, b.code AS branch_code,
                        COALESCE(b.name, b.code) AS branch_name,
                        b.active_since::text AS active_since,
-                       COUNT(ss.tagid) > 0 AS coverage,
+                       (COUNT(ss.tagid) > 0 OR b.id=ANY($4::int[])) AS coverage,
                        CASE WHEN b.active_since IS NULL THEN 'registered'
                             WHEN b.active_since > $2::date THEN 'not_open'
+                            WHEN COUNT(ss.tagid) = 0 AND b.id=ANY($4::int[]) THEN 'certified_empty'
                             WHEN COUNT(ss.tagid) = 0 THEN 'missing'
                             ELSE 'data_present' END AS coverage_state,
-                       (${showroomValue})::float AS value,
-                       CASE WHEN COUNT(ss.tagid) > 0 THEN ${showroomBills} END::int AS bills,
-                       CASE WHEN COUNT(ss.tagid) > 0 THEN COUNT(ss.tagid) END::int AS pieces,
+                       (CASE WHEN COUNT(ss.tagid)=0 AND b.id=ANY($4::int[]) THEN 0 ELSE ${showroomValue} END)::float AS value,
+                       CASE WHEN COUNT(ss.tagid) > 0 OR b.id=ANY($4::int[]) THEN ${showroomBills} END::int AS bills,
+                       CASE WHEN COUNT(ss.tagid) > 0 OR b.id=ANY($4::int[]) THEN COUNT(ss.tagid) END::int AS pieces,
                        ((${showroomValue}) / NULLIF(${showroomBills}, 0))::float AS avg_ticket
                   FROM roster b
                   LEFT JOIN scoped_sales ss ON ss._branch_id = b.id
@@ -3245,10 +3304,14 @@ export const showroomsByRange = async ({
         /* A total over showrooms is unknown when any observed showroom's value is. */
         const summary = `
             COUNT(*)::int AS total,
-            (CASE WHEN COUNT(*) FILTER (WHERE coverage AND value IS NULL) > 0 THEN NULL ELSE SUM(value) END)::float AS total_value,
-            SUM(bills)::int AS total_bills, SUM(pieces)::int AS total_pieces,
-            COUNT(*) FILTER (WHERE coverage)::int AS observed_showrooms,
-            COUNT(*) FILTER (WHERE coverage_state IN ('missing', 'data_present'))::int AS eligible_showrooms,
+            (CASE WHEN COUNT(*) FILTER (WHERE coverage AND value IS NULL) > 0
+                OR (COUNT(*) FILTER (WHERE coverage_state='data_present')=0 AND COUNT(*) FILTER (WHERE coverage_state='missing')>0)
+                THEN NULL ELSE SUM(value) END)::float AS total_value,
+            (CASE WHEN COUNT(*) FILTER (WHERE coverage_state='data_present')=0 AND COUNT(*) FILTER (WHERE coverage_state='missing')>0 THEN NULL ELSE SUM(bills) END)::int AS total_bills,
+            (CASE WHEN COUNT(*) FILTER (WHERE coverage_state='data_present')=0 AND COUNT(*) FILTER (WHERE coverage_state='missing')>0 THEN NULL ELSE SUM(pieces) END)::int AS total_pieces,
+            COUNT(*) FILTER (WHERE coverage_state='data_present')::int AS observed_showrooms,
+            COUNT(*) FILTER (WHERE coverage_state='certified_empty')::int AS certified_empty_showrooms,
+            COUNT(*) FILTER (WHERE coverage_state IN ('missing', 'data_present','certified_empty'))::int AS eligible_showrooms,
             COUNT(*) FILTER (WHERE coverage_state = 'missing')::int AS missing_showrooms,
             COUNT(*) FILTER (WHERE coverage_state = 'registered')::int AS registered_showrooms,
             COUNT(*) FILTER (WHERE coverage_state = 'not_open')::int AS not_open_showrooms`;
@@ -3306,6 +3369,7 @@ export const showroomsByRange = async ({
                 _branch_id: Number(row._branch_id), branch_code: row.branch_code, branch_name: row.branch_name,
                 active_since: row.active_since ?? null, coverage,
                 coverage_state: row.coverage_state,
+                ...(row.coverage_state==='certified_empty'?certified.emptyRange(Number(row._branch_id),range.from,range.to):{}),
                 value, bills: coverage ? nullableNumber(row.bills) : null,
                 pieces: coverage ? nullableNumber(row.pieces) : null,
                 avg_ticket: coverage ? nullableNumber(row.avg_ticket) : null,
@@ -3333,6 +3397,10 @@ export const showroomsByRange = async ({
                 missingShowrooms: Number(grand.missing_showrooms) || 0,
                 registeredShowrooms: Number(grand.registered_showrooms) || 0,
                 notOpenShowrooms: Number(grand.not_open_showrooms) || 0,
+                ...(Number(grand.certified_empty_showrooms)>0?{basis:'observed_records_and_certified_empty',
+                    certifiedEmptyShowrooms:Number(grand.certified_empty_showrooms),
+                    coveredShowrooms:Number(grand.observed_showrooms)+Number(grand.certified_empty_showrooms),
+                    completeness:Number(grand.certified_empty_showrooms)===Number(grand.eligible_showrooms)&&Number(grand.observed_showrooms)===0?emptySalesCompleteness(range.to):'unverified'}:{}),
             },
             rows,
             metadata: { ...REPORT_METADATA },

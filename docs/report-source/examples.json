@@ -1,0 +1,210 @@
+{
+  "notice": "SYNTHETIC ONLY. Fixed timestamps expire intentionally. These are no production branch or employee records.",
+  "capabilities": {
+    "coverage_contract": "sunaar.financial-report.v1",
+    "source_id": "synthetic-source",
+    "source_epoch": "fixture-1",
+    "projection_revisions": {
+      "sales": "sunaar.sales.transactions.v1",
+      "kitty": "sunaar.kitty-performance.v1"
+    },
+    "branch_isolation": true,
+    "consistent_snapshot": true,
+    "certified_empty": true,
+    "full_resnapshot": true,
+    "covered_through": true
+  },
+  "sales": {
+    "request": {
+      "pipeline": "sales",
+      "sourceId": "synthetic-source",
+      "sourceEpoch": "fixture-1",
+      "projectionRevision": "sunaar.sales.transactions.v1",
+      "branchId": 1,
+      "branchCode": "TEST",
+      "windowKind": "day",
+      "fromDate": "2026-10-01",
+      "toDate": "2026-10-01",
+      "coveredThrough": "2026-10-01",
+      "activeSince": "2026-10-01",
+      "configRevision": "f1fc2dc5ed6ef4d41c44f5619afb43febead937512b8e51c1c45641b0da14455"
+    },
+    "configuration": {
+      "base_config_revision": "34bfa155e111037d8accdf3e726a79547a9e11d081333f0b4f112d7e870011f6"
+    },
+    "manifest": {
+      "coverage_contract": "sunaar.financial-report.v1",
+      "pipeline": "sales",
+      "source_id": "synthetic-source",
+      "source_epoch": "fixture-1",
+      "projection_revision": "sunaar.sales.transactions.v1",
+      "branch_id": 1,
+      "branch_code": "TEST",
+      "window_kind": "day",
+      "from_date": "2026-10-01",
+      "to_date": "2026-10-01",
+      "covered_through": "2026-10-01",
+      "config_revision": "f1fc2dc5ed6ef4d41c44f5619afb43febead937512b8e51c1c45641b0da14455",
+      "snapshot_revision": "1",
+      "as_of": "2026-11-01T10:00:00.000Z",
+      "valid_until": "2026-11-01T10:10:00.000Z",
+      "complete": true,
+      "errors": [],
+      "expected_row_count": 1,
+      "content_sha256": "eac86400620e8d756e31d8a37005db4596b351eff3e9a2ac9a45c5ede18529ed"
+    },
+    "rows": [
+      {
+        "branch_id": 1,
+        "branch_code": "TEST",
+        "config_revision": "f1fc2dc5ed6ef4d41c44f5619afb43febead937512b8e51c1c45641b0da14455",
+        "snapshot_revision": "1",
+        "sale_date": "2026-10-01",
+        "invoice_no": "SYNTHETIC-INVOICE",
+        "tag_id": "SYNTHETIC-TAG",
+        "attributes": {
+          "projection": "sunaar.sales.transactions.v1",
+          "ordertype": null,
+          "invdate": "2026-10-01",
+          "tagno": null,
+          "mastercat": null,
+          "productcat": null,
+          "cat": null,
+          "rawmaterial": null,
+          "dmdcolor": null,
+          "dmdclarity": null,
+          "solcolor": null,
+          "solclarity": null,
+          "mkgcharcode": null,
+          "vendortagno": null,
+          "rsoname": "SYNTHETIC-100001",
+          "vendorname": null,
+          "sourcename": null,
+          "size": null,
+          "design": null,
+          "mfg_type": null,
+          "gender": null,
+          "grndate": null
+        },
+        "metrics": {
+          "gw": null,
+          "nw": null,
+          "qty": "1",
+          "goldrate": null,
+          "bodgoldrate": null,
+          "invgoldprice": null,
+          "dmdwt": null,
+          "dmdprice": null,
+          "cswt": null,
+          "csprice": null,
+          "kundwt": null,
+          "kundprice": null,
+          "solwt": null,
+          "solprice": null,
+          "makingper": null,
+          "making": null,
+          "netmaking": null,
+          "discpercent": null,
+          "itemleveldisc": null,
+          "billleveldisc": null,
+          "slsdisc": null,
+          "loyaltydisc": null,
+          "drawdisc": null,
+          "discvoucher": null,
+          "totaldiscount": null,
+          "taxamount": null,
+          "mrpwithouttax": null,
+          "mrpwithtax": null,
+          "finalsalepricewithouttax": null,
+          "finalsalepricewithtax": "1250.5",
+          "farnciessalevaluewithouttax": null,
+          "farnciessalevaluewithtax": null,
+          "age": null,
+          "age_in_ho": null,
+          "mfgrate": null,
+          "stock_value": null,
+          "margin": null,
+          "pswt1": null
+        }
+      }
+    ],
+    "next_cursor": null
+  },
+  "kitty": {
+    "request": {
+      "pipeline": "kitty",
+      "sourceId": "synthetic-source",
+      "sourceEpoch": "fixture-1",
+      "projectionRevision": "sunaar.kitty-performance.v1",
+      "branchId": 1,
+      "branchCode": "TEST",
+      "windowKind": "day",
+      "fromDate": "2026-10-01",
+      "toDate": "2026-10-01",
+      "coveredThrough": "2026-10-01",
+      "activeSince": "2026-10-01",
+      "configRevision": "6c95ed3b1c656b4e800252c3161ed27cdc29e825147f5a818d714a3e4e8eccac"
+    },
+    "configuration": {
+      "base_config_revision": "4ed92bd71c43863afd32d9400a4dd032019e87a6b33f022d4b4601c6716745ea",
+      "periods_count": 1,
+      "default_cutoff": 6,
+      "scheme_cutoffs": []
+    },
+    "manifest": {
+      "coverage_contract": "sunaar.financial-report.v1",
+      "pipeline": "kitty",
+      "source_id": "synthetic-source",
+      "source_epoch": "fixture-1",
+      "projection_revision": "sunaar.kitty-performance.v1",
+      "branch_id": 1,
+      "branch_code": "TEST",
+      "window_kind": "day",
+      "from_date": "2026-10-01",
+      "to_date": "2026-10-01",
+      "covered_through": "2026-10-01",
+      "config_revision": "6c95ed3b1c656b4e800252c3161ed27cdc29e825147f5a818d714a3e4e8eccac",
+      "snapshot_revision": "1",
+      "as_of": "2026-11-01T10:00:00.000Z",
+      "valid_until": "2026-11-01T10:10:00.000Z",
+      "complete": true,
+      "errors": [],
+      "expected_row_count": 1,
+      "content_sha256": "df102912fa9673ba70c1095e4cb26b03f97144b386ba7d73c564119216c317ff"
+    },
+    "rows": [
+      {
+        "branch_id": 1,
+        "branch_code": "TEST",
+        "config_revision": "6c95ed3b1c656b4e800252c3161ed27cdc29e825147f5a818d714a3e4e8eccac",
+        "snapshot_revision": "1",
+        "window_kind": "day",
+        "from_date": "2026-10-01",
+        "to_date": "2026-10-01",
+        "rso_source_key": "E:100001",
+        "attributes": {
+          "projection": "sunaar.kitty-performance.v1",
+          "rso_name_raw": "SYNTHETIC-100001",
+          "emp_code": "100001",
+          "scheme_names": [
+            "SYNTHETIC-SCHEME"
+          ]
+        },
+        "metrics": {
+          "new_acc_total": "2",
+          "new_value_total": "100.01",
+          "pre_acc_total": "1",
+          "pre_value_total": "10",
+          "net_acc_total": "1",
+          "net_value_total": "90.01",
+          "scheme:SYNTHETIC-SCHEME:new_acc": "2",
+          "scheme:SYNTHETIC-SCHEME:new_value": "100.01",
+          "scheme:SYNTHETIC-SCHEME:pre_acc": "1",
+          "scheme:SYNTHETIC-SCHEME:pre_value": "10",
+          "scheme:SYNTHETIC-SCHEME:cutoff": "6"
+        }
+      }
+    ],
+    "next_cursor": null
+  }
+}

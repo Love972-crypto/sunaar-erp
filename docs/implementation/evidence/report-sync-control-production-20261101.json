@@ -1,0 +1,32 @@
+{
+  "observedAt": "2026-11-01T08:25:05.509Z",
+  "deployment": {
+    "files": 16,
+    "node20SyntaxChecks": 14,
+    "fileHashesVerified": true,
+    "migration": "backend/db/migrations/2026_11_01_report_sync_control.sql",
+    "tables": ["integrations.sync_jobs", "integrations.sync_attempts", "integrations.sync_checkpoints"],
+    "codeBackup": "/opt/sunaar-sync-control-20261101/backup/original-files-verified.tar",
+    "schemaBackup": "/opt/sunaar-sync-control-20261101/backup/integrations-before.sql",
+    "schemaBackupBytes": 17482
+  },
+  "process": {"name": "sunaar-erp-api", "status": "online", "pid": 189453, "restartCount": 7},
+  "health": {"status": "ok", "service": "Sunaar ERP API"},
+  "authenticationChecks": {"/api/sales/sync-health": 401, "/api/kitty/sync-health": 401},
+  "control": {
+    "mode": "shadow", "salesPendingJobs": 549, "kittyPendingJobs": 621,
+    "eligibleSellingShowrooms": 9, "salesDiscoveredShowrooms": 9,
+    "kittyDiscoveredShowrooms": 9, "discoveryIssues": 0,
+    "normalCheckpointStreams": 72, "verifiedCheckpointStreams": 0, "liveJobs": 0
+  },
+  "octoberObservationsAfterDeployment": {
+    "activeBranches": 10, "sellingShowrooms": 9, "eligibleBranchDays": 279,
+    "salesObservedBranchDays": 253, "salesNoDataBranchDays": 26,
+    "kittyObservedBranchDays": 240, "kittyNoDataBranchDays": 39
+  },
+  "limitations": [
+    "Pending jobs are verification inventory, not a count of missing transactions.",
+    "No source adapter or live business publisher is enabled.",
+    "Production source throughput and prolonged-outage recovery acceptance remain pending."
+  ]
+}

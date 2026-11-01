@@ -1,0 +1,217 @@
+{
+  "at": "2026-11-01T11:28:14.207Z",
+  "scope": "production current-day observation, not completeness",
+  "current": [
+    {
+      "code": "CHK",
+      "sales_rows": 38,
+      "kitty_rows": 10
+    },
+    {
+      "code": "DLK",
+      "sales_rows": 0,
+      "kitty_rows": 0
+    },
+    {
+      "code": "DRG",
+      "sales_rows": 31,
+      "kitty_rows": 4
+    },
+    {
+      "code": "GBA",
+      "sales_rows": 19,
+      "kitty_rows": 3
+    },
+    {
+      "code": "JMI",
+      "sales_rows": 34,
+      "kitty_rows": 3
+    },
+    {
+      "code": "MC3",
+      "sales_rows": 0,
+      "kitty_rows": 0
+    },
+    {
+      "code": "MMK",
+      "sales_rows": 51,
+      "kitty_rows": 9
+    },
+    {
+      "code": "N18",
+      "sales_rows": 18,
+      "kitty_rows": 4
+    },
+    {
+      "code": "PRA",
+      "sales_rows": 19,
+      "kitty_rows": 5
+    }
+  ],
+  "jobs": [
+    {
+      "pipeline": "kitty",
+      "code": "CHK",
+      "status": "observed_partial",
+      "last_error_code": null,
+      "updated_at": "2026-11-01T11:24:23.913Z",
+      "next_attempt_at": "2026-11-01T11:29:23.913Z"
+    },
+    {
+      "pipeline": "kitty",
+      "code": "DLK",
+      "status": "source_blocked",
+      "last_error_code": "OBSERVATION_BRANCH_UNAVAILABLE",
+      "updated_at": "2026-11-01T11:24:24.200Z",
+      "next_attempt_at": "2026-11-01T11:29:24.200Z"
+    },
+    {
+      "pipeline": "kitty",
+      "code": "DRG",
+      "status": "observed_partial",
+      "last_error_code": null,
+      "updated_at": "2026-11-01T11:24:24.128Z",
+      "next_attempt_at": "2026-11-01T11:29:24.128Z"
+    },
+    {
+      "pipeline": "kitty",
+      "code": "GBA",
+      "status": "observed_partial",
+      "last_error_code": null,
+      "updated_at": "2026-11-01T11:24:24.194Z",
+      "next_attempt_at": "2026-11-01T11:29:24.194Z"
+    },
+    {
+      "pipeline": "kitty",
+      "code": "JMI",
+      "status": "observed_partial",
+      "last_error_code": null,
+      "updated_at": "2026-11-01T11:24:23.986Z",
+      "next_attempt_at": "2026-11-01T11:29:23.986Z"
+    },
+    {
+      "pipeline": "kitty",
+      "code": "MC3",
+      "status": "source_blocked",
+      "last_error_code": "OBSERVATION_BRANCH_UNAVAILABLE",
+      "updated_at": "2026-11-01T11:24:23.919Z",
+      "next_attempt_at": "2026-11-01T11:29:23.919Z"
+    },
+    {
+      "pipeline": "kitty",
+      "code": "MMK",
+      "status": "observed_partial",
+      "last_error_code": null,
+      "updated_at": "2026-11-01T11:24:24.334Z",
+      "next_attempt_at": "2026-11-01T11:29:24.334Z"
+    },
+    {
+      "pipeline": "kitty",
+      "code": "N18",
+      "status": "observed_partial",
+      "last_error_code": null,
+      "updated_at": "2026-11-01T11:24:24.260Z",
+      "next_attempt_at": "2026-11-01T11:29:24.260Z"
+    },
+    {
+      "pipeline": "kitty",
+      "code": "PRA",
+      "status": "observed_partial",
+      "last_error_code": null,
+      "updated_at": "2026-11-01T11:24:24.056Z",
+      "next_attempt_at": "2026-11-01T11:29:24.056Z"
+    },
+    {
+      "pipeline": "sales",
+      "code": "CHK",
+      "status": "leased",
+      "last_error_code": null,
+      "updated_at": "2026-11-01T11:28:01.331Z",
+      "next_attempt_at": "2026-11-01T11:21:27.305Z"
+    },
+    {
+      "pipeline": "sales",
+      "code": "DLK",
+      "status": "leased",
+      "last_error_code": "OBSERVATION_BRANCH_UNAVAILABLE",
+      "updated_at": "2026-11-01T11:28:01.328Z",
+      "next_attempt_at": "2026-11-01T11:21:26.752Z"
+    },
+    {
+      "pipeline": "sales",
+      "code": "DRG",
+      "status": "leased",
+      "last_error_code": null,
+      "updated_at": "2026-11-01T11:28:01.332Z",
+      "next_attempt_at": "2026-11-01T11:21:28.643Z"
+    },
+    {
+      "pipeline": "sales",
+      "code": "GBA",
+      "status": "leased",
+      "last_error_code": null,
+      "updated_at": "2026-11-01T11:28:01.332Z",
+      "next_attempt_at": "2026-11-01T11:21:28.102Z"
+    },
+    {
+      "pipeline": "sales",
+      "code": "JMI",
+      "status": "leased",
+      "last_error_code": null,
+      "updated_at": "2026-11-01T11:28:01.332Z",
+      "next_attempt_at": "2026-11-01T11:21:28.366Z"
+    },
+    {
+      "pipeline": "sales",
+      "code": "MC3",
+      "status": "leased",
+      "last_error_code": "OBSERVATION_BRANCH_UNAVAILABLE",
+      "updated_at": "2026-11-01T11:28:01.326Z",
+      "next_attempt_at": "2026-11-01T11:21:26.746Z"
+    },
+    {
+      "pipeline": "sales",
+      "code": "MMK",
+      "status": "leased",
+      "last_error_code": null,
+      "updated_at": "2026-11-01T11:28:01.332Z",
+      "next_attempt_at": "2026-11-01T11:21:27.588Z"
+    },
+    {
+      "pipeline": "sales",
+      "code": "N18",
+      "status": "leased",
+      "last_error_code": null,
+      "updated_at": "2026-11-01T11:28:01.328Z",
+      "next_attempt_at": "2026-11-01T11:21:27.032Z"
+    },
+    {
+      "pipeline": "sales",
+      "code": "PRA",
+      "status": "leased",
+      "last_error_code": "SALES_OBSERVED_OWNER_REVIEW_REQUIRED",
+      "updated_at": "2026-11-01T11:28:01.332Z",
+      "next_attempt_at": "2026-11-01T11:21:27.846Z"
+    }
+  ],
+  "apps": [
+    {
+      "name": "sunaar-erp-api",
+      "pid": 192362,
+      "status": "online",
+      "restarts": 13
+    },
+    {
+      "name": "sunaar-api",
+      "pid": 135576,
+      "status": "online",
+      "restarts": 8269
+    },
+    {
+      "name": "anvatrix-backend",
+      "pid": 1160,
+      "status": "online",
+      "restarts": 0
+    }
+  ]
+}

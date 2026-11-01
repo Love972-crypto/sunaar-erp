@@ -117,7 +117,7 @@ test('day windows at a month end; a one-day range past today is today; future ha
     const oct1 = '2026-10-01';
     const stored = daysStored('2026-09-30', oct1);
     assert.deepEqual(brief(resolveKittyWindow({ from: oct1, to: oct1, today: oct1, periodsByMonth: periods, daysStored: stored })).pieces,
-        ['month:2026-10-01..2026-10-31'], 'on the 1st the month so far is exactly the day: one stored figure');
+        ['day:2026-10-01..2026-10-01'], 'on the 1st stored today beats a potentially stale month clipped to today');
     const first = resolveKittyWindow({ from: oct1, to: oct1, today: '2026-10-02', periodsByMonth: periods, daysStored: stored });
     assert.deepEqual(brief(first), { pieces: ['day:2026-10-01..2026-10-01'], from: oct1, to: oct1, exact: true, soFar: false });
     assert.equal(first.pieces[0].month, '2026-10');
@@ -128,4 +128,16 @@ test('day windows at a month end; a one-day range past today is today; future ha
     const pastToday = resolveKittyWindow({ from: today, to: '2026-09-27', today, periodsByMonth: periods, daysStored: daysStored('2026-09-23', today) });
     assert.deepEqual(brief(pastToday), { pieces: ['day:2026-09-24..2026-09-24'], from: today, to: today, exact: true, soFar: true });
     assert.equal(resolveKittyWindow({ from: '2026-09-25', to: '2026-09-25', today, daysStored: daysStored(today) }).available, false);
+});
+
+test('today stored day beats an exact clipped month or first-period window, while historical preferences remain', () => {
+    const first = '2026-11-01';
+    const current = resolveKittyWindow({ from: first, to: '2026-11-30', today: first, daysStored: daysStored(first) });
+    assert.deepEqual(brief(current), { pieces: ['day:2026-11-01..2026-11-01'], from: first, to: first, exact: true, soFar: true });
+    const periodFirst = '2026-09-21';
+    assert.equal(resolveKittyWindow({ from: periodFirst, to: periodFirst, today: periodFirst, periodsByMonth: periods,
+        daysStored: daysStored(periodFirst) }).pieces[0].kind, 'day');
+    assert.equal(resolveKittyWindow({ from: '2026-09-11', to: '2026-09-20', today, periodsByMonth: periods,
+        daysStored: daysStored('2026-09-11', '2026-09-20') }).pieces[0].kind, 'periods');
+    assert.equal(resolveKittyWindow({ from: first, to: first, today: first }).pieces[0].kind, 'month', 'no stored day keeps its fallback');
 });

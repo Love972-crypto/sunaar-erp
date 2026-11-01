@@ -1,0 +1,383 @@
+{
+  "sales": {
+    "revision": "sunaar.sales.transactions.v1",
+    "identity": {
+      "sale_date": "YYYY-MM-DD",
+      "invoice_no": "nonempty trimmed text, max 250",
+      "tag_id": "nonempty trimmed text, max 250",
+      "qty": "metrics.qty; signed integer string"
+    },
+    "attributes": {
+      "ordertype": {
+        "type": "text",
+        "nullable": true,
+        "maxLength": 4000
+      },
+      "invdate": {
+        "type": "text",
+        "nullable": true,
+        "maxLength": 4000
+      },
+      "tagno": {
+        "type": "text",
+        "nullable": true,
+        "maxLength": 4000
+      },
+      "mastercat": {
+        "type": "text",
+        "nullable": true,
+        "maxLength": 4000
+      },
+      "productcat": {
+        "type": "text",
+        "nullable": true,
+        "maxLength": 4000
+      },
+      "cat": {
+        "type": "text",
+        "nullable": true,
+        "maxLength": 4000
+      },
+      "rawmaterial": {
+        "type": "text",
+        "nullable": true,
+        "maxLength": 4000
+      },
+      "dmdcolor": {
+        "type": "text",
+        "nullable": true,
+        "maxLength": 4000
+      },
+      "dmdclarity": {
+        "type": "text",
+        "nullable": true,
+        "maxLength": 4000
+      },
+      "solcolor": {
+        "type": "text",
+        "nullable": true,
+        "maxLength": 4000
+      },
+      "solclarity": {
+        "type": "text",
+        "nullable": true,
+        "maxLength": 4000
+      },
+      "mkgcharcode": {
+        "type": "text",
+        "nullable": true,
+        "maxLength": 4000
+      },
+      "vendortagno": {
+        "type": "text",
+        "nullable": true,
+        "maxLength": 4000
+      },
+      "rsoname": {
+        "type": "text",
+        "nullable": true,
+        "maxLength": 4000
+      },
+      "vendorname": {
+        "type": "text",
+        "nullable": true,
+        "maxLength": 4000
+      },
+      "sourcename": {
+        "type": "text",
+        "nullable": true,
+        "maxLength": 4000
+      },
+      "size": {
+        "type": "text",
+        "nullable": true,
+        "maxLength": 4000
+      },
+      "design": {
+        "type": "text",
+        "nullable": true,
+        "maxLength": 4000
+      },
+      "mfg_type": {
+        "type": "text",
+        "nullable": true,
+        "maxLength": 4000
+      },
+      "gender": {
+        "type": "text",
+        "nullable": true,
+        "maxLength": 4000
+      },
+      "grndate": {
+        "type": "text",
+        "nullable": true,
+        "maxLength": 4000
+      }
+    },
+    "metrics": {
+      "gw": {
+        "type": "decimal",
+        "precision": 14,
+        "scale": 3,
+        "nullable": true
+      },
+      "nw": {
+        "type": "decimal",
+        "precision": 14,
+        "scale": 3,
+        "nullable": true
+      },
+      "qty": {
+        "type": "integer",
+        "min": "-2147483648",
+        "max": "2147483647",
+        "nullable": false
+      },
+      "goldrate": {
+        "type": "decimal",
+        "precision": 14,
+        "scale": 2,
+        "nullable": true
+      },
+      "bodgoldrate": {
+        "type": "decimal",
+        "precision": 14,
+        "scale": 2,
+        "nullable": true
+      },
+      "invgoldprice": {
+        "type": "decimal",
+        "precision": 14,
+        "scale": 2,
+        "nullable": true
+      },
+      "dmdwt": {
+        "type": "decimal",
+        "precision": 14,
+        "scale": 3,
+        "nullable": true
+      },
+      "dmdprice": {
+        "type": "decimal",
+        "precision": 14,
+        "scale": 2,
+        "nullable": true
+      },
+      "cswt": {
+        "type": "decimal",
+        "precision": 14,
+        "scale": 3,
+        "nullable": true
+      },
+      "csprice": {
+        "type": "decimal",
+        "precision": 14,
+        "scale": 2,
+        "nullable": true
+      },
+      "kundwt": {
+        "type": "decimal",
+        "precision": 14,
+        "scale": 3,
+        "nullable": true
+      },
+      "kundprice": {
+        "type": "decimal",
+        "precision": 14,
+        "scale": 2,
+        "nullable": true
+      },
+      "solwt": {
+        "type": "decimal",
+        "precision": 14,
+        "scale": 3,
+        "nullable": true
+      },
+      "solprice": {
+        "type": "decimal",
+        "precision": 14,
+        "scale": 2,
+        "nullable": true
+      },
+      "makingper": {
+        "type": "decimal",
+        "precision": 10,
+        "scale": 2,
+        "nullable": true
+      },
+      "making": {
+        "type": "decimal",
+        "precision": 14,
+        "scale": 2,
+        "nullable": true
+      },
+      "netmaking": {
+        "type": "decimal",
+        "precision": 14,
+        "scale": 2,
+        "nullable": true
+      },
+      "discpercent": {
+        "type": "decimal",
+        "precision": 10,
+        "scale": 2,
+        "nullable": true
+      },
+      "itemleveldisc": {
+        "type": "decimal",
+        "precision": 14,
+        "scale": 2,
+        "nullable": true
+      },
+      "billleveldisc": {
+        "type": "decimal",
+        "precision": 14,
+        "scale": 2,
+        "nullable": true
+      },
+      "slsdisc": {
+        "type": "decimal",
+        "precision": 14,
+        "scale": 2,
+        "nullable": true
+      },
+      "loyaltydisc": {
+        "type": "decimal",
+        "precision": 14,
+        "scale": 2,
+        "nullable": true
+      },
+      "drawdisc": {
+        "type": "decimal",
+        "precision": 14,
+        "scale": 2,
+        "nullable": true
+      },
+      "discvoucher": {
+        "type": "decimal",
+        "precision": 14,
+        "scale": 2,
+        "nullable": true
+      },
+      "totaldiscount": {
+        "type": "decimal",
+        "precision": 14,
+        "scale": 2,
+        "nullable": true
+      },
+      "taxamount": {
+        "type": "decimal",
+        "precision": 14,
+        "scale": 2,
+        "nullable": true
+      },
+      "mrpwithouttax": {
+        "type": "decimal",
+        "precision": 14,
+        "scale": 2,
+        "nullable": true
+      },
+      "mrpwithtax": {
+        "type": "decimal",
+        "precision": 14,
+        "scale": 2,
+        "nullable": true
+      },
+      "finalsalepricewithouttax": {
+        "type": "decimal",
+        "precision": 14,
+        "scale": 2,
+        "nullable": true
+      },
+      "finalsalepricewithtax": {
+        "type": "decimal",
+        "precision": 14,
+        "scale": 2,
+        "nullable": false
+      },
+      "farnciessalevaluewithouttax": {
+        "type": "decimal",
+        "precision": 14,
+        "scale": 2,
+        "nullable": true
+      },
+      "farnciessalevaluewithtax": {
+        "type": "decimal",
+        "precision": 14,
+        "scale": 2,
+        "nullable": true
+      },
+      "age": {
+        "type": "integer",
+        "min": "-2147483648",
+        "max": "2147483647",
+        "nullable": true
+      },
+      "age_in_ho": {
+        "type": "integer",
+        "min": "-2147483648",
+        "max": "2147483647",
+        "nullable": true
+      },
+      "mfgrate": {
+        "type": "decimal",
+        "precision": 10,
+        "scale": 2,
+        "nullable": true
+      },
+      "stock_value": {
+        "type": "decimal",
+        "precision": 14,
+        "scale": 2,
+        "nullable": true
+      },
+      "margin": {
+        "type": "decimal",
+        "precision": 10,
+        "scale": 2,
+        "nullable": true
+      },
+      "pswt1": {
+        "type": "decimal",
+        "precision": 14,
+        "scale": 3,
+        "nullable": true
+      }
+    },
+    "requiredAttributeMarker": {
+      "projection": "sunaar.sales.transactions.v1"
+    },
+    "derivedErpColumns": [
+      "_branch_id",
+      "_main_category"
+    ],
+    "sourceIdentityColumns": {
+      "code": "branch_code",
+      "invno": "invoice_no",
+      "tagid": "tag_id"
+    }
+  },
+  "kitty": {
+    "revision": "sunaar.kitty-performance.v1",
+    "attributes": {
+      "projection": "literal revision",
+      "rso_name_raw": "trimmed source employee label; max250",
+      "emp_code": "canonical positive integer STRING matching label",
+      "scheme_names": "all source scheme names including zero schemes;1..500, max250 each"
+    },
+    "requiredTotals": [
+      "new_acc_total",
+      "new_value_total",
+      "pre_acc_total",
+      "pre_value_total",
+      "net_acc_total",
+      "net_value_total"
+    ],
+    "perSchemeMetricPattern": "scheme:<exact scheme name>:<new_acc|new_value|pre_acc|pre_value|cutoff>",
+    "money": "canonical decimal STRING, NUMERIC(18,2)",
+    "accounts": "canonical signed int32 STRING",
+    "cutoff": "effective configured cutoff 1..32767, STRING",
+    "rso_source_key": "E:<emp_code>",
+    "nullAllowed": false
+  }
+}

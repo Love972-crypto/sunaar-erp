@@ -1,0 +1,56 @@
+{
+  "generated_at": "2026-11-01T09:19:51.681Z",
+  "node": "v24.15.0",
+  "jobs": 1,
+  "env": {
+    "DOTENV_CONFIG_PATH": "NUL",
+    "DB_HOST": "127.0.0.1",
+    "DB_PORT": "55439",
+    "DB_NAME": "sunaar_guard_nonexistent",
+    "DB_NAME_scope": "default only; a file whose *_TEST_URL is set ran with that database as DB_NAME/DB_PORT (files[].db_name)",
+    "DB_SSL": "false",
+    "suite_url_variables_set": []
+  },
+  "summary": {
+    "files": 1,
+    "pass": 10,
+    "fail": 0,
+    "skip": 0,
+    "tests": 10,
+    "cancelled": 0,
+    "todo": 0,
+    "files_passed": 1,
+    "files_skipped": 0,
+    "files_failed": 0,
+    "failed_files": [],
+    "blocked_network_attempts": 0,
+    "blocked_dotenv_reads": 0,
+    "skip_reasons": [],
+    "module_mocks_files": [],
+    "duration_ms": 697
+  },
+  "files": [
+    {
+      "file": "backend/test/observedReportRecovery.test.js",
+      "status": "pass",
+      "tests": 10,
+      "pass": 10,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "module_mocks_flag": false,
+      "db_name": "sunaar_guard_nonexistent",
+      "db_name_from_suite_url": false,
+      "exit_code": 0,
+      "signal": null,
+      "timed_out": false,
+      "wall_ms": 651,
+      "blocked_network": [],
+      "blocked_dotenv": [],
+      "skip_reasons": [],
+      "reasons": [],
+      "notes": []
+    }
+  ]
+}

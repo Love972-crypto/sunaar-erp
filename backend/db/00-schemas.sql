@@ -11,7 +11,8 @@
                   stock_norm_values, stock_norm_mfg_values,
                   stock_cat_norm_values, stock_norm_migrations
      training   → content_items, engagement_sessions
-     integrations → encrypted external-service connections and projections
+     integrations → encrypted external-service connections, projections,
+                    and durable Sales/Kitty sync jobs, attempts, checkpoints
 
    This file:
      1. Creates the schemas (idempotent).

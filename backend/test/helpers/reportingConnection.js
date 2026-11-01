@@ -5,6 +5,7 @@ export const stubReportingConnection = (pool, roster) => {
     pool.connect=async()=>({
         query:async(sql,params=[])=>{
             if(/^(BEGIN|COMMIT|ROLLBACK)/.test(sql))return {rows:[]};
+            if(sql.includes("to_regclass('integrations.sync_jobs')"))return {rows:[{jobs:false}]};
             if(roster && /SELECT id, code, name, active_since/.test(sql))
                 return {rows:roster.filter(branch=>params[0]==null||params[0].includes(branch.id))};
             return pool.query(sql,params);
