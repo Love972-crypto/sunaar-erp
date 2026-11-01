@@ -24,6 +24,12 @@ import fs from 'fs/promises';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { pool } from '../config/db.js';
+import { assertValidatedReportProof, reportContentSha256 } from './reportSourceCoverage.service.js';
+import { bindReportConfigRevision } from '../utils/reportSourceConfig.js';
+import { assertLegacyReportPublicationAllowed } from '../utils/reportPublicationMode.js';
+import { planReportMonth, reportMonthEnd } from '../utils/reportSyncPlanning.js';
+import { SALES_REPORT_PROJECTION_REVISION, SALES_REPORT_TEXT_FIELDS, SALES_REPORT_METRIC_FIELDS,
+    projectVerifiedSalesRows, canonicalSalesDecimal } from '../utils/salesReportProjection.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SCHEMA_SQL_PATH = path.join(__dirname, '..', '..', 'db', 'sales-schema.sql');
@@ -107,14 +113,14 @@ const MASTERCAT_MAP = {
     'OTHER':             'others',
 };
 
-const loadHelpers = async (force = false) => {
+const loadHelpers = async (force = false, db = pool) => {
     if (!force && helpersLoadedAt && (Date.now() - helpersLoadedAt) < HELPER_TTL_MS) return;
     /* HISTORICAL (W2-10): code-to-id resolution for ingested sale rows. A
        closed showroom's late rows must still resolve to it, so this cache
        carries every registered showroom and no is_active predicate. */
     const [br, cat] = await Promise.all([
-        pool.query(`SELECT id, code FROM core.branches`),
-        pool.query(`SELECT category_name, main_category FROM categories`),
+        db.query(`SELECT id, code FROM core.branches`),
+        db.query(`SELECT category_name, main_category FROM categories`),
     ]);
     const bm = new Map();
     for (const r of br.rows)  if (r.code) bm.set(String(r.code).toUpperCase(), r.id);
@@ -376,10 +382,30 @@ const normalisedForWindow = (spRows, keep) => {
     return normalised;
 };
 
+const requireReplacementRows = (rows) => {
+    if (!rows.length) throw Object.assign(new Error('Sales source contained no usable rows for the requested window; existing sales were preserved.'), {
+        code: 'SOURCE_REPORT_INCOMPLETE', reason: 'empty-normalised-recordset',
+    });
+};
+
 // Every day/month replacement for an overlapping month takes this gate before
 // reading the previous assignments. Reviews reuse it when anchoring an event.
 export const lockSalesAuditMonth = (client, yyyyMM) => client.query(
     'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`sales:replacement:${yyyyMM}`]);
+
+const requireLegacySalesMode = assertLegacyReportPublicationAllowed;
+// The durable marker also fences a pre-activation worker or a process whose
+// environment was rolled back after a verified scope was first published.
+const requireUnverifiedSalesScope = async (client, fromDate, toDate, branchCode = null) => {
+    requireLegacySalesMode();
+    const verified = await client.query(`SELECT 1 FROM sales.branch_day_sync
+        WHERE sale_date >= $1::date AND sale_date < $2::date
+          AND ($3::text IS NULL OR branch_code=$3) AND last_source='verified-report-sync' LIMIT 1`,
+    [fromDate, toDate, branchCode]);
+    if (verified.rowCount) throw Object.assign(new Error('Sales scope is owned by verified source publication.'), {
+        code: 'SALES_VERIFIED_SCOPE_PROTECTED',
+    });
+};
 
 // Hostinger may kill a long replacement for statement/idle timeouts. SET LOCAL
 // lasts only for this transaction, so the pooled connection is not left open-ended.
@@ -390,12 +416,13 @@ const beginSalesReplacementTx = async (client, yyyyMM) => {
     await lockSalesAuditMonth(client, yyyyMM);
 };
 
-const snapshotRsoAssignments = async (client, fromDate, toDate) => {
+const snapshotRsoAssignments = async (client, fromDate, toDate, branchCode = null) => {
     await client.query(`CREATE TEMP TABLE _rso_pre ON COMMIT DROP AS
         SELECT s.sale_date, s.source_code AS code, s.invno, s.tagid, s.qty,
                s.rsoname, s.finalsalepricewithtax, s.branch_id, s.branch_code,
                s.branch_name, s.unique_bill_id, s.source_row_id, s.synced_at
-          FROM sales.v_transactions s WHERE s.sale_date >= $1 AND s.sale_date < $2`, [fromDate, toDate]);
+          FROM sales.v_transactions s WHERE s.sale_date >= $1 AND s.sale_date < $2
+            AND ($3::text IS NULL OR s.source_code=$3)`, [fromDate, toDate, branchCode]);
 };
 
 const auditSnapshotSql = (alias) => `jsonb_build_object(
@@ -439,7 +466,7 @@ const refreshBranchDaySync = async (client, { fromDate, toDate, source }) => {
                COUNT(DISTINCT invno)::int                        AS bills_count,
                COUNT(*)::int                                     AS pieces_count,
                COALESCE(SUM(finalsalepricewithtax), 0)::numeric(18,2) AS value_total,
-               NOW()                                             AS last_sync_at,
+               clock_timestamp()                                 AS last_sync_at,
                $3                                                AS last_source
           FROM sales.transactions
          WHERE sale_date >= $1 AND sale_date < $2
@@ -529,6 +556,7 @@ const attachSyncLog = async ({ logId, monthKey, targetDate, kind, source, spRows
  *  Logs to sales.sync_log (the caller's pre-opened row when logId is given).
  *  Idempotent — safe to re-run. */
 export const replaceMonth = async (yyyyMM, spRows = [], { source = 'manual', throughDate = null, logId: openedLogId = null } = {}) => {
+    requireLegacySalesMode();
     await ensureSchema();
     await ensurePartition(yyyyMM);
     /* Refresh branch + category lookup caches before mapping rows so
@@ -539,6 +567,7 @@ export const replaceMonth = async (yyyyMM, spRows = [], { source = 'manual', thr
     // Map SP rows before the month lock so a large JS pass cannot sit idle-in-transaction
     // while Sales Audit reviews wait on the same gate.
     const normalised = normalisedForWindow(spRows, (row) => row.sale_date >= fromDate && row.sale_date < deleteToDate);
+    requireReplacementRows(normalised);
 
     /* The sync_log row: pre-opened by the caller before the SP, or opened now. */
     const logId = await attachSyncLog({
@@ -549,6 +578,7 @@ export const replaceMonth = async (yyyyMM, spRows = [], { source = 'manual', thr
     const client = await pool.connect();
     try {
         await beginSalesReplacementTx(client, yyyyMM);
+        await requireUnverifiedSalesScope(client, fromDate, deleteToDate);
         await snapshotRsoAssignments(client, fromDate, deleteToDate);
 
         /* DELETE existing rows for this month. */
@@ -585,17 +615,16 @@ export const replaceMonth = async (yyyyMM, spRows = [], { source = 'manual', thr
             fromDate, toDate: deleteToDate, source,
         });
 
-        await client.query('COMMIT');
-
-        await pool.query(
+        await client.query(
             `UPDATE sales.sync_log
-                SET finished_at = NOW(),
+                SET finished_at = clock_timestamp(),
                     inserted    = $2,
                     deleted     = $3,
                     status      = 'success'
               WHERE id = $1`,
             [logId, inserted, delRes.rowCount],
         );
+        await client.query('COMMIT');
 
         return {
             yyyyMM, partition: partitionName,
@@ -626,6 +655,7 @@ export const replaceMonth = async (yyyyMM, spRows = [], { source = 'manual', thr
  *  Used by the intraday 10-minute cron — touches one day, leaves the rest
  *  of the month untouched. Same RSO-change-detect logic as replaceMonth. */
 export const replaceDay = async (yyyy_mm_dd, spRows = [], { source = 'intraday-cron', logId: openedLogId = null } = {}) => {
+    requireLegacySalesMode();
     await ensureSchema();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(yyyy_mm_dd)) {
         throw new Error(`Invalid date "${yyyy_mm_dd}" — expected YYYY-MM-DD.`);
@@ -635,6 +665,7 @@ export const replaceDay = async (yyyy_mm_dd, spRows = [], { source = 'intraday-c
     await ensurePartition(yyyyMM);
     await loadHelpers();
     const normalised = normalisedForWindow(spRows, (row) => row.sale_date === yyyy_mm_dd);
+    requireReplacementRows(normalised);
 
     /* The sync_log row: pre-opened by the caller before the SP, or opened now. */
     const logId = await attachSyncLog({
@@ -645,6 +676,7 @@ export const replaceDay = async (yyyy_mm_dd, spRows = [], { source = 'intraday-c
     const client = await pool.connect();
     try {
         await beginSalesReplacementTx(client, yyyyMM);
+        await requireUnverifiedSalesScope(client, yyyy_mm_dd, nextDayYMD(yyyy_mm_dd));
         await snapshotRsoAssignments(client, yyyy_mm_dd, nextDayYMD(yyyy_mm_dd));
 
         const delRes = await client.query(
@@ -679,14 +711,13 @@ export const replaceDay = async (yyyy_mm_dd, spRows = [], { source = 'intraday-c
             source,
         });
 
-        await client.query('COMMIT');
-
-        await pool.query(
+        await client.query(
             `UPDATE sales.sync_log
-                SET finished_at = NOW(), inserted = $2, deleted = $3, status = 'success'
+                SET finished_at = clock_timestamp(), inserted = $2, deleted = $3, status = 'success'
               WHERE id = $1`,
             [logId, inserted, delRes.rowCount],
         );
+        await client.query('COMMIT');
 
         return {
             date: yyyy_mm_dd, partition: `transactions_${y}_${String(m).padStart(2,'0')}`,
@@ -704,6 +735,458 @@ export const replaceDay = async (yyyy_mm_dd, spRows = [], { source = 'intraday-c
             [logId, safeSyncError(err)],
         );
         throw err;
+    } finally {
+        client.release();
+    }
+};
+
+const recoveryInputError = (message) => Object.assign(new Error(message), { code: 'SALES_RECOVERY_SCOPE_INVALID' });
+const recoveryKey = (row) => JSON.stringify([row.sale_date, row.code, row.invno, row.tagid, row.qty]);
+const recoveryPayload = (rows) => JSON.stringify(rows);
+const recoveryDifference = COLUMNS.map(([column]) => `s.${column}`).join(', ');
+const recoveryIncoming = COLUMNS.map(([column]) => `i.${column}`).join(', ');
+const observationNonOwnerStored = COLUMNS.filter(([column]) => column !== 'rsoname').map(([column]) => `s.${column}`).join(', ');
+const observationNonOwnerIncoming = COLUMNS.filter(([column]) => column !== 'rsoname').map(([column]) => `i.${column}`).join(', ');
+
+const inspectRecoveryRows = async (client, rows) => {
+    const { rows: counts } = await client.query(`
+        WITH incoming AS (
+            SELECT * FROM jsonb_populate_recordset(NULL::sales.transactions, $1::jsonb)
+        )
+        SELECT i.sale_date::text AS date, COUNT(*)::int AS source_rows,
+               COUNT(*) FILTER (WHERE s.sale_date IS NULL)::int AS missing_rows,
+               COUNT(*) FILTER (WHERE s.sale_date IS NOT NULL)::int AS existing_rows,
+               COUNT(*) FILTER (WHERE s.sale_date IS NOT NULL AND
+                   ROW(${recoveryDifference}) IS DISTINCT FROM ROW(${recoveryIncoming}))::int AS existing_different_rows
+          FROM incoming i
+          LEFT JOIN sales.transactions s
+            ON s.sale_date = i.sale_date AND s.code = i.code
+           AND s.invno = i.invno AND s.tagid = i.tagid AND s.qty = i.qty
+         GROUP BY i.sale_date ORDER BY i.sale_date`, [recoveryPayload(rows)]);
+    return counts;
+};
+
+const observationError = (code) => Object.assign(new Error('Sales observations cannot be applied to this branch/day.'), { code });
+const observationDay = (value) => typeof value === 'string' && /^(?!0000)\d{4}-\d{2}-\d{2}$/.test(value)
+    && Number.isFinite(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
+const observationField = (row, aliases) => {
+    const keys = Object.keys(row).filter(key => aliases.includes(key.toUpperCase()));
+    if (keys.length !== 1) throw observationError('SALES_OBSERVATION_INPUT_INVALID');
+    return row[keys[0]];
+};
+const observationNumber = (value) => {
+    if (!['number', 'string'].includes(typeof value)
+        || (typeof value === 'string' && !/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(value.trim()))) return null;
+    const number = Number(value);
+    return Number.isFinite(number) && Math.abs(number) <= Number.MAX_SAFE_INTEGER / 100 ? number : null;
+};
+
+/** Bounded automatic recovery of observed transactions for one day. Closed
+ * days are the default; allowOpenDay explicitly permits today's snapshot.
+ * The caller owns the transaction and must roll it back on any error. No
+ * connection, DDL, deletion, existing-row update or source certification.
+ * Exact existing-key differences, missing old keys and stale snapshots block
+ * the entire branch/day before inserting anything. Today's sole RSO-name
+ * differences may retain the stored owner and admit new keys, with an explicit
+ * unresolved ownership-review receipt. The caller durably records
+ * such blocked attempts after rollback; successful observations log partial. */
+export const persistObservedSalesDayTx = async (client, {
+    date, branch, spRows, sourceStartedAt, source = 'observed-report-recovery', allowOpenDay = false,
+} = {}) => {
+    requireLegacySalesMode();
+    const sourceTime = sourceStartedAt instanceof Date ? new Date(+sourceStartedAt)
+        : typeof sourceStartedAt === 'string' ? new Date(sourceStartedAt) : null;
+    branch = branch && { ...branch };
+    const today = todayIST();
+    if (typeof client?.query !== 'function' || typeof allowOpenDay !== 'boolean' || !observationDay(date)
+        || date > today || (date === today && !allowOpenDay)
+        || !Number.isInteger(branch?.id) || branch.id < 1 || typeof branch.code !== 'string'
+        || !/^[A-Z0-9][A-Z0-9_-]{0,39}$/.test(branch.code)
+        || !observationDay(branch.active_since) || date < branch.active_since
+        || !Array.isArray(spRows) || spRows.length < 1 || spRows.length > 10000
+        || !sourceTime || !Number.isFinite(+sourceTime) || +sourceTime > Date.now()
+        || !/^[a-z0-9][a-z0-9:_-]{0,79}$/i.test(source)) {
+        throw observationError('SALES_OBSERVATION_INPUT_INVALID');
+    }
+    const sourceDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(sourceTime);
+    if (sourceDay < date || (sourceDay === date && !(allowOpenDay && date === today))) {
+        throw observationError('SALES_OBSERVATION_INPUT_INVALID');
+    }
+    // Freeze transport values at entry; an awaiting caller cannot change the
+    // evidence after validation while this transaction waits for its gate.
+    try { spRows = structuredClone(spRows); }
+    catch { throw observationError('SALES_OBSERVATION_INPUT_INVALID'); }
+    // Validate raw critical fields before the legacy normalizer can turn an
+    // absent quantity into zero, truncate a fractional quantity or hide NaN.
+    for (const raw of spRows) {
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw observationError('SALES_OBSERVATION_INPUT_INVALID');
+        const code = observationField(raw, ['CODE', 'BRANCH_CODE', '_BRANCH_CODE']);
+        const rawDate = observationField(raw, ['INVDATE', 'INV_DATE', 'SALE_DATE']);
+        const invoice = observationField(raw, ['INVNO', 'BILL_NO', 'INVOICE_NO']);
+        const tag = observationField(raw, ['TAGID', 'TAG_ID', '_TAG_ID']);
+        const qty = observationNumber(observationField(raw, ['QTY']));
+        const value = observationNumber(observationField(raw, ['FINALSALEPRICEWITHTAX']));
+        if (typeof code !== 'string' || code.trim() !== branch.code
+            || typeof rawDate !== 'string' || !/^(?:\d{4}-\d{2}-\d{2}|\d{1,2}\/(?:\d{1,2}|[A-Za-z]{3})\/\d{4})$/.test(rawDate.trim())
+            || parseSaleDate(rawDate) !== date
+            || !['string', 'number'].includes(typeof invoice) || !String(invoice).trim()
+            || !['string', 'number'].includes(typeof tag) || !String(tag).trim()
+            || [invoice,tag].some(value => String(value).length>250 || (typeof value==='number' && !Number.isSafeInteger(value)))
+            || qty === null || !Number.isInteger(qty) || qty < -2147483648 || qty > 2147483647 || value === null) {
+            throw observationError('SALES_OBSERVATION_INPUT_INVALID');
+        }
+        for (const [column,type] of COLUMNS) {
+            if (type === 'text' || column.startsWith('_')) continue;
+            const keys = Object.keys(raw).filter(key => key.toLowerCase() === column);
+            if (keys.length>1) throw observationError('SALES_OBSERVATION_INPUT_INVALID');
+            const supplied = keys.length ? raw[keys[0]] : null;
+            if (supplied == null || supplied === '') continue;
+            const numeric = observationNumber(supplied);
+            if (numeric === null || (type==='int' && (!Number.isInteger(numeric) || numeric < -2147483648 || numeric > 2147483647))) {
+                throw observationError('SALES_OBSERVATION_INPUT_INVALID');
+            }
+        }
+    }
+    await lockSalesAuditMonth(client, date.slice(0, 7));
+    await requireUnverifiedSalesScope(client, date, nextDayYMD(date), branch.code);
+    await client.query('SELECT id FROM core.branches WHERE id=$1 FOR SHARE', [branch.id]);
+    const current = (await client.query(`SELECT id,code,active_since::text AS active_since FROM core.v_active_branches
+        WHERE id=$1 AND is_active=TRUE AND sells=TRUE AND active_since IS NOT NULL`, [branch.id])).rows[0];
+    if (!current || current.code !== branch.code || current.active_since !== branch.active_since || date < current.active_since) {
+        throw observationError('SALES_OBSERVATION_ROSTER_CHANGED');
+    }
+    const stale = await client.query(`SELECT 1 FROM sales.branch_day_sync
+        WHERE sale_date=$1::date AND branch_code=$2 AND last_sync_at>$3::timestamptz`, [date, branch.code, sourceTime.toISOString()]);
+    if (stale.rowCount) throw observationError('SALES_OBSERVATION_STALE');
+    // A later replacement can remove this branch's snapshot altogether.
+    // Its success receipt commits with its facts and also fences that case.
+    const replaced = await client.query(`SELECT 1 FROM sales.sync_log WHERE status='success'
+        AND finished_at>$3::timestamptz AND month_key=$2
+        AND ((sync_kind='day' AND target_date=$1::date)
+            OR (COALESCE(sync_kind,'month')='month' AND (target_date IS NULL OR target_date>=$1::date))) LIMIT 1`,
+    [date, date.slice(0,7), sourceTime.toISOString()]);
+    if (replaced.rowCount) throw observationError('SALES_OBSERVATION_STALE');
+    await loadHelpers(true, client);
+    const normalised = spRows.map(normaliseRow), identities = new Set();
+    for (const row of normalised) {
+        if (!row || row.sale_date !== date || row.code !== branch.code || row._branch_id !== branch.id) {
+            throw observationError('SALES_OBSERVATION_INPUT_INVALID');
+        }
+        const key = recoveryKey(row);
+        if (identities.has(key)) throw observationError('SALES_OBSERVATION_INPUT_INVALID');
+        identities.add(key);
+    }
+    const payload = recoveryPayload(normalised);
+    const counts = (await client.query(`WITH incoming AS (
+        SELECT * FROM jsonb_populate_recordset(NULL::sales.transactions,$3::jsonb)
+    ), existing AS (
+        SELECT * FROM sales.transactions WHERE sale_date=$1::date
+            AND (_branch_id=$2 OR UPPER(TRIM(code))=$4)
+    ) SELECT
+        (SELECT COUNT(*)::int FROM existing s LEFT JOIN incoming i
+            ON s.sale_date=i.sale_date AND s.code=i.code AND s.invno=i.invno AND s.tagid=i.tagid AND s.qty=i.qty
+            WHERE i.sale_date IS NULL) AS absent_rows,
+        (SELECT COUNT(*)::int FROM incoming i JOIN sales.transactions s
+            ON s.sale_date=i.sale_date AND s.code=i.code AND s.invno=i.invno AND s.tagid=i.tagid AND s.qty=i.qty
+            WHERE ROW(${recoveryDifference}) IS DISTINCT FROM ROW(${recoveryIncoming})) AS different_rows,
+        (SELECT COUNT(*)::int FROM incoming i JOIN sales.transactions s
+            ON s.sale_date=i.sale_date AND s.code=i.code AND s.invno=i.invno AND s.tagid=i.tagid AND s.qty=i.qty
+            WHERE s.rsoname IS DISTINCT FROM i.rsoname
+                AND ROW(${observationNonOwnerStored}) IS NOT DISTINCT FROM ROW(${observationNonOwnerIncoming})) AS ownership_conflict_rows,
+        (SELECT COUNT(*)::int FROM existing) AS existing_rows`, [date, branch.id, payload, branch.code])).rows[0];
+    const sourceOwnershipConflicts = allowOpenDay && date === today ? counts.ownership_conflict_rows : 0;
+    if (counts.absent_rows || counts.different_rows !== sourceOwnershipConflicts) throw observationError('SALES_OBSERVATION_CONFLICT');
+    let insertedRows = 0;
+    for (let index = 0; index < normalised.length; index += BATCH_ROWS) {
+        const inserted = await client.query(`INSERT INTO sales.transactions (${SQL_COLUMN_LIST})
+            SELECT ${SQL_COLUMN_LIST} FROM jsonb_populate_recordset(NULL::sales.transactions,$1::jsonb)
+            WHERE TRUE ON CONFLICT (sale_date,code,invno,tagid,qty) DO NOTHING`,
+        [recoveryPayload(normalised.slice(index, index + BATCH_ROWS))]);
+        insertedRows += inserted.rowCount;
+    }
+    if (insertedRows + counts.existing_rows !== normalised.length) throw observationError('SALES_OBSERVATION_CONFLICT');
+    const observedSource = `observed:${source}`;
+    await client.query(`INSERT INTO sales.branch_day_sync
+        (sale_date,branch_code,bills_count,pieces_count,value_total,last_sync_at,last_source)
+        SELECT $1::date,$2,COUNT(DISTINCT invno)::int,COUNT(*)::int,SUM(finalsalepricewithtax),clock_timestamp(),$4
+        FROM sales.transactions WHERE sale_date=$1::date AND _branch_id=$3
+        ON CONFLICT(sale_date,branch_code) DO UPDATE SET bills_count=EXCLUDED.bills_count,
+            pieces_count=EXCLUDED.pieces_count,value_total=EXCLUDED.value_total,
+            last_sync_at=EXCLUDED.last_sync_at,last_source=EXCLUDED.last_source`, [date, branch.code, branch.id, observedSource]);
+    const receipt = { observedRows: normalised.length, existingRows: counts.existing_rows, insertedRows,
+        sourceOwnershipConflicts, sourceProofAvailable: false };
+    await client.query(`INSERT INTO sales.sync_log
+        (month_key,target_date,sync_kind,started_at,finished_at,source,sp_rows,inserted,deleted,status,error)
+        VALUES($1,$2::date,'day',$3::timestamptz,clock_timestamp(),$4,$5,$6,0,'partial',$7)`,
+    [date.slice(0, 7), date, sourceTime.toISOString(), observedSource, normalised.length, insertedRows,
+        JSON.stringify({ code: sourceOwnershipConflicts ? 'SALES_OBSERVED_OWNER_REVIEW_REQUIRED' : 'SALES_OBSERVED_DAY_RECOVERY',
+            branch_id: branch.id, ...receipt })]);
+    return receipt;
+};
+
+const verifiedSalesError = code => Object.assign(new Error(
+    'Sales verified publication no longer matches its source, branch, configuration or stored snapshot.'), { code });
+
+/** Complete branch snapshot publication in the caller's fenced lease TX.
+ * No connection, schema/partition preparation or transaction ownership here.
+ * The existing temporary RSO audit snapshot participates in this same TX.
+ * Any error requires the caller to roll back the entire transaction. Ranges
+ * are split at calendar-month boundaries, matching configuration streams. */
+export const persistVerifiedSalesWindowTx = async (client, proof, {
+    expectedScope, sourceStartedAt, baseConfigRevision,
+} = {}) => {
+    assertValidatedReportProof(proof, expectedScope);
+    expectedScope = { ...expectedScope };
+    const started = sourceStartedAt instanceof Date ? new Date(+sourceStartedAt)
+        : typeof sourceStartedAt === 'string' ? new Date(sourceStartedAt) : null;
+    const today = todayIST(), through = proof.coveredThrough ?? proof.toDate;
+    const sourceDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date(proof.asOf));
+    const month = proof.fromDate.slice(0, 7), monthEnd = reportMonthEnd(month);
+    const baseline = proof.activeSince > `${month}-01` ? proof.activeSince : `${month}-01`;
+    if (typeof client?.query !== 'function' || proof.pipeline !== 'sales'
+        || proof.projectionRevision !== SALES_REPORT_PROJECTION_REVISION || !proof.sourceEpoch
+        || !['day', 'month', 'range'].includes(proof.windowKind) || proof.toDate.slice(0, 7) !== month
+        || through > today || !started || !Number.isFinite(+started) || +started > Date.now()
+        || (through === today && proof.coveredThrough !== today)
+        || (through < today && (sourceDay <= through || through !== proof.toDate))
+        || (proof.windowKind === 'month' && (proof.fromDate !== baseline || proof.toDate !== monthEnd))) {
+        throw verifiedSalesError('SALES_VERIFIED_SCOPE_INVALID');
+    }
+    const stream = planReportMonth({ month, activeSince: proof.activeSince, through: monthEnd })
+        .find(item => item.pipeline === 'sales');
+    if (!stream || stream.configRevision !== baseConfigRevision
+        || bindReportConfigRevision({ baseConfigRevision, sourceId: proof.sourceId, sourceEpoch: proof.sourceEpoch,
+            projectionRevision: proof.projectionRevision, branchCode: proof.branchCode }) !== proof.configRevision) {
+        throw verifiedSalesError('SALES_VERIFIED_CONFIG_CHANGED');
+    }
+    const normalized = projectVerifiedSalesRows(proof.rows, {
+        branchId: proof.branchId, branchCode: proof.branchCode, fromDate: proof.fromDate, toDate: through,
+    });
+    if (normalized.some(row => row.invdate !== null && parseSaleDate(row.invdate) !== row.sale_date)) {
+        throw verifiedSalesError('SALES_VERIFIED_PROJECTION_INVALID');
+    }
+    await lockSalesAuditMonth(client, month);
+    await client.query('SELECT id FROM core.branches WHERE id=$1 FOR SHARE', [proof.branchId]);
+    const owner = (await client.query(`SELECT id,code,active_since::text AS active_since FROM core.v_active_branches
+        WHERE id=$1 AND is_active=TRUE AND sells=TRUE AND active_since IS NOT NULL`, [proof.branchId])).rows[0];
+    if (!owner || owner.code !== proof.branchCode || owner.active_since !== proof.activeSince || owner.active_since > proof.fromDate) {
+        throw verifiedSalesError('SALES_VERIFIED_BRANCH_CHANGED');
+    }
+    const fence = new Date(Math.min(+started, Date.parse(proof.asOf))).toISOString();
+    const stale = await client.query(`SELECT 1 FROM sales.branch_day_sync
+        WHERE branch_code=$3 AND sale_date BETWEEN $1::date AND $2::date AND last_sync_at>$4::timestamptz
+        UNION ALL SELECT 1 FROM sales.sync_log WHERE status='success' AND month_key=$5 AND finished_at>$4::timestamptz
+          AND ((sync_kind='day' AND target_date BETWEEN $1::date AND $2::date)
+            OR (COALESCE(sync_kind,'month')='month' AND (target_date IS NULL OR target_date>=$1::date))) LIMIT 1`,
+    [proof.fromDate, through, proof.branchCode, fence, month]);
+    if (stale.rowCount) throw verifiedSalesError('SALES_VERIFIED_SOURCE_STALE');
+    const logKey = `${month}#B${proof.branchId}`;
+    const last = (await client.query(`SELECT error FROM sales.sync_log WHERE month_key=$1
+        AND source='verified-report-sync' AND status='verified' AND sync_kind=$2 AND target_date=$3::date
+        AND error::jsonb->>'to_date'=$4 ORDER BY id DESC LIMIT 1`,
+    [logKey, proof.windowKind, proof.fromDate, proof.toDate])).rows[0];
+    if (last) {
+        let previous;
+        try { previous = JSON.parse(last.error); } catch { throw verifiedSalesError('SALES_VERIFIED_RECEIPT_INVALID'); }
+        if (previous.config_revision === proof.configRevision && previous.source_id === proof.sourceId && previous.source_epoch === proof.sourceEpoch) {
+            assertValidatedReportProof(proof, expectedScope, { previousProof: {
+                snapshotRevision: previous.snapshot_revision, contentSha256: previous.content_sha256, asOf: previous.as_of,
+            } });
+        }
+    }
+    const mismapped = await client.query(`SELECT 1 FROM sales.transactions
+        WHERE sale_date BETWEEN $1::date AND $2::date AND (_branch_id=$3 OR UPPER(TRIM(code))=$4)
+          AND (code IS DISTINCT FROM $4 OR (_branch_id IS NOT NULL AND _branch_id<>$3)) LIMIT 1`,
+    [proof.fromDate, through, proof.branchId, proof.branchCode]);
+    if (mismapped.rowCount) throw verifiedSalesError('SALES_VERIFIED_MAPPING_CHANGED');
+    await loadHelpers(true, client);
+    for (const row of normalized) row._main_category = resolveMainCategory(row);
+    assertValidatedReportProof(proof, expectedScope);
+    const log = await client.query(`INSERT INTO sales.sync_log
+        (month_key,target_date,sync_kind,started_at,source,sp_rows,status)
+        VALUES($1,$2::date,$3,$4::timestamptz,'verified-report-sync',$5,'running') RETURNING id`,
+    [logKey, proof.fromDate, proof.windowKind, started.toISOString(), normalized.length]);
+    const logId = log.rows[0].id;
+    await snapshotRsoAssignments(client, proof.fromDate, nextDayYMD(through), proof.branchCode);
+    const deleted = (await client.query(`DELETE FROM sales.transactions
+        WHERE sale_date BETWEEN $1::date AND $2::date AND code=$3`, [proof.fromDate, through, proof.branchCode])).rowCount;
+    let inserted = 0;
+    for (let offset = 0; offset < normalized.length; offset += BATCH_ROWS) {
+        inserted += (await client.query(`INSERT INTO sales.transactions (${SQL_COLUMN_LIST},synced_at)
+            SELECT ${SQL_COLUMN_LIST},clock_timestamp() FROM jsonb_populate_recordset(NULL::sales.transactions,$1::jsonb)`,
+        [JSON.stringify(normalized.slice(offset, offset + BATCH_ROWS))])).rowCount;
+    }
+    // NUMERIC values are read as text explicitly. Never round-trip source
+    // amounts through JavaScript Number or infer correctness from row count.
+    const columns = COLUMNS.map(([name]) => Object.hasOwn(SALES_REPORT_METRIC_FIELDS, name) ? `${name}::text AS ${name}` : name).join(',');
+    const readback = (await client.query(`SELECT sale_date::text AS sale_date,${columns} FROM sales.transactions
+        WHERE sale_date BETWEEN $1::date AND $2::date AND code=$3`, [proof.fromDate, through, proof.branchCode])).rows;
+    const expected = new Map(normalized.map(row => [JSON.stringify([row.sale_date,row.invno,row.tagid,row.qty]), row]));
+    const canonicalRows = readback.map(row => ({
+        branch_id: row._branch_id, branch_code: row.code, config_revision: proof.configRevision, snapshot_revision: proof.snapshotRevision,
+        sale_date: row.sale_date, invoice_no: row.invno, tag_id: row.tagid,
+        metrics: Object.fromEntries(Object.keys(SALES_REPORT_METRIC_FIELDS).map(name => [name, canonicalSalesDecimal(row[name])])),
+        attributes: { projection: SALES_REPORT_PROJECTION_REVISION, ...Object.fromEntries(SALES_REPORT_TEXT_FIELDS.map(name => [name,row[name]])) },
+    }));
+    const contentSha256 = reportContentSha256(canonicalRows);
+    if (readback.length !== proof.expectedRowCount || inserted !== normalized.length || contentSha256 !== proof.contentSha256
+        || readback.some(row => row._main_category !== expected.get(JSON.stringify([row.sale_date,row.invno,row.tagid,row.qty]))?._main_category)) {
+        throw verifiedSalesError('SALES_VERIFIED_READBACK_MISMATCH');
+    }
+    const audit = await recordRsoChanges(client, logId);
+    // Include source-certified empty days explicitly, scoped to this branch.
+    await client.query(`INSERT INTO sales.branch_day_sync
+        (sale_date,branch_code,bills_count,pieces_count,value_total,last_sync_at,last_source)
+        SELECT d.day::date,$3,COUNT(DISTINCT t.invno)::int,COUNT(t.sale_date)::int,
+            COALESCE(SUM(t.finalsalepricewithtax),0),clock_timestamp(),'verified-report-sync'
+        FROM generate_series($1::date,$2::date,INTERVAL '1 day') d(day)
+        LEFT JOIN sales.transactions t ON t.sale_date=d.day::date AND t.code=$3
+        GROUP BY d.day ON CONFLICT(sale_date,branch_code) DO UPDATE
+          SET bills_count=EXCLUDED.bills_count,pieces_count=EXCLUDED.pieces_count,value_total=EXCLUDED.value_total,
+              last_sync_at=EXCLUDED.last_sync_at,last_source=EXCLUDED.last_source`, [proof.fromDate, through, proof.branchCode]);
+    await client.query(`UPDATE sales.branch_heal_queue q SET status='healed',healed_at=clock_timestamp(),
+        healed_value=s.value_total,last_error=NULL FROM sales.branch_day_sync s
+        WHERE q.sale_date=s.sale_date AND q.branch_code=s.branch_code AND q.branch_code=$3
+          AND q.sale_date BETWEEN $1::date AND $2::date AND s.last_source='verified-report-sync'`,
+    [proof.fromDate, through, proof.branchCode]);
+    // Ordinary success means every branch in legacy consumers. This receipt
+    // deliberately uses a branch-qualified key and a distinct verified status.
+    await client.query(`UPDATE sales.sync_log SET finished_at=clock_timestamp(),inserted=$2,deleted=$3,status='verified',error=$4 WHERE id=$1`,
+    [logId, inserted, deleted, JSON.stringify({ branch_id: proof.branchId, source_completeness: through === today ? 'snapshot_verified' : proof.state,
+        from_date: proof.fromDate, to_date: proof.toDate, covered_through: through, projection_revision: proof.projectionRevision,
+        config_revision: proof.configRevision, source_id: proof.sourceId, source_epoch: proof.sourceEpoch, snapshot_revision: proof.snapshotRevision,
+        content_sha256: contentSha256, as_of: proof.asOf })]);
+    assertValidatedReportProof(proof, expectedScope);
+    return { rowCount: readback.length, contentSha256, inserted, deleted, rsoChangesDetected: audit.rowCount || 0 };
+};
+
+/** Explicit recovery of independently checked, observed rows for one branch.
+ * No schema preparation, partition creation or source call occurs here. The
+ * caller supplies only that branch's transaction rows (no report summaries).
+ * A dry run is read-only. Apply inserts missing natural keys only: existing
+ * rows, including conflicting values, are never updated or deleted. A partial
+ * sync_log records this limited recovery, never a claim of source completeness. */
+export const restoreMissingBranchRows = async (yyyyMM, branchCode, spRows, {
+    source = 'observed-row-recovery', apply = false,
+} = {}) => {
+    if (apply) requireLegacySalesMode();
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(String(yyyyMM || ''))) throw recoveryInputError('Recovery requires a valid YYYY-MM month.');
+    const code = String(branchCode || '').trim().toUpperCase();
+    if (!code || !Array.isArray(spRows) || !spRows.length) throw recoveryInputError('Recovery requires one branch and nonempty source rows.');
+    if (typeof apply !== 'boolean') throw recoveryInputError('Recovery apply must be an explicit boolean.');
+    if (!/^[a-z0-9][a-z0-9:_-]{0,119}$/i.test(source)) throw recoveryInputError('Recovery source must be a bounded diagnostic label.');
+    const { fromDate, toDate } = partitionInfo(yyyyMM);
+    // Refresh resolution without running the normal sync's ensureSchema/DDL.
+    await loadHelpers(true);
+    const sourceRows = [];
+    for (const raw of spRows) {
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw recoveryInputError('Recovery contains an invalid source row.');
+        const row = normaliseRow(raw);
+        if (!row || String(row.code).toUpperCase() !== code || row.sale_date < fromDate || row.sale_date >= toDate) {
+            throw recoveryInputError('Recovery rows must be usable transactions for only the selected branch and month.');
+        }
+        sourceRows.push(row);
+    }
+    const byKey = new Map();
+    for (const row of sourceRows) {
+        const key = recoveryKey(row), previous = byKey.get(key);
+        if (previous && JSON.stringify(previous) !== JSON.stringify(row)) throw recoveryInputError('Recovery contains conflicting source rows for one transaction key.');
+        byKey.set(key, row);
+    }
+    const normalised = [...byKey.values()];
+    const client = await pool.connect();
+    try {
+        if (apply) {
+            await client.query('BEGIN');
+            await client.query("SET LOCAL lock_timeout = '15s'");
+            await client.query("SET LOCAL statement_timeout = '60s'");
+            await lockSalesAuditMonth(client, yyyyMM);
+            await requireUnverifiedSalesScope(client, fromDate, toDate, code);
+        } else await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+        const { rows: roster } = await client.query(`
+            SELECT id, code, active_since::text AS active_since, sells
+              FROM core.v_active_branches
+             WHERE is_active = TRUE AND UPPER(TRIM(code)) = $1`, [code]);
+        const branch = roster[0];
+        if (roster.length !== 1 || branch?.sells !== true || !branch.active_since) {
+            throw recoveryInputError('Recovery branch must be active, selling and already open.');
+        }
+        if (normalised.some((row) => row._branch_id !== branch.id || row.sale_date < branch.active_since)) {
+            throw recoveryInputError('Recovery contains unresolved branch rows or dates before branch opening.');
+        }
+        const dates = new Map();
+        for (let index = 0; index < normalised.length; index += BATCH_ROWS) {
+            for (const counts of await inspectRecoveryRows(client, normalised.slice(index, index + BATCH_ROWS))) {
+                const target = dates.get(counts.date) || { date: counts.date, sourceRows: 0, missingRows: 0, existingRows: 0, existingDifferentRows: 0, inserted: 0 };
+                target.sourceRows += counts.source_rows;
+                target.missingRows += counts.missing_rows;
+                target.existingRows += counts.existing_rows;
+                target.existingDifferentRows += counts.existing_different_rows;
+                dates.set(counts.date, target);
+            }
+        }
+        const summary = {
+            mode: apply ? 'applied' : 'dry-run', month: yyyyMM, branch: branch.code,
+            sourceRows: spRows.length, uniqueRows: normalised.length, duplicateRows: spRows.length - normalised.length,
+            missingRows: 0, existingRows: 0, existingDifferentRows: 0, inserted: 0,
+            remainingMissingRows: 0, complete: false, dates: [...dates.values()].sort((a, b) => a.date.localeCompare(b.date)),
+        };
+        for (const date of summary.dates) {
+            summary.missingRows += date.missingRows;
+            summary.existingRows += date.existingRows;
+            summary.existingDifferentRows += date.existingDifferentRows;
+        }
+        summary.remainingMissingRows = summary.missingRows;
+        if (apply) {
+            const { rows: logs } = await client.query(`
+                INSERT INTO sales.sync_log (month_key, sync_kind, source, sp_rows, status)
+                VALUES ($1, 'month', $2, $3, 'running') RETURNING id`, [yyyyMM, source, spRows.length]);
+            summary.logId = logs[0].id;
+            for (let index = 0; index < normalised.length; index += BATCH_ROWS) {
+                const { rows: inserted } = await client.query(`
+                    INSERT INTO sales.transactions (${SQL_COLUMN_LIST})
+                    SELECT ${SQL_COLUMN_LIST}
+                      FROM jsonb_populate_recordset(NULL::sales.transactions, $1::jsonb)
+                     WHERE TRUE
+                    ON CONFLICT (sale_date, code, invno, tagid, qty) DO NOTHING
+                    RETURNING sale_date::text AS date`, [recoveryPayload(normalised.slice(index, index + BATCH_ROWS))]);
+                summary.inserted += inserted.length;
+                for (const row of inserted) dates.get(row.date).inserted += 1;
+            }
+            const insertedDates = summary.dates.filter((date) => date.inserted > 0).map((date) => date.date);
+            if (insertedDates.length) await client.query(`
+                INSERT INTO sales.branch_day_sync
+                    (sale_date, branch_code, bills_count, pieces_count, value_total, last_sync_at, last_source)
+                SELECT sale_date, $2, COUNT(DISTINCT invno)::int, COUNT(*)::int,
+                       COALESCE(SUM(finalsalepricewithtax), 0)::numeric(18,2), clock_timestamp(), $4
+                  FROM sales.transactions
+                 WHERE _branch_id = $1 AND sale_date = ANY($3::date[])
+                 GROUP BY sale_date
+                ON CONFLICT (sale_date, branch_code) DO UPDATE
+                   SET bills_count = EXCLUDED.bills_count, pieces_count = EXCLUDED.pieces_count,
+                       value_total = EXCLUDED.value_total, last_sync_at = EXCLUDED.last_sync_at,
+                       last_source = EXCLUDED.last_source`, [branch.id, branch.code, insertedDates, source]);
+            summary.remainingMissingRows = 0;
+            for (let index = 0; index < normalised.length; index += BATCH_ROWS) {
+                for (const counts of await inspectRecoveryRows(client, normalised.slice(index, index + BATCH_ROWS))) {
+                    summary.remainingMissingRows += counts.missing_rows;
+                }
+            }
+            await client.query(`UPDATE sales.sync_log
+                SET finished_at = clock_timestamp(), inserted = $2, deleted = 0, status = 'partial', error = $3
+                WHERE id = $1`, [summary.logId, summary.inserted, JSON.stringify({
+                code: 'SALES_OBSERVED_ROW_RECOVERY', branch: branch.code,
+                mode: 'insert-missing-only', source_completeness: 'unverified',
+                source_rows: summary.sourceRows, unique_rows: summary.uniqueRows,
+                inserted: summary.inserted, existing_different_rows: summary.existingDifferentRows,
+                remaining_missing_rows: summary.remainingMissingRows, dates: insertedDates,
+            })]);
+        }
+        await client.query(apply ? 'COMMIT' : 'ROLLBACK');
+        return summary;
+    } catch (error) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw error;
     } finally {
         client.release();
     }

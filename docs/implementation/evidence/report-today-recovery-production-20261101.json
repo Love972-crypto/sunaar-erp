@@ -1,0 +1,204 @@
+{
+  "scope": "production controlled observed recovery; not source completeness certification",
+  "initial": {
+    "at": "2026-11-01T10:31:10.083Z",
+    "date": "2026-11-01",
+    "coverage": [
+      {
+        "code": "CHK",
+        "sales_rows": 32,
+        "kitty_rows": 9
+      },
+      {
+        "code": "DLK",
+        "sales_rows": 0,
+        "kitty_rows": 0
+      },
+      {
+        "code": "DRG",
+        "sales_rows": 23,
+        "kitty_rows": 2
+      },
+      {
+        "code": "GBA",
+        "sales_rows": 8,
+        "kitty_rows": 3
+      },
+      {
+        "code": "JMI",
+        "sales_rows": 20,
+        "kitty_rows": 1
+      },
+      {
+        "code": "MC3",
+        "sales_rows": 0,
+        "kitty_rows": 0
+      },
+      {
+        "code": "MMK",
+        "sales_rows": 50,
+        "kitty_rows": 8
+      },
+      {
+        "code": "N18",
+        "sales_rows": 7,
+        "kitty_rows": 2
+      },
+      {
+        "code": "PRA",
+        "sales_rows": 2,
+        "kitty_rows": 5
+      }
+    ],
+    "api": {
+      "/api/health": 200,
+      "/api/sales/sync-health": 401,
+      "/api/kitty/sync-health": 401
+    },
+    "automaticEnabled": true,
+    "sales": {
+      "finishedAt": "2026-11-01T10:29:10.484Z",
+      "state": "observed_partial",
+      "pipeline": "sales",
+      "date": "2026-11-01",
+      "branches": 9,
+      "insertedRows": 100,
+      "updatedRows": 0,
+      "observedBranches": 6,
+      "sourceCalls": 2,
+      "sourceProofAvailable": false
+    },
+    "kitty": {
+      "finishedAt": "2026-11-01T10:29:33.539Z",
+      "state": "observed_partial",
+      "pipeline": "kitty",
+      "date": "2026-11-01",
+      "branches": 9,
+      "insertedRows": 22,
+      "updatedRows": 0,
+      "observedBranches": 7,
+      "sourceCalls": 2,
+      "sourceProofAvailable": false
+    }
+  },
+  "ownerReview": {
+    "at": "2026-11-01T10:40:30.669Z",
+    "coverage": [
+      {
+        "code": "CHK",
+        "rows": 34
+      },
+      {
+        "code": "DRG",
+        "rows": 24
+      },
+      {
+        "code": "GBA",
+        "rows": 12
+      },
+      {
+        "code": "JMI",
+        "rows": 24
+      },
+      {
+        "code": "MMK",
+        "rows": 50
+      },
+      {
+        "code": "N18",
+        "rows": 7
+      },
+      {
+        "code": "PRA",
+        "rows": 17
+      }
+    ],
+    "jobs": [
+      {
+        "code": "CHK",
+        "status": "observed_partial",
+        "last_error_code": null,
+        "inserted": "2",
+        "owner_conflicts": "0",
+        "next_attempt_at": "2026-11-01T10:43:59.811Z"
+      },
+      {
+        "code": "DLK",
+        "status": "source_blocked",
+        "last_error_code": "OBSERVATION_BRANCH_UNAVAILABLE",
+        "inserted": null,
+        "owner_conflicts": null,
+        "next_attempt_at": "2026-11-01T10:43:58.691Z"
+      },
+      {
+        "code": "DRG",
+        "status": "observed_partial",
+        "last_error_code": null,
+        "inserted": "1",
+        "owner_conflicts": "0",
+        "next_attempt_at": "2026-11-01T10:44:00.760Z"
+      },
+      {
+        "code": "GBA",
+        "status": "observed_partial",
+        "last_error_code": null,
+        "inserted": "4",
+        "owner_conflicts": "0",
+        "next_attempt_at": "2026-11-01T10:43:59.021Z"
+      },
+      {
+        "code": "JMI",
+        "status": "observed_partial",
+        "last_error_code": null,
+        "inserted": "4",
+        "owner_conflicts": "0",
+        "next_attempt_at": "2026-11-01T10:43:59.568Z"
+      },
+      {
+        "code": "MC3",
+        "status": "source_blocked",
+        "last_error_code": "OBSERVATION_BRANCH_UNAVAILABLE",
+        "inserted": null,
+        "owner_conflicts": null,
+        "next_attempt_at": "2026-11-01T10:43:59.027Z"
+      },
+      {
+        "code": "MMK",
+        "status": "observed_partial",
+        "last_error_code": null,
+        "inserted": "0",
+        "owner_conflicts": "0",
+        "next_attempt_at": "2026-11-01T10:44:00.163Z"
+      },
+      {
+        "code": "N18",
+        "status": "source_blocked",
+        "last_error_code": "OBSERVATION_SOURCE_CHANGED",
+        "inserted": "6",
+        "owner_conflicts": null,
+        "next_attempt_at": "2026-11-01T10:43:59.816Z"
+      },
+      {
+        "code": "PRA",
+        "status": "observed_partial",
+        "last_error_code": "SALES_OBSERVED_OWNER_REVIEW_REQUIRED",
+        "inserted": "15",
+        "owner_conflicts": "1",
+        "next_attempt_at": "2026-11-01T10:43:59.259Z"
+      }
+    ],
+    "automaticEnabled": true,
+    "pilot": {
+      "finishedAt": "2026-11-01T10:39:00.771Z",
+      "state": "observed_partial",
+      "pipeline": "sales",
+      "date": "2026-11-01",
+      "branches": 9,
+      "insertedRows": 26,
+      "updatedRows": 0,
+      "observedBranches": 6,
+      "sourceCalls": 2,
+      "sourceProofAvailable": false
+    }
+  }
+}

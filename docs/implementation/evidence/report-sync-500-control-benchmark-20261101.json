@@ -1,0 +1,8 @@
+{
+  "fixtureShowrooms": 500,
+  "consumers": 4,
+  "plannedMs": 956,
+  "totalMs": 9966,
+  "claimP95Ms": 58,
+  "scope": "local synthetic control state only; no source/network/production capacity claim"
+}

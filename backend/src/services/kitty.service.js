@@ -13,7 +13,7 @@
         cutoff run,
      5. hands the stitched rows to kittyStorage.replaceMonth (idempotent).
    The same stitch also fills the RSO periods (K day-windows of a month) and
-   the day windows (today and yesterday, IST) used for FTD — see below.
+   the day windows used for FTD, including bounded historical retries.
 
    Mirrors collections.service.js for sync/backfill orchestration.
    ─────────────────────────────────────────────────────────────────── */
@@ -23,8 +23,13 @@ import {
     replaceMonth, ensureSchema, getSchemeCutoffs, upsertSchemes, DEFAULT_CUTOFF,
     replacePeriod, prunePeriodsAbove, getStoredPeriodWindows,
     replaceDay, logDaySyncFailure, dayWindowStorageReady,
+    logWindowSyncFailure, logActiveSyncOutcome, getDayRepairCandidates, getHistoricalPeriodRepair,
 } from './kittyStorage.service.js';
 import { pool as pgPool } from '../config/db.js';
+import { executeCompleteReport } from '../lib/reportSourceGuard.js';
+import { computePeriodWindows } from '../utils/kittyPeriods.js';
+import { assertLegacyReportPublicationAllowed } from '../utils/reportPublicationMode.js';
+export { computePeriodWindows } from '../utils/kittyPeriods.js';
 
 const SP_NAME = 'SP_RSO-Wise-New-AND-PreMatured-Reports_HO';   // hyphens OK — run over RPC (verbatim name)
 
@@ -53,11 +58,11 @@ const isTransient = (err) => !!err && (TRANSIENT.has(err.code) || TRANSIENT.has(
 const runSP = async (fromDate, toDate, prematuredInstNo) => {
     const exec = async () => {
         const pool = await getPool();
-        const r = await pool.request()
+        const request = pool.request()
             .input('FromDateInpuT',    sql.VarChar(20), fromDate)
             .input('ToDateInput',      sql.VarChar(20), toDate)
-            .input('PreMaturedINSTNO', sql.Int,         prematuredInstNo)
-            .execute(SP_NAME);
+            .input('PreMaturedINSTNO', sql.Int,         prematuredInstNo);
+        const r = await executeCompleteReport(request, SP_NAME);
         return r.recordset || [];
     };
     try { return await exec(); }
@@ -118,6 +123,8 @@ const indexRows = (recordset, colIdx) => {
     return map;
 };
 
+export { buildColumnIndex as buildKittyColumnIndex, indexRows as indexKittyRows };
+
 const _syncing = new Set();   // in-process guard: never run two syncs for the same month at once
 
 /** Run the SP(s) for an arbitrary [fromDate, toDate] window (dd/mm/yyyy) and
@@ -140,10 +147,10 @@ const stitchWindow = async (yyyyMM, fromDate, toDate, label = yyyyMM) => {
     }
     const colIdx = buildColumnIndex(baseRS);
     if (!colIdx.boKey || !colIdx.rsoKey) {
-        console.warn(`[kitty-sync] ${label}  could not find BO_CODE / RSO_NAME columns — got keys: ${Object.keys(baseRS[0] || {}).join(', ')}`);
+        throw Object.assign(new Error('Kitty source report is missing branch or RSO columns.'), { code: 'SOURCE_REPORT_INCOMPLETE' });
     }
     const schemeNames = Object.keys(colIdx.schemes);
-    await upsertSchemes(schemeNames, yyyyMM);
+    if (!schemeNames.length) throw Object.assign(new Error('Kitty source report has no scheme metric columns.'), { code: 'SOURCE_REPORT_INCOMPLETE' });
 
     // 2) resolve each scheme's cutoff; run the SP once per distinct EXTRA cutoff.
     const cutoffOf = (scheme) => Number(cfg.perScheme[scheme] ?? defaultCutoff);
@@ -152,12 +159,31 @@ const stitchWindow = async (yyyyMM, fromDate, toDate, label = yyyyMM) => {
     let spCalls = 1, spRows = baseRS.length;
     for (const c of extraCutoffs) {
         const rs = await runSP(fromDate, toDate, c);
+        if (!rs.length) throw Object.assign(new Error('Kitty cutoff report returned no rows; stored data retained.'), { code: 'SOURCE_REPORT_INCOMPLETE' });
         rsByCutoff.set(c, indexRows(rs, colIdx));
         spCalls += 1; spRows += rs.length;
         console.log(`[kitty-sync] ${label}  extra cutoff=${c}  ${rs.length} rows`);
     }
 
-    // 3) stitch per (store, rso): NEW from default run, PRE from each scheme's cutoff run.
+    const stitched = stitchKittyRows(baseRS, cfg, rsByCutoff);
+    await upsertSchemes(schemeNames, yyyyMM);
+    return { ...stitched, spCalls, spRows, cutoffs, empty: false };
+};
+
+/** Pure existing Kitty arithmetic, also usable by explicit observed-row recovery.
+ *  cutoffRows is the indexed Map produced by this module; with no overrides
+ *  callers need only the default report and saved cut-off configuration. */
+export const stitchKittyRows = (baseRS, cfg, cutoffRows = null) => {
+    const defaultCutoff = cfg.default ?? DEFAULT_CUTOFF;
+    const colIdx = buildColumnIndex(baseRS);
+    const schemeNames = Object.keys(colIdx.schemes);
+    if (!colIdx.boKey || !colIdx.rsoKey || !schemeNames.length)
+        throw Object.assign(new Error('Kitty source report is missing required identity or metric columns.'), { code: 'SOURCE_REPORT_INCOMPLETE' });
+    const cutoffOf = (scheme) => Number(cfg.perScheme?.[scheme] ?? defaultCutoff);
+    const rsByCutoff = cutoffRows || new Map([[defaultCutoff, indexRows(baseRS, colIdx)]]);
+    if (schemeNames.some((scheme) => !rsByCutoff.has(cutoffOf(scheme))))
+        throw Object.assign(new Error('Kitty recovery requires each configured cutoff report.'), { code: 'SOURCE_REPORT_INCOMPLETE' });
+    // NEW from default run, PRE from each scheme's cutoff run.
     const serviceRows = [];
     for (const baseRow of baseRS) {
         const bo  = String(baseRow[colIdx.boKey]  ?? '').trim();
@@ -192,7 +218,8 @@ const stitchWindow = async (yyyyMM, fromDate, toDate, label = yyyyMM) => {
             raw_row: baseRow,
         });
     }
-    return { serviceRows, schemeNames, spCalls, spRows, cutoffs, empty: false };
+    if (!serviceRows.length) throw Object.assign(new Error('Kitty source report has no usable branch/RSO rows.'), { code: 'SOURCE_REPORT_INCOMPLETE' });
+    return { serviceRows, schemeNames };
 };
 
 /** Sync one month: resolve cutoffs → run SP per distinct cutoff → stitch → replace. */
@@ -201,11 +228,17 @@ const _syncMonthImpl = async (yyyyMM, { source = 'manual' } = {}) => {
     const { fromDate, toDate } = monthBounds(yyyyMM);
     const t0 = Date.now();
 
-    const st = await stitchWindow(yyyyMM, fromDate, toDate);
+    let st;
+    try { st = await stitchWindow(yyyyMM, fromDate, toDate); }
+    catch (error) {
+        await logWindowSyncFailure(yyyyMM, { source, error });
+        throw error;
+    }
     if (st.empty) {
         // Empty SP response (usually transient) — do NOT wipe the month's existing
         // data. Skip the replace entirely (no DELETE, no misleading 0-row log).
         console.warn(`[kitty-sync] ${yyyyMM}  SP returned 0 rows — skipping replace (existing data kept).`);
+        await logWindowSyncFailure(yyyyMM, { source, error: 'SOURCE_REPORT_INCOMPLETE: empty source report; stored month retained.' });
         return { yyyyMM, skipped: true, reason: 'sp-empty', inserted: 0, deleted: 0, schemes: [], cutoffs: st.cutoffs };
     }
 
@@ -218,6 +251,7 @@ const _syncMonthImpl = async (yyyyMM, { source = 'manual' } = {}) => {
 /** Public entry — guards against two concurrent syncs for the same month
  *  (cron overlap / manual + cron). A concurrent call is skipped, not queued. */
 export const syncMonth = async (yyyyMM, opts = {}) => {
+    assertLegacyReportPublicationAllowed();
     if (_syncing.has(yyyyMM)) {
         console.warn(`[kitty-sync] ${yyyyMM} already syncing — skipping concurrent run.`);
         return { yyyyMM, skipped: true, reason: 'in-progress', inserted: 0, deleted: 0 };
@@ -238,49 +272,28 @@ export const syncCurrentMonth = async ({ source = 'midnight-cron' } = {}) =>
    the legacy monthly path). Twin of the pure splitter in targets.service.js
    (kittyPeriodWindows) — the two MUST stay identical. */
 
-/** K consecutive day-windows: floor(days/K) each, remainder days +1 on the
- *  LAST windows (July K=3 → 1-10, 11-20, 21-31). */
-export const computePeriodWindows = (yyyyMM, K) => {
-    const [y, m] = yyyyMM.split('-').map(Number);
-    const total = new Date(y, m, 0).getDate();
-    const k = Math.max(1, Math.min(Math.trunc(Number(K) || 1), total));
-    const base = Math.floor(total / k);
-    const rem = total - base * k;
-    const windows = [];
-    let day = 1;
-    for (let i = 1; i <= k; i++) {
-        const len = base + (i > k - rem ? 1 : 0);
-        const from = day, to = Math.min(total, day + len - 1);
-        windows.push({ no: i, from, to, days: to - from + 1,
-            start: `${yyyyMM}-${String(from).padStart(2, '0')}`, end: `${yyyyMM}-${String(to).padStart(2, '0')}` });
-        day = to + 1;
-    }
-    return windows;
-};
-
 /** K for a month from targets.incentive_settings (via the month's scheme).
- *  Missing scheme / settings row / tables / column → 1 (feature off). */
+ *  Only a successful lookup with no row means the legacy monthly mode.
+ *  An unavailable/invalid configuration must never authorize period pruning. */
 const kittyPeriodsCountFor = async (yyyyMM) => {
-    try {
-        const { rows } = await pgPool.query(
-            `SELECT s.kitty_periods_count AS k
-               FROM targets.incentive_settings s
-               JOIN targets.schemes sc ON sc.id = s.scheme_id
-              WHERE sc.period_month = $1::date`, [`${yyyyMM}-01`]);
-        const k = Number(rows[0]?.k);
-        return Number.isFinite(k) && k >= 1 ? Math.trunc(k) : 1;
-    } catch (e) {
-        // 42P01 = targets tables absent · 42703 = column not added yet → off
-        if (e.code !== '42P01' && e.code !== '42703') console.warn(`[kitty-periods] ${yyyyMM} K lookup: ${e.message}`);
-        return 1;
-    }
+    const { rows } = await pgPool.query(
+        `SELECT s.kitty_periods_count AS k
+           FROM targets.incentive_settings s
+           JOIN targets.schemes sc ON sc.id = s.scheme_id
+          WHERE sc.period_month = $1::date`, [`${yyyyMM}-01`]);
+    if (!rows.length) return 1;
+    const k = Number(rows[0].k);
+    if (rows.length !== 1 || !Number.isInteger(k) || k < 1 || k > 31)
+        throw Object.assign(new Error('Kitty period configuration is invalid; stored periods retained.'), { code: 'KITTY_PERIOD_CONFIG_INVALID' });
+    return k;
 };
 
 const _periodSyncing = new Set();   // guard: one period-sync per month at a time
 
 /** Sync period windows for a month (K ≥ 2 months only; K ≤ 1 prunes + skips).
  *  onlyPeriodNos = restrict to those windows (intraday); null = all windows. */
-export const syncPeriods = async (yyyyMM, { source = 'manual', onlyPeriodNos = null } = {}) => {
+export const syncPeriods = async (yyyyMM, { source = 'manual', onlyPeriodNos = null, today = istYmd(new Date()) } = {}) => {
+    assertLegacyReportPublicationAllowed();
     if (_periodSyncing.has(yyyyMM)) {
         console.warn(`[kitty-periods] ${yyyyMM} already syncing — skipping concurrent run.`);
         return { yyyyMM, skipped: true, reason: 'in-progress' };
@@ -293,29 +306,38 @@ export const syncPeriods = async (yyyyMM, { source = 'manual', onlyPeriodNos = n
 
         const windows = computePeriodWindows(yyyyMM, K);
         await prunePeriodsAbove(yyyyMM, K);
-        const wanted = onlyPeriodNos ? windows.filter((w) => onlyPeriodNos.includes(w.no)) : windows;
+        const wanted = windows.filter((w) => w.start <= today && (!onlyPeriodNos || onlyPeriodNos.includes(w.no)));
         const [y, m] = yyyyMM.split('-').map(Number);
         const results = [];
         for (const w of wanted) {
-            const st = await stitchWindow(yyyyMM, formatDmy(y, m, w.from), formatDmy(y, m, w.to), `${yyyyMM} P${w.no}`);
+            let st;
+            try { st = await stitchWindow(yyyyMM, formatDmy(y, m, w.from), formatDmy(y, m, w.to), `${yyyyMM} P${w.no}`); }
+            catch (error) {
+                await logWindowSyncFailure(`${yyyyMM}#P${w.no}`, { source, error, syncKind: 'period' });
+                results.push({ no: w.no, failed: true, error: error.message });
+                continue;
+            }
             if (st.empty) {   // transient empty SP response — keep the window's existing rows
                 console.warn(`[kitty-periods] ${yyyyMM} P${w.no}  SP returned 0 rows — skipping replace.`);
+                await logWindowSyncFailure(`${yyyyMM}#P${w.no}`, { source, syncKind: 'period', error: 'SOURCE_REPORT_INCOMPLETE: empty source report; stored period retained.' });
                 results.push({ no: w.no, skipped: true, reason: 'sp-empty' });
                 continue;
             }
-            const r = await replacePeriod(yyyyMM, w, st.serviceRows, { source, spCalls: st.spCalls, spRows: st.spRows });
-            console.log(`[kitty-periods] ${yyyyMM} P${w.no}  deleted=${r.deleted} inserted=${r.inserted}`);
-            results.push({ no: w.no, deleted: r.deleted, inserted: r.inserted });
+            try {
+                const r = await replacePeriod(yyyyMM, w, st.serviceRows, { source, spCalls: st.spCalls, spRows: st.spRows });
+                console.log(`[kitty-periods] ${yyyyMM} P${w.no}  deleted=${r.deleted} inserted=${r.inserted}`);
+                results.push({ no: w.no, deleted: r.deleted, inserted: r.inserted });
+            } catch (error) { results.push({ no: w.no, failed: true, error: error.message }); }
         }
         return { yyyyMM, K, synced: results };
     } finally { _periodSyncing.delete(yyyyMM); }
 };
 
-/** Intraday period freshness: the window the IST day falls in (previous
- *  month during grace → its LAST window), PLUS any window that is missing,
- *  empty, or whose stored dates mismatch the computed split (K changed
- *  mid-month / failed earlier sync) — self-healing within one tick. */
+/** Intraday: current window (previous month during grace → last window),
+ *  plus one due historical period. Branch gaps and failed/partial reports
+ *  are retried, with a six-hour cooldown for persistent zero-activity gaps. */
 export const syncPeriodsIntraday = async (yyyyMM, { source = 'intraday-cron' } = {}) => {
+    assertLegacyReportPublicationAllowed();
     const K = await kittyPeriodsCountFor(yyyyMM);
     if (K <= 1) return { yyyyMM, K, skipped: true, reason: 'k<=1' };
     const windows = computePeriodWindows(yyyyMM, K);
@@ -328,9 +350,15 @@ export const syncPeriodsIntraday = async (yyyyMM, { source = 'intraday-cron' } =
         need.add(windows[windows.length - 1].no);   // grace re-sync → tail window catches late entries
     }
     const stored = new Map((await getStoredPeriodWindows(yyyyMM)).map((r) => [Number(r.period_no), r]));
+    const todayYmd = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
     for (const w of windows) {
+        if (need.has(w.no) || w.start > todayYmd) continue;
         const s = stored.get(w.no);
-        if (!s || !Number(s.row_count) || s.period_start !== w.start || s.period_end !== w.end) need.add(w.no);
+        const incomplete = !s || !Number(s.row_count) || s.period_start !== w.start || s.period_end !== w.end || s.missing_branch_ids?.length > 0 || s.needs_retry;
+        if (incomplete && s?.repair_due !== false) {
+            need.add(w.no);
+            break; // one historical period per tick; zero-activity branches cannot fan out every ten minutes
+        }
     }
     return syncPeriods(yyyyMM, { source, onlyPeriodNos: [...need].sort((a, b) => a - b) });
 };
@@ -341,9 +369,9 @@ export const syncPeriodsIntraday = async (yyyyMM, { source = 'intraday-cron' } =
    clock is UTC — so FTD shows the true day's gross new and new accounts.
    A day is from = to; the stitch (cutoffs, schemes) is the period one.
    Yesterday is re-run so late entries settle and the midnight run closes
-   it; after that the day is never re-synced (no grace re-sync, no heal
-   queue), so the range read uses a day window only for a one-day range and
-   only once a run after the day's end wrote it (kittyWindow.service.js).
+   it. Up to two historical missing/unfinalized days also run per tick,
+   backed by existing sync history and a six-hour retry cooldown. The range
+   read still uses days only for one-day ranges (kittyWindow.service.js).
    A day failure never fails or rolls back the month/period sync: it is
    logged (console + a failed kitty.sync_log row) and the day keeps its last
    good rows, or shows No data if it never had any. An empty SP answer keeps
@@ -365,6 +393,7 @@ const _daySyncing = new Set();   // guard: one sync per day at a time
 
 /** Sync ONE IST day window. Throws on an SP or write failure (callers isolate it). */
 export const syncDay = async (ymd, { source = 'manual' } = {}) => {
+    assertLegacyReportPublicationAllowed();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(ymd || ''))) throw new Error(`Invalid day "${ymd}".`);
     if (_daySyncing.has(ymd)) {
         console.warn(`[kitty-days] ${ymd} already syncing — skipping concurrent run.`);
@@ -383,6 +412,7 @@ export const syncDay = async (ymd, { source = 'manual' } = {}) => {
         }
         if (st.empty) {
             console.warn(`[kitty-days] ${ymd}  SP returned 0 rows — skipping replace (stored day kept).`);
+            await logDaySyncFailure(ymd, { source, error: 'SOURCE_REPORT_INCOMPLETE: empty source report; stored day retained.' });
             return { day: ymd, skipped: true, reason: 'sp-empty' };
         }
         const r = await replaceDay(ymd, st.serviceRows, { source, spCalls: st.spCalls, spRows: st.spRows });
@@ -391,9 +421,10 @@ export const syncDay = async (ymd, { source = 'manual' } = {}) => {
     } finally { _daySyncing.delete(ymd); }
 };
 
-/** Today's and yesterday's day windows. Never throws: each day's failure is
- *  logged and returned, so the month/period sync that ran first stands. */
+/** Today, yesterday, and bounded historical retries. Each day's failure is
+ *  logged and returned, so already committed month/period work stands. */
 export const syncDayWindows = async ({ source = 'midnight-cron', now = new Date() } = {}) => {
+    assertLegacyReportPublicationAllowed();
     if (!dayWindowsEnabled()) return [];
     const days = istDayWindows(now);
     try {
@@ -404,6 +435,21 @@ export const syncDayWindows = async ({ source = 'midnight-cron', now = new Date(
     } catch (e) {
         console.warn(`[kitty-days] storage check failed: ${e.message}`);
         return days.map((day) => ({ day, failed: true, error: e.message }));
+    }
+    try {
+        const repairs = await getDayRepairCandidates(days[0]);
+        days.push(...repairs.filter((day) => !days.includes(day)));
+    } catch (error) {
+        await logWindowSyncFailure(`${days[0]}#day-repair`, { source, syncKind: 'repair', error })
+            .catch((logError) => console.warn(`[kitty-days] repair scan failure could not be logged: ${logError.message}`));
+        // Record today's days even when the bounded historical scan is unavailable.
+        const results = [];
+        for (const day of days) {
+            try { results.push(await syncDay(day, { source })); }
+            catch (e) { results.push({ day, failed: true, error: e.message }); }
+        }
+        results.push({ failed: true, reason: 'repair-scan-failed' });
+        return results;
     }
     const results = [];
     for (const day of days) {
@@ -423,25 +469,48 @@ export const syncDayWindows = async ({ source = 'midnight-cron', now = new Date(
  *  yesterday's day windows (IST), which never throw and run even when a
  *  month failed (its error is rethrown after them). `now` is for tests. */
 export const syncActive = async ({ source = 'midnight-cron', now } = {}) => {
+    assertLegacyReportPublicationAllowed();
     const months = istDay() <= GRACE_DAYS ? [prevYyyyMM(), currentYyyyMM()] : [currentYyyyMM()];
     let inserted = 0, deleted = 0;
     let monthError = null;
+    const issues = [];
     for (const mm of months) {
         let r;
         try { r = await syncMonth(mm, { source }); }
-        catch (e) { monthError = e; break; }        // as before: stop at the failed month
+        catch (e) { monthError = e; issues.push(`${mm}: month sync failed`); break; }
+        if (r.skipped) issues.push(`${mm}: ${r.reason}`);
         inserted += Number(r.inserted || 0); deleted += Number(r.deleted || 0);
         try {
-            if (source.includes('intraday')) await syncPeriodsIntraday(mm, { source });
-            else await syncPeriods(mm, { source });
-        } catch (e) { console.warn(`[kitty-periods] ${mm} sync failed: ${e.message}`); }
+            const periods = source.includes('intraday') ? await syncPeriodsIntraday(mm, { source }) : await syncPeriods(mm, { source });
+            if (periods.reason === 'in-progress' || periods.synced?.some((p) => p.failed || p.skipped)) issues.push(`${mm}: period sync incomplete`);
+        } catch (e) { issues.push(`${mm}: period sync failed`); console.warn(`[kitty-periods] ${mm} sync failed: ${e.message}`); }
     }
     /* The one-day SP calls can succeed when the month-range call fails (a
        timeout), so the days still run; the month error is then rethrown so
        the midnight retry ladder fires as before. */
     const days = await syncDayWindows({ source, now });
+    for (const day of days) if (day.failed || day.skipped) issues.push(`${day.day || 'history'}: day sync ${day.reason || 'failed'}`);
+    // Independent of a failed active month: old unresolved periods must not
+    // disappear from repair scheduling when the three-day grace ends.
+    try {
+        const historical = await getHistoricalPeriodRepair(months, istYmd(now || new Date()));
+        if (historical) {
+            const K = await kittyPeriodsCountFor(historical.month);
+            const window = computePeriodWindows(historical.month, K).find((w) => w.no === Number(historical.period_no));
+            if (window && historical.first_open_date && historical.first_open_date <= window.end) {
+                const repaired = await syncPeriods(historical.month, { source: `${source}-historical-period`, onlyPeriodNos: [window.no] });
+                if (repaired.reason === 'in-progress' || repaired.synced?.some((p) => p.failed || p.skipped))
+                    issues.push(`${historical.month} P${window.no}: historical period sync incomplete`);
+            }
+        }
+    } catch (error) {
+        issues.push('Historical period repair failed');
+        await logWindowSyncFailure(`${istYmd(now || new Date())}#period-repair`, { source, syncKind: 'repair', error });
+    }
+    const complete = issues.length === 0;
+    await logActiveSyncOutcome(istYmd(now || new Date()), { source, complete, issues });
     if (monthError) throw monthError;
-    return { months, inserted, deleted, days };
+    return { months, inserted, deleted, days, complete, issues };
 };
 
 /** Backfill a month range. Resumable — skips months already successful unless force. */

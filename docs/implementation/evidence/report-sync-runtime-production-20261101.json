@@ -1,0 +1,2759 @@
+{
+  "verifiedAt": "2026-11-01T11:18:55.088Z",
+  "deployment": {
+    "runtimeFiles": 38,
+    "node20SyntaxChecks": 34,
+    "hashesVerified": true,
+    "backupExistingFiles": 27,
+    "backup": "/opt/sunaar-verified-runtime-20261101/backup/original-files.tar",
+    "migration": "2026_11_01_report_sync_verified.sql"
+  },
+  "api": {
+    "/api/health": 200,
+    "/api/sales/sync-health": 401,
+    "/api/kitty/sync-health": 401
+  },
+  "apps": [
+    {
+      "name": "sunaar-erp-api",
+      "pid": 192362,
+      "status": "online",
+      "restarts": 13
+    },
+    {
+      "name": "sunaar-api",
+      "pid": 135576,
+      "status": "online",
+      "restarts": 8269
+    },
+    {
+      "name": "anvatrix-backend",
+      "pid": 1160,
+      "status": "online",
+      "restarts": 0
+    }
+  ],
+  "health": {
+    "generatedAt": "2026-11-01T11:18:54.575Z",
+    "range": {
+      "from": "2026-10-03",
+      "to": "2026-11-01",
+      "today": "2026-11-01",
+      "days": 30
+    },
+    "sourceProofAvailable": false,
+    "coverageMeaning": "observed rows plus exact current-config source evidence; certified empty is zero, absence without proof remains unknown; verifiedAsOf discloses snapshot age",
+    "currentDayIncluded": true,
+    "recentLogDays": 7,
+    "kittyDailyFirstCapturedDate": "2026-05-31",
+    "kittyWindowMeaning": "whole stored month/period bounds; never prorated to the selected dates",
+    "kittyPeriodSettings": [
+      {
+        "month": "2026-10",
+        "periodsCount": 3,
+        "state": "enabled"
+      },
+      {
+        "month": "2026-11",
+        "periodsCount": null,
+        "state": "not_configured"
+      }
+    ],
+    "availability": {
+      "sales": true,
+      "sales_queue": true,
+      "sales_log": true,
+      "kitty_month": true,
+      "kitty_period": true,
+      "kitty_day": true,
+      "kitty_queue": true,
+      "kitty_log": true,
+      "period_config": true
+    },
+    "roster": {
+      "activeBranches": 10,
+      "sellingShowrooms": 9,
+      "tradingShowrooms": 9,
+      "notTradingShowrooms": 0,
+      "notOpenShowrooms": 0,
+      "nonSellingBranches": 1
+    },
+    "summary": {
+      "sales": {
+        "observedShowrooms": 9,
+        "verifiedShowrooms": 0,
+        "verifiedBranchDays": 0,
+        "certifiedEmptyBranchDays": 0,
+        "noDataShowrooms": 0,
+        "notConfiguredShowrooms": 0,
+        "eligibleBranchDays": 270,
+        "observedBranchDays": 244,
+        "noDataBranchDays": 26,
+        "pendingCells": 21,
+        "stuckCells": 6
+      },
+      "kitty": {
+        "observedShowrooms": 8,
+        "verifiedShowrooms": 0,
+        "verifiedBranchDays": 0,
+        "certifiedEmptyBranchDays": 0,
+        "noDataShowrooms": 1,
+        "notConfiguredShowrooms": 0,
+        "eligibleBranchDays": 270,
+        "observedBranchDays": 233,
+        "noDataBranchDays": 37,
+        "pendingCells": 6,
+        "stuckCells": 0
+      }
+    },
+    "branches": [
+      {
+        "id": 25,
+        "code": "CHK",
+        "sells": true,
+        "activeSince": "2022-03-31",
+        "state": "trading",
+        "sales": {
+          "daily": {
+            "state": "observed",
+            "sourceProofAvailable": false,
+            "verifiedDays": 0,
+            "certifiedEmptyDays": 0,
+            "verifiedAsOf": null,
+            "eligibleDays": 30,
+            "observedDays": 30,
+            "noDataDays": 0,
+            "missingDates": [],
+            "observedRows": 2748,
+            "lastObservedDate": "2026-11-01",
+            "lastStoredAt": "2026-11-01 11:08:26.532413+00",
+            "beforeFirstCapturedDate": null
+          },
+          "currentDay": {
+            "state": "observed",
+            "sourceProofAvailable": false,
+            "verifiedDays": 0,
+            "certifiedEmptyDays": 0,
+            "verifiedAsOf": null,
+            "eligibleDays": 1,
+            "observedDays": 1,
+            "noDataDays": 0,
+            "missingDates": [],
+            "observedRows": 38,
+            "lastObservedDate": "2026-11-01",
+            "lastStoredAt": "2026-11-01 11:08:26.532413+00",
+            "beforeFirstCapturedDate": null
+          },
+          "queue": []
+        },
+        "kitty": {
+          "daily": {
+            "state": "observed",
+            "sourceProofAvailable": false,
+            "verifiedDays": 0,
+            "certifiedEmptyDays": 0,
+            "verifiedAsOf": null,
+            "eligibleDays": 30,
+            "observedDays": 30,
+            "noDataDays": 0,
+            "missingDates": [],
+            "observedRows": 356,
+            "lastObservedDate": "2026-11-01",
+            "lastStoredAt": "2026-11-01 11:14:24.07714+00",
+            "beforeFirstCapturedDate": 0
+          },
+          "currentDay": {
+            "state": "observed",
+            "sourceProofAvailable": false,
+            "verifiedDays": 0,
+            "certifiedEmptyDays": 0,
+            "verifiedAsOf": null,
+            "eligibleDays": 1,
+            "observedDays": 1,
+            "noDataDays": 0,
+            "missingDates": [],
+            "observedRows": 10,
+            "lastObservedDate": "2026-11-01",
+            "lastStoredAt": "2026-11-01 11:14:24.07714+00",
+            "beforeFirstCapturedDate": 0
+          },
+          "monthly": [
+            {
+              "month": "2026-10",
+              "from": "2026-10-01",
+              "to": "2026-10-31",
+              "state": "observed",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 32,
+              "lastStoredAt": "2026-11-01 07:50:13.025171+00"
+            },
+            {
+              "month": "2026-11",
+              "from": "2026-11-01",
+              "to": "2026-11-30",
+              "state": "observed",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 3,
+              "lastStoredAt": "2026-11-01 07:50:35.289262+00"
+            }
+          ],
+          "periods": [
+            {
+              "month": "2026-10",
+              "periodNo": 1,
+              "from": "2026-10-01",
+              "to": "2026-10-10",
+              "state": "observed",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 29,
+              "lastStoredAt": "2026-10-31 18:45:23.76135+00",
+              "storedBoundsMatch": true
+            },
+            {
+              "month": "2026-10",
+              "periodNo": 2,
+              "from": "2026-10-11",
+              "to": "2026-10-20",
+              "state": "observed",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 28,
+              "lastStoredAt": "2026-10-31 18:45:35.094489+00",
+              "storedBoundsMatch": true
+            },
+            {
+              "month": "2026-10",
+              "periodNo": 3,
+              "from": "2026-10-21",
+              "to": "2026-10-31",
+              "state": "observed",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 30,
+              "lastStoredAt": "2026-11-01 07:50:24.245003+00",
+              "storedBoundsMatch": true
+            }
+          ],
+          "periodConfigurationAvailable": true,
+          "queue": []
+        }
+      },
+      {
+        "id": 27,
+        "code": "DLK",
+        "sells": true,
+        "activeSince": "2025-09-06",
+        "state": "trading",
+        "sales": {
+          "daily": {
+            "state": "observed",
+            "sourceProofAvailable": false,
+            "verifiedDays": 0,
+            "certifiedEmptyDays": 0,
+            "verifiedAsOf": null,
+            "eligibleDays": 30,
+            "observedDays": 23,
+            "noDataDays": 7,
+            "missingDates": [
+              "2026-10-07",
+              "2026-10-20",
+              "2026-10-25",
+              "2026-10-26",
+              "2026-10-30",
+              "2026-10-31",
+              "2026-11-01"
+            ],
+            "observedRows": 1014,
+            "lastObservedDate": "2026-10-29",
+            "lastStoredAt": "2026-11-01 05:50:07.689979+00",
+            "beforeFirstCapturedDate": null
+          },
+          "currentDay": {
+            "state": "no_data",
+            "sourceProofAvailable": false,
+            "verifiedDays": 0,
+            "certifiedEmptyDays": 0,
+            "verifiedAsOf": null,
+            "eligibleDays": 1,
+            "observedDays": 0,
+            "noDataDays": 1,
+            "missingDates": [
+              "2026-11-01"
+            ],
+            "observedRows": 0,
+            "lastObservedDate": null,
+            "lastStoredAt": null,
+            "beforeFirstCapturedDate": null
+          },
+          "queue": [
+            {
+              "branch_code": "DLK",
+              "status": "pending",
+              "cells": 6,
+              "oldest_date": "2026-10-07",
+              "newest_date": "2026-10-31",
+              "next_attempt_at": "2026-11-01 15:55:15.093996+00",
+              "max_attempt_count": 4
+            }
+          ]
+        },
+        "kitty": {
+          "daily": {
+            "state": "observed",
+            "sourceProofAvailable": false,
+            "verifiedDays": 0,
+            "certifiedEmptyDays": 0,
+            "verifiedAsOf": null,
+            "eligibleDays": 30,
+            "observedDays": 28,
+            "noDataDays": 2,
+            "missingDates": [
+              "2026-10-31",
+              "2026-11-01"
+            ],
+            "observedRows": 127,
+            "lastObservedDate": "2026-10-30",
+            "lastStoredAt": "2026-10-31 18:20:47.158703+00",
+            "beforeFirstCapturedDate": 0
+          },
+          "currentDay": {
+            "state": "no_data",
+            "sourceProofAvailable": false,
+            "verifiedDays": 0,
+            "certifiedEmptyDays": 0,
+            "verifiedAsOf": null,
+            "eligibleDays": 1,
+            "observedDays": 0,
+            "noDataDays": 1,
+            "missingDates": [
+              "2026-11-01"
+            ],
+            "observedRows": 0,
+            "lastObservedDate": null,
+            "lastStoredAt": null,
+            "beforeFirstCapturedDate": 0
+          },
+          "monthly": [
+            {
+              "month": "2026-10",
+              "from": "2026-10-01",
+              "to": "2026-10-31",
+              "state": "no_data",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 0,
+              "lastStoredAt": null
+            },
+            {
+              "month": "2026-11",
+              "from": "2026-11-01",
+              "to": "2026-11-30",
+              "state": "no_data",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 0,
+              "lastStoredAt": null
+            }
+          ],
+          "periods": [
+            {
+              "month": "2026-10",
+              "periodNo": 1,
+              "from": "2026-10-01",
+              "to": "2026-10-10",
+              "state": "observed",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 12,
+              "lastStoredAt": "2026-10-31 18:45:23.76135+00",
+              "storedBoundsMatch": true
+            },
+            {
+              "month": "2026-10",
+              "periodNo": 2,
+              "from": "2026-10-11",
+              "to": "2026-10-20",
+              "state": "observed",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 17,
+              "lastStoredAt": "2026-10-31 18:45:35.094489+00",
+              "storedBoundsMatch": true
+            },
+            {
+              "month": "2026-10",
+              "periodNo": 3,
+              "from": "2026-10-21",
+              "to": "2026-10-31",
+              "state": "no_data",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 0,
+              "lastStoredAt": null,
+              "storedBoundsMatch": null
+            }
+          ],
+          "periodConfigurationAvailable": true,
+          "queue": [
+            {
+              "branch_code": "DLK",
+              "status": "pending",
+              "cells": 2,
+              "oldest_date": "2026-10-01",
+              "newest_date": "2026-11-01",
+              "next_attempt_at": "2026-11-01 15:30:54.568298+00",
+              "max_attempt_count": 3
+            }
+          ]
+        }
+      },
+      {
+        "id": 29,
+        "code": "DRG",
+        "sells": true,
+        "activeSince": "2026-04-19",
+        "state": "trading",
+        "sales": {
+          "daily": {
+            "state": "observed",
+            "sourceProofAvailable": false,
+            "verifiedDays": 0,
+            "certifiedEmptyDays": 0,
+            "verifiedAsOf": null,
+            "eligibleDays": 30,
+            "observedDays": 30,
+            "noDataDays": 0,
+            "missingDates": [],
+            "observedRows": 1337,
+            "lastObservedDate": "2026-11-01",
+            "lastStoredAt": "2026-11-01 11:16:28.373057+00",
+            "beforeFirstCapturedDate": null
+          },
+          "currentDay": {
+            "state": "observed",
+            "sourceProofAvailable": false,
+            "verifiedDays": 0,
+            "certifiedEmptyDays": 0,
+            "verifiedAsOf": null,
+            "eligibleDays": 1,
+            "observedDays": 1,
+            "noDataDays": 0,
+            "missingDates": [],
+            "observedRows": 31,
+            "lastObservedDate": "2026-11-01",
+            "lastStoredAt": "2026-11-01 11:16:28.373057+00",
+            "beforeFirstCapturedDate": null
+          },
+          "queue": []
+        },
+        "kitty": {
+          "daily": {
+            "state": "observed",
+            "sourceProofAvailable": false,
+            "verifiedDays": 0,
+            "certifiedEmptyDays": 0,
+            "verifiedAsOf": null,
+            "eligibleDays": 30,
+            "observedDays": 30,
+            "noDataDays": 0,
+            "missingDates": [],
+            "observedRows": 141,
+            "lastObservedDate": "2026-11-01",
+            "lastStoredAt": "2026-11-01 10:29:33.534507+00",
+            "beforeFirstCapturedDate": 0
+          },
+          "currentDay": {
+            "state": "observed",
+            "sourceProofAvailable": false,
+            "verifiedDays": 0,
+            "certifiedEmptyDays": 0,
+            "verifiedAsOf": null,
+            "eligibleDays": 1,
+            "observedDays": 1,
+            "noDataDays": 0,
+            "missingDates": [],
+            "observedRows": 2,
+            "lastObservedDate": "2026-11-01",
+            "lastStoredAt": "2026-11-01 10:29:33.534507+00",
+            "beforeFirstCapturedDate": 0
+          },
+          "monthly": [
+            {
+              "month": "2026-10",
+              "from": "2026-10-01",
+              "to": "2026-10-31",
+              "state": "observed",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 21,
+              "lastStoredAt": "2026-11-01 07:50:13.025171+00"
+            },
+            {
+              "month": "2026-11",
+              "from": "2026-11-01",
+              "to": "2026-11-30",
+              "state": "no_data",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 0,
+              "lastStoredAt": null
+            }
+          ],
+          "periods": [
+            {
+              "month": "2026-10",
+              "periodNo": 1,
+              "from": "2026-10-01",
+              "to": "2026-10-10",
+              "state": "observed",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 14,
+              "lastStoredAt": "2026-10-31 18:45:23.76135+00",
+              "storedBoundsMatch": true
+            },
+            {
+              "month": "2026-10",
+              "periodNo": 2,
+              "from": "2026-10-11",
+              "to": "2026-10-20",
+              "state": "observed",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 21,
+              "lastStoredAt": "2026-10-31 18:45:35.094489+00",
+              "storedBoundsMatch": true
+            },
+            {
+              "month": "2026-10",
+              "periodNo": 3,
+              "from": "2026-10-21",
+              "to": "2026-10-31",
+              "state": "observed",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 19,
+              "lastStoredAt": "2026-11-01 07:50:24.245003+00",
+              "storedBoundsMatch": true
+            }
+          ],
+          "periodConfigurationAvailable": true,
+          "queue": [
+            {
+              "branch_code": "DRG",
+              "status": "pending",
+              "cells": 1,
+              "oldest_date": "2026-11-01",
+              "newest_date": "2026-11-01",
+              "next_attempt_at": "2026-11-01 16:45:13.299114+00",
+              "max_attempt_count": 3
+            }
+          ]
+        }
+      },
+      {
+        "id": 475,
+        "code": "GBA",
+        "sells": true,
+        "activeSince": "2026-09-01",
+        "state": "trading",
+        "sales": {
+          "daily": {
+            "state": "observed",
+            "sourceProofAvailable": false,
+            "verifiedDays": 0,
+            "certifiedEmptyDays": 0,
+            "verifiedAsOf": null,
+            "eligibleDays": 30,
+            "observedDays": 30,
+            "noDataDays": 0,
+            "missingDates": [],
+            "observedRows": 683,
+            "lastObservedDate": "2026-11-01",
+            "lastStoredAt": "2026-11-01 11:08:27.342543+00",
+            "beforeFirstCapturedDate": null
+          },
+          "currentDay": {
+            "state": "observed",
+            "sourceProofAvailable": false,
+            "verifiedDays": 0,
+            "certifiedEmptyDays": 0,
+            "verifiedAsOf": null,
+            "eligibleDays": 1,
+            "observedDays": 1,
+            "noDataDays": 0,
+            "missingDates": [],
+            "observedRows": 19,
+            "lastObservedDate": "2026-11-01",
+            "lastStoredAt": "2026-11-01 11:08:27.342543+00",
+            "beforeFirstCapturedDate": null
+          },
+          "queue": []
+        },
+        "kitty": {
+          "daily": {
+            "state": "observed",
+            "sourceProofAvailable": false,
+            "verifiedDays": 0,
+            "certifiedEmptyDays": 0,
+            "verifiedAsOf": null,
+            "eligibleDays": 30,
+            "observedDays": 29,
+            "noDataDays": 1,
+            "missingDates": [
+              "2026-10-05"
+            ],
+            "observedRows": 110,
+            "lastObservedDate": "2026-11-01",
+            "lastStoredAt": "2026-11-01 10:42:23.895387+00",
+            "beforeFirstCapturedDate": 0
+          },
+          "currentDay": {
+            "state": "observed",
+            "sourceProofAvailable": false,
+            "verifiedDays": 0,
+            "certifiedEmptyDays": 0,
+            "verifiedAsOf": null,
+            "eligibleDays": 1,
+            "observedDays": 1,
+            "noDataDays": 0,
+            "missingDates": [],
+            "observedRows": 3,
+            "lastObservedDate": "2026-11-01",
+            "lastStoredAt": "2026-11-01 10:42:23.895387+00",
+            "beforeFirstCapturedDate": 0
+          },
+          "monthly": [
+            {
+              "month": "2026-10",
+              "from": "2026-10-01",
+              "to": "2026-10-31",
+              "state": "observed",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 15,
+              "lastStoredAt": "2026-11-01 07:50:13.025171+00"
+            },
+            {
+              "month": "2026-11",
+              "from": "2026-11-01",
+              "to": "2026-11-30",
+              "state": "no_data",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 0,
+              "lastStoredAt": null
+            }
+          ],
+          "periods": [
+            {
+              "month": "2026-10",
+              "periodNo": 1,
+              "from": "2026-10-01",
+              "to": "2026-10-10",
+              "state": "observed",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 11,
+              "lastStoredAt": "2026-11-01 07:51:49.145044+00",
+              "storedBoundsMatch": true
+            },
+            {
+              "month": "2026-10",
+              "periodNo": 2,
+              "from": "2026-10-11",
+              "to": "2026-10-20",
+              "state": "observed",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 15,
+              "lastStoredAt": "2026-11-01 07:51:49.145044+00",
+              "storedBoundsMatch": true
+            },
+            {
+              "month": "2026-10",
+              "periodNo": 3,
+              "from": "2026-10-21",
+              "to": "2026-10-31",
+              "state": "observed",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 14,
+              "lastStoredAt": "2026-11-01 07:50:24.245003+00",
+              "storedBoundsMatch": true
+            }
+          ],
+          "periodConfigurationAvailable": true,
+          "queue": [
+            {
+              "branch_code": "GBA",
+              "status": "pending",
+              "cells": 1,
+              "oldest_date": "2026-11-01",
+              "newest_date": "2026-11-01",
+              "next_attempt_at": "2026-11-01 16:45:13.297129+00",
+              "max_attempt_count": 3
+            }
+          ]
+        }
+      },
+      {
+        "id": 142,
+        "code": "JMI",
+        "sells": true,
+        "activeSince": "2026-07-19",
+        "state": "trading",
+        "sales": {
+          "daily": {
+            "state": "observed",
+            "sourceProofAvailable": false,
+            "verifiedDays": 0,
+            "certifiedEmptyDays": 0,
+            "verifiedAsOf": null,
+            "eligibleDays": 30,
+            "observedDays": 30,
+            "noDataDays": 0,
+            "missingDates": [],
+            "observedRows": 1009,
+            "lastObservedDate": "2026-11-01",
+            "lastStoredAt": "2026-11-01 11:16:28.109776+00",
+            "beforeFirstCapturedDate": null
+          },
+          "currentDay": {
+            "state": "observed",
+            "sourceProofAvailable": false,
+            "verifiedDays": 0,
+            "certifiedEmptyDays": 0,
+            "verifiedAsOf": null,
+            "eligibleDays": 1,
+            "observedDays": 1,
+            "noDataDays": 0,
+            "missingDates": [],
+            "observedRows": 34,
+            "lastObservedDate": "2026-11-01",
+            "lastStoredAt": "2026-11-01 11:16:28.109776+00",
+            "beforeFirstCapturedDate": null
+          },
+          "queue": [
+            {
+              "branch_code": "JMI",
+              "status": "stuck",
+              "cells": 1,
+              "oldest_date": "2026-07-23",
+              "newest_date": "2026-07-23",
+              "next_attempt_at": "2026-08-23 09:55:07.251658+00",
+              "max_attempt_count": 7
+            }
+          ]
+        },
+        "kitty": {
+          "daily": {
+            "state": "observed",
+            "sourceProofAvailable": false,
+            "verifiedDays": 0,
+            "certifiedEmptyDays": 0,
+            "verifiedAsOf": null,
+            "eligibleDays": 30,
+            "observedDays": 29,
+            "noDataDays": 1,
+            "missingDates": [
+              "2026-10-05"
+            ],
+            "observedRows": 107,
+            "lastObservedDate": "2026-11-01",
+            "lastStoredAt": "2026-11-01 10:42:24.143158+00",
+            "beforeFirstCapturedDate": 0
+          },
+          "currentDay": {
+            "state": "observed",
+            "sourceProofAvailable": false,
+            "verifiedDays": 0,
+            "certifiedEmptyDays": 0,
+            "verifiedAsOf": null,
+            "eligibleDays": 1,
+            "observedDays": 1,
+            "noDataDays": 0,
+            "missingDates": [],
+            "observedRows": 2,
+            "lastObservedDate": "2026-11-01",
+            "lastStoredAt": "2026-11-01 10:42:24.143158+00",
+            "beforeFirstCapturedDate": 0
+          },
+          "monthly": [
+            {
+              "month": "2026-10",
+              "from": "2026-10-01",
+              "to": "2026-10-31",
+              "state": "observed",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 24,
+              "lastStoredAt": "2026-11-01 07:50:13.025171+00"
+            },
+            {
+              "month": "2026-11",
+              "from": "2026-11-01",
+              "to": "2026-11-30",
+              "state": "no_data",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 0,
+              "lastStoredAt": null
+            }
+          ],
+          "periods": [
+            {
+              "month": "2026-10",
+              "periodNo": 1,
+              "from": "2026-10-01",
+              "to": "2026-10-10",
+              "state": "observed",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 13,
+              "lastStoredAt": "2026-10-31 18:45:23.76135+00",
+              "storedBoundsMatch": true
+            },
+            {
+              "month": "2026-10",
+              "periodNo": 2,
+              "from": "2026-10-11",
+              "to": "2026-10-20",
+              "state": "observed",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 16,
+              "lastStoredAt": "2026-10-31 18:45:35.094489+00",
+              "storedBoundsMatch": true
+            },
+            {
+              "month": "2026-10",
+              "periodNo": 3,
+              "from": "2026-10-21",
+              "to": "2026-10-31",
+              "state": "observed",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 20,
+              "lastStoredAt": "2026-11-01 07:50:24.245003+00",
+              "storedBoundsMatch": true
+            }
+          ],
+          "periodConfigurationAvailable": true,
+          "queue": [
+            {
+              "branch_code": "JMI",
+              "status": "pending",
+              "cells": 1,
+              "oldest_date": "2026-11-01",
+              "newest_date": "2026-11-01",
+              "next_attempt_at": "2026-11-01 16:45:13.302029+00",
+              "max_attempt_count": 3
+            }
+          ]
+        }
+      },
+      {
+        "id": 200,
+        "code": "KHO",
+        "sells": false,
+        "activeSince": "2026-06-18",
+        "state": "not_applicable",
+        "sales": {
+          "daily": {
+            "state": "not_applicable",
+            "sourceProofAvailable": false,
+            "eligibleDays": 0,
+            "observedDays": 0,
+            "noDataDays": 0,
+            "missingDates": []
+          },
+          "currentDay": {
+            "state": "not_applicable",
+            "sourceProofAvailable": false,
+            "eligibleDays": 0,
+            "observedDays": 0,
+            "noDataDays": 0,
+            "missingDates": []
+          },
+          "queue": []
+        },
+        "kitty": {
+          "daily": {
+            "state": "not_applicable",
+            "sourceProofAvailable": false,
+            "eligibleDays": 0,
+            "observedDays": 0,
+            "noDataDays": 0,
+            "missingDates": []
+          },
+          "currentDay": {
+            "state": "not_applicable",
+            "sourceProofAvailable": false,
+            "eligibleDays": 0,
+            "observedDays": 0,
+            "noDataDays": 0,
+            "missingDates": []
+          },
+          "monthly": [
+            {
+              "month": "2026-10",
+              "from": "2026-10-01",
+              "to": "2026-10-31",
+              "state": "not_applicable",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": null,
+              "lastStoredAt": null
+            },
+            {
+              "month": "2026-11",
+              "from": "2026-11-01",
+              "to": "2026-11-30",
+              "state": "not_applicable",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": null,
+              "lastStoredAt": null
+            }
+          ],
+          "periods": [
+            {
+              "month": "2026-10",
+              "periodNo": 1,
+              "from": "2026-10-01",
+              "to": "2026-10-10",
+              "state": "not_applicable",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": null,
+              "lastStoredAt": null,
+              "storedBoundsMatch": null
+            },
+            {
+              "month": "2026-10",
+              "periodNo": 2,
+              "from": "2026-10-11",
+              "to": "2026-10-20",
+              "state": "not_applicable",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": null,
+              "lastStoredAt": null,
+              "storedBoundsMatch": null
+            },
+            {
+              "month": "2026-10",
+              "periodNo": 3,
+              "from": "2026-10-21",
+              "to": "2026-10-31",
+              "state": "not_applicable",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": null,
+              "lastStoredAt": null,
+              "storedBoundsMatch": null
+            }
+          ],
+          "periodConfigurationAvailable": true,
+          "queue": []
+        }
+      },
+      {
+        "id": 512,
+        "code": "MC3",
+        "sells": true,
+        "activeSince": "2026-09-01",
+        "state": "trading",
+        "sales": {
+          "daily": {
+            "state": "observed",
+            "sourceProofAvailable": false,
+            "verifiedDays": 0,
+            "certifiedEmptyDays": 0,
+            "verifiedAsOf": null,
+            "eligibleDays": 30,
+            "observedDays": 11,
+            "noDataDays": 19,
+            "missingDates": [
+              "2026-10-04",
+              "2026-10-05",
+              "2026-10-06",
+              "2026-10-07",
+              "2026-10-08",
+              "2026-10-09",
+              "2026-10-15",
+              "2026-10-16",
+              "2026-10-17",
+              "2026-10-18",
+              "2026-10-20",
+              "2026-10-21",
+              "2026-10-22",
+              "2026-10-23",
+              "2026-10-24",
+              "2026-10-25",
+              "2026-10-26",
+              "2026-10-28",
+              "2026-11-01"
+            ],
+            "observedRows": 28,
+            "lastObservedDate": "2026-10-31",
+            "lastStoredAt": "2026-11-01 07:50:27.591374+00",
+            "beforeFirstCapturedDate": null
+          },
+          "currentDay": {
+            "state": "no_data",
+            "sourceProofAvailable": false,
+            "verifiedDays": 0,
+            "certifiedEmptyDays": 0,
+            "verifiedAsOf": null,
+            "eligibleDays": 1,
+            "observedDays": 0,
+            "noDataDays": 1,
+            "missingDates": [
+              "2026-11-01"
+            ],
+            "observedRows": 0,
+            "lastObservedDate": null,
+            "lastStoredAt": null,
+            "beforeFirstCapturedDate": null
+          },
+          "queue": [
+            {
+              "branch_code": "MC3",
+              "status": "pending",
+              "cells": 15,
+              "oldest_date": "2026-10-04",
+              "newest_date": "2026-10-28",
+              "next_attempt_at": "2026-11-01 14:10:16.692907+00",
+              "max_attempt_count": 7
+            },
+            {
+              "branch_code": "MC3",
+              "status": "stuck",
+              "cells": 3,
+              "oldest_date": "2026-10-05",
+              "newest_date": "2026-10-25",
+              "next_attempt_at": "2026-11-01 05:45:08.825478+00",
+              "max_attempt_count": 7
+            }
+          ]
+        },
+        "kitty": {
+          "daily": {
+            "state": "no_data",
+            "sourceProofAvailable": false,
+            "verifiedDays": 0,
+            "certifiedEmptyDays": 0,
+            "verifiedAsOf": null,
+            "eligibleDays": 30,
+            "observedDays": 0,
+            "noDataDays": 30,
+            "missingDates": [
+              "2026-10-03",
+              "2026-10-04",
+              "2026-10-05",
+              "2026-10-06",
+              "2026-10-07",
+              "2026-10-08",
+              "2026-10-09",
+              "2026-10-10",
+              "2026-10-11",
+              "2026-10-12",
+              "2026-10-13",
+              "2026-10-14",
+              "2026-10-15",
+              "2026-10-16",
+              "2026-10-17",
+              "2026-10-18",
+              "2026-10-19",
+              "2026-10-20",
+              "2026-10-21",
+              "2026-10-22",
+              "2026-10-23",
+              "2026-10-24",
+              "2026-10-25",
+              "2026-10-26",
+              "2026-10-27",
+              "2026-10-28",
+              "2026-10-29",
+              "2026-10-30",
+              "2026-10-31",
+              "2026-11-01"
+            ],
+            "observedRows": 0,
+            "lastObservedDate": null,
+            "lastStoredAt": null,
+            "beforeFirstCapturedDate": 0
+          },
+          "currentDay": {
+            "state": "no_data",
+            "sourceProofAvailable": false,
+            "verifiedDays": 0,
+            "certifiedEmptyDays": 0,
+            "verifiedAsOf": null,
+            "eligibleDays": 1,
+            "observedDays": 0,
+            "noDataDays": 1,
+            "missingDates": [
+              "2026-11-01"
+            ],
+            "observedRows": 0,
+            "lastObservedDate": null,
+            "lastStoredAt": null,
+            "beforeFirstCapturedDate": 0
+          },
+          "monthly": [
+            {
+              "month": "2026-10",
+              "from": "2026-10-01",
+              "to": "2026-10-31",
+              "state": "no_data",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 0,
+              "lastStoredAt": null
+            },
+            {
+              "month": "2026-11",
+              "from": "2026-11-01",
+              "to": "2026-11-30",
+              "state": "no_data",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 0,
+              "lastStoredAt": null
+            }
+          ],
+          "periods": [
+            {
+              "month": "2026-10",
+              "periodNo": 1,
+              "from": "2026-10-01",
+              "to": "2026-10-10",
+              "state": "no_data",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 0,
+              "lastStoredAt": null,
+              "storedBoundsMatch": null
+            },
+            {
+              "month": "2026-10",
+              "periodNo": 2,
+              "from": "2026-10-11",
+              "to": "2026-10-20",
+              "state": "no_data",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 0,
+              "lastStoredAt": null,
+              "storedBoundsMatch": null
+            },
+            {
+              "month": "2026-10",
+              "periodNo": 3,
+              "from": "2026-10-21",
+              "to": "2026-10-31",
+              "state": "no_data",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 0,
+              "lastStoredAt": null,
+              "storedBoundsMatch": null
+            }
+          ],
+          "periodConfigurationAvailable": true,
+          "queue": []
+        }
+      },
+      {
+        "id": 26,
+        "code": "MMK",
+        "sells": true,
+        "activeSince": "2023-06-23",
+        "state": "trading",
+        "sales": {
+          "daily": {
+            "state": "observed",
+            "sourceProofAvailable": false,
+            "verifiedDays": 0,
+            "certifiedEmptyDays": 0,
+            "verifiedAsOf": null,
+            "eligibleDays": 30,
+            "observedDays": 30,
+            "noDataDays": 0,
+            "missingDates": [],
+            "observedRows": 1338,
+            "lastObservedDate": "2026-11-01",
+            "lastStoredAt": "2026-11-01 10:44:27.475969+00",
+            "beforeFirstCapturedDate": null
+          },
+          "currentDay": {
+            "state": "observed",
+            "sourceProofAvailable": false,
+            "verifiedDays": 0,
+            "certifiedEmptyDays": 0,
+            "verifiedAsOf": null,
+            "eligibleDays": 1,
+            "observedDays": 1,
+            "noDataDays": 0,
+            "missingDates": [],
+            "observedRows": 51,
+            "lastObservedDate": "2026-11-01",
+            "lastStoredAt": "2026-11-01 10:44:27.475969+00",
+            "beforeFirstCapturedDate": null
+          },
+          "queue": [
+            {
+              "branch_code": "MMK",
+              "status": "stuck",
+              "cells": 2,
+              "oldest_date": "2026-08-20",
+              "newest_date": "2026-09-29",
+              "next_attempt_at": "2026-08-31 16:50:51.693133+00",
+              "max_attempt_count": 7
+            }
+          ]
+        },
+        "kitty": {
+          "daily": {
+            "state": "observed",
+            "sourceProofAvailable": false,
+            "verifiedDays": 0,
+            "certifiedEmptyDays": 0,
+            "verifiedAsOf": null,
+            "eligibleDays": 30,
+            "observedDays": 30,
+            "noDataDays": 0,
+            "missingDates": [],
+            "observedRows": 244,
+            "lastObservedDate": "2026-11-01",
+            "lastStoredAt": "2026-11-01 10:42:23.979737+00",
+            "beforeFirstCapturedDate": 0
+          },
+          "currentDay": {
+            "state": "observed",
+            "sourceProofAvailable": false,
+            "verifiedDays": 0,
+            "certifiedEmptyDays": 0,
+            "verifiedAsOf": null,
+            "eligibleDays": 1,
+            "observedDays": 1,
+            "noDataDays": 0,
+            "missingDates": [],
+            "observedRows": 8,
+            "lastObservedDate": "2026-11-01",
+            "lastStoredAt": "2026-11-01 10:42:23.979737+00",
+            "beforeFirstCapturedDate": 0
+          },
+          "monthly": [
+            {
+              "month": "2026-10",
+              "from": "2026-10-01",
+              "to": "2026-10-31",
+              "state": "observed",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 18,
+              "lastStoredAt": "2026-11-01 07:50:13.025171+00"
+            },
+            {
+              "month": "2026-11",
+              "from": "2026-11-01",
+              "to": "2026-11-30",
+              "state": "observed",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 4,
+              "lastStoredAt": "2026-11-01 07:50:35.289262+00"
+            }
+          ],
+          "periods": [
+            {
+              "month": "2026-10",
+              "periodNo": 1,
+              "from": "2026-10-01",
+              "to": "2026-10-10",
+              "state": "observed",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 17,
+              "lastStoredAt": "2026-10-31 18:45:23.76135+00",
+              "storedBoundsMatch": true
+            },
+            {
+              "month": "2026-10",
+              "periodNo": 2,
+              "from": "2026-10-11",
+              "to": "2026-10-20",
+              "state": "observed",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 17,
+              "lastStoredAt": "2026-10-31 18:45:35.094489+00",
+              "storedBoundsMatch": true
+            },
+            {
+              "month": "2026-10",
+              "periodNo": 3,
+              "from": "2026-10-21",
+              "to": "2026-10-31",
+              "state": "observed",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 16,
+              "lastStoredAt": "2026-11-01 07:50:24.245003+00",
+              "storedBoundsMatch": true
+            }
+          ],
+          "periodConfigurationAvailable": true,
+          "queue": []
+        }
+      },
+      {
+        "id": 306,
+        "code": "N18",
+        "sells": true,
+        "activeSince": "2026-08-15",
+        "state": "trading",
+        "sales": {
+          "daily": {
+            "state": "observed",
+            "sourceProofAvailable": false,
+            "verifiedDays": 0,
+            "certifiedEmptyDays": 0,
+            "verifiedAsOf": null,
+            "eligibleDays": 30,
+            "observedDays": 30,
+            "noDataDays": 0,
+            "missingDates": [],
+            "observedRows": 1133,
+            "lastObservedDate": "2026-11-01",
+            "lastStoredAt": "2026-11-01 11:16:26.756756+00",
+            "beforeFirstCapturedDate": null
+          },
+          "currentDay": {
+            "state": "observed",
+            "sourceProofAvailable": false,
+            "verifiedDays": 0,
+            "certifiedEmptyDays": 0,
+            "verifiedAsOf": null,
+            "eligibleDays": 1,
+            "observedDays": 1,
+            "noDataDays": 0,
+            "missingDates": [],
+            "observedRows": 18,
+            "lastObservedDate": "2026-11-01",
+            "lastStoredAt": "2026-11-01 11:16:26.756756+00",
+            "beforeFirstCapturedDate": null
+          },
+          "queue": []
+        },
+        "kitty": {
+          "daily": {
+            "state": "observed",
+            "sourceProofAvailable": false,
+            "verifiedDays": 0,
+            "certifiedEmptyDays": 0,
+            "verifiedAsOf": null,
+            "eligibleDays": 30,
+            "observedDays": 27,
+            "noDataDays": 3,
+            "missingDates": [
+              "2026-10-06",
+              "2026-10-07",
+              "2026-10-10"
+            ],
+            "observedRows": 93,
+            "lastObservedDate": "2026-11-01",
+            "lastStoredAt": "2026-11-01 10:54:24.875748+00",
+            "beforeFirstCapturedDate": 0
+          },
+          "currentDay": {
+            "state": "observed",
+            "sourceProofAvailable": false,
+            "verifiedDays": 0,
+            "certifiedEmptyDays": 0,
+            "verifiedAsOf": null,
+            "eligibleDays": 1,
+            "observedDays": 1,
+            "noDataDays": 0,
+            "missingDates": [],
+            "observedRows": 4,
+            "lastObservedDate": "2026-11-01",
+            "lastStoredAt": "2026-11-01 10:54:24.875748+00",
+            "beforeFirstCapturedDate": 0
+          },
+          "monthly": [
+            {
+              "month": "2026-10",
+              "from": "2026-10-01",
+              "to": "2026-10-31",
+              "state": "observed",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 25,
+              "lastStoredAt": "2026-11-01 07:50:13.025171+00"
+            },
+            {
+              "month": "2026-11",
+              "from": "2026-11-01",
+              "to": "2026-11-30",
+              "state": "observed",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 1,
+              "lastStoredAt": "2026-11-01 07:50:35.289262+00"
+            }
+          ],
+          "periods": [
+            {
+              "month": "2026-10",
+              "periodNo": 1,
+              "from": "2026-10-01",
+              "to": "2026-10-10",
+              "state": "observed",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 11,
+              "lastStoredAt": "2026-10-31 18:45:23.76135+00",
+              "storedBoundsMatch": true
+            },
+            {
+              "month": "2026-10",
+              "periodNo": 2,
+              "from": "2026-10-11",
+              "to": "2026-10-20",
+              "state": "observed",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 18,
+              "lastStoredAt": "2026-10-31 18:45:35.094489+00",
+              "storedBoundsMatch": true
+            },
+            {
+              "month": "2026-10",
+              "periodNo": 3,
+              "from": "2026-10-21",
+              "to": "2026-10-31",
+              "state": "observed",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 21,
+              "lastStoredAt": "2026-11-01 07:50:24.245003+00",
+              "storedBoundsMatch": true
+            }
+          ],
+          "periodConfigurationAvailable": true,
+          "queue": []
+        }
+      },
+      {
+        "id": 28,
+        "code": "PRA",
+        "sells": true,
+        "activeSince": "2026-02-24",
+        "state": "trading",
+        "sales": {
+          "daily": {
+            "state": "observed",
+            "sourceProofAvailable": false,
+            "verifiedDays": 0,
+            "certifiedEmptyDays": 0,
+            "verifiedAsOf": null,
+            "eligibleDays": 30,
+            "observedDays": 30,
+            "noDataDays": 0,
+            "missingDates": [],
+            "observedRows": 1299,
+            "lastObservedDate": "2026-11-01",
+            "lastStoredAt": "2026-11-01 11:08:27.083979+00",
+            "beforeFirstCapturedDate": null
+          },
+          "currentDay": {
+            "state": "observed",
+            "sourceProofAvailable": false,
+            "verifiedDays": 0,
+            "certifiedEmptyDays": 0,
+            "verifiedAsOf": null,
+            "eligibleDays": 1,
+            "observedDays": 1,
+            "noDataDays": 0,
+            "missingDates": [],
+            "observedRows": 19,
+            "lastObservedDate": "2026-11-01",
+            "lastStoredAt": "2026-11-01 11:08:27.083979+00",
+            "beforeFirstCapturedDate": null
+          },
+          "queue": []
+        },
+        "kitty": {
+          "daily": {
+            "state": "observed",
+            "sourceProofAvailable": false,
+            "verifiedDays": 0,
+            "certifiedEmptyDays": 0,
+            "verifiedAsOf": null,
+            "eligibleDays": 30,
+            "observedDays": 30,
+            "noDataDays": 0,
+            "missingDates": [],
+            "observedRows": 149,
+            "lastObservedDate": "2026-11-01",
+            "lastStoredAt": "2026-11-01 10:29:33.457807+00",
+            "beforeFirstCapturedDate": 0
+          },
+          "currentDay": {
+            "state": "observed",
+            "sourceProofAvailable": false,
+            "verifiedDays": 0,
+            "certifiedEmptyDays": 0,
+            "verifiedAsOf": null,
+            "eligibleDays": 1,
+            "observedDays": 1,
+            "noDataDays": 0,
+            "missingDates": [],
+            "observedRows": 5,
+            "lastObservedDate": "2026-11-01",
+            "lastStoredAt": "2026-11-01 10:29:33.457807+00",
+            "beforeFirstCapturedDate": 0
+          },
+          "monthly": [
+            {
+              "month": "2026-10",
+              "from": "2026-10-01",
+              "to": "2026-10-31",
+              "state": "observed",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 32,
+              "lastStoredAt": "2026-11-01 07:50:13.025171+00"
+            },
+            {
+              "month": "2026-11",
+              "from": "2026-11-01",
+              "to": "2026-11-30",
+              "state": "no_data",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 0,
+              "lastStoredAt": null
+            }
+          ],
+          "periods": [
+            {
+              "month": "2026-10",
+              "periodNo": 1,
+              "from": "2026-10-01",
+              "to": "2026-10-10",
+              "state": "observed",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 17,
+              "lastStoredAt": "2026-10-31 18:45:23.76135+00",
+              "storedBoundsMatch": true
+            },
+            {
+              "month": "2026-10",
+              "periodNo": 2,
+              "from": "2026-10-11",
+              "to": "2026-10-20",
+              "state": "observed",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 27,
+              "lastStoredAt": "2026-10-31 18:45:35.094489+00",
+              "storedBoundsMatch": true
+            },
+            {
+              "month": "2026-10",
+              "periodNo": 3,
+              "from": "2026-10-21",
+              "to": "2026-10-31",
+              "state": "observed",
+              "sourceProofAvailable": false,
+              "verifiedAsOf": null,
+              "observedRows": 25,
+              "lastStoredAt": "2026-11-01 07:50:24.245003+00",
+              "storedBoundsMatch": true
+            }
+          ],
+          "periodConfigurationAvailable": true,
+          "queue": [
+            {
+              "branch_code": "PRA",
+              "status": "pending",
+              "cells": 1,
+              "oldest_date": "2026-11-01",
+              "newest_date": "2026-11-01",
+              "next_attempt_at": "2026-11-01 17:00:13.717497+00",
+              "max_attempt_count": 3
+            }
+          ]
+        }
+      }
+    ],
+    "recentRuns": {
+      "sales": [
+        {
+          "sync_kind": "day",
+          "status": "failed",
+          "runs": 767,
+          "first_started_at": "2026-10-26 08:00:00.042026+00",
+          "last_started_at": "2026-11-01 11:15:36.701129+00"
+        },
+        {
+          "sync_kind": "day",
+          "status": "partial",
+          "runs": 69,
+          "first_started_at": "2026-11-01 09:20:35.832+00",
+          "last_started_at": "2026-11-01 11:16:01.654+00"
+        },
+        {
+          "sync_kind": "day",
+          "status": "running",
+          "runs": 9,
+          "first_started_at": "2026-11-01 07:59:58.64729+00",
+          "last_started_at": "2026-11-01 10:40:27.802926+00"
+        },
+        {
+          "sync_kind": "day",
+          "status": "success",
+          "runs": 4939,
+          "first_started_at": "2026-10-25 11:20:00.608713+00",
+          "last_started_at": "2026-11-01 07:50:27.756131+00"
+        },
+        {
+          "sync_kind": "month",
+          "status": "partial",
+          "runs": 1,
+          "first_started_at": "2026-11-01 07:51:48.236294+00",
+          "last_started_at": "2026-11-01 07:51:48.236294+00"
+        },
+        {
+          "sync_kind": "month",
+          "status": "success",
+          "runs": 7,
+          "first_started_at": "2026-10-25 18:30:01.216733+00",
+          "last_started_at": "2026-10-31 18:30:00.981494+00"
+        }
+      ],
+      "kitty": [
+        {
+          "sync_kind": "cycle",
+          "status": "failed",
+          "runs": 48,
+          "first_started_at": "2026-11-01 07:52:28.096802+00",
+          "last_started_at": "2026-11-01 11:17:30.802311+00"
+        },
+        {
+          "sync_kind": "day",
+          "status": "failed",
+          "runs": 115,
+          "first_started_at": "2026-11-01 07:51:55.214412+00",
+          "last_started_at": "2026-11-01 11:18:43.62041+00"
+        },
+        {
+          "sync_kind": "day",
+          "status": "partial",
+          "runs": 99,
+          "first_started_at": "2026-11-01 07:51:49.145044+00",
+          "last_started_at": "2026-11-01 11:18:41.84148+00"
+        },
+        {
+          "sync_kind": "day",
+          "status": "success",
+          "runs": 8,
+          "first_started_at": "2026-11-01 07:20:46.041803+00",
+          "last_started_at": "2026-11-01 07:50:57.247068+00"
+        },
+        {
+          "sync_kind": "month",
+          "status": "failed",
+          "runs": 56,
+          "first_started_at": "2026-11-01 07:51:18.287408+00",
+          "last_started_at": "2026-11-01 11:18:32.651334+00"
+        },
+        {
+          "sync_kind": "month",
+          "status": "success",
+          "runs": 10,
+          "first_started_at": "2026-11-01 07:20:12.241633+00",
+          "last_started_at": "2026-11-01 07:50:35.288275+00"
+        },
+        {
+          "sync_kind": "period",
+          "status": "failed",
+          "runs": 1,
+          "first_started_at": "2026-11-01 10:40:22.776274+00",
+          "last_started_at": "2026-11-01 10:40:22.776274+00"
+        },
+        {
+          "sync_kind": "period",
+          "status": "partial",
+          "runs": 3,
+          "first_started_at": "2026-11-01 07:51:49.145044+00",
+          "last_started_at": "2026-11-01 07:51:49.145044+00"
+        },
+        {
+          "sync_kind": "period",
+          "status": "success",
+          "runs": 4,
+          "first_started_at": "2026-11-01 07:20:23.578973+00",
+          "last_started_at": "2026-11-01 07:50:24.243584+00"
+        },
+        {
+          "sync_kind": "repair",
+          "status": "failed",
+          "runs": 1,
+          "first_started_at": "2026-11-01 08:00:32.720083+00",
+          "last_started_at": "2026-11-01 08:00:32.720083+00"
+        }
+      ]
+    },
+    "latestIssues": {
+      "sales": [
+        {
+          "month_key": "2026-11",
+          "sync_kind": "day",
+          "target_date": "2026-11-01",
+          "status": "partial",
+          "started_at": "2026-11-01 11:16:01.654+00",
+          "finished_at": "2026-11-01 11:16:28.641745+00",
+          "reason": "unverified_observations"
+        },
+        {
+          "month_key": "2026-11",
+          "sync_kind": "day",
+          "target_date": "2026-11-01",
+          "status": "partial",
+          "started_at": "2026-11-01 11:16:01.654+00",
+          "finished_at": "2026-11-01 11:16:28.366037+00",
+          "reason": "unverified_observations"
+        },
+        {
+          "month_key": "2026-11",
+          "sync_kind": "day",
+          "target_date": "2026-11-01",
+          "status": "partial",
+          "started_at": "2026-11-01 11:16:01.654+00",
+          "finished_at": "2026-11-01 11:16:28.101842+00",
+          "reason": "unverified_observations"
+        },
+        {
+          "month_key": "2026-11",
+          "sync_kind": "day",
+          "target_date": "2026-11-01",
+          "status": "partial",
+          "started_at": "2026-11-01 11:16:01.654+00",
+          "finished_at": "2026-11-01 11:16:27.845394+00",
+          "reason": "unverified_observations"
+        },
+        {
+          "month_key": "2026-11",
+          "sync_kind": "day",
+          "target_date": "2026-11-01",
+          "status": "partial",
+          "started_at": "2026-11-01 11:16:01.654+00",
+          "finished_at": "2026-11-01 11:16:27.587525+00",
+          "reason": "unverified_observations"
+        },
+        {
+          "month_key": "2026-11",
+          "sync_kind": "day",
+          "target_date": "2026-11-01",
+          "status": "partial",
+          "started_at": "2026-11-01 11:16:01.654+00",
+          "finished_at": "2026-11-01 11:16:27.305059+00",
+          "reason": "unverified_observations"
+        },
+        {
+          "month_key": "2026-11",
+          "sync_kind": "day",
+          "target_date": "2026-11-01",
+          "status": "partial",
+          "started_at": "2026-11-01 11:16:01.654+00",
+          "finished_at": "2026-11-01 11:16:27.030791+00",
+          "reason": "unverified_observations"
+        },
+        {
+          "month_key": "2026-10",
+          "sync_kind": "day",
+          "target_date": "2026-10-31",
+          "status": "failed",
+          "started_at": "2026-11-01 11:15:36.701129+00",
+          "finished_at": "2026-11-01 11:15:50.059209+00",
+          "reason": "source_incomplete"
+        },
+        {
+          "month_key": "2026-11",
+          "sync_kind": "day",
+          "target_date": "2026-11-01",
+          "status": "failed",
+          "started_at": "2026-11-01 11:15:36.665673+00",
+          "finished_at": "2026-11-01 11:15:49.047966+00",
+          "reason": "source_incomplete"
+        },
+        {
+          "month_key": "2026-10",
+          "sync_kind": "day",
+          "target_date": "2026-10-31",
+          "status": "failed",
+          "started_at": "2026-11-01 11:15:16.724701+00",
+          "finished_at": "2026-11-01 11:15:30.164498+00",
+          "reason": "source_incomplete"
+        },
+        {
+          "month_key": "2026-10",
+          "sync_kind": "day",
+          "target_date": "2026-10-30",
+          "status": "failed",
+          "started_at": "2026-11-01 11:15:13.74348+00",
+          "finished_at": "2026-11-01 11:15:26.502614+00",
+          "reason": "source_incomplete"
+        },
+        {
+          "month_key": "2026-11",
+          "sync_kind": "day",
+          "target_date": "2026-11-01",
+          "status": "failed",
+          "started_at": "2026-11-01 11:15:13.600478+00",
+          "finished_at": "2026-11-01 11:15:26.041713+00",
+          "reason": "source_incomplete"
+        },
+        {
+          "month_key": "2026-10",
+          "sync_kind": "day",
+          "target_date": "2026-10-30",
+          "status": "failed",
+          "started_at": "2026-11-01 11:14:03.005822+00",
+          "finished_at": "2026-11-01 11:14:15.456885+00",
+          "reason": "source_incomplete"
+        },
+        {
+          "month_key": "2026-11",
+          "sync_kind": "day",
+          "target_date": "2026-11-01",
+          "status": "failed",
+          "started_at": "2026-11-01 11:11:17.651028+00",
+          "finished_at": "2026-11-01 11:11:29.886311+00",
+          "reason": "source_incomplete"
+        },
+        {
+          "month_key": "2026-10",
+          "sync_kind": "day",
+          "target_date": "2026-10-30",
+          "status": "failed",
+          "started_at": "2026-11-01 11:11:05.595914+00",
+          "finished_at": "2026-11-01 11:11:17.953037+00",
+          "reason": "source_incomplete"
+        },
+        {
+          "month_key": "2026-11",
+          "sync_kind": "day",
+          "target_date": "2026-11-01",
+          "status": "failed",
+          "started_at": "2026-11-01 11:10:56.734395+00",
+          "finished_at": "2026-11-01 11:11:08.965193+00",
+          "reason": "source_incomplete"
+        },
+        {
+          "month_key": "2026-10",
+          "sync_kind": "day",
+          "target_date": "2026-10-30",
+          "status": "failed",
+          "started_at": "2026-11-01 11:10:23.431253+00",
+          "finished_at": "2026-11-01 11:10:36.321048+00",
+          "reason": "source_incomplete"
+        },
+        {
+          "month_key": "2026-11",
+          "sync_kind": "day",
+          "target_date": "2026-11-01",
+          "status": "failed",
+          "started_at": "2026-11-01 11:10:23.425441+00",
+          "finished_at": "2026-11-01 11:10:36.145914+00",
+          "reason": "source_incomplete"
+        },
+        {
+          "month_key": "2026-05",
+          "sync_kind": "day",
+          "target_date": "2026-05-31",
+          "status": "partial",
+          "started_at": "2026-11-01 11:10:03.108+00",
+          "finished_at": "2026-11-01 11:10:28.196169+00",
+          "reason": "unverified_observations"
+        },
+        {
+          "month_key": "2026-05",
+          "sync_kind": "day",
+          "target_date": "2026-05-31",
+          "status": "partial",
+          "started_at": "2026-11-01 11:10:03.108+00",
+          "finished_at": "2026-11-01 11:10:27.624432+00",
+          "reason": "unverified_observations"
+        }
+      ],
+      "kitty": [
+        {
+          "month_key": "2026-11-01",
+          "sync_kind": "day",
+          "target_date": "2026-11-01",
+          "status": "failed",
+          "started_at": "2026-11-01 11:18:43.62041+00",
+          "finished_at": "2026-11-01 11:18:43.62041+00",
+          "reason": "source_incomplete"
+        },
+        {
+          "month_key": "2026-05-31",
+          "sync_kind": "day",
+          "target_date": "2026-05-31",
+          "status": "partial",
+          "started_at": "2026-11-01 11:18:41.84148+00",
+          "finished_at": "2026-11-01 11:18:41.84148+00",
+          "reason": "unverified_observations"
+        },
+        {
+          "month_key": "2026-05-31",
+          "sync_kind": "day",
+          "target_date": "2026-05-31",
+          "status": "partial",
+          "started_at": "2026-11-01 11:18:41.611116+00",
+          "finished_at": "2026-11-01 11:18:41.611116+00",
+          "reason": "unverified_observations"
+        },
+        {
+          "month_key": "2026-05-31",
+          "sync_kind": "day",
+          "target_date": "2026-05-31",
+          "status": "partial",
+          "started_at": "2026-11-01 11:18:41.438895+00",
+          "finished_at": "2026-11-01 11:18:41.438895+00",
+          "reason": "unverified_observations"
+        },
+        {
+          "month_key": "2026-10",
+          "sync_kind": "month",
+          "target_date": null,
+          "status": "failed",
+          "started_at": "2026-11-01 11:18:32.651334+00",
+          "finished_at": "2026-11-01 11:18:32.651334+00",
+          "reason": "source_incomplete"
+        },
+        {
+          "month_key": "2026-11-01#cycle",
+          "sync_kind": "cycle",
+          "target_date": "2026-11-01",
+          "status": "failed",
+          "started_at": "2026-11-01 11:17:30.802311+00",
+          "finished_at": "2026-11-01 11:17:30.802311+00",
+          "reason": "sync_failed"
+        },
+        {
+          "month_key": "2026-10-31",
+          "sync_kind": "day",
+          "target_date": "2026-10-31",
+          "status": "failed",
+          "started_at": "2026-11-01 11:17:30.759646+00",
+          "finished_at": "2026-11-01 11:17:30.759646+00",
+          "reason": "source_incomplete"
+        },
+        {
+          "month_key": "2026-11-01",
+          "sync_kind": "day",
+          "target_date": "2026-11-01",
+          "status": "failed",
+          "started_at": "2026-11-01 11:17:19.565452+00",
+          "finished_at": "2026-11-01 11:17:19.565452+00",
+          "reason": "source_incomplete"
+        },
+        {
+          "month_key": "2026-10",
+          "sync_kind": "month",
+          "target_date": null,
+          "status": "failed",
+          "started_at": "2026-11-01 11:17:08.330404+00",
+          "finished_at": "2026-11-01 11:17:08.330404+00",
+          "reason": "source_incomplete"
+        },
+        {
+          "month_key": "2026-11-01",
+          "sync_kind": "day",
+          "target_date": "2026-11-01",
+          "status": "partial",
+          "started_at": "2026-11-01 11:14:24.525909+00",
+          "finished_at": "2026-11-01 11:14:24.525909+00",
+          "reason": "unverified_observations"
+        },
+        {
+          "month_key": "2026-11-01",
+          "sync_kind": "day",
+          "target_date": "2026-11-01",
+          "status": "partial",
+          "started_at": "2026-11-01 11:14:24.434525+00",
+          "finished_at": "2026-11-01 11:14:24.434525+00",
+          "reason": "unverified_observations"
+        },
+        {
+          "month_key": "2026-11-01",
+          "sync_kind": "day",
+          "target_date": "2026-11-01",
+          "status": "partial",
+          "started_at": "2026-11-01 11:14:24.343778+00",
+          "finished_at": "2026-11-01 11:14:24.343778+00",
+          "reason": "unverified_observations"
+        },
+        {
+          "month_key": "2026-11-01",
+          "sync_kind": "day",
+          "target_date": "2026-11-01",
+          "status": "partial",
+          "started_at": "2026-11-01 11:14:24.261994+00",
+          "finished_at": "2026-11-01 11:14:24.261994+00",
+          "reason": "unverified_observations"
+        },
+        {
+          "month_key": "2026-11-01",
+          "sync_kind": "day",
+          "target_date": "2026-11-01",
+          "status": "partial",
+          "started_at": "2026-11-01 11:14:24.176838+00",
+          "finished_at": "2026-11-01 11:14:24.176838+00",
+          "reason": "unverified_observations"
+        },
+        {
+          "month_key": "2026-11-01",
+          "sync_kind": "day",
+          "target_date": "2026-11-01",
+          "status": "partial",
+          "started_at": "2026-11-01 11:14:24.092745+00",
+          "finished_at": "2026-11-01 11:14:24.092745+00",
+          "reason": "unverified_observations"
+        },
+        {
+          "month_key": "2026-11-01",
+          "sync_kind": "day",
+          "target_date": "2026-11-01",
+          "status": "partial",
+          "started_at": "2026-11-01 11:14:23.962553+00",
+          "finished_at": "2026-11-01 11:14:23.962553+00",
+          "reason": "unverified_observations"
+        },
+        {
+          "month_key": "2026-11-01#cycle",
+          "sync_kind": "cycle",
+          "target_date": "2026-11-01",
+          "status": "failed",
+          "started_at": "2026-11-01 11:10:34.144231+00",
+          "finished_at": "2026-11-01 11:10:34.144231+00",
+          "reason": "sync_failed"
+        },
+        {
+          "month_key": "2026-10-31",
+          "sync_kind": "day",
+          "target_date": "2026-10-31",
+          "status": "failed",
+          "started_at": "2026-11-01 11:10:34.099494+00",
+          "finished_at": "2026-11-01 11:10:34.099494+00",
+          "reason": "source_incomplete"
+        },
+        {
+          "month_key": "2026-11-01",
+          "sync_kind": "day",
+          "target_date": "2026-11-01",
+          "status": "failed",
+          "started_at": "2026-11-01 11:10:23.136746+00",
+          "finished_at": "2026-11-01 11:10:23.136746+00",
+          "reason": "source_incomplete"
+        },
+        {
+          "month_key": "2026-10",
+          "sync_kind": "month",
+          "target_date": null,
+          "status": "failed",
+          "started_at": "2026-11-01 11:10:12.020802+00",
+          "finished_at": "2026-11-01 11:10:12.020802+00",
+          "reason": "source_incomplete"
+        }
+      ]
+    },
+    "control": {
+      "configured": true,
+      "rows": [
+        {
+          "pipeline": "kitty",
+          "mode": "observed",
+          "status": "observed_partial",
+          "jobs": 36,
+          "oldest_window": "2026-05-31",
+          "oldest_due": "2026-11-01T11:19:24.079Z",
+          "expired_leases": 0
+        },
+        {
+          "pipeline": "kitty",
+          "mode": "observed",
+          "status": "pending",
+          "jobs": 3568,
+          "oldest_window": "2023-06-01",
+          "oldest_due": "2026-11-01T08:24:38.849Z",
+          "expired_leases": 0
+        },
+        {
+          "pipeline": "kitty",
+          "mode": "observed",
+          "status": "source_blocked",
+          "jobs": 14,
+          "oldest_window": "2026-05-31",
+          "oldest_due": "2026-11-01T11:19:24.089Z",
+          "expired_leases": 0
+        },
+        {
+          "pipeline": "kitty",
+          "mode": "shadow",
+          "status": "pending",
+          "jobs": 212,
+          "oldest_window": "2023-06-01",
+          "oldest_due": "2026-11-01T08:24:38.932Z",
+          "expired_leases": 0
+        },
+        {
+          "pipeline": "sales",
+          "mode": "observed",
+          "status": "observed_partial",
+          "jobs": 31,
+          "oldest_window": "2026-05-31",
+          "oldest_due": "2026-11-01T11:21:27.032Z",
+          "expired_leases": 0
+        },
+        {
+          "pipeline": "sales",
+          "mode": "observed",
+          "status": "pending",
+          "jobs": 3568,
+          "oldest_window": "2023-06-01",
+          "oldest_due": "2026-11-01T08:24:38.773Z",
+          "expired_leases": 0
+        },
+        {
+          "pipeline": "sales",
+          "mode": "observed",
+          "status": "source_blocked",
+          "jobs": 19,
+          "oldest_window": "2026-05-31",
+          "oldest_due": "2026-11-01T11:21:26.746Z",
+          "expired_leases": 0
+        }
+      ],
+      "discoveryCoverage": [
+        {
+          "pipeline": "kitty",
+          "expected_branches": 9,
+          "discovered_branches": 9,
+          "never_discovered_branches": 0,
+          "issue_branches": 0,
+          "oldest_discovery_at": "2026-11-01T11:18:18.283Z",
+          "latest_discovery_at": "2026-11-01T11:18:18.829Z"
+        },
+        {
+          "pipeline": "sales",
+          "expected_branches": 9,
+          "discovered_branches": 9,
+          "never_discovered_branches": 0,
+          "issue_branches": 0,
+          "oldest_discovery_at": "2026-11-01T11:18:18.282Z",
+          "latest_discovery_at": "2026-11-01T11:18:18.828Z"
+        }
+      ],
+      "discoveryIssues": [],
+      "discoveryIssueLimit": 100,
+      "queueIssues": [
+        {
+          "job_id": "5836",
+          "pipeline": "kitty",
+          "mode": "observed",
+          "branch_id": 512,
+          "branch_code": "MC3",
+          "from_date": "2026-11-01",
+          "to_date": "2026-11-01",
+          "status": "source_blocked",
+          "error_code": "OBSERVATION_BRANCH_UNAVAILABLE",
+          "attempt_count": "6",
+          "next_attempt_at": "2026-11-01T11:19:24.089Z",
+          "is_due": false,
+          "updated_at": "2026-11-01T11:14:24.089Z"
+        },
+        {
+          "job_id": "5829",
+          "pipeline": "kitty",
+          "mode": "observed",
+          "branch_id": 27,
+          "branch_code": "DLK",
+          "from_date": "2026-11-01",
+          "to_date": "2026-11-01",
+          "status": "source_blocked",
+          "error_code": "OBSERVATION_BRANCH_UNAVAILABLE",
+          "attempt_count": "6",
+          "next_attempt_at": "2026-11-01T11:19:24.430Z",
+          "is_due": false,
+          "updated_at": "2026-11-01T11:14:24.430Z"
+        },
+        {
+          "job_id": "5827",
+          "pipeline": "sales",
+          "mode": "observed",
+          "branch_id": 512,
+          "branch_code": "MC3",
+          "from_date": "2026-11-01",
+          "to_date": "2026-11-01",
+          "status": "source_blocked",
+          "error_code": "OBSERVATION_BRANCH_UNAVAILABLE",
+          "attempt_count": "7",
+          "next_attempt_at": "2026-11-01T11:21:26.746Z",
+          "is_due": false,
+          "updated_at": "2026-11-01T11:16:26.746Z"
+        },
+        {
+          "job_id": "5819",
+          "pipeline": "sales",
+          "mode": "observed",
+          "branch_id": 27,
+          "branch_code": "DLK",
+          "from_date": "2026-11-01",
+          "to_date": "2026-11-01",
+          "status": "source_blocked",
+          "error_code": "OBSERVATION_BRANCH_UNAVAILABLE",
+          "attempt_count": "7",
+          "next_attempt_at": "2026-11-01T11:21:26.752Z",
+          "is_due": false,
+          "updated_at": "2026-11-01T11:16:26.752Z"
+        },
+        {
+          "job_id": "5820",
+          "pipeline": "sales",
+          "mode": "observed",
+          "branch_id": 28,
+          "branch_code": "PRA",
+          "from_date": "2026-11-01",
+          "to_date": "2026-11-01",
+          "status": "observed_partial",
+          "error_code": "SALES_OBSERVED_OWNER_REVIEW_REQUIRED",
+          "attempt_count": "7",
+          "next_attempt_at": "2026-11-01T11:21:27.846Z",
+          "is_due": false,
+          "updated_at": "2026-11-01T11:16:27.846Z"
+        },
+        {
+          "job_id": "163",
+          "pipeline": "sales",
+          "mode": "observed",
+          "branch_id": 27,
+          "branch_code": "DLK",
+          "from_date": "2026-10-31",
+          "to_date": "2026-10-31",
+          "status": "source_blocked",
+          "error_code": "OBSERVATION_BRANCH_UNAVAILABLE",
+          "attempt_count": "1",
+          "next_attempt_at": "2026-11-01T15:21:03.463Z",
+          "is_due": false,
+          "updated_at": "2026-11-01T09:21:03.463Z"
+        },
+        {
+          "job_id": "194",
+          "pipeline": "kitty",
+          "mode": "observed",
+          "branch_id": 27,
+          "branch_code": "DLK",
+          "from_date": "2026-10-31",
+          "to_date": "2026-10-31",
+          "status": "source_blocked",
+          "error_code": "OBSERVATION_BRANCH_UNAVAILABLE",
+          "attempt_count": "1",
+          "next_attempt_at": "2026-11-01T15:21:41.113Z",
+          "is_due": false,
+          "updated_at": "2026-11-01T09:21:41.113Z"
+        },
+        {
+          "job_id": "590",
+          "pipeline": "kitty",
+          "mode": "observed",
+          "branch_id": 512,
+          "branch_code": "MC3",
+          "from_date": "2026-10-31",
+          "to_date": "2026-10-31",
+          "status": "source_blocked",
+          "error_code": "OBSERVATION_BRANCH_UNAVAILABLE",
+          "attempt_count": "1",
+          "next_attempt_at": "2026-11-01T15:21:41.482Z",
+          "is_due": false,
+          "updated_at": "2026-11-01T09:21:41.482Z"
+        },
+        {
+          "job_id": "752",
+          "pipeline": "sales",
+          "mode": "observed",
+          "branch_id": 27,
+          "branch_code": "DLK",
+          "from_date": "2026-09-30",
+          "to_date": "2026-09-30",
+          "status": "source_blocked",
+          "error_code": "OBSERVATION_BRANCH_UNAVAILABLE",
+          "attempt_count": "1",
+          "next_attempt_at": "2026-11-01T15:32:25.495Z",
+          "is_due": false,
+          "updated_at": "2026-11-01T09:32:25.495Z"
+        },
+        {
+          "job_id": "880",
+          "pipeline": "sales",
+          "mode": "observed",
+          "branch_id": 29,
+          "branch_code": "DRG",
+          "from_date": "2026-09-30",
+          "to_date": "2026-09-30",
+          "status": "source_blocked",
+          "error_code": "SALES_OBSERVATION_CONFLICT",
+          "attempt_count": "1",
+          "next_attempt_at": "2026-11-01T15:32:25.865Z",
+          "is_due": false,
+          "updated_at": "2026-11-01T09:32:25.865Z"
+        },
+        {
+          "job_id": "944",
+          "pipeline": "sales",
+          "mode": "observed",
+          "branch_id": 142,
+          "branch_code": "JMI",
+          "from_date": "2026-09-30",
+          "to_date": "2026-09-30",
+          "status": "source_blocked",
+          "error_code": "SALES_OBSERVATION_CONFLICT",
+          "attempt_count": "1",
+          "next_attempt_at": "2026-11-01T15:32:26.057Z",
+          "is_due": false,
+          "updated_at": "2026-11-01T09:32:26.057Z"
+        },
+        {
+          "job_id": "1072",
+          "pipeline": "sales",
+          "mode": "observed",
+          "branch_id": 475,
+          "branch_code": "GBA",
+          "from_date": "2026-09-30",
+          "to_date": "2026-09-30",
+          "status": "source_blocked",
+          "error_code": "SALES_OBSERVATION_CONFLICT",
+          "attempt_count": "1",
+          "next_attempt_at": "2026-11-01T15:32:26.617Z",
+          "is_due": false,
+          "updated_at": "2026-11-01T09:32:26.617Z"
+        },
+        {
+          "job_id": "1136",
+          "pipeline": "sales",
+          "mode": "observed",
+          "branch_id": 512,
+          "branch_code": "MC3",
+          "from_date": "2026-09-30",
+          "to_date": "2026-09-30",
+          "status": "source_blocked",
+          "error_code": "OBSERVATION_BRANCH_UNAVAILABLE",
+          "attempt_count": "1",
+          "next_attempt_at": "2026-11-01T15:32:26.625Z",
+          "is_due": false,
+          "updated_at": "2026-11-01T09:32:26.625Z"
+        },
+        {
+          "job_id": "782",
+          "pipeline": "kitty",
+          "mode": "observed",
+          "branch_id": 27,
+          "branch_code": "DLK",
+          "from_date": "2026-09-30",
+          "to_date": "2026-09-30",
+          "status": "source_blocked",
+          "error_code": "OBSERVATION_BRANCH_UNAVAILABLE",
+          "attempt_count": "1",
+          "next_attempt_at": "2026-11-01T15:42:23.785Z",
+          "is_due": false,
+          "updated_at": "2026-11-01T09:42:23.785Z"
+        },
+        {
+          "job_id": "974",
+          "pipeline": "kitty",
+          "mode": "observed",
+          "branch_id": 142,
+          "branch_code": "JMI",
+          "from_date": "2026-09-30",
+          "to_date": "2026-09-30",
+          "status": "source_blocked",
+          "error_code": "OBSERVATION_BRANCH_UNAVAILABLE",
+          "attempt_count": "1",
+          "next_attempt_at": "2026-11-01T15:42:24.602Z",
+          "is_due": false,
+          "updated_at": "2026-11-01T09:42:24.602Z"
+        },
+        {
+          "job_id": "1102",
+          "pipeline": "kitty",
+          "mode": "observed",
+          "branch_id": 475,
+          "branch_code": "GBA",
+          "from_date": "2026-09-30",
+          "to_date": "2026-09-30",
+          "status": "source_blocked",
+          "error_code": "OBSERVATION_BRANCH_UNAVAILABLE",
+          "attempt_count": "1",
+          "next_attempt_at": "2026-11-01T15:42:24.608Z",
+          "is_due": false,
+          "updated_at": "2026-11-01T09:42:24.608Z"
+        },
+        {
+          "job_id": "1166",
+          "pipeline": "kitty",
+          "mode": "observed",
+          "branch_id": 512,
+          "branch_code": "MC3",
+          "from_date": "2026-09-30",
+          "to_date": "2026-09-30",
+          "status": "source_blocked",
+          "error_code": "OBSERVATION_BRANCH_UNAVAILABLE",
+          "attempt_count": "1",
+          "next_attempt_at": "2026-11-01T15:42:24.613Z",
+          "is_due": false,
+          "updated_at": "2026-11-01T09:42:24.613Z"
+        },
+        {
+          "job_id": "1267",
+          "pipeline": "sales",
+          "mode": "observed",
+          "branch_id": 26,
+          "branch_code": "MMK",
+          "from_date": "2026-08-31",
+          "to_date": "2026-08-31",
+          "status": "source_blocked",
+          "error_code": "SALES_OBSERVATION_CONFLICT",
+          "attempt_count": "1",
+          "next_attempt_at": "2026-11-01T16:02:26.287Z",
+          "is_due": false,
+          "updated_at": "2026-11-01T10:02:26.287Z"
+        },
+        {
+          "job_id": "1333",
+          "pipeline": "sales",
+          "mode": "observed",
+          "branch_id": 27,
+          "branch_code": "DLK",
+          "from_date": "2026-08-31",
+          "to_date": "2026-08-31",
+          "status": "source_blocked",
+          "error_code": "OBSERVATION_BRANCH_UNAVAILABLE",
+          "attempt_count": "1",
+          "next_attempt_at": "2026-11-01T16:02:26.291Z",
+          "is_due": false,
+          "updated_at": "2026-11-01T10:02:26.291Z"
+        },
+        {
+          "job_id": "1364",
+          "pipeline": "kitty",
+          "mode": "observed",
+          "branch_id": 27,
+          "branch_code": "DLK",
+          "from_date": "2026-08-31",
+          "to_date": "2026-08-31",
+          "status": "source_blocked",
+          "error_code": "OBSERVATION_BRANCH_UNAVAILABLE",
+          "attempt_count": "1",
+          "next_attempt_at": "2026-11-01T16:12:24.781Z",
+          "is_due": false,
+          "updated_at": "2026-11-01T10:12:24.781Z"
+        },
+        {
+          "job_id": "1700",
+          "pipeline": "sales",
+          "mode": "observed",
+          "branch_id": 26,
+          "branch_code": "MMK",
+          "from_date": "2026-07-31",
+          "to_date": "2026-07-31",
+          "status": "source_blocked",
+          "error_code": "SALES_OBSERVATION_CONFLICT",
+          "attempt_count": "1",
+          "next_attempt_at": "2026-11-01T16:32:25.002Z",
+          "is_due": false,
+          "updated_at": "2026-11-01T10:32:25.002Z"
+        },
+        {
+          "job_id": "1766",
+          "pipeline": "sales",
+          "mode": "observed",
+          "branch_id": 27,
+          "branch_code": "DLK",
+          "from_date": "2026-07-31",
+          "to_date": "2026-07-31",
+          "status": "source_blocked",
+          "error_code": "OBSERVATION_BRANCH_UNAVAILABLE",
+          "attempt_count": "1",
+          "next_attempt_at": "2026-11-01T16:32:25.008Z",
+          "is_due": false,
+          "updated_at": "2026-11-01T10:32:25.008Z"
+        },
+        {
+          "job_id": "1832",
+          "pipeline": "sales",
+          "mode": "observed",
+          "branch_id": 28,
+          "branch_code": "PRA",
+          "from_date": "2026-07-31",
+          "to_date": "2026-07-31",
+          "status": "source_blocked",
+          "error_code": "SALES_OBSERVATION_CONFLICT",
+          "attempt_count": "1",
+          "next_attempt_at": "2026-11-01T16:32:25.196Z",
+          "is_due": false,
+          "updated_at": "2026-11-01T10:32:25.196Z"
+        },
+        {
+          "job_id": "1946",
+          "pipeline": "sales",
+          "mode": "observed",
+          "branch_id": 142,
+          "branch_code": "JMI",
+          "from_date": "2026-07-31",
+          "to_date": "2026-07-31",
+          "status": "source_blocked",
+          "error_code": "SALES_OBSERVATION_CONFLICT",
+          "attempt_count": "1",
+          "next_attempt_at": "2026-11-01T16:32:25.524Z",
+          "is_due": false,
+          "updated_at": "2026-11-01T10:32:25.524Z"
+        },
+        {
+          "job_id": "1797",
+          "pipeline": "kitty",
+          "mode": "observed",
+          "branch_id": 27,
+          "branch_code": "DLK",
+          "from_date": "2026-07-31",
+          "to_date": "2026-07-31",
+          "status": "source_blocked",
+          "error_code": "OBSERVATION_BRANCH_UNAVAILABLE",
+          "attempt_count": "1",
+          "next_attempt_at": "2026-11-01T16:36:24.871Z",
+          "is_due": false,
+          "updated_at": "2026-11-01T10:36:24.871Z"
+        },
+        {
+          "job_id": "1992",
+          "pipeline": "sales",
+          "mode": "observed",
+          "branch_id": 25,
+          "branch_code": "CHK",
+          "from_date": "2026-06-30",
+          "to_date": "2026-06-30",
+          "status": "source_blocked",
+          "error_code": "SALES_OBSERVATION_CONFLICT",
+          "attempt_count": "1",
+          "next_attempt_at": "2026-11-01T16:46:27.338Z",
+          "is_due": false,
+          "updated_at": "2026-11-01T10:46:27.338Z"
+        },
+        {
+          "job_id": "2114",
+          "pipeline": "sales",
+          "mode": "observed",
+          "branch_id": 27,
+          "branch_code": "DLK",
+          "from_date": "2026-06-30",
+          "to_date": "2026-06-30",
+          "status": "source_blocked",
+          "error_code": "OBSERVATION_BRANCH_UNAVAILABLE",
+          "attempt_count": "1",
+          "next_attempt_at": "2026-11-01T16:46:27.612Z",
+          "is_due": false,
+          "updated_at": "2026-11-01T10:46:27.612Z"
+        },
+        {
+          "job_id": "2236",
+          "pipeline": "sales",
+          "mode": "observed",
+          "branch_id": 29,
+          "branch_code": "DRG",
+          "from_date": "2026-06-30",
+          "to_date": "2026-06-30",
+          "status": "source_blocked",
+          "error_code": "SALES_OBSERVATION_CONFLICT",
+          "attempt_count": "1",
+          "next_attempt_at": "2026-11-01T16:46:28.141Z",
+          "is_due": false,
+          "updated_at": "2026-11-01T10:46:28.141Z"
+        },
+        {
+          "job_id": "2083",
+          "pipeline": "kitty",
+          "mode": "observed",
+          "branch_id": 26,
+          "branch_code": "MMK",
+          "from_date": "2026-06-30",
+          "to_date": "2026-06-30",
+          "status": "source_blocked",
+          "error_code": "KITTY_OBSERVED_IDENTITY_AMBIGUOUS",
+          "attempt_count": "1",
+          "next_attempt_at": "2026-11-01T16:56:25.166Z",
+          "is_due": false,
+          "updated_at": "2026-11-01T10:56:25.166Z"
+        },
+        {
+          "job_id": "2144",
+          "pipeline": "kitty",
+          "mode": "observed",
+          "branch_id": 27,
+          "branch_code": "DLK",
+          "from_date": "2026-06-30",
+          "to_date": "2026-06-30",
+          "status": "source_blocked",
+          "error_code": "OBSERVATION_BRANCH_UNAVAILABLE",
+          "attempt_count": "1",
+          "next_attempt_at": "2026-11-01T16:56:25.173Z",
+          "is_due": false,
+          "updated_at": "2026-11-01T10:56:25.173Z"
+        },
+        {
+          "job_id": "2424",
+          "pipeline": "sales",
+          "mode": "observed",
+          "branch_id": 27,
+          "branch_code": "DLK",
+          "from_date": "2026-05-31",
+          "to_date": "2026-05-31",
+          "status": "source_blocked",
+          "error_code": "OBSERVATION_BRANCH_UNAVAILABLE",
+          "attempt_count": "1",
+          "next_attempt_at": "2026-11-01T17:10:27.006Z",
+          "is_due": false,
+          "updated_at": "2026-11-01T11:10:27.006Z"
+        },
+        {
+          "job_id": "2487",
+          "pipeline": "sales",
+          "mode": "observed",
+          "branch_id": 28,
+          "branch_code": "PRA",
+          "from_date": "2026-05-31",
+          "to_date": "2026-05-31",
+          "status": "source_blocked",
+          "error_code": "SALES_OBSERVATION_CONFLICT",
+          "attempt_count": "1",
+          "next_attempt_at": "2026-11-01T17:10:27.909Z",
+          "is_due": false,
+          "updated_at": "2026-11-01T11:10:27.909Z"
+        },
+        {
+          "job_id": "2455",
+          "pipeline": "kitty",
+          "mode": "observed",
+          "branch_id": 27,
+          "branch_code": "DLK",
+          "from_date": "2026-05-31",
+          "to_date": "2026-05-31",
+          "status": "source_blocked",
+          "error_code": "OBSERVATION_BRANCH_UNAVAILABLE",
+          "attempt_count": "1",
+          "next_attempt_at": "2026-11-01T17:18:41.746Z",
+          "is_due": false,
+          "updated_at": "2026-11-01T11:18:41.746Z"
+        },
+        {
+          "job_id": "2518",
+          "pipeline": "kitty",
+          "mode": "observed",
+          "branch_id": 28,
+          "branch_code": "PRA",
+          "from_date": "2026-05-31",
+          "to_date": "2026-05-31",
+          "status": "source_blocked",
+          "error_code": "KITTY_OBSERVED_IDENTITY_AMBIGUOUS",
+          "attempt_count": "1",
+          "next_attempt_at": "2026-11-01T17:18:41.837Z",
+          "is_due": false,
+          "updated_at": "2026-11-01T11:18:41.837Z"
+        }
+      ],
+      "queueIssueCount": 34,
+      "queueDueIssueCount": 0,
+      "queueIssueLimit": 100,
+      "branchIssueCounts": [
+        {
+          "branch_id": 25,
+          "count": 1
+        },
+        {
+          "branch_id": 26,
+          "count": 3
+        },
+        {
+          "branch_id": 27,
+          "count": 14
+        },
+        {
+          "branch_id": 28,
+          "count": 4
+        },
+        {
+          "branch_id": 29,
+          "count": 2
+        },
+        {
+          "branch_id": 142,
+          "count": 3
+        },
+        {
+          "branch_id": 475,
+          "count": 2
+        },
+        {
+          "branch_id": 512,
+          "count": 5
+        }
+      ],
+      "sourceStatus": []
+    },
+    "alerts": {
+      "configured": true,
+      "enabled": true,
+      "channel": "webhook",
+      "deliverySemantics": "at-least-once",
+      "schedulerEnabled": true,
+      "deliveryStatus": {
+        "state": "ready",
+        "pending": 8,
+        "failed": 0,
+        "delivered": 10,
+        "lastDeliveredAt": "2026-11-01T11:18:17.027Z",
+        "oldestPendingAt": "2026-11-01T11:18:17.027Z"
+      }
+    },
+    "sourceAdapter": {
+      "state": "legacy_observed_only",
+      "livePublicationEnabled": false,
+      "verifiedPublicationEnabled": false,
+      "authoritativeConfigured": false,
+      "observedRecoveryEnabled": true,
+      "recoveryScope": "current_and_closed_daily_windows"
+    },
+    "verificationState": "unverified",
+    "actionRequired": "Source completeness and correction/deletion reconciliation still require an authoritative source interface."
+  },
+  "alertFollowup": {
+    "at": "2026-11-01T11:20:07.745Z",
+    "state": "ready",
+    "pending": 0,
+    "failed": 0,
+    "delivered": 18,
+    "lastDeliveredAt": "2026-11-01T11:19:00.043Z",
+    "oldestPendingAt": null
+  }
+}

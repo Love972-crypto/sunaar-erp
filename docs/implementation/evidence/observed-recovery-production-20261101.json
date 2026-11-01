@@ -1,0 +1,556 @@
+{
+  "verifiedAt": "2026-11-01T09:22:44.433Z",
+  "deployedFiles": [
+    {
+      "sha256": "c55aa62925a50ce9326ed876b0285ec9ce75b58ce30a9b3033afad1a1f5c88ef",
+      "path": "backend/server.js"
+    },
+    {
+      "sha256": "cea0b5b0f6ecc1bd6dcb89fe59d3e89691034c4c40f44d380a55e91671c54c33",
+      "path": "backend/db/migrate.js"
+    },
+    {
+      "sha256": "95a64445bfb011e91db3d0b286ad64d4016623685d28e4ae76d261656fbfb2ad",
+      "path": "backend/db/migrations/2026_11_01_report_sync_control.sql"
+    },
+    {
+      "sha256": "7110d3c104acab3379467a4d7f374cfa66ac6eb213adb5d2f125cce8154ac920",
+      "path": "backend/db/migrations/2026_11_01_report_sync_observed.sql"
+    },
+    {
+      "sha256": "fd66784420d209b5c5d9756d08897519642fb35a77069083d88f7ff2a999f8cc",
+      "path": "backend/src/services/reportSyncJobs.service.js"
+    },
+    {
+      "sha256": "6fe465b1c1f0de5f3a76da91d09dbde43041f66a261b5562f51b4b49f3b28bbc",
+      "path": "backend/src/services/salesStorage.service.js"
+    },
+    {
+      "sha256": "925e76c0d121c6422d223f4160af200446e3e89c033cbbc2b95043f758434a2a",
+      "path": "backend/src/services/salesHealing.service.js"
+    },
+    {
+      "sha256": "473cef3c2380143e78fcfa7ba99f79dd03bb63e1c367e3b9042024552d6911c8",
+      "path": "backend/src/services/kittyStorage.service.js"
+    },
+    {
+      "sha256": "80b695250c6881522345f8cf9e02bee9dc11b04277f2ac18a721bc6ec972d122",
+      "path": "backend/src/services/kitty.service.js"
+    },
+    {
+      "sha256": "58c0ef4e8a38fa6f2d8396c881f6172dd7ed0639df7d81f8e664041c6899c00c",
+      "path": "backend/src/services/observedReportRecovery.service.js"
+    },
+    {
+      "sha256": "4750d7e6a26d0ef6189b2f0ddb6c02ce298da64ee3b21bc6277aac026e736b26",
+      "path": "backend/src/cron/observedReportRecovery.js"
+    },
+    {
+      "sha256": "4d66d16634632155bb0ace10d4b909edad1425df2d0f0605130881a4768df8d0",
+      "path": "backend/src/controllers/reportSyncHealth.controller.js"
+    }
+  ],
+  "syntaxCheckedJsFiles": 10,
+  "apps": [
+    {
+      "name": "sunaar-erp-api",
+      "pid": 190226,
+      "status": "online",
+      "restarts": 9
+    },
+    {
+      "name": "sunaar-api",
+      "pid": 135576,
+      "status": "online",
+      "restarts": 8269
+    },
+    {
+      "name": "anvatrix-backend",
+      "pid": 1160,
+      "status": "online",
+      "restarts": 0
+    }
+  ],
+  "automaticRecoveryEnabled": true,
+  "sourceAdapter": {
+    "state": "legacy_observed_only",
+    "livePublicationEnabled": false,
+    "verifiedPublicationEnabled": false,
+    "observedRecoveryEnabled": true,
+    "recoveryScope": "closed_daily_windows"
+  },
+  "roster": {
+    "activeBranches": 10,
+    "sellingShowrooms": 9,
+    "tradingShowrooms": 9,
+    "notTradingShowrooms": 0,
+    "notOpenShowrooms": 0,
+    "nonSellingBranches": 1
+  },
+  "coverage": {
+    "sales": {
+      "observedShowrooms": 9,
+      "noDataShowrooms": 0,
+      "notConfiguredShowrooms": 0,
+      "eligibleBranchDays": 279,
+      "observedBranchDays": 253,
+      "noDataBranchDays": 26,
+      "pendingCells": 21,
+      "stuckCells": 6
+    },
+    "kitty": {
+      "observedShowrooms": 8,
+      "noDataShowrooms": 1,
+      "notConfiguredShowrooms": 0,
+      "eligibleBranchDays": 279,
+      "observedBranchDays": 240,
+      "noDataBranchDays": 39,
+      "pendingCells": 6,
+      "stuckCells": 0
+    }
+  },
+  "control": {
+    "rows": [
+      {
+        "pipeline": "kitty",
+        "mode": "observed",
+        "status": "observed_partial",
+        "jobs": 7,
+        "oldest_window": "2026-10-31",
+        "oldest_due": "2026-11-01T15:21:41.027Z",
+        "expired_leases": 0
+      },
+      {
+        "pipeline": "kitty",
+        "mode": "observed",
+        "status": "pending",
+        "jobs": 741,
+        "oldest_window": "2026-08-01",
+        "oldest_due": "2026-11-01T08:24:38.849Z",
+        "expired_leases": 0
+      },
+      {
+        "pipeline": "kitty",
+        "mode": "observed",
+        "status": "source_blocked",
+        "jobs": 2,
+        "oldest_window": "2026-10-31",
+        "oldest_due": "2026-11-01T15:21:41.113Z",
+        "expired_leases": 0
+      },
+      {
+        "pipeline": "kitty",
+        "mode": "shadow",
+        "status": "pending",
+        "jobs": 1434,
+        "oldest_window": "2025-09-01",
+        "oldest_due": "2026-11-01T08:24:38.932Z",
+        "expired_leases": 0
+      },
+      {
+        "pipeline": "sales",
+        "mode": "observed",
+        "status": "observed_partial",
+        "jobs": 8,
+        "oldest_window": "2026-10-31",
+        "oldest_due": "2026-11-01T15:21:03.174Z",
+        "expired_leases": 0
+      },
+      {
+        "pipeline": "sales",
+        "mode": "observed",
+        "status": "pending",
+        "jobs": 741,
+        "oldest_window": "2026-08-01",
+        "oldest_due": "2026-11-01T08:24:38.773Z",
+        "expired_leases": 0
+      },
+      {
+        "pipeline": "sales",
+        "mode": "observed",
+        "status": "source_blocked",
+        "jobs": 1,
+        "oldest_window": "2026-10-31",
+        "oldest_due": "2026-11-01T15:21:03.463Z",
+        "expired_leases": 0
+      },
+      {
+        "pipeline": "sales",
+        "mode": "shadow",
+        "status": "pending",
+        "jobs": 1274,
+        "oldest_window": "2025-09-01",
+        "oldest_due": "2026-11-01T08:35:04.307Z",
+        "expired_leases": 0
+      }
+    ],
+    "discoveryCoverage": [
+      {
+        "pipeline": "kitty",
+        "expected_branches": 9,
+        "discovered_branches": 9,
+        "never_discovered_branches": 0,
+        "issue_branches": 0,
+        "oldest_discovery_at": "2026-11-01T09:22:18.854Z",
+        "latest_discovery_at": "2026-11-01T09:22:19.485Z"
+      },
+      {
+        "pipeline": "sales",
+        "expected_branches": 9,
+        "discovered_branches": 9,
+        "never_discovered_branches": 0,
+        "issue_branches": 0,
+        "oldest_discovery_at": "2026-11-01T09:22:18.854Z",
+        "latest_discovery_at": "2026-11-01T09:22:19.485Z"
+      }
+    ],
+    "discoveryIssues": [],
+    "discoveryIssueLimit": 100,
+    "queueIssues": [
+      {
+        "job_id": "163",
+        "pipeline": "sales",
+        "branch_id": 27,
+        "branch_code": "DLK",
+        "from_date": "2026-10-31",
+        "to_date": "2026-10-31",
+        "status": "source_blocked",
+        "error_code": "OBSERVATION_BRANCH_UNAVAILABLE",
+        "attempt_count": "1",
+        "next_attempt_at": "2026-11-01T15:21:03.463Z",
+        "is_due": false,
+        "updated_at": "2026-11-01T09:21:03.463Z"
+      },
+      {
+        "job_id": "194",
+        "pipeline": "kitty",
+        "branch_id": 27,
+        "branch_code": "DLK",
+        "from_date": "2026-10-31",
+        "to_date": "2026-10-31",
+        "status": "source_blocked",
+        "error_code": "OBSERVATION_BRANCH_UNAVAILABLE",
+        "attempt_count": "1",
+        "next_attempt_at": "2026-11-01T15:21:41.113Z",
+        "is_due": false,
+        "updated_at": "2026-11-01T09:21:41.113Z"
+      },
+      {
+        "job_id": "590",
+        "pipeline": "kitty",
+        "branch_id": 512,
+        "branch_code": "MC3",
+        "from_date": "2026-10-31",
+        "to_date": "2026-10-31",
+        "status": "source_blocked",
+        "error_code": "OBSERVATION_BRANCH_UNAVAILABLE",
+        "attempt_count": "1",
+        "next_attempt_at": "2026-11-01T15:21:41.482Z",
+        "is_due": false,
+        "updated_at": "2026-11-01T09:21:41.482Z"
+      }
+    ],
+    "queueIssueCount": 3,
+    "queueDueIssueCount": 0,
+    "queueIssueLimit": 100
+  },
+  "checkpoints": {
+    "streams": 238,
+    "verified_checkpoints": 0
+  },
+  "observations": [
+    {
+      "pipeline": "kitty",
+      "code": "CHK",
+      "date": "2026-10-31",
+      "status": "observed_partial",
+      "last_error_code": null,
+      "next_attempt_at": "2026-11-01T15:21:41.027Z",
+      "inserted_rows": "0",
+      "observed_rows": "12",
+      "source_warnings": [
+        "SOURCE_REPORT_INCOMPLETE"
+      ]
+    },
+    {
+      "pipeline": "kitty",
+      "code": "DLK",
+      "date": "2026-10-31",
+      "status": "source_blocked",
+      "last_error_code": "OBSERVATION_BRANCH_UNAVAILABLE",
+      "next_attempt_at": "2026-11-01T15:21:41.113Z",
+      "inserted_rows": null,
+      "observed_rows": null,
+      "source_warnings": null
+    },
+    {
+      "pipeline": "kitty",
+      "code": "DRG",
+      "date": "2026-10-31",
+      "status": "observed_partial",
+      "last_error_code": null,
+      "next_attempt_at": "2026-11-01T15:21:41.266Z",
+      "inserted_rows": "0",
+      "observed_rows": "4",
+      "source_warnings": [
+        "SOURCE_REPORT_INCOMPLETE"
+      ]
+    },
+    {
+      "pipeline": "kitty",
+      "code": "GBA",
+      "date": "2026-10-31",
+      "status": "observed_partial",
+      "last_error_code": null,
+      "next_attempt_at": "2026-11-01T15:21:41.476Z",
+      "inserted_rows": "0",
+      "observed_rows": "1",
+      "source_warnings": [
+        "SOURCE_REPORT_INCOMPLETE"
+      ]
+    },
+    {
+      "pipeline": "kitty",
+      "code": "JMI",
+      "date": "2026-10-31",
+      "status": "observed_partial",
+      "last_error_code": null,
+      "next_attempt_at": "2026-11-01T15:21:41.329Z",
+      "inserted_rows": "0",
+      "observed_rows": "6",
+      "source_warnings": [
+        "SOURCE_REPORT_INCOMPLETE"
+      ]
+    },
+    {
+      "pipeline": "kitty",
+      "code": "MC3",
+      "date": "2026-10-31",
+      "status": "source_blocked",
+      "last_error_code": "OBSERVATION_BRANCH_UNAVAILABLE",
+      "next_attempt_at": "2026-11-01T15:21:41.482Z",
+      "inserted_rows": null,
+      "observed_rows": null,
+      "source_warnings": null
+    },
+    {
+      "pipeline": "kitty",
+      "code": "MMK",
+      "date": "2026-10-31",
+      "status": "observed_partial",
+      "last_error_code": null,
+      "next_attempt_at": "2026-11-01T15:21:41.105Z",
+      "inserted_rows": "0",
+      "observed_rows": "9",
+      "source_warnings": [
+        "SOURCE_REPORT_INCOMPLETE"
+      ]
+    },
+    {
+      "pipeline": "kitty",
+      "code": "N18",
+      "date": "2026-10-31",
+      "status": "observed_partial",
+      "last_error_code": null,
+      "next_attempt_at": "2026-11-01T15:21:41.405Z",
+      "inserted_rows": "0",
+      "observed_rows": "1",
+      "source_warnings": [
+        "SOURCE_REPORT_INCOMPLETE"
+      ]
+    },
+    {
+      "pipeline": "kitty",
+      "code": "PRA",
+      "date": "2026-10-31",
+      "status": "observed_partial",
+      "last_error_code": null,
+      "next_attempt_at": "2026-11-01T15:21:41.196Z",
+      "inserted_rows": "0",
+      "observed_rows": "6",
+      "source_warnings": [
+        "SOURCE_REPORT_INCOMPLETE"
+      ]
+    },
+    {
+      "pipeline": "sales",
+      "code": "CHK",
+      "date": "2026-10-31",
+      "status": "observed_partial",
+      "last_error_code": null,
+      "next_attempt_at": "2026-11-01T15:21:03.174Z",
+      "inserted_rows": "0",
+      "observed_rows": "116",
+      "source_warnings": [
+        "SOURCE_REPORT_INCOMPLETE"
+      ]
+    },
+    {
+      "pipeline": "sales",
+      "code": "DLK",
+      "date": "2026-10-31",
+      "status": "source_blocked",
+      "last_error_code": "OBSERVATION_BRANCH_UNAVAILABLE",
+      "next_attempt_at": "2026-11-01T15:21:03.463Z",
+      "inserted_rows": null,
+      "observed_rows": null,
+      "source_warnings": null
+    },
+    {
+      "pipeline": "sales",
+      "code": "DRG",
+      "date": "2026-10-31",
+      "status": "observed_partial",
+      "last_error_code": null,
+      "next_attempt_at": "2026-11-01T15:21:04.058Z",
+      "inserted_rows": "0",
+      "observed_rows": "52",
+      "source_warnings": [
+        "SOURCE_REPORT_INCOMPLETE"
+      ]
+    },
+    {
+      "pipeline": "sales",
+      "code": "GBA",
+      "date": "2026-10-31",
+      "status": "observed_partial",
+      "last_error_code": null,
+      "next_attempt_at": "2026-11-01T15:21:04.798Z",
+      "inserted_rows": "0",
+      "observed_rows": "18",
+      "source_warnings": [
+        "SOURCE_REPORT_INCOMPLETE"
+      ]
+    },
+    {
+      "pipeline": "sales",
+      "code": "JMI",
+      "date": "2026-10-31",
+      "status": "observed_partial",
+      "last_error_code": null,
+      "next_attempt_at": "2026-11-01T15:21:04.302Z",
+      "inserted_rows": "0",
+      "observed_rows": "49",
+      "source_warnings": [
+        "SOURCE_REPORT_INCOMPLETE"
+      ]
+    },
+    {
+      "pipeline": "sales",
+      "code": "MC3",
+      "date": "2026-10-31",
+      "status": "observed_partial",
+      "last_error_code": null,
+      "next_attempt_at": "2026-11-01T15:21:05.022Z",
+      "inserted_rows": "0",
+      "observed_rows": "1",
+      "source_warnings": [
+        "SOURCE_REPORT_INCOMPLETE"
+      ]
+    },
+    {
+      "pipeline": "sales",
+      "code": "MMK",
+      "date": "2026-10-31",
+      "status": "observed_partial",
+      "last_error_code": null,
+      "next_attempt_at": "2026-11-01T15:21:03.452Z",
+      "inserted_rows": "0",
+      "observed_rows": "34",
+      "source_warnings": [
+        "SOURCE_REPORT_INCOMPLETE"
+      ]
+    },
+    {
+      "pipeline": "sales",
+      "code": "N18",
+      "date": "2026-10-31",
+      "status": "observed_partial",
+      "last_error_code": null,
+      "next_attempt_at": "2026-11-01T15:21:04.571Z",
+      "inserted_rows": "0",
+      "observed_rows": "71",
+      "source_warnings": [
+        "SOURCE_REPORT_INCOMPLETE"
+      ]
+    },
+    {
+      "pipeline": "sales",
+      "code": "PRA",
+      "date": "2026-10-31",
+      "status": "observed_partial",
+      "last_error_code": null,
+      "next_attempt_at": "2026-11-01T15:21:03.718Z",
+      "inserted_rows": "0",
+      "observed_rows": "42",
+      "source_warnings": [
+        "SOURCE_REPORT_INCOMPLETE"
+      ]
+    }
+  ],
+  "api": {
+    "/api/health": {
+      "status": 200,
+      "body": {
+        "status": "ok",
+        "service": "Sunaar ERP API"
+      }
+    },
+    "/api/sales/sync-health": {
+      "status": 401
+    },
+    "/api/kitty/sync-health": {
+      "status": 401
+    }
+  },
+  "pilots": {
+    "sales": {
+      "finishedAt": "2026-11-01T09:21:05.027Z",
+      "state": "observed_partial",
+      "mode": "observed",
+      "pipeline": "sales",
+      "date": "2026-10-31",
+      "branches": 9,
+      "insertedRows": 0,
+      "observedBranches": 8,
+      "issues": [
+        {
+          "branchId": 27,
+          "errorCode": "OBSERVATION_BRANCH_UNAVAILABLE"
+        }
+      ],
+      "sourceCalls": 2,
+      "sourceProofAvailable": false
+    },
+    "kitty": {
+      "finishedAt": "2026-11-01T09:21:41.485Z",
+      "state": "observed_partial",
+      "mode": "observed",
+      "pipeline": "kitty",
+      "date": "2026-10-31",
+      "branches": 9,
+      "insertedRows": 0,
+      "observedBranches": 7,
+      "issues": [
+        {
+          "branchId": 27,
+          "errorCode": "OBSERVATION_BRANCH_UNAVAILABLE"
+        },
+        {
+          "branchId": 512,
+          "errorCode": "OBSERVATION_BRANCH_UNAVAILABLE"
+        }
+      ],
+      "sourceCalls": 2,
+      "sourceProofAvailable": false
+    }
+  },
+  "migration": {
+    "file": "2026_11_01_report_sync_observed.sql",
+    "newTables": 0
+  },
+  "backup": {
+    "files": 9,
+    "schemaBytes": 28831
+  }
+}

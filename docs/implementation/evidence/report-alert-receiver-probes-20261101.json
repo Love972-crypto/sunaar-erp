@@ -1,0 +1,20 @@
+{
+  "workflowId": "PwUSq3Y3kQrxBV6u",
+  "syntheticOnly": true,
+  "results": [
+    {
+      "name": "valid",
+      "status": 200,
+      "accepted": true,
+      "eventIdMatches": true,
+      "code": null
+    },
+    {
+      "name": "invalid",
+      "status": 400,
+      "accepted": false,
+      "eventIdMatches": false,
+      "code": "INVALID_ALERT_PAYLOAD"
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "generatedAt": "2026-11-01T09:19:50.451Z",
+  "scope": "actual saved Sales transport compatibility in isolated local PostgreSQL; all transaction rows rolled back",
+  "sourceProofAvailable": false,
+  "transportRows": [
+    397,
+    397
+  ],
+  "sourceWarningCounts": [
+    1,
+    1
+  ],
+  "eligibleBranches": 9,
+  "absentBranches": 1,
+  "stableBranches": 8,
+  "publishedBranches": 8,
+  "observedRows": 383,
+  "insertedRows": 383,
+  "rejections": [],
+  "retainedAfterRollback": {
+    "rows": 0,
+    "snapshots": 0,
+    "logs": 0
+  },
+  "pass": true,
+  "guardAttempts": 0
+}

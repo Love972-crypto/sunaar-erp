@@ -23,6 +23,8 @@ async function withFixture(work) {
     const calls = [];
     pool.query = async (sql, params = []) => {
         calls.push({ sql, params });
+        if(/SELECT id, code, name, active_since/.test(sql))return {rows:[7,8].filter(id=>params[0]==null||params[0].includes(id))
+            .map(id=>({id,code:`TEST${id}`,name:`Test showroom ${id}`,active_since:'1999-01-01'}))};
         if (/SELECT id FROM core.branches/.test(sql)) return { rows: [{ id: 7 }] };
         let rows = FIXTURE;
         const arrays = [...sql.matchAll(/ss\._branch_id = ANY\(\$(\d+)::int\[\]\)/g)];

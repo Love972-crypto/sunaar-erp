@@ -28,7 +28,7 @@ const midnightAlreadySynced = async () => {
     try {
         const { rows } = await pool.query(
             `SELECT 1 FROM kitty.sync_log WHERE status='success'
-              AND sync_kind='month'
+              AND sync_kind='cycle'
               AND source IN ('midnight-cron','midnight-cron-retry')
               AND (started_at AT TIME ZONE $2)::date = $1::date LIMIT 1`, [todayYMD(), TZ]);
         return rows.length > 0;
@@ -69,6 +69,7 @@ const runMidnightWithRetries = async () => {
             const source = attempt === 0 ? 'midnight-cron' : 'midnight-cron-retry';
             const r = await deps.syncActive({ source });
             bustAfterSync();
+            if (r.complete === false) throw new Error('Kitty sync incomplete; failed windows remain queued for retry.');
             console.log(`[kitty-cron] midnight complete — months=${r.months.join(',')} ins=${r.inserted} del=${r.deleted}`);
             attempt = 0;
         } catch (err) {
@@ -86,6 +87,10 @@ const runIntradayOnce = async () => {
     try {
         const r = await deps.syncActive({ source: 'intraday-cron' });
         bustAfterSync();
+        if (r.complete === false) {
+            console.warn(`[kitty-intraday ${stamp()}] partial — failed windows remain in sync history for retry`);
+            return;
+        }
         console.log(`[kitty-intraday ${stamp()}] ok — months=${r.months.join(',')} ins=${r.inserted} del=${r.deleted}`);
     } catch (err) {
         console.warn(`[kitty-intraday ${stamp()}] failed: ${err.message} (next slot retries)`);

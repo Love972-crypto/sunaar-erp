@@ -34,6 +34,7 @@ import { normalizeReportingBranches, reportingSelection as reportingSelectionAll
 import { withReportingSnapshot } from './reportingSnapshot.service.js';
 import { reportingDateRange } from '../utils/reportingDates.js';
 import { dateOnly } from '../utils/dateOnly.js';
+import { loadReportCertifiedCoverage } from './reportCertifiedCoverage.service.js';
 
 const istToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
 const DAY_MS = 86_400_000;
@@ -91,24 +92,33 @@ const storedDay = ({ from, to, today, daysStored }) => {
  *   `to` is clipped to today: no Kitty exists after it. `exact` is true when the
  *   pieces cover exactly the range (through today); otherwise they are the
  *   smallest stored windows that contain it. A month or period window that is
- *   exactly the range stays the answer (one stored figure, nothing summed);
+ *   exactly the range stays the answer for historical ranges;
+ *   today's stored day takes priority even on a month/period's first day,
+ *   when clipping an older aggregate to today would otherwise appear exact.
  *   only when those are wider does a stored day window answer — and only for
  *   a one-day range (through today).
  */
-export const resolveKittyWindow = ({ from, to, today, periodsByMonth = new Map(), periodsAllowed = true, daysStored = new Set() }) => {
-    const covering = coveringWindow({ from, to, today, periodsByMonth, periodsAllowed });
+export const resolveKittyWindow = ({ from, to, today, periodsByMonth = new Map(), periodsAllowed = true, daysStored = new Set(), certifiedDays = new Set(), certifiedPeriodsByMonth = new Map() }) => {
+    const currentDay = from === today || certifiedDays.has(from) ? storedDay({ from, to, today, daysStored }) : null;
+    if (currentDay) return currentDay;
+    const covering = coveringWindow({ from, to, today, periodsByMonth, periodsAllowed, certifiedPeriodsByMonth });
     if (!covering.available || covering.exact) return covering;
     return storedDay({ from, to, today, daysStored }) || covering;
 };
 
 /** The smallest stored month/period window(s) covering a range (see above). */
-const coveringWindow = ({ from, to, today, periodsByMonth, periodsAllowed }) => {
+const coveringWindow = ({ from, to, today, periodsByMonth, periodsAllowed, certifiedPeriodsByMonth = new Map() }) => {
     if (from > today) return { available: false, reason: 'future', pieces: [], from, to, exact: false, soFar: false };
     const pieces = monthsBetween(from, to).map((ym) => {
         const first = `${ym}-01`, last = monthEnd(ym);
         const sub = { from: from > first ? from : first, to: to < last ? to : last };
         if (sub.from > today) return null;                                   // nothing recorded yet
         const candidates = [{ month: ym, kind: 'month', periodNos: [], start: first, end: last }];
+        // A current-config certified period can answer its exact canonical
+        // bounds even when other periods contain no physical rows. No invented
+        // storage/row count is needed to make a certified empty selectable.
+        if (periodsAllowed) for (const period of certifiedPeriodsByMonth.get(ym) || [])
+            candidates.push({ month: ym, kind: 'periods', periodNos: [period.no], start: period.start, end: period.end });
         const periods = periodsAllowed ? usablePeriods(ym, periodsByMonth.get(ym) || []) : [];
         for (let i = 0; i < periods.length; i += 1) {
             for (let j = i; j < periods.length; j += 1) {
@@ -152,7 +162,10 @@ const combine = (selection, pieces, rowsByPiece, measures) => {
         const found = open.map((piece) => rowsByPiece.get(piece)?.get(Number(branch.id)));
         if (found.some((row) => !row)) return { ...base, status: 'no_rows', ...Object.fromEntries(measures.map((m) => [m, null])) };
         const sum = (m) => (found.some((row) => num(row[m]) == null) ? null : found.reduce((total, row) => total + Number(row[m]), 0));
-        return { ...base, status: 'ok', ...Object.fromEntries(measures.map((m) => [m, sum(m)])) };
+        const certified = found.filter(row => row.coverageSource === 'certified_empty');
+        return { ...base, status: 'ok', ...Object.fromEntries(measures.map((m) => [m, sum(m)])),
+            ...(certified.length ? { coverageSource: certified.length === found.length ? 'certified_empty' : 'observed_and_certified_empty',
+                verifiedAsOf: certified.map(row => row.verifiedAsOf).sort()[0] } : {}) };
     });
     const withFigures = stores.filter((store) => store.status === 'ok');
     const eligible = stores.filter((store) => !['not_open', 'registered'].includes(store.status)).length;
@@ -178,6 +191,15 @@ export const kittyForRange = async ({ user, from, to, branchCodes = null, today 
                           AND attname = 'window_kind' AND NOT attisdropped) AS day_windows,
                 to_regclass('collections.daily_performance') IS NOT NULL AS collection`)).rows[0] || {};
         const months = monthsBetween(range.from, range.to).map((ym) => `${ym}-01`);
+        const certificates = await loadReportCertifiedCoverage(client, { pipeline: 'kitty', branchIds: ids,
+            from: range.from, to: range.to, today });
+        const certifiedDays = new Set(certificates.windows.filter(proof => proof.windowKind === 'day' && proof.expectedRowCount === 0).map(proof => proof.fromDate));
+        const certifiedPeriodsByMonth = new Map();
+        for (const proof of certificates.windows.filter(proof => proof.windowKind === 'period' && proof.expectedRowCount === 0)) {
+            const month = proof.fromDate.slice(0, 7), stored = certifiedPeriodsByMonth.get(month) || [];
+            if (!stored.some(period => period.no === proof.periodNo)) stored.push({ no: proof.periodNo, start: proof.canonicalStart, end: proof.toDate });
+            certifiedPeriodsByMonth.set(month, stored);
+        }
 
         /* Kitty: stored period windows (period_no > 0 — day windows are not
            periods) and stored days first, then the pieces' rows. */
@@ -201,6 +223,7 @@ export const kittyForRange = async ({ user, from, to, branchCodes = null, today 
            sync switched off or failing from then on — is not that day's
            figure, so the covering window answers, as for an unrecorded day. */
         const daysStored = new Set();
+        for (const day of certifiedDays) daysStored.add(day);
         const lastDay = range.to < today ? range.to : today;
         if (presence.kitty === true && presence.day_windows === true && range.from === lastDay) {
             const { rows } = await client.query(
@@ -211,7 +234,7 @@ export const kittyForRange = async ({ user, from, to, branchCodes = null, today 
                      OR MIN(synced_at) >= ((period_start + 1)::timestamp AT TIME ZONE 'Asia/Kolkata')`, [range.from, today]);
             for (const row of rows) daysStored.add(row.day);
         }
-        const kittyWindow = resolveKittyWindow({ from: range.from, to: range.to, today, periodsByMonth, daysStored });
+        const kittyWindow = resolveKittyWindow({ from: range.from, to: range.to, today, periodsByMonth, daysStored, certifiedDays, certifiedPeriodsByMonth });
         const kittyRows = new Map();
         const dayPieces = kittyWindow.pieces.filter((piece) => piece.kind === 'day');
         if (presence.kitty === true && dayPieces.length && ids.length) {
@@ -227,6 +250,8 @@ export const kittyForRange = async ({ user, from, to, branchCodes = null, today 
         }
         if (presence.kitty === true && kittyWindow.available && ids.length) {
             for (const piece of kittyWindow.pieces.filter((p) => p.kind !== 'day')) {
+                const selectedBounds = piece.periodNos.map(no => (certifiedPeriodsByMonth.get(piece.month) || []).find(period => period.no === no)
+                    || (periodsByMonth.get(piece.month) || []).find(period => Number(period.no) === no)).filter(Boolean);
                 const { rows } = piece.kind === 'month'
                     ? await client.query(
                         `SELECT _branch_id, ${strict('new_value_total')}::float AS gross_new_value, ${strict('new_acc_total')}::bigint AS new_accounts
@@ -234,10 +259,34 @@ export const kittyForRange = async ({ user, from, to, branchCodes = null, today 
                           GROUP BY _branch_id`, [`${piece.month}-01`, ids])
                     : await client.query(
                         `SELECT _branch_id, ${strict('new_value_total')}::float AS gross_new_value, ${strict('new_acc_total')}::bigint AS new_accounts
-                           FROM kitty.period_performance WHERE period_month = $1::date AND period_no = ANY($3::int[]) AND _branch_id = ANY($2::int[])
-                          GROUP BY _branch_id`, [`${piece.month}-01`, ids, piece.periodNos]);
+                           FROM kitty.period_performance p WHERE period_month = $1::date AND period_no = ANY($3::int[]) AND _branch_id = ANY($2::int[])
+                            AND EXISTS(SELECT 1 FROM jsonb_to_recordset($4::jsonb) AS w(no integer,start date,"end" date)
+                                WHERE w.no=p.period_no AND w.start=p.period_start AND w."end"=p.period_end)
+                          GROUP BY _branch_id`, [`${piece.month}-01`, ids, piece.periodNos, JSON.stringify(selectedBounds.map(({no,start,end})=>({no:Number(no),start,end})))]);
                 kittyRows.set(piece, new Map(rows.map((row) => [Number(row._branch_id), row])));
             }
+        }
+
+        // Physical rows (including unknown numeric values) always win. Only a
+        // fully empty, exact current-config proof supplies an absent figure.
+        for (const piece of kittyWindow.pieces) {
+            const byBranch = kittyRows.get(piece) || new Map();
+            for (const branch of selection.selected) {
+                if (byBranch.has(Number(branch.id))) continue;
+                const through = piece.end < today ? piece.end : today;
+                const evidence = piece.kind === 'periods'
+                    ? piece.periodNos.map(no => {
+                        const proof = certificates.windows.find(proof => proof.branchId === Number(branch.id)
+                            && proof.windowKind === 'period' && proof.periodNo === no && proof.fromDate.slice(0, 7) === piece.month);
+                        return proof ? certificates.exactWindow(branch.id, 'period', proof.fromDate, proof.toDate) : null;
+                    })
+                    : [certificates.exactWindow(branch.id, piece.kind, piece.start, piece.end, { through })];
+                if (evidence.length && evidence.every(Boolean)) byBranch.set(Number(branch.id), {
+                    gross_new_value: 0, new_accounts: 0, coverageSource: 'certified_empty',
+                    verifiedAsOf: evidence.map(item => item.verifiedAsOf).sort()[0],
+                });
+            }
+            kittyRows.set(piece, byBranch);
         }
 
         /* JewelDB collection: whole months only, each the sum of that month's rows. */

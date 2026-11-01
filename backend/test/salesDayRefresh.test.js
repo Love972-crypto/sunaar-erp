@@ -11,6 +11,7 @@
 import test, { mock, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { pool } from '../src/config/db.js';
+import { EventEmitter } from 'node:events';
 
 const deferred = () => {
     let resolve, reject;
@@ -28,7 +29,10 @@ mock.module(new URL('../src/config/mssql.js', import.meta.url).href, { namedExpo
     resetPool: () => {},
     getPool: async () => ({
         request: () => {
-            const request = { input: () => request, execute: () => { const call = deferred(); spCalls.push(call); return call.promise; } };
+            const request = Object.assign(new EventEmitter(), {
+                input: () => request,
+                execute: () => { const call = deferred(); spCalls.push(call); return call.promise; },
+            });
             return request;
         },
     }),
@@ -51,13 +55,15 @@ mock.module(new URL('../src/services/salesStorage.service.js', import.meta.url).
     listSyncLog: async () => [],
 } });
 const { getDay, DAY_REFRESH_WAIT_MS } = await import('../src/controllers/sales.controller.js');
-const { syncDateIfStale, syncRecentWindowIfStale, syncMonth, syncToday, REQUEST_REFRESH_MAX_AGE_SEC } = await import('../src/services/sales.service.js');
+const { syncDateIfStale, syncRecentWindowIfStale, syncMonth, syncToday, syncDate, syncCurrentMonth,
+    syncRecentWindow, backfillRange, REQUEST_REFRESH_MAX_AGE_SEC } = await import('../src/services/sales.service.js');
 
 const LAST_SYNC_AT = '2026-09-14T04:30:00.000Z';
 const log = { finishedSecondsAgo: null, failLastSync: false };
 const freshChecks = [];
 const originalQuery = pool.query, originalConnect = pool.connect;
 pool.query = async (sql, params = []) => {
+    if(sql.includes("to_regclass('integrations.sync_jobs')"))return {rows:[{jobs:false}]};
     if (/FROM sales\.sync_log/.test(sql) && /status = 'success'/.test(sql) && /LIMIT 1/.test(sql)) {
         freshChecks.push({ sql, params });
         const fresh = log.finishedSecondsAgo != null && log.finishedSecondsAgo <= Number(params[1]);
@@ -118,7 +124,7 @@ test('a hanging live sync cannot hold /sales/day beyond the bounded wait', async
     assert.deepEqual(check.params, [today, 300]);
 
     // The sync finishes later; its lock is released for the next stale request.
-    spCalls[0].resolve({ recordset: [] });
+    spCalls[0].resolve({ recordset: [{}] });
     await until(() => writes.length === 1);
     assert.equal(writes[0].source, 'request-refresh');
 }));
@@ -158,7 +164,7 @@ test('a date whose last sync finished within five minutes is not re-pulled; an o
     log.finishedSecondsAgo = 301;
     const stale = syncDateIfStale(today, { source: 'request-refresh' });
     await until(() => spCalls.length === before + 1);
-    spCalls.at(-1).resolve({ recordset: [] });
+    spCalls.at(-1).resolve({ recordset: [{}] });
     assert.equal((await stale).success, true);
 
     // maxAgeSec 0 still forces a re-pull (manual refresh semantics), even one second after a sync.
@@ -166,7 +172,7 @@ test('a date whose last sync finished within five minutes is not re-pulled; an o
     const forced = syncDateIfStale(today, { source: 'manual', maxAgeSec: 0 });
     await until(() => spCalls.length === before + 2);
     assert.deepEqual(freshChecks.at(-1).params, [today, 0]);
-    spCalls.at(-1).resolve({ recordset: [] });
+    spCalls.at(-1).resolve({ recordset: [{}] });
     assert.equal((await forced).success, true);
 }));
 
@@ -175,7 +181,7 @@ test('a quick sync is reported as refreshed; a past date never syncs; a failed l
     const before = spCalls.length;
     const pending = callDay({ date: today });
     await until(() => spCalls.length === before + 1);
-    spCalls.at(-1).resolve({ recordset: [] });
+    spCalls.at(-1).resolve({ recordset: [{}] });
     assert.deepEqual((await pending).body.freshness, { refreshed: true, lastSyncAt: LAST_SYNC_AT });
 
     const past = await callDay({ date: '2020-01-01' });
@@ -218,7 +224,7 @@ test('a day sync opens its sync_log row before the SP call and hands the id to r
     const todayOpened = openedLogs.at(-1);
     assert.equal(todayOpened.spCallsAtOpen, spBefore + 1, 'syncToday opens its row before the SP too');
     assert.deepEqual(todayOpened.args, { monthKey: today.slice(0, 7), targetDate: today, kind: 'day', source: 'intraday-cron' });
-    spCalls.at(-1).resolve({ recordset: [] });
+    spCalls.at(-1).resolve({ recordset: [{}] });
     await todayPending;
     assert.equal(writes.at(-1).logId, todayOpened.id);
 }));
@@ -242,7 +248,7 @@ test('an SP rejection closes the pre-opened row through failSalesSyncLog once an
     // The date lock is released: the next stale request pulls again.
     const retry = syncDateIfStale(today, { source: 'manual', maxAgeSec: 0 });
     await until(() => spCalls.length === spBefore + 2);
-    spCalls.at(-1).resolve({ recordset: [] });
+    spCalls.at(-1).resolve({ recordset: [{}] });
     assert.equal((await retry).success, true);
 }));
 
@@ -270,3 +276,16 @@ test('a month sync opens a month row (with its through date) before the SP and p
     await assert.rejects(failing, /Invalid object name/);
     assert.deepEqual(failedLogs.slice(failedBefore).map((entry) => entry.logId), [monthOpened.id]);
 }));
+
+test('authoritative mode skips viewer refresh and rejects every legacy sync before logs/source/database work', async()=>{
+    const before={source:spCalls.length,logs:openedLogs.length,failed:failedLogs.length,checks:freshChecks.length,writes:writes.length,months:monthWrites.length};
+    const previous=process.env.REPORT_VERIFIED_SYNC_ENABLED;process.env.REPORT_VERIFIED_SYNC_ENABLED='1';
+    try {
+        assert.deepEqual(await syncDateIfStale(today),{skipped:'authoritative-mode',date:today});
+        assert.ok((await syncRecentWindowIfStale()).results.every(result=>result.skipped==='authoritative-mode'));
+        for(const work of [()=>syncDate(today),()=>syncToday(),()=>syncMonth('2026-10'),()=>syncCurrentMonth(),
+            ()=>syncRecentWindow(),()=>backfillRange('2026-10','2026-10')])
+            await assert.rejects(work(),{code:'REPORT_LEGACY_PUBLICATION_DISABLED'});
+    } finally {if(previous===undefined)delete process.env.REPORT_VERIFIED_SYNC_ENABLED;else process.env.REPORT_VERIFIED_SYNC_ENABLED=previous;}
+    assert.deepEqual({source:spCalls.length,logs:openedLogs.length,failed:failedLogs.length,checks:freshChecks.length,writes:writes.length,months:monthWrites.length},before);
+});

@@ -49,6 +49,11 @@ import { startCollectionsCron }        from './src/cron/collectionsDaily.js';
 import { startCollectionsHealingCron } from './src/cron/collectionsHealing.js';
 import { startKittyCron }        from './src/cron/kittyDaily.js';
 import { startKittyHealingCron } from './src/cron/kittyHealing.js';
+import { startReportSyncControlCron, stopReportSyncControlCron } from './src/cron/reportSyncControl.js';
+import { startObservedReportRecoveryCron, stopObservedReportRecoveryCron } from './src/cron/observedReportRecovery.js';
+import { startVerifiedReportSyncCron, stopVerifiedReportSyncCron } from './src/cron/verifiedReportSync.js';
+import { startReportSyncAlertsCron, stopReportSyncAlertsCron } from './src/cron/reportSyncAlerts.js';
+import { verifiedReportPublicationEnabled } from './src/utils/reportPublicationMode.js';
 import { startSchemeCallingCron } from './src/cron/schemeCalling.js';
 import { startSchemeCallingHealingCron } from './src/cron/schemeCallingHealing.js';
 import { startAdvanceOrdersCron } from './src/cron/advanceOrdersDaily.js';
@@ -273,6 +278,14 @@ const startBackgroundJobs = async () => {
         return;
     }
 
+    // Discovery owns a short, per-cycle database lock and is safe on every
+    // replica. It must not depend on the legacy startup-only cron leadership.
+    // Shadow control records never run a source query or publish business data.
+    if (!verifiedReportPublicationEnabled()) startReportSyncControlCron();
+    startObservedReportRecoveryCron();
+    startVerifiedReportSyncCron();
+    startReportSyncAlertsCron();
+
     let ownsCronLock = false;
     try {
         ownsCronLock = await acquireCronLeaderLock();
@@ -301,9 +314,9 @@ const startBackgroundJobs = async () => {
        manual step, including one added straight through SQL. */
     if (process.env.DISABLE_BRANCH_RELINK_CRON !== '1') startBranchRelinkCron();
     // Start sales sync: midnight month refresh + 10-minute intraday refresh.
-    startSalesCron();
+    if (!verifiedReportPublicationEnabled()) startSalesCron();
     // Start auto-heal: every 5 min, detect + retry missing per-branch cells.
-    if (process.env.DISABLE_HEAL_CRON !== '1') startSalesHealingCron();
+    if (!verifiedReportPublicationEnabled() && process.env.DISABLE_HEAL_CRON !== '1') startSalesHealingCron();
     // Start payments sync (mirrors sales schedule, offset by 5 min).
     startPaymentsCron();
     // Payments auto-heal — same as sales healing pattern, every 5 min.
@@ -325,8 +338,8 @@ const startBackgroundJobs = async () => {
     if (process.env.DISABLE_COLLECTIONS_HEAL_CRON !== '1') startCollectionsHealingCron();
     // Kitty (RSO-wise New + Pre-matured saving schemes) — current-month re-sync
     // (midnight 00:15 + every 10 min) mirroring sales, feeds the Kitty target head.
-    if (process.env.DISABLE_KITTY_CRON !== '1') startKittyCron();
-    if (process.env.DISABLE_KITTY_HEAL_CRON !== '1') startKittyHealingCron();
+    if (!verifiedReportPublicationEnabled() && process.env.DISABLE_KITTY_CRON !== '1') startKittyCron();
+    if (!verifiedReportPublicationEnabled() && process.env.DISABLE_KITTY_HEAL_CRON !== '1') startKittyHealingCron();
     // Scheme Calling CRM — full active-account source snapshot plus roster-aware healing.
     if (process.env.DISABLE_SCHEME_CALLING_CRON !== '1') startSchemeCallingCron();
     if (process.env.DISABLE_SCHEME_CALLING_HEAL_CRON !== '1') startSchemeCallingHealingCron();
@@ -376,6 +389,10 @@ server.listen(PORT, () => {
 // immediately instead of leaving it in TIME_WAIT, which causes the next
 // boot to fail with EADDRINUSE.
 const shutdown = (signal) => async () => {
+    stopReportSyncControlCron();
+    stopObservedReportRecoveryCron();
+    stopVerifiedReportSyncCron();
+    stopReportSyncAlertsCron();
     console.log(`\n  ⟡ ${signal} received — closing server...`);
     await releaseCronLeaderLock();
     if (devDuplicateKeepAlive) {

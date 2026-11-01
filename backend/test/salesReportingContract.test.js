@@ -277,6 +277,7 @@ async function fixture(run, { data = facts, branches = roster, failOn = null, sy
        forgot weightColumns(), unclassifiedColumns() or bucketColumns() would
        still pass here while production read null (the U154 review). */
     const answer = async (sql, params = [], snapshot = false) => {
+        if(sql.includes("to_regclass('integrations.sync_jobs')"))return {rows:[{jobs:false}]};
         const result = await respond(sql, params, snapshot);
         const unselected = SELECTED_ONLY.filter((alias) => !new RegExp(`\\bAS ${alias}\\b`).test(sql));
         if (!unselected.length || !Array.isArray(result?.rows)) return result;

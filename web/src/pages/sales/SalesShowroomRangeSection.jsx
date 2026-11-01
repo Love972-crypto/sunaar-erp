@@ -10,6 +10,7 @@ import { SalesCategoryGrid, SalesCategoryMixValues } from '../../components/sale
 import { IconDownload } from '../../components/ui/Icons.jsx';
 import { compactRs, fullN, fullRs, formatPct, prettyDate } from '../../utils/numberFormat.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
+import { CERTIFIED_EMPTY_SALES_LABEL } from './salesDashboardModel.js';
 
 const hasNumber = (value) => value != null && Number.isFinite(Number(value));
 const money = (value) => hasNumber(value) ? <span title={fullRs(value)}>{compactRs(value)}</span> : 'No data';
@@ -17,7 +18,7 @@ const count = (value) => hasNumber(value) ? fullN(value) : 'No data';
 const share = (value) => hasNumber(value) ? Number(value) === 0 ? '0.0%' : formatPct(value) : 'Not available';
 const hasCategoryValues = (row) => row.coverage && row.by_category?.length === 4 &&
 row.by_category.every((category) => hasNumber(category.value) && hasNumber(category.pieces));
-const statusFor = (row) => ({ data_present: 'Observed records', missing: 'No sales data available',
+const statusFor = (row) => ({ certified_empty: CERTIFIED_EMPTY_SALES_LABEL, data_present: 'Observed records', missing: 'No sales data available',
   registered: 'Registered · not yet trading', not_open: 'Not open in this range' })[row.coverage_state] || 'No sales data available';
 /** One showroom's New bucket: customers and value, or an honest reason. The
  *  customer counts across showrooms deliberately do NOT add up to the company

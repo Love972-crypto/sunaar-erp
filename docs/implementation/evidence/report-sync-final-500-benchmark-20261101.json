@@ -1,0 +1,13 @@
+{
+  "fixtureShowrooms": 500,
+  "windowsPerShowroom": 2,
+  "windowJobs": 1000,
+  "consumers": 4,
+  "expiredLeasesRecovered": 4,
+  "verifiedWindowJobs": 900,
+  "blockedWindowJobs": 100,
+  "plannedMs": 583,
+  "totalMs": 19995,
+  "claimP95Ms": 90,
+  "scope": "local synthetic control state only; no source/network/production capacity claim"
+}

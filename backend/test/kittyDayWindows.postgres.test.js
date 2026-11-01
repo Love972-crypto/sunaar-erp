@@ -49,6 +49,8 @@ mock.module(new URL('../src/config/mssql.js', import.meta.url).href, { namedExpo
         request: () => {
             const inputs = {};
             const request = {
+                on: () => request,
+                removeListener: () => request,
                 input: (name, _type, value) => { inputs[name] = value; return request; },
                 execute: async () => {
                     const from = inputs.FromDateInpuT, to = inputs.ToDateInput;
@@ -66,7 +68,8 @@ mock.module(new URL('../src/config/mssql.js', import.meta.url).href, { namedExpo
 const disposable = await requireDisposableUrl('KITTY_DAY_WINDOWS_TEST_URL', /^sunaar_kitty_day_test_[a-z0-9_]+$/, { appPool: pool });
 const skip = disposable.skip;
 const { syncDayWindows } = await import('../src/services/kitty.service.js');
-const { getStoredPeriodWindows, prunePeriodsAbove, replacePeriod, dayWindowStorageReady } = await import('../src/services/kittyStorage.service.js');
+const { getStoredPeriodWindows, prunePeriodsAbove, replacePeriod, dayWindowStorageReady,
+    restoreMissingBranchWindows, getDayRepairCandidates, pruneSyncLog, logWindowSyncFailure, getHistoricalPeriodRepair } = await import('../src/services/kittyStorage.service.js');
 const { kittyForRange } = await import('../src/services/kittyWindow.service.js');
 
 /* The incentive engine's private period readers, reached the way
@@ -248,4 +251,107 @@ test('the range read answers a stored day exactly; a missing day keeps the cover
     }
     const mtd = await kittyForRange({ user: admin, from: '2026-09-01', to: TODAY, today: TODAY });
     assert.deepEqual([mtd.kitty.window.pieces.map((p) => p.kind), mtd.kitty.window.exact, store(mtd, 'CHK').gross_new_value], [['month'], true, 3000000]);
+});
+
+const observed = (store, rso, value) => ({ store_code: store, rso_name_raw: rso,
+    new_acc_total: 1, new_value_total: value, pre_acc_total: 0, pre_value_total: 0, schemes: {}, raw_row: {} });
+
+test('observed recovery dry-run is read-only; apply inserts only the selected missing rows and repeat cannot overwrite', { skip }, async () => {
+    const windows = [{ kind: 'day', start: TODAY, end: TODAY, serviceRows: [observed('DLK', 'C-3', 12000), observed('DLK', 'D-4', 9000)] }];
+    const before = (await dayRows(TODAY)).rows;
+    const logsBefore = await count('SELECT COUNT(*) AS n FROM kitty.sync_log');
+    const dry = await restoreMissingBranchWindows('2026-09', 'DLK', windows);
+    assert.deepEqual([dry.apply, dry.inserted, dry.windows[0].missing], [false, 0, 2]);
+    assert.deepEqual((await dayRows(TODAY)).rows, before);
+    assert.equal(await count('SELECT COUNT(*) AS n FROM kitty.sync_log'), logsBefore);
+    const applied = await restoreMissingBranchWindows('2026-09', 'DLK', windows, { apply: true });
+    assert.equal(applied.inserted, 2);
+    const afterRows = (await dayRows(TODAY)).rows;
+    assert.deepEqual(afterRows.filter((row) => row.store_code !== 'DLK'), before, 'every other branch is byte-for-byte unchanged');
+    assert.deepEqual(afterRows.filter((row) => row.store_code === 'DLK').map((row) => [row.rso_name_raw, row.v, row._branch_id]), [['C-3', 12000, 2], ['D-4', 9000, 2]]);
+    assert.equal((await restoreMissingBranchWindows('2026-09', 'DLK', windows, { apply: true })).inserted, 0);
+    windows[0].serviceRows[0].new_value_total = 999999;
+    assert.equal((await restoreMissingBranchWindows('2026-09', 'DLK', windows)).conflicts, 1);
+    await assert.rejects(restoreMissingBranchWindows('2026-09', 'DLK', windows, { apply: true }), { code: 'KITTY_RECOVERY_CONFLICT' });
+    assert.deepEqual((await dayRows(TODAY)).rows, afterRows, 'recovery never updates existing metrics');
+    const logs = (await pool.query(`SELECT status, inserted, deleted, error FROM kitty.sync_log WHERE source='manual-observed-recovery' ORDER BY id`)).rows;
+    assert.deepEqual(logs.map((log) => [log.status, log.inserted, log.deleted]), [['partial', 2, 0], ['partial', 0, 0]]);
+    assert.ok(logs.every((log) => /source incomplete/.test(log.error)));
+    await pool.query(`UPDATE kitty.sync_log SET started_at=NOW()-INTERVAL '8 hours' WHERE target_date=$1::date`, [TODAY]);
+    await pool.query(`UPDATE kitty.sync_log SET started_at=NOW()-INTERVAL '7 hours' WHERE source='manual-observed-recovery'`);
+    assert.ok((await getDayRepairCandidates('2026-09-26', { lookbackDays: 1 })).includes(TODAY), 'partial observations still require a future complete-source retry');
+});
+
+test('observed recovery refuses mixed branches, pre-opening days, non-selling branches and mismatched period bounds', { skip }, async () => {
+    const day = (code, start) => [{ kind: 'day', start, end: start, serviceRows: [observed(code, 'X-99', 1)] }];
+    await assert.rejects(restoreMissingBranchWindows('2026-09', 'DLK', day('CHK', TODAY), { apply: true }), /only to the selected branch/);
+    await assert.rejects(restoreMissingBranchWindows('2026-09', 'N18', day('N18', '2026-09-01'), { apply: true }), /before the showroom opened/);
+    await assert.rejects(restoreMissingBranchWindows('2026-09', 'KHO', day('KHO', TODAY), { apply: true }), /active trading showroom/);
+    await assert.rejects(restoreMissingBranchWindows('2026-09', 'DLK', [{ kind: 'period', no: 1, start: '2026-09-01', end: '2026-09-15',
+        serviceRows: [observed('DLK', 'X-99', 1)] }], { apply: true }), /conflicts with existing/);
+    assert.equal(await count(`SELECT COUNT(*) AS n FROM kitty.period_performance WHERE rso_name_raw = 'X-99'`), 0);
+});
+
+test('branch-aware period coverage ignores not-open/warehouse rows and applies a six-hour retry cooldown', { skip }, async () => {
+    await pool.query(`DELETE FROM kitty.period_performance WHERE period_month='2026-09-01' AND period_no=1 AND _branch_id=2`);
+    let p1 = (await getStoredPeriodWindows('2026-09')).find((window) => window.period_no === 1);
+    assert.deepEqual(p1.missing_branch_ids, [2], 'DLK is missing despite peer rows; N18 had not opened and KHO does not sell');
+    assert.equal(p1.repair_due, true);
+    await logWindowSyncFailure('2026-09#P1', { syncKind: 'period', error: 'fixture failure' });
+    p1 = (await getStoredPeriodWindows('2026-09')).find((window) => window.period_no === 1);
+    assert.equal(p1.repair_due, false);
+});
+
+test('day repair is bounded, excludes pre-opening/warehouse-only gaps and cools failures down; unresolved old failures survive retention', { skip }, async () => {
+    // isolate the scan from earlier range-reader fixtures
+    await pool.query(`DELETE FROM kitty.sync_log; DELETE FROM kitty.period_performance WHERE window_kind='day'`);
+    await pool.query(`INSERT INTO kitty.period_performance(period_month,period_no,period_start,period_end,window_kind,store_code,rso_name_raw,_branch_id,new_value_total,synced_at)
+        SELECT '2026-09-01',-d.day,make_date(2026,9,d.day),make_date(2026,9,d.day),'day',b.code,'TEST-1',b.id,1,'2026-10-01T00:00:00Z'
+          FROM generate_series(1,4) d(day) CROSS JOIN core.branches b WHERE b.id IN (1,6)`);
+    assert.deepEqual(await getDayRepairCandidates('2026-09-06'), ['2026-09-01', '2026-09-02']);
+    await logWindowSyncFailure('2026-09-01', { syncKind: 'day', targetDate: '2026-09-01', error: 'fixture retry' });
+    assert.deepEqual(await getDayRepairCandidates('2026-09-06'), ['2026-09-02', '2026-09-03']);
+    await pool.query(`INSERT INTO kitty.period_performance(period_month,period_no,period_start,period_end,window_kind,store_code,rso_name_raw,_branch_id,new_value_total,synced_at)
+        SELECT '2026-09-01',-d.day,make_date(2026,9,d.day),make_date(2026,9,d.day),'day','DLK','TEST-1',2,1,'2026-10-01T00:00:00Z' FROM generate_series(1,4) d(day)`);
+    assert.deepEqual(await getDayRepairCandidates('2026-09-06'), [], 'only warehouse and not-yet-open N18 lack rows');
+    await pool.query(`INSERT INTO kitty.sync_log(month_key,sync_kind,target_date,status,started_at)
+        VALUES ('2026-01-01','day','2026-01-01','failed',NOW()-INTERVAL '90 days'),
+               ('2026-01-02','day','2026-01-02','success',NOW()-INTERVAL '90 days'),
+               ('2026-01-03','day','2026-01-03','partial',NOW()-INTERVAL '90 days')`);
+    await pruneSyncLog();
+    assert.deepEqual((await pool.query(`SELECT month_key FROM kitty.sync_log WHERE started_at < NOW()-INTERVAL '45 days' ORDER BY month_key`)).rows, [{ month_key: '2026-01-01' }, { month_key: '2026-01-03' }]);
+    assert.deepEqual(await getDayRepairCandidates('2026-09-06'), ['2026-01-01', '2026-01-03'], 'unresolved and partial windows stay discoverable beyond the normal lookback');
+});
+
+test('old unresolved periods remain retryable outside grace, one per tick with cooldown and current settings', { skip }, async () => {
+    await pool.query(`CREATE SCHEMA targets;
+        CREATE TABLE targets.schemes(id int PRIMARY KEY, period_month date);
+        CREATE TABLE targets.incentive_settings(scheme_id int PRIMARY KEY, kitty_periods_count int);
+        INSERT INTO targets.schemes VALUES(1,'2026-04-01'),(2,'2026-05-01'),(3,'2026-07-01'),(4,'2026-09-01');
+        INSERT INTO targets.incentive_settings VALUES(1,1),(2,3),(3,3),(4,3);
+        INSERT INTO kitty.sync_log(month_key,sync_kind,status,started_at) VALUES
+            ('2026-04#P1','period','failed',NOW()-INTERVAL '7 hours'),
+            ('2026-05#P1','period','failed',NOW()-INTERVAL '7 hours'),
+            ('2026-07#P2','period','partial',NOW()-INTERVAL '7 hours'),
+            ('2026-09#P1','period','failed',NOW()-INTERVAL '7 hours')`);
+    assert.deepEqual(await getHistoricalPeriodRepair(['2026-09'], '2026-09-26'),
+        { month: '2026-05', period_no: 1, first_open_date: '2024-01-01' }, 'retired April periods are excluded');
+    await logWindowSyncFailure('2026-05#P1', { syncKind: 'period', error: 'fixture retry' });
+    assert.equal((await getHistoricalPeriodRepair(['2026-09'], '2026-09-26')).month, '2026-07', 'May cools down after the attempt');
+    await pool.query(`INSERT INTO kitty.sync_log(month_key,sync_kind,status) VALUES('2026-07#P2','period','success')`);
+    assert.equal(await getHistoricalPeriodRepair(['2026-09'], '2026-09-26'), null, 'complete windows and active-month work do not join this queue');
+});
+
+test('first-of-month FTD reads the recovered current day even when a clipped stale month appears exact', { skip }, async () => {
+    await pool.query(`INSERT INTO kitty.monthly_performance(period_month,store_code,code,rso_name_raw,rso_key,_branch_id,new_value_total,new_acc_total)
+        VALUES('2026-11-01','CHK','CHK','FTD-91','E:91',1,1000,10)`);
+    await pool.query(`INSERT INTO kitty.period_performance(period_month,period_no,period_start,period_end,window_kind,store_code,code,rso_name_raw,rso_key,_branch_id,new_value_total,new_acc_total)
+        VALUES('2026-11-01',-1,'2026-11-01','2026-11-01','day','CHK','CHK','FTD-91','E:91',1,150,2)`);
+    const ftd = await kittyForRange({ user: admin, from: '2026-11-01', to: '2026-11-01', today: '2026-11-01' });
+    assert.equal(ftd.kitty.window.pieces[0].kind, 'day');
+    assert.equal(ftd.kitty.stores.find(branch => branch.branch_code === 'CHK').gross_new_value, 150);
+    assert.equal(ftd.kitty.stores.find(branch => branch.branch_code === 'CHK').new_accounts, 2);
+    const laterMtd = await kittyForRange({ user: admin, from: '2026-11-01', to: '2026-11-02', today: '2026-11-02' });
+    assert.equal(laterMtd.kitty.window.pieces[0].kind, 'month');
+    assert.equal(laterMtd.kitty.stores.find(branch => branch.branch_code === 'CHK').gross_new_value, 1000, 'longer ranges keep existing month behavior');
 });

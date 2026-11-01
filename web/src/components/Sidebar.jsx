@@ -196,6 +196,8 @@ const NAV = [
               rolesOnly: ['super_admin', 'admin'] },
             { type: 'item', to: '/sales/audit',       label: 'Audit Log',        icon: IconShield,
               rolesOnly: ['super_admin', 'admin'] },
+            { type: 'item', to: '/sales/sync-health', label: 'Report Sync Health', icon: IconShield,
+              rolesOnly: ['super_admin', 'admin'] },
         ],
     },
     {

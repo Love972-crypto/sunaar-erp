@@ -21,6 +21,7 @@ import { toReportCsv, downloadCsv } from '../../utils/csv.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { rsoTrendExportMeta, rsoTrendExportRows, RSO_TREND_COLUMNS } from './rsoDetailModel.js';
 import { salesDetailBackLink, showroomRsoLink, salesDetailCategory } from './salesDetailNavigation.js';
+import { CERTIFIED_EMPTY_SALES_LABEL } from './salesDashboardModel.js';
 
 const known = (value) => value != null && value !== '' && Number.isFinite(Number(value));
 const moneyText = (value) => (known(value) ? formatMoney(value, { compact: true }) : MISSING.noData);
@@ -59,6 +60,7 @@ const BILL_BUCKETS = [
 ];
 const billCategory = (row) => (row.mainCategory ? CAT_LABEL(row.mainCategory) : 'Unclassified');
 const coverageLabel = (data) => ({
+    certified_empty: CERTIFIED_EMPTY_SALES_LABEL,
     registered: 'Registered · trading date not set',
     not_open: 'Not open in this period',
     missing: 'No observed sales',

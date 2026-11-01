@@ -24,6 +24,7 @@ const paginated = (path,{ from, to, cat, page, perPage, q, sortBy, withMix, with
 export const salesApi = {
     /* Admin / sync */
     status:       ()                  => api.get('/sales/status').then(r => r.data),
+    syncHealth:   ({from,to}={})      => api.get(`/sales/sync-health${buildQS({from,to})}`, {timeout:60_000}).then(r=>r.data),
     syncMonth:    (month)             => api.post('/sales/sync-month',   { month }).then(r => r.data),
     syncCurrent:  ()                  => api.post('/sales/sync-current', {}).then(r => r.data),
     backfill:     (body)              => api.post('/sales/backfill', body).then(r => r.data),

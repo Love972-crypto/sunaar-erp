@@ -143,7 +143,7 @@ const AUDITED = {
     'reports.service.js': { roster: 1, historical: 0 },
     'salesAudit.service.js': { roster: 1, historical: 1 },
     'salesHealing.service.js': { roster: 3, historical: 0 },
-    'salesStorage.service.js': { roster: 0, historical: 1 },
+    'salesStorage.service.js': { roster: 1, historical: 1 },
     'schemeCallingHealing.service.js': { roster: 3, historical: 0 },
     'schemeCallingSource.service.js': { roster: 4, historical: 1 },
 };
@@ -209,7 +209,8 @@ const healerDatabase = (healer, cells) => (sql, params) => {
         return result(rosterRowsFor(sql, params).map((row) => cellFor(row)));
     }
     if (new RegExp(`FROM ${queue} q\\b`).test(sql)) {
-        const visible = visibleCells(sql, cells);
+        const visible = visibleCells(sql, cells).map((cell) => /q\.sale_date::text AS sale_date/.test(sql)
+            ? { ...cell, sale_date: cell.sale_date.toISOString().slice(0, 10) } : cell);
         const counted = /COUNT\(\*\)::int AS (n|count)\b/.exec(sql);
         if (!counted) return result(visible);
         const totals = new Map();
