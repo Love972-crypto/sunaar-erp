@@ -18,6 +18,8 @@ import {
 import { EditedBadge, MonthStatus, SummaryStrip, TargetCard, plainNumber, rupees } from './TargetCards.jsx';
 import { TargetMonthFilter } from './TargetMonthFilter.jsx';
 import { EntityHistoryPanel } from '../org/EntityHistoryPanel.jsx';
+import { IncentiveGateSection } from './IncentiveGateSection.jsx';
+import { blankIncentiveGate } from './incentiveGateModel.js';
 
 import { Badge, Button } from '../../anvatrix/Button.jsx';
 import { Banner } from '../../anvatrix/Data.jsx';
@@ -156,8 +158,8 @@ function StaffIncentiveEditor({ month, staffClass, onMonthChange, onClassChange 
     if (!dirty) {if (copy.navigation || !pending.current) action?.();return;}
     if (pending.current) {if (copy.navigation) setHold(LEAVE_WHILE_SAVING);return;}
     setConfirm({
-      title: copy.title || 'Discard unsaved incentive slab changes?',
-      message: copy.message || `Your ${activeLabel} slab changes for ${prettyMonth(month)} have not been saved.`,
+      title: copy.title || 'Discard unsaved incentive changes?',
+      message: copy.message || `Your ${activeLabel} slab and gate changes for ${prettyMonth(month)} have not been saved.`,
       label: copy.label || 'Discard changes', cancelLabel: 'Keep editing', tone: 'danger',
       action: () => {discard();action?.();}
     });
@@ -179,13 +181,17 @@ function StaffIncentiveEditor({ month, staffClass, onMonthChange, onClassChange 
   const setSlab = (head, index, patch) => upd((next) => {next.slabs[head][index] = { ...next.slabs[head][index], ...patch };});
   const addSlab = (head) => upd((next) => {next.slabs[head].push(blankSlab());});
   const rmSlab = (head, index) => {setErrors({});upd((next) => {next.slabs[head].splice(index, 1);});};
+  const setGate = (index, patch) => upd((next) => {next.gates[index] = { ...next.gates[index], ...patch };});
+  const addGate = () => upd((next) => {next.gates.push(blankIncentiveGate());});
+  const rmGate = (index) => {setErrors({});upd((next) => {next.gates.splice(index, 1);});};
   const clearError = (id) => {
     if (!errors[id]) return;
     setErrors((current) => {const next = { ...current };delete next[id];return next;});
   };
   const focusOn = (id) => {
     if (!id) return;
-    const toggle = document.querySelector(`[aria-controls="${SECTION_ID}"]`);
+    const section = id.startsWith('staff-gate-') ? 'tgx-staff-gates' : SECTION_ID;
+    const toggle = document.querySelector(`[aria-controls="${section}"]`);
     if (toggle?.getAttribute('aria-expanded') === 'false') toggle.click();
     focusField.current = id;
   };
@@ -378,7 +384,7 @@ function StaffIncentiveEditor({ month, staffClass, onMonthChange, onClassChange 
     <Surface className={`tgx tgs${editing ? '' : ' tgs-readonly'}`} themeControl={false}>
       <PageHeader
         title="Set Staff Incentive"
-        subtitle="Showroom Manager, Floor Manager and Other Staff — Sale, Diamond, Antique / PJWS and Kitty slabs for the month."
+        subtitle="Showroom Manager, Floor Manager and Other Staff — monthly incentive slabs and gate rules."
         primary={isAdmin && !editing ?
         <Button ref={editRef} variant="primary" disabled={!loaded || busy} onClick={startEditing}>Edit</Button> :
         null}
@@ -438,15 +444,15 @@ function StaffIncentiveEditor({ month, staffClass, onMonthChange, onClassChange 
         }
         {serverChanged &&
         <div className="tgx-feedback" role="alert">
-            <p>Saved {activeLabel} slabs changed while you were editing. Your draft is kept; Save stays off until you load the latest slabs.</p>
+            <p>Saved {activeLabel} incentive rules changed while you were editing. Your draft is kept; Save stays off until you load the latest rules.</p>
             <Button variant="secondary" size="sm" disabled={busy}
-          onClick={() => requestLeave(discard, { title: 'Load the latest incentive slabs?', message: `Your unsaved ${activeLabel} slab changes for ${prettyMonth(month)} will be replaced by the saved slabs.`, label: 'Discard and load latest' })}>
+          onClick={() => requestLeave(discard, { title: 'Load the latest incentive rules?', message: `Your unsaved ${activeLabel} slab and gate changes for ${prettyMonth(month)} will be replaced by the saved rules.`, label: 'Discard and load latest' })}>
               Load latest
             </Button>
           </div>
         }
         {data && cfgQ.backgroundError &&
-        <p className="tgx-status-note" role="status">Refresh failed. The slabs shown are the last loaded copy{editing ? ', and your draft is kept' : ''}.</p>
+        <p className="tgx-status-note" role="status">Refresh failed. The incentive rules shown are the last loaded copy{editing ? ', and your draft is kept' : ''}.</p>
         }
         {sourceLabel && <Banner tone="info" title={sourceLabel} />}
         {isLocked && <Banner tone="info" title="This month is locked" body={isAdmin ? 'You can still amend as an admin (Edit).' : 'Ask an admin to unlock.'} />}
@@ -461,18 +467,22 @@ function StaffIncentiveEditor({ month, staffClass, onMonthChange, onClassChange 
           <>
                 <div className="tgs-grid tgs-grid--wide">{STAFF_HEADS.map(slabCard)}</div>
                 <p className="tgs-note">
-                  “≥ X% → Y” = at or above X%, pay Y (flat ₹, or a % of that head's value). Diamond / Antique threshold = that category as a % of total store sale; Sale / Kitty threshold = achievement % against target. Gate: store total sale &lt; 80% → Diamond &amp; Antique drop one slab. Editable here every month.
+                  “≥ X% → Y” = at or above X%, pay Y (flat ₹, or a % of that head's value). Diamond / Antique threshold = that category as a % of total store sale; Sale / Kitty threshold = achievement % against target. The gate rules below shift the selected slab.
                 </p>
               </>
           }
         </Section>
+        {loaded && <IncentiveGateSection id="tgx-staff-gates" fieldPrefix="staff-gate" cardPrefix="tgs-staff-gate"
+          gates={draft.gates} heads={STAFF_HEADS.map((head) => ({ value: head.slug, label: head.label }))}
+          staff editing={editing} busy={busy} errors={errors} onClearError={clearError}
+          onAdd={addGate} onChange={setGate} onRemove={rmGate} />}
       </div>
 
       {isAdmin && editing &&
       <div className="tgx-savebar">
           <span className="tgx-savebar__state" role="status">
-            {serverChanged ? 'Saved slabs changed · load the latest before saving' :
-          dirty ? `Unsaved ${activeLabel} slab changes` : 'No changes yet'}
+            {serverChanged ? 'Saved rules changed · load the latest before saving' :
+          dirty ? `Unsaved ${activeLabel} incentive changes` : 'No changes yet'}
           </span>
           <Button variant="secondary" size="sm" disabled={busy} onClick={() => requestLeave(discard)}>Cancel</Button>
           <Button variant="primary" size="sm" disabled={busy || serverChanged} loading={operation === 'save'} onClick={onSave}>Save {activeLabel}</Button>

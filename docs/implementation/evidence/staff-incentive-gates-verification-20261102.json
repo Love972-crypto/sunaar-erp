@@ -1,0 +1,51 @@
+{
+  "verifiedOn": "2026-11-02",
+  "scope": "Local isolated fixtures; no production access or business-data writes",
+  "backend": {
+    "distinctTests": 243,
+    "passed": 243,
+    "failed": 0,
+    "skipped": 0,
+    "blockedNetworkAttempts": 0,
+    "projectDotenvReads": 0,
+    "suites": [
+      { "file": "backend/test/staffIncentiveGates.postgres.test.js", "passed": 16 },
+      { "file": "backend/test/staffIncentiveGates.test.js", "passed": 8 },
+      { "file": "backend/test/targetConfigGuards.test.js", "passed": 45 },
+      { "file": "backend/test/targetsAuditTrail.test.js", "passed": 46 },
+      { "file": "backend/test/rsoIncentiveMath.test.js", "passed": 86 },
+      { "file": "backend/test/incentiveWhatIf.test.js", "passed": 29 },
+      { "file": "backend/test/otherStaffRole.test.js", "passed": 13 }
+    ],
+    "fixtureDatabasesDropped": true,
+    "ownedPostgresStopped": true
+  },
+  "frontendModels": {
+    "files": ["web/test/target-editor-model.test.mjs", "web/test/rso-incentive-model.test.mjs"],
+    "passed": 104,
+    "failed": 0,
+    "skipped": 0
+  },
+  "browser": {
+    "fixtureOnly": true,
+    "passedSuites": ["rso-incentive.browser.mjs", "target-editors.browser.mjs", "staff-incentive-gates.browser.mjs"],
+    "failedSuites": 0,
+    "skippedSuites": 0,
+    "dedicatedStaffGateChecks": 16,
+    "viewports": [360, 905, 1240],
+    "themes": ["light", "dark", "ai"],
+    "modes": ["read", "edit"],
+    "pageErrors": 0,
+    "externalRequests": 0,
+    "unexpectedWrites": 0,
+    "accessibilityViolations": 0,
+    "mobileMinimumTouchPixels": 44,
+    "lastMobileGateReachable": true,
+    "fixtureServerStopped": true,
+    "browserClosed": true
+  },
+  "productionBuild": { "passed": true, "fixtureMode": false },
+  "gitDiffCheck": { "passed": true, "excludedPreExistingChange": ".mcp.json" },
+  "publishedAtVerification": false,
+  "productionDeployedAtVerification": false
+}

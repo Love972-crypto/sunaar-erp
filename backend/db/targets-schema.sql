@@ -34,6 +34,9 @@ CREATE TABLE IF NOT EXISTS targets.schemes (
 );
 CREATE INDEX IF NOT EXISTS idx_targets_schemes_month  ON targets.schemes (period_month);
 CREATE INDEX IF NOT EXISTS idx_targets_schemes_status ON targets.schemes (status);
+-- An untouched staff plan retains the legacy two gates; an explicitly saved
+-- empty list remains empty, including when every slab list was cleared.
+ALTER TABLE targets.schemes ADD COLUMN IF NOT EXISTS staff_incentive_gates_configured TEXT[] NOT NULL DEFAULT '{}';
 
 -- ─── 2. Heads (the streams we set targets on) — config ─────────────────
 --   Achievement source + category mapping live here so "antique" (which is

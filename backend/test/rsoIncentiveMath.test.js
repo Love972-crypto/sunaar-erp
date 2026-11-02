@@ -733,7 +733,7 @@ before(async () => {
     assert.equal((await pool.query('SELECT current_database() AS name')).rows[0].name, disposable.database);
     const schema = await fs.readFile(new URL('../db/schema.sql', import.meta.url), 'utf8');
     await pool.query('CREATE SCHEMA IF NOT EXISTS core; CREATE SCHEMA IF NOT EXISTS hr;');
-    for (const name of ['core.branches', 'hr.employees']) {
+    for (const name of ['core.branches', 'hr.employees', 'hr.staff']) {
         const statement = schema.match(new RegExp(`CREATE TABLE IF NOT EXISTS ${name.replace('.', '\\.')} \\([\\s\\S]*?\\n\\);`));
         assert.ok(statement, `Current ${name} definition is required`);
         await pool.query(statement[0]);
@@ -1951,7 +1951,9 @@ test('PG: a month on "Carry to next cycle, cut on last" is stored, read back and
     /* Owner 16-Oct-2026, 09:45 ("jab tak cyce start na ho"): read as on 16 October of that month, its last cycle 21-31 has
        not started. Nothing is carried into it or cut, nothing is dropped yet, and both heads are 1-10 and 11-20 only, 0
        here; from the 21st the month reads as it does now that it is over. The same stored rows either way. */
-    const asOf = async (today) => (await withEngines(() => computeIncentive({ month: CARRY, user: admin, today }))).rows;
+    // Compare the payout itself across dates; running-month what-if advice
+    // exists only on the historical as-of dates and is verified separately.
+    const asOf = async (today) => (await withEngines(() => computeIncentive({ month: CARRY, user: admin, today, whatIf: false }))).rows;
     const on16 = await asOf('2007-10-16');
     for (const [row, [gross, net]] of [[carry, OWNER_CYCLES[2]], [last, OWNER_LAST_NEGATIVE[2]]]) {
         const early = on16.find((r) => r.rso_key === row.rso_key);

@@ -89,7 +89,7 @@ const TIERS = [[90, 90], [100.99, 100], [124.99, 110], [null, 120]];
  *  value IS its score. `fixture.scoring` = 'fail' makes the scorecard read
  *  throw; `fixture.scoringOff` lists showrooms whose scorecard is off. */
 const scripted = async (fixture, fn) => {
-    const query = pool.query, warn = console.warn;
+    const query = pool.query, connect = pool.connect, warn = console.warn;
     const warnings = [];
     const answer = (list = []) => {
         if (list instanceof Error) throw list;
@@ -140,11 +140,12 @@ const scripted = async (fixture, fn) => {
         if (/\) roster/.test(text)) return answer(fixture.roster ?? []);
         return answer();
     };
+    pool.connect = async () => ({ query: (...args) => pool.query(...args), release() {} });
     console.warn = (...args) => { warnings.push(args.map(String).join(' ')); };
     try {
         const payout = await fn();
         return { payout, warnings, whatIfWarnings: warnings.filter((w) => w.startsWith('[what-if]')), by: new Map(payout.rows.map((row) => [row.rso_key, row])) };
-    } finally { pool.query = query; console.warn = warn; }
+    } finally { pool.query = query; pool.connect = connect; console.warn = warn; }
 };
 const ADMIN = Object.freeze({ role: 'admin' });
 const rsoRun = (fixture, { engine = service, user = ADMIN } = {}) => scripted(fixture,

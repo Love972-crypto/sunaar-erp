@@ -44,6 +44,7 @@ import { withReportingSnapshot } from './reportingSnapshot.service.js';
 import { writeEntityChangeTx, requireEntityActor, isEntityAuditUnavailable } from './entityChange.service.js';
 import { appendReportInfoSheet, REPORT_INFO_SHEET } from '../utils/exportMeta.js';
 import { attachRsoWhatIf, attachStaffWhatIf } from './incentiveWhatIf.js';
+import { legacyStaffGates, staffGateKey, staffGateNote, staffHeadPayout } from './incentiveGates.js';
 
 /* ─── role / scope helpers ─────────────────────────────────────────── */
 const ADMIN_ROLES = ['super_admin', 'admin'];
@@ -1181,6 +1182,10 @@ let _incentiveReady = null;
 const ensureIncentive = async () => {
     if (!_incentiveReady) {
         _incentiveReady = pool.query(`
+            /* A saved empty staff gate list must not become the legacy
+               implicit gates again. The month already exists independently
+               of RSO incentive_settings and its Kitty-period fallback. */
+            ALTER TABLE targets.schemes ADD COLUMN IF NOT EXISTS staff_incentive_gates_configured TEXT[] NOT NULL DEFAULT '{}';
             CREATE TABLE IF NOT EXISTS targets.incentive_slabs (
                 id SERIAL PRIMARY KEY,
                 scheme_id INTEGER NOT NULL REFERENCES targets.schemes(id) ON DELETE CASCADE,
@@ -1438,7 +1443,7 @@ const loadIncentiveFor = async (schemeId, db = pool) => {
     const reads = [
         `SELECT head_slug, tier, threshold_pct, rate, rate_type, basis FROM targets.incentive_slabs WHERE scheme_id=$1 AND staff_class='rso' ORDER BY head_slug, tier`,
         `SELECT head_slug, main_category, tag_threshold, bonus_pct, min_tier FROM targets.incentive_tag_bonuses WHERE scheme_id=$1 ORDER BY head_slug`,
-        `SELECT head_slug, gate_metric, gate_category, threshold_pct, slabs_down, direction FROM targets.incentive_gates WHERE scheme_id=$1 ORDER BY head_slug`,
+        `SELECT head_slug, gate_metric, gate_category, threshold_pct, slabs_down, direction FROM targets.incentive_gates WHERE scheme_id=$1 AND staff_class='rso' ORDER BY head_slug, id`,
         `SELECT kitty_basis, kitty_from_instalment, premature_on_net, kitty_negative_deduct_pct, kitty_periods_count, kitty_negative_basis, kitty_bill FROM targets.incentive_settings WHERE scheme_id=$1`,
         `SELECT main_category, tag_id, rate, rate_type FROM targets.incentive_special_tags WHERE scheme_id=$1 ORDER BY main_category, tag_id`,
     ];
@@ -1804,7 +1809,7 @@ const readRsoIncentiveState = async (client, schemeId, periodMonth, { lock = fal
           WHERE scheme_id=$1 ORDER BY id${locking}`, [schemeId]);
     const gates = await client.query(
         `SELECT head_slug, staff_class, gate_metric, gate_category, threshold_pct, slabs_down, direction, note FROM targets.incentive_gates
-          WHERE scheme_id=$1 ORDER BY id${locking}`, [schemeId]);
+          WHERE scheme_id=$1 AND staff_class='rso' ORDER BY id${locking}`, [schemeId]);
     const specialTags = await client.query(
         `SELECT staff_class, main_category, tag_id, rate, rate_type, note FROM targets.incentive_special_tags
           WHERE scheme_id=$1 ORDER BY id${locking}`, [schemeId]);
@@ -1962,7 +1967,7 @@ export const saveIncentiveConfig = async ({ month, payload, user, reason = null,
         const choices = await resolveIncentiveChoices(client, { input, before, month, user });
         await client.query(`DELETE FROM targets.incentive_slabs        WHERE scheme_id=$1 AND staff_class='rso'`, [scheme.id]);
         await client.query(`DELETE FROM targets.incentive_tag_bonuses  WHERE scheme_id=$1`, [scheme.id]);
-        await client.query(`DELETE FROM targets.incentive_gates        WHERE scheme_id=$1`, [scheme.id]);
+        await client.query(`DELETE FROM targets.incentive_gates        WHERE scheme_id=$1 AND staff_class='rso'`, [scheme.id]);
         await client.query(`DELETE FROM targets.incentive_special_tags WHERE scheme_id=$1`, [scheme.id]);
 
         for (const [head, tier, threshold, rate, rateType] of input.slabs) {
@@ -2030,8 +2035,9 @@ export const saveIncentiveConfig = async ({ month, payload, user, reason = null,
      · antique → antique as % of total sale (rate = flat ₹ OR % of antique value)
      · kitty   → kitty achievement %        (rate = flat ₹ OR % of collection)
    Defaults below = owner's spec (2026-06-13), pre-filled so a fresh month
-   opens ready to review + Save. Gate (store sale < 80% → one slab down on
-   diamond & antique) is applied at compute time. See /docs/scoring.md §5b.
+   opens ready to review + Save. Gates are editable independently per class;
+   untouched plans keep sale < 80% → one slab down on diamond & antique.
+   See /docs/scoring.md §5b.
    ─────────────────────────────────────────────────────────────────── */
 export const STAFF_CLASSES = ['store_manager', 'floor_manager', 'other_staff'];
 /* Login roles each staff class pays (store_manager = role 'manager', in its own
@@ -2072,10 +2078,31 @@ const STAFF_INCENTIVE_DEFAULTS = {
 const readStaffSlabRows = async (db, schemeId, staffClass, { lock = false } = {}) => (await db.query(
     `SELECT head_slug, tier, threshold_pct, rate, rate_type FROM targets.incentive_slabs
       WHERE scheme_id=$1 AND staff_class=$2 ORDER BY head_slug, tier${lockClause(lock)}`, [schemeId, staffClass])).rows;
-/** One staff class's incentive config as audited. */
-const staffIncentiveState = (periodMonth, staffClass, rows) => ({ period_month: periodMonth, staff_class: staffClass, slabs: rows });
-const staffSlabVersion = (staffClass, rows) => digestRows(`targets.staff_incentive:${staffClass}`,
-    rows.map((r) => [r.head_slug, cell(r.tier), cell(r.threshold_pct), cell(r.rate), r.rate_type]));
+const readStaffGateRows = async (db, schemeId, staffClass, { lock = false } = {}) => (await db.query(
+    `SELECT head_slug, gate_metric, gate_category, threshold_pct, slabs_down, direction FROM targets.incentive_gates
+      WHERE scheme_id=$1 AND staff_class=$2 ORDER BY id${lockClause(lock)}`, [schemeId, staffClass])).rows;
+const staffGatesConfigured = (scheme, staffClass) => Array.isArray(scheme?.staff_incentive_gates_configured)
+    && scheme.staff_incentive_gates_configured.includes(staffClass);
+const readStaffConfigRows = async (db, scheme, staffClass, { lock = false } = {}) => {
+    let current = scheme;
+    if (lock) current = (await db.query(`SELECT staff_incentive_gates_configured FROM targets.schemes WHERE id=$1 FOR UPDATE`, [scheme.id])).rows[0];
+    const slabs = await readStaffSlabRows(db, scheme.id, staffClass, { lock });
+    const gates = await readStaffGateRows(db, scheme.id, staffClass, { lock });
+    return { slabs, gates, configured: staffGatesConfigured(current, staffClass) };
+};
+const emptyStaffConfigRows = () => ({ slabs: [], gates: [], configured: false });
+const hasStaffConfig = (state) => state.configured || state.slabs.length > 0 || state.gates.length > 0;
+const effectiveStaffGates = (state) => state.configured || state.gates.length > 0 ? state.gates : legacyStaffGates();
+const gateShape = (gate) => ({ head_slug: gate.head_slug, gate_metric: gate.gate_metric, gate_category: gate.gate_category || null,
+    threshold_pct: Number(gate.threshold_pct), slabs_down: Number(gate.slabs_down), direction: gate.direction === 'up' ? 'up' : 'down' });
+/** The same locked rows are used for the version and the audited state. */
+const staffIncentiveState = (periodMonth, staffClass, state) => ({ period_month: periodMonth, staff_class: staffClass,
+    slabs: state.slabs, gates: state.gates, gates_configured: state.configured });
+const staffSlabVersion = (staffClass, state) => digestRows(`targets.staff_incentive:${staffClass}`, [
+    state.slabs.map((r) => [r.head_slug, cell(r.tier), cell(r.threshold_pct), cell(r.rate), r.rate_type]),
+    state.gates.map((r) => [r.head_slug, r.gate_metric, r.gate_category || null, cell(r.threshold_pct), cell(r.slabs_down), r.direction]),
+    state.configured,
+]);
 const groupStaffSlabs = (rows) => {
     const byHead = {};
     for (const s of rows) (byHead[s.head_slug] ||= []).push({ threshold_pct: Number(s.threshold_pct), rate: Number(s.rate), rate_type: s.rate_type });
@@ -2097,7 +2124,37 @@ const validateStaffIncentivePayload = (payload, staffClass) => {
     if (!isPlainObject(payload.slabs) || !STAFF_HEADS.every((head) => Array.isArray(payload.slabs[head]))) throw configNotLoaded();
     const inserts = [], skipped = [];
     for (const head of STAFF_HEADS) collectSlabRows(payload.slabs[head], head, inserts, skipped);
-    return { inserts, skipped };
+    const gates = Object.prototype.hasOwnProperty.call(payload, 'gates') ? validateStaffGateRows(payload.gates) : null;
+    return { inserts, skipped, gates };
+};
+
+const validateStaffGateRows = (rows) => {
+    if (!Array.isArray(rows)) throw configNotLoaded();
+    const gates = [];
+    rows.forEach((gate, index) => {
+        const where = { label: `Gate ${index + 1}`, details: { list: 'gates', row: index + 1 } };
+        const invalid = (field, message) => httpError(400, `${where.label}: ${message}`, { code: 'INVALID_TARGET_INPUT', details: { ...where.details, field } });
+        if (gate == null) throw notAnEntry(where.label, where.details);
+        if (!isPlainObject(gate)) throw notAnEntry(where.label, where.details);
+        const head = textOf(gate.head_slug), metric = textOf(gate.gate_metric);
+        if (!STAFF_HEADS.includes(head)) throw invalid('head_slug', 'choose a staff incentive head.');
+        if (!['store_total_sale', 'store_category_sale', 'kitty_vs_store_kitty', 'collection'].includes(metric))
+            throw invalid('gate_metric', 'choose a supported showroom measure.');
+        const direction = gate.direction;
+        if (!['up', 'down'].includes(direction)) throw invalid('direction', 'choose up or down.');
+        const threshold = numberInput(gate.threshold_pct, { field: 'threshold_pct', fieldLabel: 'threshold', where, limit: LIMITS.threshold });
+        if (threshold === null) throw invalid('threshold_pct', 'enter the threshold.');
+        const count = numberInput(gate.slabs_down, { field: 'slabs_down', fieldLabel: 'slabs moved', where, integer: true, limit: LIMITS.smallint });
+        if (count == null || count < 1) throw invalid('slabs_down', 'slabs moved must be at least 1.');
+        let category = textOf(gate.gate_category) || null;
+        if (metric === 'store_category_sale') {
+            if (category && !['diamond-jewellery', 'pjws', 'diamond', 'antique', 'sale'].includes(category))
+                throw invalid('gate_category', 'choose a category with a showroom target.');
+            if (!category && !['sale', 'diamond', 'antique'].includes(head)) throw invalid('gate_category', 'choose the category whose showroom target is measured.');
+        } else category = null;
+        gates.push({ head_slug: head, gate_metric: metric, gate_category: category, threshold_pct: threshold, slabs_down: count, direction });
+    });
+    return gates;
 };
 
 /** Staff incentive config for a month + class. Fallback: saved → last month →
@@ -2105,24 +2162,29 @@ const validateStaffIncentivePayload = (payload, staffClass) => {
 export const getStaffIncentiveConfig = async ({ month, staffClass }) => {
     if (!STAFF_CLASSES.includes(staffClass)) throw Object.assign(new Error('Invalid staff class.'), { status: 400 });
     await ensureIncentive();
-    const scheme = await getScheme(month);
-    let version = staffSlabVersion(staffClass, []);
-    const shape = (slabs, source) => ({
-        scheme: scheme || null, locked: scheme?.status === 'locked', staff_class: staffClass, source,
-        slabs: STAFF_HEADS.reduce((a, h) => { a[h] = (slabs[h] || []).map((r) => ({ ...r })); return a; }, {}),
-        config_version: version,
+    return withReportingSnapshot(async (client) => {
+        /* Marker, rows and copy-forward source must belong to one committed
+           version; a concurrent save may replace both slabs and gate lists. */
+        const scheme = await getScheme(month, client);
+        let version = staffSlabVersion(staffClass, emptyStaffConfigRows());
+        const shape = (slabs, gates, source) => ({
+            scheme: scheme || null, locked: scheme?.status === 'locked', staff_class: staffClass, source,
+            slabs: STAFF_HEADS.reduce((a, h) => { a[h] = (slabs[h] || []).map((r) => ({ ...r })); return a; }, {}),
+            gates: gates.map(gateShape),
+            config_version: version,
+        });
+        if (scheme) {
+            const state = await readStaffConfigRows(client, scheme, staffClass);
+            version = staffSlabVersion(staffClass, state);
+            if (hasStaffConfig(state)) return shape(groupStaffSlabs(state.slabs), effectiveStaffGates(state), 'saved');
+        }
+        const prev = await getScheme(prevMonthKey(month), client);
+        if (prev) {
+            const state = await readStaffConfigRows(client, prev, staffClass);
+            if (hasStaffConfig(state)) return shape(groupStaffSlabs(state.slabs), effectiveStaffGates(state), 'last_month');
+        }
+        return shape(JSON.parse(JSON.stringify(STAFF_INCENTIVE_DEFAULTS[staffClass])), legacyStaffGates(), 'default');
     });
-    if (scheme) {
-        const rows = await readStaffSlabRows(pool, scheme.id, staffClass);
-        version = staffSlabVersion(staffClass, rows);
-        if (rows.length) return shape(groupStaffSlabs(rows), 'saved');
-    }
-    const prev = await getScheme(prevMonthKey(month));
-    if (prev) {
-        const rows = await readStaffSlabRows(pool, prev.id, staffClass);
-        if (rows.length) return shape(groupStaffSlabs(rows), 'last_month');
-    }
-    return shape(JSON.parse(JSON.stringify(STAFF_INCENTIVE_DEFAULTS[staffClass])), 'default');
 };
 
 /** Replace one class's slab ladders for a month (admin). Creates the scheme if
@@ -2131,7 +2193,7 @@ export const getStaffIncentiveConfig = async ({ month, staffClass }) => {
 export const saveStaffIncentiveConfig = async ({ month, staffClass, payload, user, expectedVersion = null, reason = null, sourceRef = null }) => {
     if (!STAFF_CLASSES.includes(staffClass)) throw Object.assign(new Error('Invalid staff class.'), { status: 400 });
     const periodMonth = normMonth(month).slice(0, 7);
-    const { inserts, skipped } = validateStaffIncentivePayload(payload, staffClass);
+    const { inserts, skipped, gates } = validateStaffIncentivePayload(payload, staffClass);
     const why = optionalChangeReason(reason);
     await ensureIncentive();
     const scheme = await ensureScheme(month, user);
@@ -2143,22 +2205,49 @@ export const saveStaffIncentiveConfig = async ({ month, staffClass, payload, use
         await lockConfig(client, `targets.staff_incentive:${staffClass}`, scheme.id);
         /* The rows this save replaces, locked: the version check and the
            audited before-state read the same rows. */
-        const beforeRows = await readStaffSlabRows(client, scheme.id, staffClass, { lock: true });
+        const beforeRows = await readStaffConfigRows(client, scheme, staffClass, { lock: true });
         if (expectedVersion != null && staffSlabVersion(staffClass, beforeRows) !== expectedVersion) {
             stale = true;
             broken = await rollback(client);   // only reads ran; a failed ROLLBACK just discards the connection
         } else {
+            /* A caller opened before gates were editable must preserve the
+               effective rules it did not send, including a saved empty list. */
+            let savedGates = gates;
+            let configureGates = gates !== null;
+            if (savedGates === null) {
+                let effective = beforeRows;
+                if (!hasStaffConfig(effective)) {
+                    const previous = await getScheme(prevMonthKey(month), client);
+                    if (previous) {
+                        const previousRows = await readStaffConfigRows(client, previous, staffClass, { lock: true });
+                        if (hasStaffConfig(previousRows)) effective = previousRows;
+                    }
+                }
+                configureGates = effective.configured || effective.gates.length > 0;
+                /* A legacy slab-only save must not manufacture a configured
+                   gate list. In particular clearing its last slab keeps the
+                   old previous-month/default fallback. Only an explicit gate
+                   choice (own or inherited) makes an empty plan intentional. */
+                savedGates = configureGates ? effectiveStaffGates(effective).map(gateShape) : [];
+            }
             await client.query(`DELETE FROM targets.incentive_slabs WHERE scheme_id=$1 AND staff_class=$2`, [scheme.id, staffClass]);
+            await client.query(`DELETE FROM targets.incentive_gates WHERE scheme_id=$1 AND staff_class=$2`, [scheme.id, staffClass]);
             for (const [head, tier, threshold, rate, rateType] of inserts) {
                 await client.query(
                     `INSERT INTO targets.incentive_slabs (scheme_id, head_slug, staff_class, tier, threshold_pct, rate, rate_type)
                      VALUES ($1,$2,$3,$4,$5,$6,$7)`,
                     [scheme.id, head, staffClass, tier, threshold, rate, rateType]);
             }
+            for (const gate of savedGates) await client.query(
+                `INSERT INTO targets.incentive_gates (scheme_id, staff_class, head_slug, gate_metric, gate_category, threshold_pct, slabs_down, direction)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+                [scheme.id, staffClass, gate.head_slug, gate.gate_metric, gate.gate_category, gate.threshold_pct, gate.slabs_down, gate.direction]);
+            if (configureGates) await client.query(`UPDATE targets.schemes SET staff_incentive_gates_configured = array_append(staff_incentive_gates_configured, $2::text)
+                WHERE id=$1 AND NOT ($2::text = ANY(staff_incentive_gates_configured))`, [scheme.id, staffClass]);
             await writeTargetsChange(client, {
                 entityType: 'incentive_config', schemeId: scheme.id, user,
                 before: staffIncentiveState(periodMonth, staffClass, beforeRows),
-                after: staffIncentiveState(periodMonth, staffClass, await readStaffSlabRows(client, scheme.id, staffClass)),
+                after: staffIncentiveState(periodMonth, staffClass, await readStaffConfigRows(client, scheme, staffClass, { lock: true })),
                 reason: why, sourceRef,
             });
             await client.query('COMMIT');
@@ -2170,15 +2259,6 @@ export const saveStaffIncentiveConfig = async ({ month, staffClass, payload, use
     return { ...latest, skipped };
 };
 
-/* Pick the highest slab index whose threshold the value meets; -1 if the value
- * is null or below the lowest threshold (→ no incentive). Ladder ascending. */
-const pickStaffIdx = (ladder, val) => {
-    if (val == null) return -1;
-    let i = -1;
-    for (let k = 0; k < ladder.length; k++) if (val >= Number(ladder[k].threshold_pct)) i = k;
-    return i;
-};
-
 /** Store-level incentive payout for a non-RSO staff class (store_manager /
  *  floor_manager / other_staff). Each staff member earns from their SHOWROOM's
  *  performance × the class slab ladders (set on Set Staff Incentive). Heads:
@@ -2186,7 +2266,8 @@ const pickStaffIdx = (ladder, val) => {
  *    · diamond → by diamond-as-%-of-total-sale; flat ₹ OR % of diamond value
  *    · antique → by antique-as-%-of-total-sale; flat ₹ OR % of antique value
  *    · kitty   → by kitty achievement %; flat ₹ OR % of collection
- *  Gate: store total sale < 80% → one slab DOWN on diamond & antique.
+ *  Gates are the month's class-specific rules. An untouched legacy plan
+ *  still uses store total sale < 80% → one slab DOWN on diamond & antique.
  *  Roster: store_manager = hr.employees role 'manager'; floor_manager lives in
  *  hr.employees too since it became a login role (2026-09); other_staff moved
  *  there as a role on 1-Oct-2026. See the roster query below for why it UNIONs both.
@@ -2208,12 +2289,21 @@ export const computeStaffPayout = async ({ month, staffClass, user, today = istT
        incentiveSources() - a failed read refuses the payout (409, source
        named), a table absent by design (42P01) keeps today's 0. */
     const src = incentiveSources();
-    const [storeAct, storeTargets, kitty, kittyNetBranch, maps] = await Promise.all([
+    const needsCollection = cfg.gates.some((gate) => gate.gate_metric === 'collection' && cfg.slabs[gate.head_slug]?.length);
+    const [storeAct, storeTargets, kitty, kittyNetBranch, maps, collectionByBranch] = await Promise.all([
         src.read('store_sale', () => storeAchievement({ month, user }), { empty: new Map() }),
         src.read('store_targets', () => getStoreTargets({ month, user }), { empty: { rows: [] } }),
         src.read('kitty', () => kittyAchievement({ month }).then((k) => k.byBranch), { optional: true, empty: new Map() }),   // GROSS new → slab basis (= dashboard ach%)
         src.read('kitty_net_branch', () => kittyNetByBranch({ month }), { optional: true, empty: new Map() }),               // NET (new − pre-matured) → SM payout base
         liveBranchMaps(),
+        needsCollection ? src.read('showroom_collection', async () => {
+            const result = await pool.query(`SELECT _branch_id bid,
+                (CASE WHEN COUNT(*) FILTER (WHERE collection_value IS NULL) > 0 THEN NULL ELSE SUM(collection_value) END)::float total
+                FROM collections.daily_performance
+                WHERE collection_date >= $1 AND collection_date < ($1::date + INTERVAL '1 month')
+                  AND _branch_id IS NOT NULL GROUP BY _branch_id`, [normMonth(month)]);
+            return new Map(result.rows.map((row) => [Number(row.bid), row.total == null ? null : Number(row.total)]));
+        }, { optional: true, empty: new Map() }) : new Map(),
     ]);
     src.assertAllRead();
 
@@ -2266,16 +2356,14 @@ export const computeStaffPayout = async ({ month, staffClass, user, today = istT
     if (where.length) sql += ` WHERE ${where.join(' AND ')}`;
     const { rows: roster } = await pool.query(sql + ' ORDER BY full_name', params);
 
-    const headPay = (head, thresholdVal, baseValue, gate) => {
-        const ladder = ladders[head]; if (!ladder?.length) return null;
-        const idx = pickStaffIdx(ladder, thresholdVal);
-        if (idx < 0) return { achievement_pct: round1(thresholdVal), slab_pay: 0, slab_down: 0, total: 0 };
-        const eff = gate ? Math.max(0, idx - 1) : idx;
-        const slab = ladder[eff];
-        const rate = Number(slab.rate || 0);
-        const pay = slab.rate_type === 'pct' ? (Number(baseValue) || 0) * rate / 100 : rate;
-        const down = idx - eff;
-        return { achievement_pct: round1(thresholdVal), slab_rate: slab.rate_type === 'pct' ? rate : null, slab_pay: r2(pay), slab_down: down, gates: down ? ['store sale < 80%'] : [], total: r2(pay) };
+    const headPay = (head, thresholdVal, baseValue, measures) => {
+        const paid = staffHeadPayout(ladders[head], thresholdVal, baseValue,
+            cfg.gates.filter((gate) => gate.head_slug === head), (gate) => measures[staffGateKey(gate)] ?? null);
+        if (!paid) return null;
+        if (paid.idx < 0) return { achievement_pct: round1(thresholdVal), slab_pay: 0, slab_down: 0, total: 0 };
+        return { achievement_pct: round1(thresholdVal), slab_rate: paid.rateType === 'pct' ? paid.rate : null,
+            slab_pay: r2(paid.pay), slab_down: paid.down, ...(paid.up ? { slab_up: paid.up } : {}),
+            gates: paid.down || paid.up ? paid.fired.map(staffGateNote) : [], total: r2(paid.pay) };
     };
 
     /* Owner 22-Oct-2026: the what-if's inputs (incentiveWhatIf.js), as in
@@ -2301,7 +2389,15 @@ export const computeStaffPayout = async ({ month, staffClass, user, today = istT
         const diaPct   = sale > 0 ? (diamond / sale) * 100 : 0;
         const antPct   = sale > 0 ? (antique / sale) * 100 : 0;
         const kittyAch = kittyTarget > 0 ? (kittyVal / kittyTarget) * 100 : null;  // slab on GROSS
-        const gate = saleAch != null && saleAch < 80;
+        const collectionVal = collectionByBranch.get(bid) ?? null;
+        const collectionTarget = Number(tg.collection || 0);
+        const measures = {
+            sale: storeAct.has(bid) ? saleAch : null,
+            diamond: storeAct.has(bid) && Number(tg.diamond) > 0 ? diamond / Number(tg.diamond) * 100 : null,
+            antique: storeAct.has(bid) && Number(tg.antique) > 0 ? antique / Number(tg.antique) * 100 : null,
+            kitty: kitty.has(bid) ? kittyAch : null,
+            collection: collectionVal != null && collectionTarget > 0 ? collectionVal / collectionTarget * 100 : null,
+        };
 
         const heads = {};
         let total = 0;
@@ -2309,14 +2405,16 @@ export const computeStaffPayout = async ({ month, staffClass, user, today = istT
         /* OQ-16: no saved showroom target keeps today's math (0); the flag only
            lets the payout label it. */
         const blankTarget = (head) => (Object.prototype.hasOwnProperty.call(tg, head) ? {} : { target_blank: true });
-        add('sale',    headPay('sale',    saleAch, sale,    false), { target: saleTarget, ...blankTarget('sale'), actual: sale });
-        add('diamond', headPay('diamond', diaPct,  diamond, gate),  { actual: diamond });
-        add('antique', headPay('antique', antPct,  antique, gate),  { actual: antique });
+        add('sale',    headPay('sale',    saleAch, sale,    measures), { target: saleTarget, ...blankTarget('sale'), actual: sale });
+        add('diamond', headPay('diamond', diaPct,  diamond, measures),  { actual: diamond });
+        add('antique', headPay('antique', antPct,  antique, measures),  { actual: antique });
         // slab on GROSS ach% (matches dashboard); payout base = NET value (pct heads only — flat ₹ ignores base)
-        add('kitty',   headPay('kitty',   kittyAch, kittyNetVal, false), { target: kittyTarget, ...blankTarget('kitty'), actual: kittyVal, net_value: r2(kittyNetVal) });
+        add('kitty',   headPay('kitty',   kittyAch, kittyNetVal, measures), { target: kittyTarget, ...blankTarget('kitty'), actual: kittyVal, net_value: r2(kittyNetVal) });
 
         captureWhatIf(`${staffClass}:${p.emp_code || p.full_name}`, () => ({   // owner 22-Oct-2026: the what-if's inputs
-            ladders, sale, diamond, antique, saleTarget, kittyTarget, kittyVal, kittyNetVal, showroom: maps.branchById.get(bid)?.code || null }));
+            ladders, gates: cfg.gates, gateMeasures: measures, sale, diamond, antique, saleTarget, kittyTarget, kittyVal, kittyNetVal,
+            diamondTarget: Number(tg.diamond || 0), antiqueTarget: Number(tg.antique || 0), collectionTarget, collectionVal,
+            showroom: maps.branchById.get(bid)?.code || null }));
         return {
             rso_key: `${staffClass}:${p.emp_code || p.full_name}`,
             emp_code: p.emp_code, name: p.full_name,

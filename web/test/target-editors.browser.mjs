@@ -86,6 +86,10 @@ const fresh = () => ({
     untargeted: [{ rso_key: 'E:QA-900', name: 'Synthetic Untargeted', branch_codes: ['QA1'], value: 5000, kitty: 0 }],
     kitty: { default: 6, perScheme: { BDN: 8 }, schemes: ['BDN', 'YGS'] },
     staff: { sale: [{ threshold_pct: '80.00000000', rate: '500.0000', rate_type: 'flat' }], diamond: [{ threshold_pct: 10, rate: 1, rate_type: 'pct' }], antique: [], kitty: [] },
+    staffOther: {},
+    staffGates: Object.fromEntries(['store_manager', 'floor_manager', 'other_staff'].map((staffClass) => [staffClass,
+        ['diamond', 'antique'].map((head_slug) => ({ head_slug, gate_metric: 'store_total_sale', gate_category: null, threshold_pct: 80, slabs_down: 1, direction: 'down' })),
+    ])),
     scoring: {
         params: [
             { param_key: 'sale_ach', label: 'Sale achievement', section: 1, measure: 'percent', source: 'auto', source_key: 'sale', target_value: '100.00000000', target_method: 'pct', weightage: '60.00000000', is_active: true },
@@ -151,10 +155,14 @@ const readCutoff = (raw) => {
     return { value, adjusted: value !== n };
 };
 const schemeOf = () => ({ status: db.locked ? 'locked' : 'draft' });
-const staffVersion = (staffClass) => digest('staff', staffClass, db.staff);
+const staffSlabs = (staffClass) => {
+    if (staffClass === 'store_manager') return db.staff;
+    return db.staffOther[staffClass] ||= structuredClone(fresh().staff);
+};
+const staffVersion = (staffClass) => digest('staff', staffClass, staffSlabs(staffClass), db.staffGates[staffClass]);
 const scoringVersion = (staffClass) => digest('scoring', staffClass, db.scoring);
 const kittyPrint = () => digest('kitty', db.kitty.default, db.kitty.perScheme);
-const staffShape = (staffClass) => ({ scheme: schemeOf(), locked: db.locked, source: 'saved', staff_class: staffClass, slabs: db.staff, config_version: staffVersion(staffClass) });
+const staffShape = (staffClass) => ({ scheme: schemeOf(), locked: db.locked, source: 'saved', staff_class: staffClass, slabs: staffSlabs(staffClass), gates: db.staffGates[staffClass], config_version: staffVersion(staffClass) });
 const scoringShape = (staffClass) => ({
     scheme: schemeOf(), locked: db.locked, source: 'saved', staff_class: staffClass,
     params: db.scoring.params, slabs: db.scoring.slabs, showroom_off: db.scoring.showroom_off, manual: db.scoring.manual,
@@ -253,6 +261,7 @@ const checkStaffSave = (body) => {
     if (refused) return refused;
     const { config } = body;
     if (!isPlain(config.slabs) || !STAFF_SLAB_HEADS.every((head) => Array.isArray(config.slabs[head]))) return refuse(422, 'CONFIG_NOT_LOADED', LOAD_CONFIG);
+    if (!Array.isArray(config.gates)) return refuse(422, 'CONFIG_NOT_LOADED', LOAD_CONFIG);
     for (const head of STAFF_SLAB_HEADS) {
         for (const [index, slab] of config.slabs[head].entries()) {
             for (const field of ['threshold_pct', 'rate']) {
@@ -433,9 +442,12 @@ const handleRoute = async (route) => {
         case 'PUT /targets/staff-incentive': {
             const refused = checkStaffSave(body);
             if (refused) return send(refused);
-            db.staff = Object.fromEntries(STAFF_SLAB_HEADS.map((head) => [head, body.config.slabs[head]
+            const slabs = Object.fromEntries(STAFF_SLAB_HEADS.map((head) => [head, body.config.slabs[head]
                 .filter((slab) => String(slab.threshold_pct ?? '').trim() !== '' && String(slab.rate ?? '').trim() !== '')
                 .map((slab) => ({ threshold_pct: String(slab.threshold_pct), rate: String(slab.rate), rate_type: slab.rate_type === 'flat' ? 'flat' : 'pct' }))]));
+            if (body.staff_class === 'store_manager') db.staff = slabs;
+            else db.staffOther[body.staff_class] = slabs;
+            db.staffGates[body.staff_class] = structuredClone(body.config.gates);
             return json({ ...staffShape(body.staff_class), skipped: [] });
         }
         case 'GET /targets/scoring': return json(scoringShape(params.get('staff_class')));
@@ -1108,17 +1120,17 @@ try {
         const rate = byId(fieldId('staff', 'sale', 0, 'rate'));
         await threshold.fill('85');
         await page.getByRole('tab', { name: 'Floor Manager', exact: true }).click();
-        await openDialog(/Discard unsaved incentive slab changes\?/);
+        await openDialog(/Discard unsaved incentive changes\?/);
         await closeDialog('Keep editing');
         assert.equal(await page.getByRole('tab', { name: 'Showroom Manager', exact: true }).getAttribute('aria-selected'), 'true');
         assert.equal(await threshold.inputValue(), '85');
         await pickWhileDirty(prior);
-        await openDialog(/Discard unsaved incentive slab changes\?/);
+        await openDialog(/Discard unsaved incentive changes\?/);
         await closeDialog('Keep editing');
         await closeMonthSheet();
         db.staff = { ...db.staff, sale: [{ threshold_pct: '80.00000000', rate: '600.0000', rate_type: 'flat' }] };
         await forceRefetch();
-        await page.getByText('Saved Showroom Manager slabs changed while you were editing.', { exact: false }).waitFor();
+        await page.getByText('Saved Showroom Manager incentive rules changed while you were editing.', { exact: false }).waitFor();
         assert.equal(await button('Save Showroom Manager').isDisabled(), true, 'staff: Save enabled while the server copy changed');
         assert.equal(await threshold.inputValue(), '85', 'staff: refetch overwrote the draft');
         await button('Load latest').click();
@@ -1170,7 +1182,7 @@ try {
         await threshold.fill('95');
         db.staff = { ...db.staff, kitty: [{ threshold_pct: '100', rate: '50', rate_type: 'flat' }] };
         await button('Save Showroom Manager').click();
-        await page.getByText('Saved Showroom Manager slabs changed while you were editing.', { exact: false }).waitFor();
+        await page.getByText('Saved Showroom Manager incentive rules changed while you were editing.', { exact: false }).waitFor();
         assert.equal(lastStatus('PUT /targets/staff-incentive'), 409, 'staff: the stale save was not refused');
         assert.equal(await button('Save Showroom Manager').isDisabled(), true, 'staff: Save enabled after a stale save');
         assert.equal(await threshold.inputValue(), '95', 'staff: a stale save dropped the draft');

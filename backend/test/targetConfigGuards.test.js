@@ -1177,18 +1177,23 @@ test('a save whose ROLLBACK fails still answers and discards the connection inst
             if (/CREATE (SCHEMA|TABLE)/.test(sql)) return { rows: [] };
             if (/FROM targets\.schemes WHERE period_month/.test(sql)) return { rows: [{ id: 12, status: 'draft' }] };
             if (/INSERT INTO targets\.heads/.test(sql)) return { rows: [] };
-            if (/FROM targets\.(incentive_slabs|score_\w+|store_targets)\b/.test(sql)) return { rows: [] };
+            if (/FROM targets\.(incentive_slabs|incentive_gates|score_\w+|store_targets)\b/.test(sql)) return { rows: [] };
             if (/FROM (kitty\.scheme_cutoffs|core\.v_active_branches)/.test(sql)) return { rows: [] };
             throw new Error('Unexpected query');
         };
-        pool.connect = async () => ({
+        pool.connect = async () => {
+            let readOnly = false;
+            return {
             query: async (sql) => {
+                if (/^BEGIN.*READ ONLY/.test(sql)) readOnly = true;
                 if (sql === 'ROLLBACK' && rollbackFails) throw Object.assign(new Error('Connection terminated unexpectedly'), { code: 'ECONNRESET' });
                 if (/DELETE FROM targets\.store_targets/.test(sql)) throw Object.assign(new Error('private write failure'), { code: 'XX000' });
+                if (/FROM targets\.schemes WHERE period_month/.test(sql)) return { rows: [{ id: 12, status: 'draft' }] };
                 return { rows: [] };
             },
-            release: (err) => { released.push(err); },
-        });
+            release: (err) => { released.push({ err, readOnly }); },
+            };
+        };
         const cases = [
             // stale version / fingerprint: the ROLLBACK runs on the 409 path
             [saveStaffIncentive, { month: '2001-12', staff_class: 'store_manager',
@@ -1207,9 +1212,13 @@ test('a save whose ROLLBACK fails still answers and discards the connection inst
                 assert.equal(reply.status, status, JSON.stringify(reply.body));
                 assert.equal(reply.body.code, code);
                 if (status === 500) assert.deepEqual(reply.body, { message: 'Targets operation failed. Try again.' });
-                assert.equal(released.length, 1, 'the client is released exactly once');
-                if (fails) assert.ok(released[0] instanceof Error, 'a connection that could not roll back is discarded');
-                else assert.equal(released[0], undefined, 'a connection that rolled back goes back to the pool');
+                const writes = released.filter((release) => !release.readOnly);
+                assert.equal(writes.length, 1, 'the save transaction client is released exactly once');
+                if (fails) assert.ok(writes[0].err instanceof Error, 'a connection that could not roll back is discarded');
+                else assert.equal(writes[0].err, undefined, 'a connection that rolled back goes back to the pool');
+                // Staff GET now uses a separate coherent read snapshot after
+                // the refused save; that healthy read client is released too.
+                for (const read of released.filter((release) => release.readOnly)) assert.equal(read.err, undefined);
             }
         }
     } finally { pool.query = query; pool.connect = connect; console.error = error; }

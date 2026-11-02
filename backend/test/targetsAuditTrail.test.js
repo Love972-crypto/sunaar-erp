@@ -838,6 +838,7 @@ test('showroom, RSO, staff incentive and scoring saves each write one event from
     const storeBefore = [{ branch_id: 7, head_slug: 'sale', tier: 1, method: 'absolute', param: '100.0000', resolved_value: '100.00', note: null }];
     const storeAfter = [{ ...storeBefore[0], param: '250.0000', resolved_value: '250.00' }];
     const staffBefore = [{ head_slug: 'sale', tier: 1, threshold_pct: '80.00000000', rate: '2000.00000000', rate_type: 'flat' }];
+    let staffDeleted = false;
     const db = stubDb((sql) => {
         if (/CREATE TABLE|ALTER TABLE|DO \$/.test(sql)) return { rows: [] };
         if (/FROM targets\.schemes WHERE period_month/.test(sql)) return { rows: [{ id: 5, status: 'draft' }] };
@@ -847,7 +848,8 @@ test('showroom, RSO, staff incentive and scoring saves each write one event from
         if (/FROM targets\.rso_salary\s+WHERE scheme_id = \$1 AND rso_key = ANY/.test(sql)) {
             return { rows: locked ? [] : [{ rso_key: 'E:101', branch_id: 7, rso_name: 'A', emp_code: '101', salary: '20000.00' }] };
         }
-        if (/FROM targets\.incentive_slabs/.test(sql) && /staff_class=\$2/.test(sql)) return { rows: locked ? staffBefore : [] };
+        if (/DELETE FROM targets\.incentive_slabs/.test(sql) && /staff_class=\$2/.test(sql)) staffDeleted = true;
+        if (/FROM targets\.incentive_slabs/.test(sql) && /staff_class=\$2/.test(sql)) return { rows: locked && !staffDeleted ? staffBefore : [] };
         if (/FROM targets\.score_cards/.test(sql)) return { rows: locked ? [{ param_key: 'store_target', label: 'Store Target', section: 1, measure: 'percent', source: 'auto', source_key: 'store_sale', target_value: '90.00000000', target_method: 'pct', weightage: '40.00000000', is_active: true }] : [] };
         return undefined;
     });
@@ -874,8 +876,8 @@ test('showroom, RSO, staff incentive and scoring saves each write one event from
         assert.deepEqual(eventsWritten[0].after.store_targets, storeAfter);
         assert.deepEqual(eventsWritten[1].before, { period_month: '2001-05', part: 'rso_targets', rso_keys: ['E:101'], rso_salary: [], rso_targets: [] });
         assert.equal(eventsWritten[1].after.rso_salary[0].salary, '20000.00');
-        assert.deepEqual(eventsWritten[2].before, { period_month: '2001-05', staff_class: 'store_manager', slabs: staffBefore });
-        assert.deepEqual(eventsWritten[2].after, { period_month: '2001-05', staff_class: 'store_manager', slabs: [] });
+        assert.deepEqual(eventsWritten[2].before, { period_month: '2001-05', staff_class: 'store_manager', slabs: staffBefore, gates: [], gates_configured: false });
+        assert.deepEqual(eventsWritten[2].after, { period_month: '2001-05', staff_class: 'store_manager', slabs: [], gates: [], gates_configured: false });
         assert.equal(eventsWritten[3].before.params[0].param_key, 'store_target');
         assert.deepEqual(eventsWritten[3].after, { period_month: '2001-05', staff_class: 'rso', params: [], slabs: [], showroom_off: [], manual: [] });
     } finally { db.restore(); }

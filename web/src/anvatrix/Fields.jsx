@@ -254,6 +254,7 @@ function OptionList({ options, active, selected, multi, onPick, listId }) {
 }
 
 export function SelectField({
+    id: inputId,
     label,
     ariaLabel,
     value,
@@ -355,7 +356,7 @@ export function SelectField({
     );
 
     return (
-        <Field label={label} error={error} help={help} className={`ax-select-wrap ax-appbar-select ${className}`.trim()}>
+        <Field label={label} error={error} help={help} htmlFor={inputId} className={`ax-select-wrap ax-appbar-select ${className}`.trim()}>
             {(id, describedBy) => (
                 <div className="ax-select-control" ref={anchorRef}>
                     <button
