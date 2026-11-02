@@ -1273,3 +1273,18 @@ export const listSyncLog = async (limit = 50) => {
         [Math.min(Math.max(1, Number(limit) || 50), 1000)]);
     return rows;
 };
+
+/** The recent global history is not evidence that a month was never synced.
+ * Query its full-month success independently of that bounded history. Branch
+ * observations/verified receipts do not certify an all-showroom month sync. */
+export const getLastSuccessfulMonthSync = async (yyyyMM) => {
+    if (!CUTOFF_MONTH.test(String(yyyyMM)) || String(yyyyMM).startsWith('0000'))
+        throw Object.assign(new Error('Invalid month — use YYYY-MM.'), { status: 400, code: 'INVALID_MONTH' });
+    await ensureSchema();
+    const { rows } = await pool.query(
+        `SELECT id, month_key, started_at, finished_at, source, inserted
+           FROM kitty.sync_log
+          WHERE month_key=$1 AND (sync_kind='month' OR sync_kind IS NULL) AND status='success'
+          ORDER BY started_at DESC, id DESC LIMIT 1`, [yyyyMM]);
+    return rows[0] || null;
+};

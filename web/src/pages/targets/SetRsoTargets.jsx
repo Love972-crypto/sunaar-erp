@@ -46,6 +46,7 @@ export default function SetRsoTargets() {
 function RsoTargetsEditor({ month, onMonthChange }) {
   const { user } = useAuth();
   const isAdmin = ADMIN_ROLES.includes(user?.role); // only super_admin/admin may edit targets
+  const isSuperAdmin = user?.role === 'super_admin';
   const navigate = useNavigate();
 
   const [page, setPage] = useState(1);
@@ -57,6 +58,8 @@ function RsoTargetsEditor({ month, onMonthChange }) {
   const [missingPage, setMissingPage] = useState(1);
   const [untargetedPage, setUntargetedPage] = useState(1);
   const [inactivePage, setInactivePage] = useState(1);
+  const [showRemoved, setShowRemoved] = useState(false);
+  const [removedPage, setRemovedPage] = useState(1);
   const [editing, setEditing] = useState(false);
   /* { [rsoDraftKey]: { row, baseline } } — edits survive server page and
      search changes until they are saved or discarded. */
@@ -85,6 +88,8 @@ function RsoTargetsEditor({ month, onMonthChange }) {
   const missingQ = useApiQuery(['targets', 'rso-missing', { month, page: missingPage }], () => targetsApi.rsoMissing(month, missingPage), alertOptions);
   const untargetedQ = useApiQuery(['targets', 'rso-untargeted', { month, status: 'active', page: untargetedPage }], () => targetsApi.rsoUntargeted(month, 'active', untargetedPage), alertOptions);
   const inactiveQ = useApiQuery(['targets', 'rso-untargeted', { month, status: 'inactive', page: inactivePage }], () => targetsApi.rsoUntargeted(month, 'inactive', inactivePage), alertOptions);
+  const removedQ = useApiQuery(['targets', 'rso-removed', { month, page: removedPage, q: dq }],
+  () => targetsApi.rsoRemoved(month, removedPage, dq), { ...alertOptions, enabled: isSuperAdmin });
   /* Kitty periods (÷K) chip — same config the incentive engine reads. */
   const incentiveQ = useApiQuery(['targets', 'incentive', { month }], () => targetsApi.incentive(month), { staleTime: 5 * 60 * 1000, retry: 0 });
 
@@ -95,6 +100,7 @@ function RsoTargetsEditor({ month, onMonthChange }) {
   const missing = listOf(missingQ.data);
   const untargeted = listOf(untargetedQ.data);
   const inactive = listOf(inactiveQ.data);
+  const removed = isSuperAdmin ? listOf(removedQ.data) : null;
   const kPeriods = incentiveQ.data ? Math.max(1, Math.trunc(Number(incentiveQ.data.settings?.kitty_periods_count) || 1)) : null;
   const prev = previousMonthKey(month);
 
@@ -120,7 +126,7 @@ function RsoTargetsEditor({ month, onMonthChange }) {
   const gridMessage = gridFailed ? getApiErrorMessage(queryClient.getQueryState(gridKey)?.error, 'RSO targets could not be loaded.') : '';
 
   useEffect(() => {const timer = setTimeout(() => setDq(q.trim()), 300);return () => clearTimeout(timer);}, [q]);
-  useEffect(() => {setPage(1);}, [dq]);
+  useEffect(() => {setPage(1);setRemovedPage(1);}, [dq]);
   useEffect(() => {if (failure && !busy) failureRef.current?.focus();}, [failure, busy]);
   useEffect(() => {
     const id = focusField.current;
@@ -161,6 +167,7 @@ function RsoTargetsEditor({ month, onMonthChange }) {
   queryClient.invalidateQueries({ queryKey: ['targets', 'rso'] }),
   queryClient.invalidateQueries({ queryKey: ['targets', 'rso-missing'] }),
   queryClient.invalidateQueries({ queryKey: ['targets', 'rso-untargeted'] }),
+  queryClient.invalidateQueries({ queryKey: ['targets', 'rso-removed'] }),
   queryClient.invalidateQueries({ queryKey: ['targets', 'dashboard'] })]
   );
 
@@ -370,10 +377,44 @@ function RsoTargetsEditor({ month, onMonthChange }) {
       label: 'Restore', cancelLabel: 'Cancel', tone: 'primary', run: (reason) => setActive(u, true, reason) });
   };
 
+  /* Target-list removal is separate from the older alert dismissal above.
+     Only the server's Super Admin endpoint may change it. Saved amounts and
+     account/payout history stay intact; a failed action keeps the reason and drafts. */
+  const setRemoval = async (row, remove, reason) => {
+    if (!isSuperAdmin || rowOps.size || !begin('removal')) return null;
+    try {
+      await targetsApi.setRsoRemoval(month, row.rso_key, remove, reason, row.removal_version);
+      discard();
+      toast.success(`${row.rso_name || row.emp_code} ${remove ? 'removed from targets' : 'restored to targets'}`);
+      await refreshRso();
+      return true;
+    } catch (error) {
+      if (error?.response?.status === 409) {
+        await refreshRso();
+        return 'This RSO changed. Cancel this dialog, review the latest list and try again. Your unsaved changes have been kept.';
+      }
+      return reasonRefusal(error) || getApiErrorMessage(error, 'Could not update this RSO. Your reason and unsaved changes have been kept. Try again.');
+    } finally {finish();}
+  };
+  const onRemoval = (row, remove) => {
+    if (!isSuperAdmin || pending.current || rowOps.size || row.removal_version == null) return;
+    const name = `${row.rso_name || 'RSO'} (${row.emp_code || empOf(row)})`;
+    reasonPrompt.open({
+      title: `${remove ? 'Remove' : 'Restore'} ${name}?`,
+      message: `${remove
+        ? `${name} will be hidden from the target list for ${prettyMonth(month)} and later months. A Super Admin can restore them from Removed RSOs.`
+        : `${name} will return to the target list for all months where they were removed.`} Saved targets, incentive calculations and the employee account stay unchanged.${dirty ? ` Your unsaved changes to ${rsoCount(dirtyRows.length)} will be discarded only after this action succeeds.` : ''}`,
+      label: remove ? 'Remove from targets' : 'Restore to targets', cancelLabel: 'Cancel', tone: remove ? 'danger' : 'primary',
+      run: (reason) => setRemoval(row, remove, reason)
+    });
+  };
+
   const totalPages = total > 0 ? Math.ceil(total / PAGINATION_PAGE_SIZE) : 0;
   const missingPageCount = pageCountOf(missing);
   const untargetedPageCount = pageCountOf(untargeted);
   const inactivePageCount = pageCountOf(inactive);
+  const removedPageCount = pageCountOf(removed);
+  const validRemovedPage = Math.min(Math.max(1, removedPage), removedPageCount || 1);
   const validMissingPage = Math.min(Math.max(1, missingPage), missingPageCount || 1);
   const validUntargetedPage = Math.min(Math.max(1, untargetedPage), untargetedPageCount || 1);
   const validInactivePage = Math.min(Math.max(1, inactivePage), inactivePageCount || 1);
@@ -390,6 +431,9 @@ function RsoTargetsEditor({ month, onMonthChange }) {
     if (untargeted && untargetedPage !== validUntargetedPage) setUntargetedPage(validUntargetedPage);
     if (inactive && inactivePage !== validInactivePage) setInactivePage(validInactivePage);
   }, [anyFetching, grid, inactive, inactivePage, missing, missingPage, page, totalPages, untargeted, untargetedPage, validInactivePage, validMissingPage, validUntargetedPage]);
+  useEffect(() => {
+    if (removed && !removedQ.isFetching && removedPage !== validRemovedPage) setRemovedPage(validRemovedPage);
+  }, [removed, removedQ.isFetching, removedPage, validRemovedPage]);
 
   const alertFailure = (query, text) => query.error &&
   <div className="tgx-feedback" role="alert">
@@ -461,6 +505,10 @@ function RsoTargetsEditor({ month, onMonthChange }) {
             <Badge label={r.branch_code || 'No showroom'} tone="neutral" />
             {!r.user_exists ? <Badge label="User not added" tone="warning" /> : null}
             <EditedBadge edited={edited} />
+            {isSuperAdmin ? <Button label="Remove from targets" variant="ghost" size="sm" className="tgx-btn-danger"
+              aria-label={`Remove ${r.rso_name || r.emp_code} from targets`}
+              disabled={busy || rowOps.size > 0 || gridQ.isFetching || r.removal_version == null}
+              onClick={() => onRemoval(r, true)} /> : null}
           </>
         }>
         {editing ?
@@ -534,7 +582,7 @@ function RsoTargetsEditor({ month, onMonthChange }) {
         title="Set RSO targets"
         subtitle={`Salary × multiple per head, tracked by emp code · selling showrooms · ${prettyMonth(month)}`}
         primary={isAdmin && !editing ?
-        <span ref={editRef}><Button label="Edit" onClick={startEditing} disabled={!grid || busy} /></span> :
+        <Button ref={editRef} label="Edit" onClick={startEditing} disabled={!grid || busy} /> :
         null}
         secondary={
         <>
@@ -745,6 +793,29 @@ function RsoTargetsEditor({ month, onMonthChange }) {
         }
       </Section>
 
+      {isSuperAdmin ? <Section id="tgx-rso-removed" title="Removed RSOs"
+        sub={removed ? `${removed.total} removed${dq ? ' matching your search' : ''} · ${prettyMonth(month)}` : 'Checking removed RSOs'}
+        actions={<Button label={showRemoved ? 'Hide removed RSOs' : 'Show removed RSOs'} variant="ghost" onClick={() => setShowRemoved((value) => !value)} />}
+        footer={showRemoved && removed ? <Pager page={validRemovedPage} pages={removedPageCount} records={removed.total}
+          onGo={(next) => {if (!busy && !removedQ.isFetching) setRemovedPage(next);}} /> : undefined}>
+        {showRemoved ? <>
+          <p className="tgs-note">Removed from the target list only. Saved targets, incentive calculations and employee accounts are kept. Only a Super Admin can restore an RSO.</p>
+          {!removed ? removedQ.error ? <TargetLoadFailure title="Could not load removed RSOs" message={removedQ.error}>
+            <Button label="Try again" variant="secondary" disabled={removedQ.isFetching} onClick={() => removedQ.refetch()} />
+          </TargetLoadFailure> : <TargetLoadingState label="Loading removed RSOs" rows={3} /> : <>
+            {removedQ.backgroundError ? <p className="tgx-feedback" role="alert">Removed RSOs could not refresh. Refresh the list before restoring.
+              <Button label="Retry" variant="ghost" onClick={() => removedQ.refetch()} disabled={removedQ.isFetching} /></p> : null}
+            <RecordList items={removed.rows.map((row) => ({
+              id: row.rso_key, title: `${row.rso_name || 'Name not recorded'} · ${row.emp_code || empOf(row)}`,
+              meta: `Removed from ${prettyMonth(String(row.removed_from_month).slice(0, 7))}`,
+              actions: <Button label="Restore to targets" variant="ghost"
+                disabled={busy || rowOps.size > 0 || removedQ.isFetching || Boolean(removedQ.backgroundError) || row.removal_version == null}
+                onClick={() => onRemoval(row, false)} />
+            }))} empty={dq ? 'No removed RSOs match this search' : 'No RSOs removed for this month'} />
+          </>}
+        </> : removedQ.error ? <p className="tgx-feedback" role="alert">Could not check removed RSOs. Open this list to retry.</p> : null}
+      </Section> : null}
+
       {editing &&
       <div className="tgx-savebar">
           <span className="tgx-savebar__state" role="status">
@@ -770,7 +841,7 @@ function RsoTargetsEditor({ month, onMonthChange }) {
         onConfirm={() => {const action = confirm?.action;setConfirm(null);action?.();}} />
 
       {/* busy also while an alert hide/restore request runs, so its dialog shows progress. */}
-      <ConfirmWithReasonDialog {...reasonPrompt.dialogProps} busy={busy || rowOps.size > 0} />
+      <ConfirmWithReasonDialog {...reasonPrompt.dialogProps} busy={busy || rowOps.size > 0} fallbackFocusRef={editRef} />
       {/* OB-28 (owner decision, thirteenth batch, ref CLEANUP-R3-G3-FU3): who
         changed this month's figures and when, from audit.entity_change_events.
         Same admin scope as this screen (TARGET_SET_ROLES); the panel checks that

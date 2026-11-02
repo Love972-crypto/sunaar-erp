@@ -181,6 +181,21 @@ export const setRsoActive = async (req, res) => {
     } catch (e) { fail(res, e); }
 };
 
+export const getRemovedRsos = async (req, res) => {
+    try {
+        const { page, perPage } = operationalPagination(req.query);
+        ok(res, await svc.listRemovedRsos({ month: monthOf(req), user: req.user, page, perPage, q: req.query.q }));
+    } catch (e) { fail(res, e); }
+};
+export const setRsoRemoval = async (req, res) => {
+    try {
+        const result = await svc.setRsoTargetRemoval({ month: monthOf(req), user: req.user,
+            rso_key: req.body?.rso_key, removed: req.body?.removed,
+            expectedVersion: req.body?.removal_version, ...auditOf(req, 'POST /api/targets/rso-removal') });
+        bustDashboard(); ok(res, result);
+    } catch (e) { fail(res, e); }
+};
+
 /* ─── incentive config (Phase 2) ───────────────────────────────────── */
 export const getIncentive = async (req, res) => {
     try { ok(res, await svc.getIncentiveConfig({ month: monthOf(req), user: req.user })); }

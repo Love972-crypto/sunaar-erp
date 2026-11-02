@@ -93,9 +93,10 @@ test('actual PG status write holds employee and roster authority against concurr
     await writer.connect();
     let checked = false;
     try {
-        pool.connect = async () => {
+        pool.connect = async (callback) => {
+            if (typeof callback === 'function') return connect.call(pool, callback);
             const client = await connect.call(pool);
-            return { release: () => client.release(), query: async (sql, values) => {
+            return { release: (...args) => client.release(...args), query: async (sql, values) => {
                 /* The status write: an INSERT for a first hide, an UPDATE of an existing row (U165). */
                 if (/INSERT INTO targets\.rso_status|UPDATE targets\.rso_status/.test(sql)) {
                     for (const sql of ["UPDATE hr.employees SET branch_id=2 WHERE emp_code='00101'", 'UPDATE core.branches SET is_active=FALSE WHERE id=1']) {
@@ -124,9 +125,10 @@ test('actual PG transfer committed while status waits is rechecked and denied', 
         await pool.query("DELETE FROM targets.rso_status WHERE rso_key='E:102'");
         await writer.query('BEGIN');
         await writer.query("UPDATE hr.employees SET branch_id=2 WHERE emp_code='102'");
-        pool.connect = async () => {
+        pool.connect = async (callback) => {
+            if (typeof callback === 'function') return connect.call(pool, callback);
             const client = await connect.call(pool);
-            return { release: () => client.release(), query: (sql, values) => {
+            return { release: (...args) => client.release(...args), query: (sql, values) => {
                 if (/FROM hr\.employees e/.test(sql)) reached();
                 return client.query(sql, values);
             } };
@@ -179,9 +181,10 @@ test('actual PG copy rollback removes new destination scheme and all partial cop
     const connect = pool.connect;
     let insertedSalary = false;
     try {
-        pool.connect = async () => {
+        pool.connect = async (callback) => {
+            if (typeof callback === 'function') return connect.call(pool, callback);
             const client = await connect.call(pool);
-            return { release: () => client.release(), query: async (sql, values) => {
+            return { release: (...args) => client.release(...args), query: async (sql, values) => {
                 if (/INSERT INTO targets\.rso_salary/.test(sql)) insertedSalary = true;
                 if (/INSERT INTO targets\.rso_targets/.test(sql)) throw new Error('Fixture copy failure');
                 return client.query(sql, values);
@@ -207,9 +210,10 @@ test('actual PG copy source stays one snapshot when another client amends salary
     const connect = pool.connect, writer = independent();
     await writer.connect(); let changed = false;
     try {
-        pool.connect = async () => {
+        pool.connect = async (callback) => {
+            if (typeof callback === 'function') return connect.call(pool, callback);
             const client = await connect.call(pool);
-            return { release: () => client.release(), query: async (sql, values) => {
+            return { release: (...args) => client.release(...args), query: async (sql, values) => {
                 const result = await client.query(sql, values);
                 if (/INSERT INTO targets\.store_targets/.test(sql)) {
                     await writer.query('BEGIN');

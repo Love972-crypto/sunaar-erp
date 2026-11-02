@@ -201,6 +201,10 @@ CREATE TABLE IF NOT EXISTS targets.rso_status (
     updated_by TEXT,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+-- Separate from the manager-editable alert flag. Super Admin removes an RSO
+-- from target entry from a chosen month onward; all saved pay/history stays.
+ALTER TABLE targets.rso_status ADD COLUMN IF NOT EXISTS target_removed_from_month DATE;
+ALTER TABLE targets.rso_status ADD COLUMN IF NOT EXISTS target_removal_revision INTEGER NOT NULL DEFAULT 0;
 
 /* ═══════════════════════════════════════════════════════════════════════
    PHASE 2 — INCENTIVE CONFIG (RSO). Per Monthly Scheme, edit/lock/save.

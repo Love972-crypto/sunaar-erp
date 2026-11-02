@@ -38,11 +38,11 @@ const monthBounds = (yyyyMM) => {
     const [y, m] = yyyyMM.split('-').map(Number);
     return { fromDate: formatDmy(y, m, 1), toDate: formatDmy(y, m, new Date(y, m, 0).getDate()) };
 };
-const currentYyyyMM = () =>
-    new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date()).slice(0, 7);
-const istDay = () => Number(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date()).slice(8, 10));
-const prevYyyyMM = () => {
-    const [y, m] = currentYyyyMM().split('-').map(Number);
+const currentYyyyMM = (now = new Date()) =>
+    new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(now).slice(0, 7);
+const istDay = (now = new Date()) => Number(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(now).slice(8, 10));
+const prevYyyyMM = (now = new Date()) => {
+    const [y, m] = currentYyyyMM(now).split('-').map(Number);
     return `${m === 1 ? y - 1 : y}-${String(m === 1 ? 12 : m - 1).padStart(2, '0')}`;
 };
 /* Until day GRACE_DAYS of a new month, keep re-syncing the previous month
@@ -336,21 +336,21 @@ export const syncPeriods = async (yyyyMM, { source = 'manual', onlyPeriodNos = n
 /** Intraday: current window (previous month during grace → last window),
  *  plus one due historical period. Branch gaps and failed/partial reports
  *  are retried, with a six-hour cooldown for persistent zero-activity gaps. */
-export const syncPeriodsIntraday = async (yyyyMM, { source = 'intraday-cron' } = {}) => {
+export const syncPeriodsIntraday = async (yyyyMM, { source = 'intraday-cron', now = new Date() } = {}) => {
     assertLegacyReportPublicationAllowed();
     const K = await kittyPeriodsCountFor(yyyyMM);
     if (K <= 1) return { yyyyMM, K, skipped: true, reason: 'k<=1' };
     const windows = computePeriodWindows(yyyyMM, K);
     const need = new Set();
-    if (yyyyMM === currentYyyyMM()) {
-        const today = istDay();
+    if (yyyyMM === currentYyyyMM(now)) {
+        const today = istDay(now);
         const cur = windows.find((w) => today >= w.from && today <= w.to);
         if (cur) need.add(cur.no);
     } else {
         need.add(windows[windows.length - 1].no);   // grace re-sync → tail window catches late entries
     }
     const stored = new Map((await getStoredPeriodWindows(yyyyMM)).map((r) => [Number(r.period_no), r]));
-    const todayYmd = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+    const todayYmd = istYmd(now);
     for (const w of windows) {
         if (need.has(w.no) || w.start > todayYmd) continue;
         const s = stored.get(w.no);
@@ -360,7 +360,7 @@ export const syncPeriodsIntraday = async (yyyyMM, { source = 'intraday-cron' } =
             break; // one historical period per tick; zero-activity branches cannot fan out every ten minutes
         }
     }
-    return syncPeriods(yyyyMM, { source, onlyPeriodNos: [...need].sort((a, b) => a - b) });
+    return syncPeriods(yyyyMM, { source, onlyPeriodNos: [...need].sort((a, b) => a - b), today: todayYmd });
 };
 
 /* ═══ DAY WINDOWS (kitty.period_performance, window_kind = 'day') ═══════
@@ -468,20 +468,23 @@ export const syncDayWindows = async ({ source = 'midnight-cron', now = new Date(
  *  never blocks the month sync (warn + next tick heals). Then today's and
  *  yesterday's day windows (IST), which never throw and run even when a
  *  month failed (its error is rethrown after them). `now` is for tests. */
-export const syncActive = async ({ source = 'midnight-cron', now } = {}) => {
+export const syncActive = async ({ source = 'midnight-cron', now = new Date() } = {}) => {
     assertLegacyReportPublicationAllowed();
-    const months = istDay() <= GRACE_DAYS ? [prevYyyyMM(), currentYyyyMM()] : [currentYyyyMM()];
+    const today = istYmd(now);
+    const months = istDay(now) <= GRACE_DAYS ? [prevYyyyMM(now), currentYyyyMM(now)] : [currentYyyyMM(now)];
     let inserted = 0, deleted = 0;
     let monthError = null;
     const issues = [];
     for (const mm of months) {
         let r;
         try { r = await syncMonth(mm, { source }); }
-        catch (e) { monthError = e; issues.push(`${mm}: month sync failed`); break; }
+        // One month's source failure must not prevent the other active month
+        // from refreshing. The cycle still fails after all independent work.
+        catch (e) { monthError ??= e; issues.push(`${mm}: month sync failed`); continue; }
         if (r.skipped) issues.push(`${mm}: ${r.reason}`);
         inserted += Number(r.inserted || 0); deleted += Number(r.deleted || 0);
         try {
-            const periods = source.includes('intraday') ? await syncPeriodsIntraday(mm, { source }) : await syncPeriods(mm, { source });
+            const periods = source.includes('intraday') ? await syncPeriodsIntraday(mm, { source, now }) : await syncPeriods(mm, { source, today });
             if (periods.reason === 'in-progress' || periods.synced?.some((p) => p.failed || p.skipped)) issues.push(`${mm}: period sync incomplete`);
         } catch (e) { issues.push(`${mm}: period sync failed`); console.warn(`[kitty-periods] ${mm} sync failed: ${e.message}`); }
     }
@@ -493,22 +496,22 @@ export const syncActive = async ({ source = 'midnight-cron', now } = {}) => {
     // Independent of a failed active month: old unresolved periods must not
     // disappear from repair scheduling when the three-day grace ends.
     try {
-        const historical = await getHistoricalPeriodRepair(months, istYmd(now || new Date()));
+        const historical = await getHistoricalPeriodRepair(months, today);
         if (historical) {
             const K = await kittyPeriodsCountFor(historical.month);
             const window = computePeriodWindows(historical.month, K).find((w) => w.no === Number(historical.period_no));
             if (window && historical.first_open_date && historical.first_open_date <= window.end) {
-                const repaired = await syncPeriods(historical.month, { source: `${source}-historical-period`, onlyPeriodNos: [window.no] });
+                const repaired = await syncPeriods(historical.month, { source: `${source}-historical-period`, onlyPeriodNos: [window.no], today });
                 if (repaired.reason === 'in-progress' || repaired.synced?.some((p) => p.failed || p.skipped))
                     issues.push(`${historical.month} P${window.no}: historical period sync incomplete`);
             }
         }
     } catch (error) {
         issues.push('Historical period repair failed');
-        await logWindowSyncFailure(`${istYmd(now || new Date())}#period-repair`, { source, syncKind: 'repair', error });
+        await logWindowSyncFailure(`${today}#period-repair`, { source, syncKind: 'repair', error });
     }
     const complete = issues.length === 0;
-    await logActiveSyncOutcome(istYmd(now || new Date()), { source, complete, issues });
+    await logActiveSyncOutcome(today, { source, complete, issues });
     if (monthError) throw monthError;
     return { months, inserted, deleted, days, complete, issues };
 };

@@ -665,7 +665,7 @@ export const getRsoGrid = async ({ month, user, page = 1, perPage = PAGINATION_P
     const ownKey = user?.role === 'user' ? keyFromEmpCode(user.emp_code) : null;
     if (user?.role === 'user' && !ownKey) return { scheme, rows: [], page: 1, perPage, total: 0 };
 
-    const [{ empByKey, branchById }, roleOf] = await Promise.all([
+    const [{ empByKey, branchById }, roleOf, removals] = await Promise.all([
         liveBranchMaps(),
         /* Display only (who is listed): a failed read lists everyone with a
            saved target rather than leaving the page empty. The payout's own
@@ -674,6 +674,7 @@ export const getRsoGrid = async ({ month, user, page = 1, perPage = PAGINATION_P
             console.warn('[targets] roles unavailable for the RSO grid:', e.message);
             return new Map();
         }),
+        getRsoRemovalMap(),
     ]);
 
     /* saved salary + targets (imported by emp code; may have no user yet) */
@@ -692,6 +693,7 @@ export const getRsoGrid = async ({ month, user, page = 1, perPage = PAGINATION_P
     const keys = new Set([...empByKey.keys(), ...salByKey.keys()]);
     const all = [];
     for (const key of keys) {
+        if (rsoRemovedInMonth(removals.get(key), month)) continue;
         // This endpoint is callable by RSOs too: salary/target visibility is
         // own-only, including record counts and searches, before pagination.
         if (ownKey && key !== ownKey) continue;
@@ -714,6 +716,7 @@ export const getRsoGrid = async ({ month, user, page = 1, perPage = PAGINATION_P
         all.push({
             emp_code: emp?.emp_code ?? sal?.emp_code ?? key.replace(/^E:/, ''),
             rso_key: key, no_emp_code: false, user_exists: !!emp,
+            removal_version: rsoRemovalVersion(key, removals.get(key)),
             rso_name: emp?.full_name ?? sal?.rso_name ?? '',
             branch_id: branchId, branch_code: br?.code ?? null, branch_name: br?.name ?? null,
             salary: sal?.salary ?? '',
@@ -846,12 +849,19 @@ export const saveRsoTargets = async ({ month, rows, user, reason = null, sourceR
     await ensureHeads();
 
     const rsoKeys = [...salByKey.keys()].sort();
+    await ensureRsoStatus();
     let broken;
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
         /* One writer per month's RSO targets; the rows this save overwrites are
            locked and kept as the audited before-state. */
+        await lockRsoRemoval(client);
+        const removals = await getRsoRemovalMap(client);
+        const removedKeys = rsoKeys.filter((key) => rsoRemovedInMonth(removals.get(key), month));
+        if (removedKeys.length) throw httpError(409,
+            'An RSO in this save was removed from target entry. Reload the list; only a Super Admin can restore them.',
+            { code: 'RSO_REMOVED_FROM_TARGETS', details: { rso_keys: removedKeys } });
         await lockConfig(client, 'targets.rso_targets', scheme.id);
         const before = await readRsoTargetsState(client, scheme.id, periodMonth, rsoKeys, { lock: true });
         /* Cleared targets: only (month, RSO, head) rows of RSOs in this save,
@@ -944,7 +954,10 @@ const ensureRsoStatus = async () => {
                 rso_name   TEXT,
                 updated_by TEXT,
                 updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-            )`).catch((e) => { _rsoStatusReady = null; throw e; });
+            );
+            ALTER TABLE targets.rso_status ADD COLUMN IF NOT EXISTS target_removed_from_month DATE;
+            ALTER TABLE targets.rso_status ADD COLUMN IF NOT EXISTS target_removal_revision INTEGER NOT NULL DEFAULT 0;
+        `).catch((e) => { _rsoStatusReady = null; throw e; });
     }
     return _rsoStatusReady;
 };
@@ -954,6 +967,95 @@ const getRsoStatusMap = async () => {
     const { rows } = await pool.query(`SELECT rso_key, is_active FROM targets.rso_status`);
     for (const r of rows) m.set(r.rso_key, r.is_active);
     return m;
+};
+
+/* Target-list removal is intentionally separate from is_active, which remains
+ * the manager-editable no-target alert setting. Saved pay and login state are
+ * never changed here. A short shared writer lock prevents an in-flight save,
+ * Excel import or copy from reintroducing an RSO after removal commits. */
+const lockRsoRemoval = (client) => lockConfig(client, 'targets.rso_removal', 0);
+const RSO_REMOVAL_SQL = `SELECT rso_key, rso_name,
+    to_char(target_removed_from_month, 'YYYY-MM') AS removed_from_month,
+    target_removal_revision AS removal_revision FROM targets.rso_status`;
+const rsoRemovalVersion = (key, state) => digestRows('rso_target_removal',
+    [key, state?.removed_from_month ?? null, Number(state?.removal_revision ?? 0)]);
+const rsoRemovedInMonth = (state, month) => Boolean(state?.removed_from_month
+    && state.removed_from_month <= normMonth(month).slice(0, 7));
+const getRsoRemovalMap = async (db = pool) => {
+    if (db === pool) await ensureRsoStatus();
+    const { rows } = await db.query(RSO_REMOVAL_SQL);
+    return new Map(rows.map((row) => [row.rso_key, row]));
+};
+const assertRsoRemovalAdmin = (user) => {
+    if (user?.role !== 'super_admin') throw httpError(403, 'Only a Super Admin can remove or restore an RSO in target entry.');
+};
+const removalResult = (key, state, changed = false) => ({ ok: true, changed, rso_key: key,
+    removed_from_month: state?.removed_from_month ?? null, removal_version: rsoRemovalVersion(key, state) });
+
+/** The removed register does not depend on sales activity or saved targets. */
+export const listRemovedRsos = async ({ month, user, page = 1, perPage = PAGINATION_PAGE_SIZE, q = '' }) => {
+    assertRsoRemovalAdmin(user);
+    const period = normMonth(month).slice(0, 7);
+    const states = await getRsoRemovalMap();
+    const needle = String(q || '').trim().toLowerCase();
+    const rows = [...states.values()].filter((state) => rsoRemovedInMonth(state, period))
+        .filter((state) => !needle || `${state.rso_name || ''} ${state.rso_key}`.toLowerCase().includes(needle))
+        .sort((a, b) => String(a.rso_name || a.rso_key).localeCompare(String(b.rso_name || b.rso_key)))
+        .map((state) => ({ rso_key: state.rso_key, emp_code: state.rso_key.slice(2), rso_name: state.rso_name || state.rso_key,
+            removed_from_month: state.removed_from_month, removal_version: rsoRemovalVersion(state.rso_key, state) }));
+    const pp = PAGINATION_PAGE_SIZE;
+    const pages = Math.max(1, Math.ceil(rows.length / pp));
+    const p = Math.max(1, Number(page) || 1);
+    return { rows: rows.slice((p - 1) * pp, p * pp), total: rows.length, page: p, pages, perPage: pp };
+};
+
+export const setRsoTargetRemoval = async ({ month, user, rso_key, removed, expectedVersion, reason = null, sourceRef = null }) => {
+    assertRsoRemovalAdmin(user);
+    requireEntityActor(user);
+    const period = normMonth(month).slice(0, 7);
+    if (typeof rso_key !== 'string' || !/^E:\d+$/.test(rso_key)
+        || !Number.isSafeInteger(Number(rso_key.slice(2))) || Number(rso_key.slice(2)) <= 0)
+        throw httpError(400, 'Choose a valid RSO employee code.', { code: 'INVALID_RSO_KEY' });
+    const key = keyFromEmpCode(rso_key.slice(2));
+    if (typeof removed !== 'boolean') throw httpError(400, 'removed must be true or false.');
+    if (typeof expectedVersion !== 'string' || !expectedVersion) throw configNotLoaded();
+    const why = requireChangeReason(reason, removed ? 'remove this RSO from target entry' : 'restore this RSO to target entry');
+    await ensureRsoStatus();
+    const client = await pool.connect();
+    let broken;
+    try {
+        await client.query('BEGIN');
+        await lockRsoRemoval(client);
+        const before = (await client.query(`${RSO_REMOVAL_SQL} WHERE rso_key = $1 FOR UPDATE`, [key])).rows[0] ?? null;
+        if (expectedVersion !== rsoRemovalVersion(key, before)) throw staleConfig(removalResult(key, before));
+        const fromMonth = removed ? (before?.removed_from_month && before.removed_from_month < period ? before.removed_from_month : period) : null;
+        if ((before?.removed_from_month ?? null) === fromMonth) {
+            await client.query('COMMIT');
+            return removalResult(key, before);
+        }
+        const employee = (await client.query(`SELECT full_name FROM hr.employees
+            WHERE substring(emp_code from '[0-9]+')::numeric = $1::numeric AND role = 'user'
+            ORDER BY is_active DESC, id LIMIT 1`, [key.slice(2)])).rows[0];
+        const saved = (await client.query(`SELECT rso_name FROM targets.rso_salary WHERE rso_key = $1 ORDER BY scheme_id DESC LIMIT 1`, [key])).rows[0];
+        if (!employee && !saved && !before?.removed_from_month) throw httpError(404, 'This RSO is no longer in target entry. Reload the list.');
+        const name = employee?.full_name || saved?.rso_name || before?.rso_name || key;
+        await client.query(`INSERT INTO targets.rso_status (rso_key, rso_name, target_removed_from_month, target_removal_revision)
+            VALUES ($1, $2, $3::date, 1)
+            ON CONFLICT (rso_key) DO UPDATE SET rso_name = EXCLUDED.rso_name,
+                target_removed_from_month = EXCLUDED.target_removed_from_month,
+                target_removal_revision = targets.rso_status.target_removal_revision + 1`,
+        [key, name, fromMonth ? `${fromMonth}-01` : null]);
+        const after = (await client.query(`${RSO_REMOVAL_SQL} WHERE rso_key = $1`, [key])).rows[0];
+        const scheme = await ensureScheme(period, user, client);
+        await writeTargetsChange(client, { entityType: 'target_scheme', schemeId: scheme.id, user,
+            before: { period_month: period, part: 'rso_target_removal', rso_key: key, removal: before },
+            after: { period_month: period, part: 'rso_target_removal', rso_key: key, removal: after }, reason: why, sourceRef });
+        await client.query('COMMIT');
+        return removalResult(key, after, true);
+    } catch (e) {
+        broken = await rollback(client);
+        throw e;
+    } finally { client.release(broken); }
 };
 /* The audited state of one RSO's alert status. A missing row means active
    (the column default): the alert shows every RSO nobody has hidden. */
@@ -1108,8 +1210,10 @@ export const listRsosSalesNoTarget = async ({ month, user, status: requestedStat
         for (const row of s.rows) saved.add(row.rso_key);
     }
     const status = await getRsoStatusMap();
+    const removals = await getRsoRemovalMap();
     const rows = [], inactive = [];
     for (const x of byKey.values()) {
+        if (rsoRemovedInMonth(removals.get(x.rso_key), month)) continue;
         if (saved.has(x.rso_key)) continue;
         if (x.value <= 0 && x.kitty <= 0) continue;     // no real activity this month → don't nag
         x.branch_codes = [...x.branches].sort();        // showroom(s) the RSO appeared in
@@ -4164,11 +4268,20 @@ export const copyScheme = async ({ fromMonth, toMonth, user, reason = null, sour
     const scopeVals = allow === null ? null : (allow.length ? allow : [-1]);
     const roleOf = await currentRoles();
     const notRso = [...roleOf.keys()].filter((key) => notAnRso(roleOf, key));
+    await ensureRsoStatus();
 
     let broken;
+    let removalLockHeld = false;
     const client = await pool.connect();
     try {
+        /* A repeatable-read transaction's first SELECT fixes its snapshot
+           even when that SELECT waits for an advisory lock. Acquire the
+           session lock before BEGIN, so a just-committed removal is visible. */
+        await client.query('SELECT pg_advisory_lock(hashtext($1), $2)', ['targets.rso_removal', 0]);
+        removalLockHeld = true;
         await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
+        const removals = await getRsoRemovalMap(client);
+        for (const [key, state] of removals) if (rsoRemovedInMonth(state, destinationMonth)) notRso.push(key);
         const src = await getScheme(sourceMonth, client);
         if (!src) throw Object.assign(new Error('Source month has no scheme to copy.'), { status: 404 });
         const dest = await ensureScheme(destinationMonth, user, client);
@@ -4217,6 +4330,10 @@ export const copyScheme = async ({ fromMonth, toMonth, user, reason = null, sour
         broken = await rollback(client);   // a connection that could not roll back is discarded (W1-08)
         throw e;
     } finally {
+        if (removalLockHeld && !broken) {
+            try { await client.query('SELECT pg_advisory_unlock(hashtext($1), $2)', ['targets.rso_removal', 0]); }
+            catch (e) { broken = e; } // discard a connection that may still hold its session lock
+        }
         client.release(broken);
     }
 };

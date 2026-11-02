@@ -15,6 +15,7 @@ test('RSO register hides peer salaries, targets and counts before search/paging,
     const original = pool.query;
     try {
         pool.query = async (sql) => {
+            if (/CREATE TABLE IF NOT EXISTS targets\.rso_status/.test(sql) || /FROM targets\.rso_status/.test(sql)) return { rows: [] };
             if (/FROM targets\.schemes/.test(sql)) return { rows: [{ id: 9, status: 'draft' }] };
             if (/FROM hr\.employees/.test(sql)) return { rows: [
                 { emp_code: '00101', full_name: 'Own person', branch_id: 1 },

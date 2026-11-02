@@ -316,6 +316,7 @@ const RSO_EDITABLE = ['salary', ...RSO_MULT_HEADS.map((head) => head.slug), 'col
 export const seedRsoRow = (row) => ({
     emp_code: row.emp_code, rso_key: row.rso_key, user_exists: row.user_exists,
     rso_name: row.rso_name, branch_code: row.branch_code,
+    removal_version: row.removal_version,
     salary: numClean(row.salary),
     sale: numClean(row.heads?.sale?.multiple), diamond: numClean(row.heads?.diamond?.multiple),
     antique: numClean(row.heads?.antique?.multiple), kitty: numClean(row.heads?.kitty?.multiple),

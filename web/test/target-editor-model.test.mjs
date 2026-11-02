@@ -121,6 +121,18 @@ test('RSO rows: numeric spelling is not dirty, blank salary saves as 0 with a wa
     assert.equal(rsoFieldForServerError({ emp_code: 'nobody' }, [row]), null);
 });
 
+test('RSO removal version survives the editor without changing target amounts or ordinary save payloads', () => {
+    const loaded = seedRsoRow({ emp_code: '101', rso_key: 'E:101', removal_version: 'version-1',
+        salary: '20000', heads: { sale: { multiple: '5' } } });
+    assert.equal(loaded.removal_version, 'version-1');
+    assert.equal(rsoRowFingerprint({ ...loaded, removal_version: 'version-2' }), rsoRowFingerprint(loaded));
+    const [payload] = buildRsoPayload([loaded]);
+    assert.equal(payload.salary, 20000);
+    assert.equal(payload.heads[0].multiple, 5);
+    assert.equal(Object.hasOwn(payload, 'removal_version'), false);
+    assert.equal(seedRsoRow({ heads: {} }).removal_version, undefined);
+});
+
 test('staff incentive: seed normalises numbers, blank slabs warn that they are not saved, -1 is flagged', () => {
     const config = seedStaffIncentive({ slabs: { sale: [{ threshold_pct: '80.00000000', rate: '500.0000', rate_type: 'flat' }], kitty: [{ threshold_pct: 100, rate: 2, rate_type: 'pct' }] } });
     assert.deepEqual(Object.keys(config.slabs), ['sale', 'diamond', 'antique', 'kitty']);

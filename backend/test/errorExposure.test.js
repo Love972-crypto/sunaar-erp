@@ -371,6 +371,7 @@ mockModule('../src/services/fulfilment.service.js', ['getOrderReferencePhoto']);
 mockModule('../src/services/targets.service.js', [
     'listHeads', 'listBranches', 'listSchemes', 'getDashboard', 'getStoreTargets', 'saveStoreTargets',
     'getRsoGrid', 'saveRsoTargets', 'listRsosMissingEmpCode', 'listRsosSalesNoTarget', 'setRsoStatus',
+    'listRemovedRsos', 'setRsoTargetRemoval',
     'getIncentiveConfig', 'saveIncentiveConfig', 'getStaffIncentiveConfig', 'saveStaffIncentiveConfig',
     'getScoringConfig', 'saveScoringConfig', 'getScoreOverrides', 'saveScoreOverride', 'clearScoreOverride',
     'loadStaffPayout', 'loadIncentivePayout', 'finalizeStaffPayout',
@@ -391,7 +392,7 @@ mockModule('../src/lib/responseCache.js', [], {
 });
 mockModule('../src/services/kitty.service.js', ['syncMonth', 'syncCurrentMonth', 'backfillRange']);
 mockModule('../src/services/kittyStorage.service.js',
-    ['listSyncLog', 'getSchemeCutoffs', 'saveSchemeCutoffs', 'listSchemes', 'listMonthSchemes']);
+    ['listSyncLog', 'getLastSuccessfulMonthSync', 'getSchemeCutoffs', 'saveSchemeCutoffs', 'listSchemes', 'listMonthSchemes']);
 mockModule('../src/services/kittyHealing.service.js', ['listHealQueue']);
 mockModule('../src/cron/kittyHealing.js', ['runKittyHealingNow']);
 
@@ -485,6 +486,8 @@ const CASES = [
     ['targets', 'getMissingEmpCode', TARGETS_FALLBACK, { query: { month: '2026-08' } }],
     ['targets', 'getUntargeted', TARGETS_FALLBACK, { query: { month: '2026-08', status: 'inactive' } }],
     ['targets', 'setRsoActive', TARGETS_FALLBACK, { body: { rso_key: 'E:101', is_active: false, reason: 'Synthetic reason' } }],
+    ['targets', 'getRemovedRsos', TARGETS_FALLBACK, { query: { month: '2026-08' } }],
+    ['targets', 'setRsoRemoval', TARGETS_FALLBACK, { body: { month: '2026-08', rso_key: 'E:101', removed: true, removal_version: 'synthetic', reason: 'Synthetic reason' } }],
     ['targets', 'getIncentive', TARGETS_FALLBACK, { query: { month: '2026-08' } }],
     ['targets', 'saveIncentive', TARGETS_FALLBACK, { body: { month: '2026-08', config: {} } }],
     ['targets', 'getStaffIncentive', TARGETS_FALLBACK, { query: { month: '2026-08', staff_class: 'store_manager' } }],
@@ -536,10 +539,10 @@ test('every catch-bearing handler in the SEC-10, targets and Kitty controllers i
             assert.ok(covered.has(key), `${key} has no error-exposure case`);
         }
     }
-    /* The second group is complete too: 34 targets exports (undo finalize, owner 16-Oct-2026), 10 Kitty exports. */
-    assert.equal(Object.keys(detailControllers.targets).length, 34);
+    /* The second group is complete too: 36 targets exports, 10 Kitty exports. */
+    assert.equal(Object.keys(detailControllers.targets).length, 36);
     assert.equal(Object.keys(detailControllers.kitty).length, 10);
-    assert.equal(CASES.filter(([controller]) => controller === 'targets').length, 33, 'every targets handler but the template');
+    assert.equal(CASES.filter(([controller]) => controller === 'targets').length, 35, 'every targets handler but the template');
     assert.equal(CASES.filter(([controller]) => controller === 'kitty').length, 9, 'every Kitty handler');
 });
 

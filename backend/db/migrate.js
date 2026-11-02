@@ -94,6 +94,7 @@ const run = async () => {
         'migrations/2026_09_13_stock_source_proof_index.sql', // Existing stock audit: latest branch/date source proof
         'targets-schema.sql',       // Target vs Achievement: schemes, heads, store/rso targets
         'migrations/2026_11_02_staff_incentive_gates.sql', // Explicit per-class staff gate configuration, including empty lists
+        'migrations/2026_11_02_rso_target_removal.sql', // Super Admin target-list exclusion, separate from alert dismissal
         /* MUST follow targets-schema.sql, which creates the table: this only
            widens the kitty_negative_basis CHECK of a database built before
            16-Oct-2026. Until it is applied, saving a month on "Carry to next

@@ -1,0 +1,51 @@
+{
+  "date": "2026-11-02",
+  "branch": "codex/rso-removal-kitty-status-20261102",
+  "baseCommit": "5c7bd3c3576adb9af576cbb6233ef60b9c7054b8",
+  "publishedAtVerification": false,
+  "productionDeployedAtVerification": false,
+  "productionMutations": false,
+  "backend": {
+    "passed": 262,
+    "failed": 0,
+    "skipped": 0,
+    "blockedNetworkAttempts": 0,
+    "blockedDotenvReads": 0,
+    "suites": {
+      "rsoTargetRemoval.postgres": 16,
+      "targetConfigGuards": 45,
+      "targetsAuditTrail": 46,
+      "targetsAuthorization": 8,
+      "errorExposure": 14,
+      "rsoIncentiveMath": 86,
+      "targetsInputRules": 7,
+      "targetsIntegrity.postgres": 9,
+      "kittyDaySync": 19,
+      "reportSourceGuard": 6,
+      "kittySyncStatus": 6
+    }
+  },
+  "frontendModels": { "passed": 58, "failed": 0, "skipped": 0 },
+  "browser": {
+    "suitesPassed": 3,
+    "checks": { "rsoTargetRemoval": 13, "targetEditors": 44, "rsoStatusReason": 3 },
+    "rsoWidths": [360, 905, 1240, 390, 430, 768, 1024, 1280, 1440],
+    "kittyWidths": [360, 905, 1240],
+    "themes": ["light", "dark", "ai"],
+    "pageErrors": 0,
+    "externalRequests": 0,
+    "unexpectedWrites": 0,
+    "dialogAxeViolations": 0,
+    "focusAfterRemovedRow": "Edit"
+  },
+  "productionBuild": { "passed": true, "fixtureMode": false, "seconds": 33.07, "entry": "index-Dy3gRPkK.js" },
+  "cleanup": { "fixtureDatabasesDropped": true, "ownedPostgresStopped": true, "ownedViteStopped": true },
+  "operationalFindings": {
+    "productionCommit": "084be9de14f7956d2f86d5154fb03f64b162cc9d",
+    "kittySourceError": "SOURCE_REPORT_INCOMPLETE",
+    "sourceDiagnostics": ["login or timeout", "network failure", "failed branch read", "report dependency unavailable"],
+    "novemberLastRecordedMonthlySuccess": "2026-11-01T07:50:35.293Z",
+    "sourceRepairRequired": true,
+    "authoritative500ShowroomAcceptanceComplete": false
+  }
+}

@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 import { pool } from '../src/config/db.js';
 
 const spCalls = [];                 // { from, to, cutoff }
-const sp = { fail: new Set(), empty: new Set(), warnings: new Set(), failMonth: false };   // dd/mm/yyyy days that throw / answer nothing; month ranges throw
+const sp = { fail: new Set(), empty: new Set(), warnings: new Set(), failedMonthStarts: new Set(), failMonth: false };   // dd/mm/yyyy days that throw / answer nothing; month ranges throw
 const rowsFor = () => [
     { BO_CODE: 'CHK', RSO_NAME: 'AARZOO-153', 'BDN 20_NEWACC': 2, 'BDN 20_NEWVALUE': 40000, 'BDN 20_PREACC': 0, 'BDN 20_PREVALUE': 0 },
     { BO_CODE: 'DLK', RSO_NAME: 'MEERA-9', 'BDN 20_NEWACC': 1, 'BDN 20_NEWVALUE': 15000, 'BDN 20_PREACC': 1, 'BDN 20_PREVALUE': 5000 },
@@ -32,7 +32,7 @@ mock.module(new URL('../src/config/mssql.js', import.meta.url).href, { namedExpo
                 execute: async () => {
                     const call = { from: inputs.FromDateInpuT, to: inputs.ToDateInput, cutoff: inputs.PreMaturedINSTNO };
                     spCalls.push(call);
-                    if (call.from !== call.to && sp.failMonth) throw Object.assign(new Error('JewelDB month range timed out'), { code: 'EREQUEST' });
+                    if (call.from !== call.to && (sp.failMonth || sp.failedMonthStarts.has(call.from))) throw Object.assign(new Error('JewelDB month range timed out'), { code: 'EREQUEST' });
                     if (call.from === call.to && sp.fail.has(call.from)) throw Object.assign(new Error('JewelDB timeout'), { code: 'EREQUEST' });
                     if (call.from === call.to && sp.empty.has(call.from)) return { recordset: [] };
                     if (sp.warnings.has(call.from)) inputs.info({ message: 'Error executing dynamic SQL: linked server login timeout expired' });
@@ -88,7 +88,7 @@ const kinds = () => events.map((e) => e.kind);
 
 beforeEach(() => {
     spCalls.length = 0; events.length = 0;
-    sp.fail.clear(); sp.empty.clear(); sp.warnings.clear(); sp.failMonth = false;
+    sp.fail.clear(); sp.empty.clear(); sp.warnings.clear(); sp.failedMonthStarts.clear(); sp.failMonth = false;
     store.ready = true; store.failDayWrite.clear(); store.repairs = []; store.windows = []; store.k = 1; store.historical = null; store.configError = null; store.missingConfig = false;
     delete process.env.KITTY_DAY_WINDOWS;
 });
@@ -145,7 +145,32 @@ test('a failed month sync still records the days, then fails the run with the mo
     assert.equal(events.some((e) => e.kind === 'month'), false, 'no month was written');
     assert.deepEqual(events.filter((e) => e.kind === 'day').map((e) => e.day), ['2026-10-01', '2026-09-30'],
         'the cheap one-day calls still ran, so FTD does not wait for the month');
-    assert.equal(spCalls.filter((c) => c.from !== c.to).length, 1, 'the loop stopped at the failed month, as before');
+    assert.deepEqual(spCalls.filter((c) => c.from !== c.to).map((c) => [c.from, c.to]),
+        [['01/09/2026', '30/09/2026'], ['01/10/2026', '31/10/2026']], 'both active months are attempted independently');
+});
+
+test('previous-month outage does not starve the current month or its periods during grace', async () => {
+    sp.failedMonthStarts.add('01/10/2026');
+    store.k = 3;
+    await assert.rejects(syncActive({ source: 'intraday-cron', now: new Date('2026-11-02T05:10:00Z') }), /month range timed out/);
+    assert.deepEqual(events.filter((event) => event.kind === 'month').map((event) => event.yyyyMM), ['2026-11']);
+    assert.deepEqual(events.filter((event) => event.kind === 'period').map((event) => [event.yyyyMM, event.no]), [['2026-11', 1]],
+        'the current period uses the same injected date and future periods are not fetched');
+    assert.deepEqual(events.filter((event) => event.kind === 'day').map((event) => event.day), ['2026-11-02', '2026-11-01']);
+    assert.deepEqual(events.find((event) => event.kind === 'cycle'), {
+        kind: 'cycle', day: '2026-11-02', source: 'intraday-cron', complete: false, issues: ['2026-10: month sync failed'],
+    }, 'successful current work stands while the failed previous month keeps the cycle incomplete');
+});
+
+test('active months and cycle date use one IST clock across year end and after grace', async () => {
+    let result = await syncActive({ now: new Date('2026-12-31T18:45:00Z') });
+    assert.deepEqual(result.months, ['2026-12', '2027-01']);
+    assert.deepEqual(events.filter((event) => event.kind === 'month').map((event) => event.yyyyMM), result.months);
+    assert.equal(events.find((event) => event.kind === 'cycle').day, '2027-01-01');
+    events.length = 0;
+    result = await syncActive({ now: new Date('2027-01-04T00:00:00Z') });
+    assert.deepEqual(result.months, ['2027-01']);
+    assert.equal(events.find((event) => event.kind === 'cycle').day, '2027-01-04');
 });
 
 test('a failed day write is isolated too, and logged once (by the writer, not again by the sync)', async () => {
