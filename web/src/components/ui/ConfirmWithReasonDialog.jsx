@@ -32,6 +32,7 @@ export const ConfirmWithReasonDialog = ({
     cancelLabel = 'Cancel',
     tone = 'primary',
     busy = false,
+    fallbackFocusRef,
     onConfirm,
     onCancel,
 }) => {
@@ -48,6 +49,7 @@ export const ConfirmWithReasonDialog = ({
         containerRef: dialogRef,
         onClose: onCancel,
         initialFocusRef: textareaRef,
+        fallbackFocusRef,
         busy,
     });
 

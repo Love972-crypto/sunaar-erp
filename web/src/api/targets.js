@@ -47,6 +47,9 @@ export const targetsApi = {
     saveRso:   (month, rows)  => api.put('/targets/rso', { month: monthParam(month), rows }).then(r => r.data),
     rsoMissing:   (month, page)         => api.get(`/targets/rso-missing${qs({ month: monthParam(month), page })}`).then(r => r.data),
     rsoUntargeted:(month, status, page) => api.get(`/targets/rso-untargeted${qs({ month: monthParam(month), status, page })}`).then(r => r.data),
+    rsoRemoved: (month, page, q) => api.get(`/targets/rso-removed${qs({ month: monthParam(month), page, q })}`).then(r => r.data),
+    setRsoRemoval: (month, rso_key, removed, reason, removal_version) =>
+        api.post('/targets/rso-removal', { month: monthParam(month), rso_key, removed, reason, removal_version }).then(r => r.data),
     /* Hide / restore in the "no target set" alert. The reason (3-500
        characters) is required and recorded in the change history (U165). */
     setRsoActive: (rso_key, is_active, rso_name, reason) =>

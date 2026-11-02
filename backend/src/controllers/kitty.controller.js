@@ -4,7 +4,7 @@
 
 import { syncMonth, syncCurrentMonth, backfillRange } from '../services/kitty.service.js';
 import {
-    listSyncLog, getSchemeCutoffs, saveSchemeCutoffs, listSchemes, listMonthSchemes,
+    listSyncLog, getLastSuccessfulMonthSync, getSchemeCutoffs, saveSchemeCutoffs, listSchemes, listMonthSchemes,
 } from '../services/kittyStorage.service.js';
 import * as heal from '../services/kittyHealing.service.js';
 import { runKittyHealingNow } from '../cron/kittyHealing.js';
@@ -52,8 +52,15 @@ const monthIndex = (yyyyMM) => {
     return y * 12 + (m - 1);
 };
 
-export const status = async (_req, res) => {
-    try { ok(res, { syncLog: await listSyncLog(50), healQueue: await heal.listHealQueue({ status: 'active', limit: 100 }) }); }
+export const status = async (req, res) => {
+    try {
+        const month = req.query?.month === undefined ? currentYyyyMM() : String(req.query.month).trim();
+        if (!isValidMonth(month)) throw badRequest('Invalid month — use YYYY-MM.', 'INVALID_MONTH');
+        const syncLog = await listSyncLog(50);
+        const lastSuccessfulSync = await getLastSuccessfulMonthSync(month);
+        ok(res, { syncLog, healQueue: await heal.listHealQueue({ status: 'active', limit: 100 }),
+            monthStatus: { month, lastSuccessfulSync } });
+    }
     catch (e) { fail(res, e); }
 };
 

@@ -15,7 +15,7 @@ const SYNC_TIMEOUT_MS = 10 * 60 * 1000;
 
 /* Kitty pipeline admin API. See backend/db/kitty-schema.sql + project_kitty_pipeline. */
 export const kittyApi = {
-    status:  ()        => api.get('/kitty/status').then(r => r.data),
+    status:  (month)   => api.get(`/kitty/status${qs({ month })}`).then(r => r.data),
     schemes: ()        => api.get('/kitty/schemes').then(r => r.data),
 
     config:     (month)                  => api.get(`/kitty/config${qs({ month })}`).then(r => r.data),

@@ -55,6 +55,8 @@ router.post('/rso/clear',    allowAdmin, ctrl.clearRso);
 router.get ('/rso-missing',     allowSet, ctrl.getMissingEmpCode);   // RSOs (sales) without emp code
 router.get ('/rso-untargeted',  allowSet, ctrl.getUntargeted);      // RSOs with sales/kitty but no target set
 router.post('/rso-status',      allowSet, ctrl.setRsoActive);      // mark an RSO active/inactive (alert dismiss)
+router.get ('/rso-removed',     allowSuperAdmin, ctrl.getRemovedRsos);
+router.post('/rso-removal',     allowSuperAdmin, ctrl.setRsoRemoval);
 
 /* incentive config (Phase 2) — READ and EDIT admin-only. Owner 9-Oct-2026:
    only a Super admin or an Admin reads the month's plan; an RSO or manager

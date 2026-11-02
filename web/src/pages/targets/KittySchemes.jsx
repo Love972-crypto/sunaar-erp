@@ -19,6 +19,7 @@ import { SummaryStrip } from './TargetCards.jsx';
 import { TargetMonthFilter } from './TargetMonthFilter.jsx';
 import { EntityHistoryPanel } from '../org/EntityHistoryPanel.jsx';
 import { kittyCutoffEntityId } from '../org/entityHistoryModel.js';
+import { kittyMonthSyncSummary, kittySyncRunStatus } from './kittySyncStatusModel.js';
 
 
 const NOT_AVAILABLE = 'Not available';
@@ -30,9 +31,6 @@ const sameCutoffHint = (same) => {
   const n = Number(same);
   return Number.isFinite(n) ? `${fmtNum(n)} (same)` : NOT_AVAILABLE;
 };
-const SYNC_STATUS_LABEL = { success: 'Success', failed: 'Failed', error: 'Failed', running: 'Running', partial: 'Partial' };
-const statusLabel = (status) => SYNC_STATUS_LABEL[String(status || '').toLowerCase()] || (
-status ? `${String(status).charAt(0).toUpperCase()}${String(status).slice(1)}` : 'Unknown');
 /* Only the first 20 runs are rendered: a bounded top-N, not a paged list. */
 const HISTORY_LIMIT = 20;
 
@@ -48,9 +46,9 @@ function KittyEditor({ month, onMonthChange }) {
   /* Cut-offs (per month) seed the editable draft; sync status loads on its
      own so a failure in one never hides the other. */
   const configKey = useMemo(() => ['kitty', 'config', { month }], [month]);
-  const statusKey = useMemo(() => ['kitty', 'status'], []);
+  const statusKey = useMemo(() => ['kitty', 'status', { month }], [month]);
   const cfgQ = useApiQuery(configKey, () => kittyApi.config(month));
-  const statusQ = useApiQuery(statusKey, () => kittyApi.status(), { staleTime: 10 * 60 * 1000, retry: 0 });
+  const statusQ = useApiQuery(statusKey, () => kittyApi.status(month), { staleTime: 10 * 60 * 1000, retry: 0 });
   const cfg = cfgQ.data;
   const status = statusQ.data;
   const serverDraft = useMemo(() => cfg ? seedKittyCutoffs(cfg) : null, [cfg]);
@@ -97,7 +95,7 @@ function KittyEditor({ month, onMonthChange }) {
   const loadMessage = loadFailed ? getApiErrorMessage(queryClient.getQueryState(configKey)?.error, 'The Kitty cut-offs could not be loaded.') : '';
   const statusFailed = !status && Boolean(statusQ.error);
   const statusMessage = statusFailed ? getApiErrorMessage(queryClient.getQueryState(statusKey)?.error, 'The sync history could not be loaded.') : '';
-  const lastSync = status?.syncLog?.find((r) => r.month_key === month && r.status === 'success');
+  const { lastSync, missing: syncMissing } = kittyMonthSyncSummary(status, month);
   const runs = status?.syncLog?.length || 0;
   const historyRows = useMemo(() => (status?.syncLog || []).slice(0, HISTORY_LIMIT), [status]);
 
@@ -274,7 +272,7 @@ function KittyEditor({ month, onMonthChange }) {
           {/* A failed status load is never shown as "never synced". */}
           {statusFailed ?
           <span role="status"><Badge label="Sync status unavailable" tone="warning" /></span> :
-          lastSync ? <Badge label={`Synced · ${fmtTs(lastSync.started_at)}`} tone="success" /> : null}
+          lastSync ? <Badge label={`Full month synced · ${fmtTs(lastSync.started_at)}`} tone="success" /> : null}
           {dirty ? <span role="status"><Badge label="Unsaved changes" tone="warning" /></span> : null}
         </div>
         <div className="tgs-actions" data-phone-row="">
@@ -290,8 +288,8 @@ function KittyEditor({ month, onMonthChange }) {
         { key: 'schemes', label: 'Schemes', value: String(schemes.length), caption: prettyMonth(month) },
         { key: 'same', label: 'Same for all', value: sameText, caption: 'Pre-matured instalment no.' },
         { key: 'own', label: 'Own cut-off', value: String(ownCount), caption: `of ${schemes.length} scheme${schemes.length === 1 ? '' : 's'}` },
-        { key: 'sync', label: 'Last sync this month', short: 'Last sync', value: lastSync ? fmtTs(lastSync.started_at).split(', ')[0] : null, caption: lastSync ? fmtTs(lastSync.started_at).split(', ')[1] : undefined,
-          missing: lastSync ? undefined : statusFailed ? NOT_AVAILABLE : status ? 'Not synced yet' : 'Loading' }]
+        { key: 'sync', label: 'Last full-month sync', short: 'Full-month sync', value: lastSync ? fmtTs(lastSync.started_at).split(', ')[0] : null, caption: lastSync ? fmtTs(lastSync.started_at).split(', ')[1] : undefined,
+          missing: lastSync ? undefined : statusFailed ? NOT_AVAILABLE : syncMissing }]
         } /> :
       null}
 
@@ -398,6 +396,7 @@ function KittyEditor({ month, onMonthChange }) {
               <h2 className="tgs-card__title" id="tgs-kitty-sync-title">Sync history</h2>
               <p className="tgs-card__meta">{status ? `Latest ${Math.min(HISTORY_LIMIT, runs)} of ${runs} runs` : 'Source sync runs'}</p>
             </div>
+            <Button label="Report Sync Health" variant="secondary" onClick={() => leaveTo('/sales/sync-health')} />
           </header>
           <div className="tgs-card__body" id="tgx-kitty-sync">
             <div className="tgs-backfill">
@@ -427,12 +426,14 @@ function KittyEditor({ month, onMonthChange }) {
                   </thead>
                   <tbody>
                     {historyRows.map((r, index) => {
-                  const ok = String(r.status).toLowerCase() === 'success';
+                  const runStatus = kittySyncRunStatus(r);
                   return (
                     <tr key={r.id ?? `${r.month_key}-${index}`}>
                           <th scope="row" className="tgs-tiers__head">{r.month_key || 'Month not recorded'}</th>
                           <td data-label="Source">{r.source || 'Source not recorded'}</td>
-                          <td data-label="Status"><Badge label={statusLabel(r.status)} tone={ok ? 'success' : String(r.status).toLowerCase() === 'running' ? 'neutral' : 'danger'} /></td>
+                          <td data-label="Status"><Badge label={runStatus.label} tone={runStatus.tone} />
+                            {runStatus.reason && <p className="tgs-note">{runStatus.reason}</p>}
+                          </td>
                           <td data-label="Started (IST)" className="tgs-tiers__fig">{fmtTs(r.started_at)}</td>
                           <td data-label="Inserted" className="tgs-tiers__fig" title={`SP calls: ${fmtNum(r.sp_calls)}`}>{fmtNum(r.inserted)}</td>
                         </tr>);
@@ -443,8 +444,8 @@ function KittyEditor({ month, onMonthChange }) {
             <EmptyState title="No syncs yet" body="Run a sync above to pull this month from the source report." />
             }
             <p className="tgs-note">
-              The cron syncs the active month automatically every 10 minutes — manual sync is only for an
-              instant refresh or to apply changed cut-offs.
+              Scheduled full-month sync retries automatically. Incomplete source results keep the saved data.
+              Showroom-level daily recovery is tracked separately in Report Sync Health.
             </p>
           </div>
         </section>
