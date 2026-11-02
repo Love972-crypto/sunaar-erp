@@ -13,7 +13,7 @@ The receiver is [Sunaar ERP - Sync Alerts](https://anvatrixindia.app.n8n.cloud/w
 
 ## Delivery behavior
 
-Each active, selling showroom gets separate Sales and Kitty alert state on its roster-owned discovery checkpoint. Registered/not-trading and pre-opening windows are excluded. Each cycle inspects at most 50 checkpoint rows and delivers at most ten pending events. Failures include source-blocked jobs, retries, expired leases, pending work older than one hour, discovery errors and explicitly unverified observations.
+Each active, selling showroom gets separate Sales and Kitty alert state on its roster-owned discovery checkpoint. Registered/not-trading and pre-opening windows are excluded. Each cycle now inspects at most 100 checkpoint rows and delivers at most ten pending events. Failures include source-blocked jobs, retries, expired leases, pending work older than one hour, discovery errors, explicitly unverified observations and recent source attempts overdue against the ten-minute target. Attempt cadence is separate from source completeness.
 
 The sender creates only missing `discovery-v1` control rows from the canonical roster, so new showrooms need no manual setup. In authoritative mode it reads `verified-v1` and `report-source-v1` discovery errors; otherwise it reads legacy/current-day discovery and source errors. Capability/authentication/configuration failures therefore alert even before any financial job exists. Clearing a source error alone cannot emit recovery before authoritative verification begins.
 
@@ -21,13 +21,27 @@ Only aggregates leave the ERP: branch ID/code, pipeline, counts, oldest pending 
 
 The outbox saves the UUID/payload before HTTP. A matching HTTP 200 `{accepted:true,event_id}` acknowledges it. Timeouts, redirects, non-200 responses, mismatched IDs and oversized acknowledgements retain the event and retry with exponential delay from one minute to one hour. No database transaction stays open during HTTP. A session advisory lock prevents normal overlapping senders; crash-after-acceptance can still redeliver the same UUID.
 
-Unchanged problems stay quiet. Material problem changes have a 30-minute cooldown. Recovery and a new incident following recovery bypass that cooldown. Pending work and observed-but-unverified data cannot produce a recovery event. Roster opening-date/code changes retire stale unsent scope before it can be delivered.
+Unchanged problems stay quiet. Material problem changes have a 30-minute cooldown. Recovery, a new incident following recovery and a newly detected attempt-cadence failure bypass that cooldown. Pending work and observed-but-unverified data cannot produce a recovery event. Roster opening-date/code changes retire stale unsent scope before it can be delivered.
+
+## Receiver contract compatibility — 2 November 2026
+
+The recent-attempt sender added `counts.recent_attempt_overdue` to `sunaar.report-sync-alert.v1`, including when its value is zero. The deployed receiver still required exactly the original eight count keys. A read-only inspection of n8n execution `192` at 08:26:06 UTC confirmed HTTP 400 with `INVALID_ALERT_PAYLOAD`. The ERP retained the rejected events and their UUIDs; a previous successful-delivery marker did not mean those newer events had been acknowledged.
+
+The corrected validation/receipt node is checked in at [`backend/integrations/n8n/report-sync-alert-validator.js`](../../backend/integrations/n8n/report-sync-alert-validator.js). Its contract keeps all eight original counts required, accepts `recent_attempt_overdue` as an optional ninth count, and rejects every other count key. Both original and optional counts must be integers from 0 through 1,000,000,000. Existing top-level field, scope, timestamp, payload-size and error-code checks remain enforced. This accepts both old pending events and current sender events without rewriting their payloads.
+
+[`reportSyncAlertReceiver.test.js`](../../backend/test/reportSyncAlertReceiver.test.js) compiles that exact node source and passes the real sender payload through it, including the sender's acknowledgement check. It also covers legacy eight-count events, optional zero/positive/boundary values, missing or unknown fields, invalid counts, oversized or malformed payloads, duplicate UUID receipts and bounded receipt retention. Run it with the guarded backend unit runner alongside `reportSyncAlerts.test.js`; it makes no database or webhook requests.
+
+Publish the checked-in node source to the existing receiver, then confirm that automatic retries receive matching HTTP 200 acknowledgements and the pending/failed outboxes drain. Keep existing pending UUIDs; do not clear the outbox or regenerate events. Local contract-test success alone does not establish that the live receiver has been published or recovered.
+
+On 2 November, corrected version `989b8bf3-a37b-45da-a889-6db987aec816` was published with exact tested-code parity. Existing automatic retries at 14:08 and 14:09 IST acknowledged all eighteen original pending UUIDs. The 14:09:39 IST read-only audit showed pending 0 and failed 0. [Deployment evidence](evidence/report-sync-deployment-20261102.json) records this separately from financial source completeness. No ERP rebuild or restart is needed for this receiver-only correction.
 
 ## Receiver persistence and limits
 
 n8n saves success/error execution data and node progress. Execution retention remains controlled by the instance's retention policy. It keeps a bounded best-effort recent UUID list (2,048 IDs, up to 90 days). n8n documents workflow static data as experimental and potentially unreliable under high-frequency execution: this is **at-least-once delivery**, never an exactly-once guarantee. See [n8n static-data documentation](https://docs.n8n.io/code/cookbook/builtin/get-workflow-static-data/).
 
 This is a sync alert receiver, not an independent ERP uptime monitor. A completely stopped ERP cannot run its sender; persisted events resume after restart. Administrative health remains in the ERP.
+
+At 500 eligible showrooms, there are 1,000 Sales/Kitty alert scopes. Scanning 100 per cycle nominally covers them in ten cycles. Delivery remains capped at ten events per cycle, so 1,000 simultaneous new alerts require at least 100 cycles before retry delays or receiver latency. The ten-minute source-attempt target is not a fleet-wide webhook-delivery guarantee.
 
 ## Verification
 

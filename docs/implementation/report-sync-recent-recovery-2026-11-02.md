@@ -72,7 +72,7 @@ The measured full 500-showroom discovery pass took 14,264 ms initially and 1,470
 - [DONE] Kitty rollover and per-showroom daily reads — `backend/src/services/kittyStorage.service.js`, `kittyWindow.service.js`.
 - [DONE] Ten-minute monitoring and Admin Health display — `backend/src/services/reportSyncHealth.service.js`, `reportSyncAlerts.service.js`, `web/src/pages/sales/ReportSyncHealth.jsx`, `reportSyncHealthModel.js`.
 - [DONE] Guarded PostgreSQL, worker/model/browser tests and production build — evidence below.
-- [PENDING — DEPLOYMENT] Deploy this release after its commit/PR is merged. The completed earlier deployment on `17c3f23` is not this release. Git publication is tracked by the release PR.
+- [DONE] Commit/push/merge and owner-operated deployment of `0868d6f`, with live frontend/API checks and repeated roster-wide cadence samples. See the [production deployment report](report-sync-deployment-2026-11-02.md), including the separately corrected webhook receiver contract.
 - [BLOCKED — SOURCE TEAM] Authoritative monthly/period correction/zero completeness and production source acceptance — DBA/IT interface and independent reconciliation remain required.
 
 ### Verification
@@ -111,4 +111,4 @@ After deployment, check at least two recent-attempt cycles and the health page. 
 
 ### Phase status
 
-**5 / 7 checklist items complete:** the application changes and verification are complete; this release's production deployment and authoritative source/capacity acceptance remain open. This is not a declaration that every showroom's Sales/Kitty history is complete or that source downtime cannot recur.
+**6 / 7 checklist items complete:** application changes, verification and production deployment are complete. Authoritative source/capacity acceptance remains open. This is not a declaration that every showroom's Sales/Kitty history is complete or that source downtime cannot recur.

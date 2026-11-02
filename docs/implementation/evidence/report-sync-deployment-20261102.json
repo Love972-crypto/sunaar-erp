@@ -1,0 +1,161 @@
+{
+  "date": "2026-11-02",
+  "deployedERPCommit": "0868d6ff1866a66d1b1d7a1d6355da750ee08a26",
+  "backendRestartedAt": "2026-11-02T08:21:05.717Z",
+  "frontendAsset": "assets/index-Cd9fQoH2.js",
+  "frontendBuildSeconds": 20.92,
+  "liveHTTPChecksPassed": true,
+  "finalReadOnlyCheckAt": "2026-11-02T08:39:39.982Z",
+  "cadence": {
+    "scopes": 18,
+    "cells": 54,
+    "withinTarget": true,
+    "overdue": [],
+    "attemptedAfterRestart": 54,
+    "oldestAttempt": "2026-11-02T08:30:02.786Z",
+    "latestAttempt": "2026-11-02T08:39:00.862Z"
+  },
+  "coverage": [
+    {
+      "code": "CHK",
+      "salesMissingDates": [
+        "2026-11-02"
+      ],
+      "kittyMissingDates": [
+        "2026-11-02"
+      ],
+      "novemberKittyMonthly": "observed",
+      "novemberKittyPeriod": "no_data"
+    },
+    {
+      "code": "DLK",
+      "salesMissingDates": [],
+      "kittyMissingDates": [
+        "2026-11-02"
+      ],
+      "novemberKittyMonthly": "no_data",
+      "novemberKittyPeriod": "no_data"
+    },
+    {
+      "code": "DRG",
+      "salesMissingDates": [],
+      "kittyMissingDates": [],
+      "novemberKittyMonthly": "no_data",
+      "novemberKittyPeriod": "no_data"
+    },
+    {
+      "code": "GBA",
+      "salesMissingDates": [
+        "2026-11-02"
+      ],
+      "kittyMissingDates": [
+        "2026-11-02"
+      ],
+      "novemberKittyMonthly": "no_data",
+      "novemberKittyPeriod": "no_data"
+    },
+    {
+      "code": "JMI",
+      "salesMissingDates": [],
+      "kittyMissingDates": [
+        "2026-11-02"
+      ],
+      "novemberKittyMonthly": "no_data",
+      "novemberKittyPeriod": "no_data"
+    },
+    {
+      "code": "MC3",
+      "salesMissingDates": [
+        "2026-11-02"
+      ],
+      "kittyMissingDates": [
+        "2026-10-31",
+        "2026-11-01",
+        "2026-11-02"
+      ],
+      "novemberKittyMonthly": "no_data",
+      "novemberKittyPeriod": "no_data"
+    },
+    {
+      "code": "MMK",
+      "salesMissingDates": [],
+      "kittyMissingDates": [],
+      "novemberKittyMonthly": "observed",
+      "novemberKittyPeriod": "no_data"
+    },
+    {
+      "code": "N18",
+      "salesMissingDates": [],
+      "kittyMissingDates": [
+        "2026-11-02"
+      ],
+      "novemberKittyMonthly": "observed",
+      "novemberKittyPeriod": "no_data"
+    },
+    {
+      "code": "PRA",
+      "salesMissingDates": [],
+      "kittyMissingDates": [],
+      "novemberKittyMonthly": "no_data",
+      "novemberKittyPeriod": "no_data"
+    }
+  ],
+  "alertReceiver": {
+    "workflowId": "PwUSq3Y3kQrxBV6u",
+    "priorVersion": "4baaf024-e80d-4945-90d2-56eb1976fbb0",
+    "publishedVersion": "989b8bf3-a37b-45da-a889-6db987aec816",
+    "sourceFile": "backend/integrations/n8n/report-sync-alert-validator.js",
+    "sha256": "65a823dd94d694c858edac55c64401861b90eb7c90d6f04806c57fe23ba7587e",
+    "codeParityVerified": true,
+    "otherNodesConnectionsSettingsPreserved": true,
+    "rejectedExecution": {
+      "id": "192",
+      "statusCode": 400,
+      "code": "INVALID_ALERT_PAYLOAD",
+      "reason": "Strict legacy eight-counter receiver rejected added recent_attempt_overdue"
+    },
+    "acceptedExecution": {
+      "id": "228",
+      "startedAt": "2026-11-02T08:38:07.371Z",
+      "statusCode": 200,
+      "accepted": true,
+      "matchingEventId": true,
+      "optionalCountAccepted": true
+    },
+    "delivery": {
+      "state": "ready",
+      "pending": 0,
+      "failed": 0,
+      "delivered": 18,
+      "lastDeliveredAt": "2026-11-02T08:39:00.501Z",
+      "oldestPendingAt": null
+    },
+    "originalPendingEvents": 18,
+    "originalUUIDsAcknowledged": 18,
+    "manualOutboxMutation": false
+  },
+  "tests": {
+    "files": 2,
+    "pass": 15,
+    "fail": 0,
+    "skip": 0,
+    "tests": 15,
+    "cancelled": 0,
+    "todo": 0,
+    "files_passed": 2,
+    "files_skipped": 0,
+    "files_failed": 0,
+    "failed_files": [],
+    "blocked_network_attempts": 0,
+    "blocked_dotenv_reads": 0,
+    "skip_reasons": [],
+    "module_mocks_files": [],
+    "duration_ms": 834
+  },
+  "review": "Independent receiver contract review found no actionable regression",
+  "remaining": [
+    "DBA authoritative monthly/period completeness and PRA 2026-11-01 Sales value reconciliation",
+    "Actual 500-showroom source throughput and long-outage/restore acceptance"
+  ],
+  "newERPDeployRequiredForReceiverArtifacts": false
+}
