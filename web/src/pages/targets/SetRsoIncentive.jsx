@@ -22,6 +22,8 @@ import { EditedBadge, MonthStatus, ReadValue, SummaryStrip, TargetCard, plainNum
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import { TargetMonthFilter } from './TargetMonthFilter.jsx';
 import { EntityHistoryPanel } from '../org/EntityHistoryPanel.jsx';
+import { IncentiveGateSection } from './IncentiveGateSection.jsx';
+import { blankIncentiveGate } from './incentiveGateModel.js';
 
 const ADMIN_ROLES = ['super_admin', 'admin'];
 const currentMonth = () =>
@@ -37,12 +39,6 @@ const SLAB_HEADS = [
 /* What a % rate is a share of, for the read-mode rate text. */
 const RATE_OF = { kitty: 'of kitty net value', diamond: 'of diamond value', antique: 'of antique value', collection: 'of collection' };
 const BONUS_HEADS = ['gold-plain', 'diamond', 'antique', 'others', 'kitty', 'collection'];
-const GATE_HEADS = ['gold-plain', 'diamond', 'antique', 'others', 'kitty', 'collection'];
-const GATE_METRICS = [
-{ v: 'store_total_sale', label: 'Store total sale' },
-{ v: 'store_category_sale', label: 'Store category sale' },
-{ v: 'kitty_vs_store_kitty', label: 'Kitty vs store kitty target' },
-{ v: 'collection', label: 'Collection target' }];
 
 /* Friendly head labels — Antique IS PJWS (one and the same). */
 const HEAD_LABEL = { 'gold-plain': 'Gold Plain', diamond: 'Diamond', antique: 'Antique / PJWS', others: 'Others', kitty: 'Kitty', collection: 'Kitty Collection' };
@@ -58,12 +54,6 @@ const MAIN_CATS = [
 
 const blankSlab = (head) => ({ threshold_pct: '', rate: '', rate_type: head === 'collection' ? 'flat' : 'pct' });
 const blankBonus = () => ({ head_slug: 'diamond', main_category: '', tag_threshold: 40000, bonus_pct: '', min_tier: 2 });
-const blankGate = () => ({ head_slug: 'diamond', gate_metric: 'store_total_sale', gate_category: '', threshold_pct: 80, slabs_down: 1, direction: 'down' });
-/* Gate direction — Down: metric threshold se NEECHE ho to slab girti hai;
-   Up: metric threshold par/upar ho to slab chadhti hai (owner 2026-07-05). */
-const GATE_DIRECTIONS = [
-{ v: 'down', label: 'Down — if below %' },
-{ v: 'up', label: 'Up — if ≥ %' }];
 
 /* Negative kitty WINDOW ka cut kis rate par kate (owner 2026-07-31; periods ≥ 2
    par hi lagta hai). Fixed = purana flat %; Previous = jis pichle window me
@@ -322,8 +312,8 @@ function RsoIncentiveEditor({ month, actorKey, onMonthChange }) {
   const addBonus = () => upd((next) => {next.tagBonuses.push(blankBonus());});
   const rmBonus = (index) => upd((next) => {next.tagBonuses.splice(index, 1);});
   const setGate = (index, patch) => upd((next) => {next.gates[index] = { ...next.gates[index], ...patch };});
-  const addGate = () => upd((next) => {next.gates.push(blankGate());});
-  const rmGate = (index) => upd((next) => {next.gates.splice(index, 1);});
+  const addGate = () => upd((next) => {next.gates.push(blankIncentiveGate());});
+  const rmGate = (index) => {setErrors({});upd((next) => {next.gates.splice(index, 1);});};
   const setSpecial = (index, patch) => upd((next) => {next.specialTags[index] = { ...next.specialTags[index], ...patch };});
   const addSpecial = () => {upd((next) => {next.specialTags.push({ main_category: '', tag_id: '', rate: '', rate_type: 'pct' });});setSpecialPage(Math.ceil(((cfg?.specialTags.length || 0) + 1) / PAGINATION_PAGE_SIZE));};
   const rmSpecial = (index) => {upd((next) => {next.specialTags.splice(index, 1);});setSpecialPage((page) => Math.min(page, Math.max(1, Math.ceil((cfg.specialTags.length - 1) / PAGINATION_PAGE_SIZE))));};
@@ -530,15 +520,6 @@ function RsoIncentiveEditor({ month, actorKey, onMonthChange }) {
   billStoredShape === 'upsell_multiple' ? billMultipleNote(plainNumber(savedBill.min_multiple, null)) : null;
   const billRuleEdited = Boolean(billEditing && incentiveFingerprint({ ...bill, mix: null }) !== incentiveFingerprint({ ...savedBill, mix: null }));
   const billMixEdited = Boolean(billEditing && incentiveFingerprint(bill.mix) !== incentiveFingerprint(savedBill?.mix));
-  const gateSentence = (row) => {
-    const metric = optionLabel(GATE_METRICS, row.gate_metric);
-    const category = row.gate_metric === 'store_category_sale' ? ` (${catLabel(row.gate_category)})` : '';
-    const slabs = isBlankValue(row.slabs_down) ? MISSING.target : plainNumber(row.slabs_down);
-    const head = HEAD_LABEL[row.head_slug] || row.head_slug;
-    return (row.direction || 'down') === 'up' ?
-    `${metric}${category} ≥ ${pctText(row.threshold_pct)} → ${head} climbs ${slabs} slab${Number(row.slabs_down) === 1 ? '' : 's'}` :
-    `${metric}${category} below ${pctText(row.threshold_pct)} → ${head} drops ${slabs} slab${Number(row.slabs_down) === 1 ? '' : 's'}`;
-  };
 
   return (
     <Surface className={`tgx tgs rso-incentive-editor${editing ? '' : ' tgs-readonly'}`} themeControl={false}>
@@ -787,38 +768,9 @@ function RsoIncentiveEditor({ month, actorKey, onMonthChange }) {
               </Section>
 
               {/* Gates */}
-              <Section
-              id="tgx-inc-gates"
-              title="Gates (slab shifts)"
-              sub={`${cfg.gates.length} rule${cfg.gates.length === 1 ? '' : 's'}`}
-              right={editing && <Button label="Add gate" variant="secondary" size="sm" onClick={addGate} disabled={busy} />}>
-                {cfg.gates.length === 0 ? <p className="tgs-empty">No gates configured.</p> :
-              <div className="tgs-grid tgs-grid--wide">{cfg.gates.map((row, index) =>
-                <TargetCard key={index} id={`tgs-inc-gate-${index}`} title={`Gate ${index + 1}`}
-                headlineLabel={(row.direction || 'down') === 'up' ? 'Climbs' : 'Drops'}
-                headline={isBlankValue(row.slabs_down) ? MISSING.target : `${plainNumber(row.slabs_down)} slab${Number(row.slabs_down) === 1 ? '' : 's'}`}
-                headlineMissing={isBlankValue(row.slabs_down)}>
-                      {editing ?
-                  <div className="tgs-fields">
-                          {selectField(`Gate ${index + 1} head`, row.head_slug, heads, (value) => setGate(index, { head_slug: value }))}
-                          {selectField(`Gate ${index + 1} metric`, row.gate_metric, GATE_METRICS.map((item) => ({ value: item.v, label: item.label })), (value) => setGate(index, { gate_metric: value }))}
-                          {selectField(`Gate ${index + 1} category`, row.gate_category || '', categories(row.gate_category), (value) => setGate(index, { gate_category: value }), ro || row.gate_metric !== 'store_category_sale')}
-                          {selectField(`Gate ${index + 1} direction`, row.direction || 'down', GATE_DIRECTIONS.map((item) => ({ value: item.v, label: item.label })), (value) => setGate(index, { direction: value }))}
-                          {numberField(`inc-gate-${index}-threshold`, '% threshold', row.threshold_pct, (value) => setGate(index, { threshold_pct: value }))}
-                          {numberField(`inc-gate-${index}-slabs`, 'Slabs to shift', row.slabs_down, (value) => setGate(index, { slabs_down: value }), { step: 1, min: 1 })}
-                          <div className="tgs-field-end"><Button label="Remove gate" aria-label={`Remove gate ${index + 1}`} variant="ghost" size="sm" onClick={() => rmGate(index)} disabled={busy} /></div>
-                        </div> :
-                  <p className="tgs-sentence">{gateSentence(row)}</p>}
-                    </TargetCard>
-                )}</div>
-              }
-                <details className="rso-incentive-help"><summary>How gates shift slabs</summary><p className="tgs-note">
-                  Read each row — <strong>Down</strong>: “if the <strong>metric</strong> is below its <strong>%</strong>, that <strong>head</strong> drops that many slabs.”
-                  <strong> Up</strong>: “if the metric is at or above the %, it climbs that many slabs” (capped at the top slab).
-                  Example: store total sale &lt; 80% → Diamond &amp; Antique drop one slab; Collection ≥ 100% (Up rule) → Kitty climbs one.
-                  In kitty periods mode the up/down shift applies to <strong>all periods together</strong>.
-                </p></details>
-              </Section>
+              <IncentiveGateSection gates={cfg.gates} heads={heads} editing={editing} busy={busy} errors={errors}
+                onClearError={(id) => setErrors((current) => ({ ...current, [id]: undefined }))}
+                onAdd={addGate} onChange={setGate} onRemove={rmGate} />
 
               {/* Kitty on bill (owner 9-Oct-2026): a flat ₹ per qualifying sale bill.
                   Two cards: the rule with its amounts, and which rate a bill gets.

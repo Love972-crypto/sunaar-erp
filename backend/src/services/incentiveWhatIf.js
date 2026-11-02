@@ -60,8 +60,8 @@
    measure, direction and slabs moved), Kitty cycle, carry and cut, and every
    scoring tier is what the engine read from the month's saved plan for this
    very computation, and the output has as many slabs, cycles, conditions and
-   tiers as the plan has. The one fixed number is the staff "store sale below
-   80%" rule, which is computeStaffPayout's own (it is not in the plan).
+   tiers as the plan has. Staff gates come from their class's saved plan;
+   an untouched old plan retains the original two sale-below-80% gates.
    Nothing here changes a payout figure, is stored in a finalized snapshot
    (packPayoutBreakdown never packs it) or reads the database: every input is
    a figure computeIncentive / computeStaffPayout already loaded, captured in
@@ -117,6 +117,8 @@
    scorecard those addends do not give back to the 0.1 is dropped the same
    way. */
 
+import { legacyStaffGates, staffGateKey, staffHeadPayout } from './incentiveGates.js';
+
 /* The engine's own small helpers, written the same way, so the same numbers
    come out (the self-check proves it on every row). */
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -128,11 +130,6 @@ const clampIdx = (slabs, idx, down, up) => Math.min(slabs.length - 1, Math.max(0
 /** A % shown for a condition: cut to 2 decimals, never rounded up across a threshold. */
 const cut2 = (n) => (n == null ? null : Math.floor(n * 100) / 100);
 const NO_SHIFT = Object.freeze({ down: 0, up: 0, fired: Object.freeze([]) });
-
-/** computeStaffPayout's own condition: a showroom below 80% of its sale
- *  target loses one slab on Diamond and Antique. It is in the engine's code,
- *  not in the plan, so it is named here once. */
-const STAFF_STORE_SALE_GATE_PCT = 80;
 
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
 const asOfDate = (today) => (typeof today === 'string' && YMD.test(today) ? today : null);
@@ -541,15 +538,9 @@ export const runRsoEngine = (input, sc, ctx) => {
 /* ═══════════════════════════ staff mini engine ═══════════════════════════
    One row of computeStaffPayout, with one scenario. */
 
-const staffHeadPay = (ladder, thresholdVal, baseValue, gate, forced) => {
-    if (!ladder?.length) return null;
-    const idx = forced ?? pickStaffIdx(ladder, thresholdVal);
-    if (idx < 0) return { total: 0, pay: 0, cut: 0, idx, effIdx: -1, rate: null, rateType: null, down: 0 };
-    const eff = gate ? Math.max(0, idx - 1) : idx;
-    const slab = ladder[eff];
-    const rate = Number(slab.rate || 0);
-    const pay = slab.rate_type === 'pct' ? (Number(baseValue) || 0) * rate / 100 : rate;
-    return { total: r2(pay), pay, cut: 0, idx, effIdx: eff, rate, rateType: STAFF_RATE_TYPE(slab), down: idx - eff };
+const staffHeadPay = (ladder, thresholdVal, baseValue, rules, metricOf, forced) => {
+    const paid = staffHeadPayout(ladder, thresholdVal, baseValue, rules, metricOf, forced);
+    return paid ? { ...paid, total: r2(paid.pay), cut: 0 } : null;
 };
 
 export const runStaffEngine = (input, sc, ctx) => {
@@ -557,41 +548,62 @@ export const runStaffEngine = (input, sc, ctx) => {
     const add = scenario.add || null;
     const amount = add ? Number(add.amount) || 0 : 0;
     let { sale, diamond, antique, kittyVal, kittyNetVal } = input;
+    let collectionVal = input.collectionVal ?? null;
     if (add?.kind === 'store_sale') sale += amount;
     else if (add?.kind === 'store_category') { if (add.head === 'diamond') diamond += amount; else antique += amount; sale += amount; }
     else if (add?.kind === 'store_kitty') { kittyVal += amount; kittyNetVal += amount; }
+    else if (add?.kind === 'store_collection' && collectionVal != null) collectionVal += amount;
     const L = input.ladders;
     const saleAchNow = input.saleTarget > 0 ? (sale / input.saleTarget) * 100 : null;
     const diaPct = sale > 0 ? (diamond / sale) * 100 : 0;
     const antPct = sale > 0 ? (antique / sale) * 100 : 0;
     const kittyAch = input.kittyTarget > 0 ? (kittyVal / input.kittyTarget) * 100 : null;
     const forced = (key) => forcedIdx(scenario, key, null, L[key]);
-    /* ONE number: the showroom's sale ÷ its sale target picks the Sale slab
-       AND is what the 80% rule reads (reviewed 22-Oct-2026). A forced Sale
-       slab sets it; the rule met raises it to 80% — met on its own, or with
-       "every condition met" of Diamond / Antique where that head reads the
-       rule (it reached a slab) — and the Sale head is then picked there too.
-       No sale target: no measure, no rule, nothing to move. */
-    let saleAch = saleAchNow;
-    const saleForced = forced('sale');
-    if (saleAch != null && saleForced != null) saleAch = measureForSlab(L.sale, saleForced, saleAch);
-    const readsRule = (key, pct) => Boolean(L[key]?.length) && (forced(key) ?? pickStaffIdx(L[key], pct)) >= 0;
-    const ruleMet = scenario.gate?.key === 'store_sale_80'
-        || (allMetFor(scenario, 'diamond') && readsRule('diamond', diaPct)) || (allMetFor(scenario, 'antique') && readsRule('antique', antPct));
-    if (saleAch != null && ruleMet) saleAch = Math.max(saleAch, STAFF_STORE_SALE_GATE_PCT);
-    const gate = saleAch != null && saleAch < STAFF_STORE_SALE_GATE_PCT;
+    const rules = Array.isArray(input.gates) ? input.gates : legacyStaffGates();
+    const headMeasures = { sale: saleAchNow, diamond: diaPct, antique: antPct, kitty: kittyAch };
+    const known = (key, value) => input.gateMeasures?.[key] === null ? null : value;
+    const measures = {
+        sale: known('sale', saleAchNow), kitty: known('kitty', kittyAch),
+        diamond: known('diamond', input.diamondTarget > 0 ? diamond / input.diamondTarget * 100 : null),
+        antique: known('antique', input.antiqueTarget > 0 ? antique / input.antiqueTarget * 100 : null),
+        collection: known('collection', input.collectionTarget > 0 && collectionVal != null ? collectionVal / input.collectionTarget * 100 : null),
+    };
+    /* A slab and a gate reading the same achievement share ONE measure.
+       Changing only a condition keeps today's payout bases unchanged. */
+    const setMeasure = (key, value) => {
+        if (measures[key] == null) return;
+        measures[key] = value;
+        if (key === 'sale' || key === 'kitty') headMeasures[key] = value;
+    };
+    const raise = (key, value) => { if (measures[key] != null) setMeasure(key, Math.max(measures[key], value)); };
+    for (const key of ['sale', 'kitty']) {
+        const idx = forced(key);
+        if (headMeasures[key] != null && idx != null) {
+            headMeasures[key] = measureForSlab(L[key], idx, headMeasures[key]);
+            setMeasure(key, headMeasures[key]);
+        }
+    }
+    if (scenario.gate) {
+        const legacy = scenario.gate.key === 'store_sale_80';
+        raise(legacy ? 'sale' : scenario.gate.key, legacy ? 80 : Number(scenario.gate.value));
+    }
+    for (const head of ['sale', 'diamond', 'antique', 'kitty']) {
+        if (!L[head]?.length || !allMetFor(scenario, head) || (forced(head) ?? pickStaffIdx(L[head], headMeasures[head])) < 0) continue;
+        for (const rule of rules.filter((g) => g.head_slug === head)) raise(staffGateKey(rule), Number(rule.threshold_pct));
+    }
     const heads = {};
     let total = 0;
     const add_ = (key, h, measure, value) => { if (h) { heads[key] = { ...h, measure, value }; total += h.total; } };
-    add_('sale', staffHeadPay(L.sale, saleAch, sale, false, saleForced), saleAch, sale);
-    add_('diamond', staffHeadPay(L.diamond, diaPct, diamond, gate, forced('diamond')), diaPct, diamond);
-    add_('antique', staffHeadPay(L.antique, antPct, antique, gate, forced('antique')), antPct, antique);
-    add_('kitty', staffHeadPay(L.kitty, kittyAch, kittyNetVal, false, forced('kitty')), kittyAch, kittyNetVal);
+    const values = { sale, diamond, antique, kitty: kittyNetVal };
+    for (const head of ['sale', 'diamond', 'antique', 'kitty']) add_(head,
+        staffHeadPay(L[head], headMeasures[head], values[head], rules.filter((g) => g.head_slug === head),
+            (g) => measures[staffGateKey(g)] ?? null, forced(head)), headMeasures[head], values[head]);
     const base = r2(total);
     /* The scorecard reads the showroom's sale and its Kitty New Value. */
-    const delta = { storeSale: add?.kind === 'store_sale' || add?.kind === 'store_category' ? amount : 0, kittyGross: add?.kind === 'store_kitty' ? amount : 0, collection: 0 };
+    const delta = { storeSale: add?.kind === 'store_sale' || add?.kind === 'store_category' ? amount : 0, kittyGross: add?.kind === 'store_kitty' ? amount : 0, collection: add?.kind === 'store_collection' ? amount : 0 };
     const pct = payoutPctOf(scenario, ctx, delta);
-    return { heads, base, payoutPct: pct, total: pct == null ? base : ctx.P.scoredTotal(base, pct), gate, saleAch: saleAchNow };
+    return { heads, base, payoutPct: pct, total: pct == null ? base : ctx.P.scoredTotal(base, pct),
+        measures, rules, saleAch: saleAchNow };
 };
 
 /* ═══════════════════════════ self-check ═══════════════════════════ */
@@ -886,6 +898,8 @@ const buildStaffWhatIf = (row, input, ctx) => {
     const run = (sc) => runStaffEngine(input, sc, ctx);
     const heads = [];
     const L = input.ladders;
+    const hasRules = (head) => run0.rules.some((gate) => gate.head_slug === head);
+    const shift = (head) => ({ down: run0.heads[head].down, up: run0.heads[head].up || 0 });
     const part = (key, target, reach, withGates) => {
         const res = run0.heads[key];
         return ladderPart({ run, part: { ...res, nowPct: res.measure == null ? null : round1(res.measure) }, head: key, target, slabs: L[key],
@@ -896,45 +910,61 @@ const buildStaffWhatIf = (row, input, ctx) => {
         return e == null ? null : { amount: e, sc: sc(e) };
     };
     if (run0.heads.sale) {
-        heads.push({ head: 'sale', basis: 'store_target', measure: 'target', value_kind: 'store_sale', shift: { down: 0, up: 0 },
+        heads.push({ head: 'sale', basis: 'store_target', measure: 'target', value_kind: 'store_sale', shift: shift('sale'),
             parts: [part('sale', input.saleTarget, (k) => {
                 const th = Number(L.sale[k].threshold_pct);
                 if (!(input.saleTarget > 0)) return null;
                 return reachBy((x) => ((input.sale + x) / input.saleTarget) * 100, th, th * input.saleTarget / 100 - input.sale,
                     (e) => ({ add: { kind: 'store_sale', amount: e } }));
-            }, false)] });
+            }, hasRules('sale'))] });
     }
     for (const key of ['diamond', 'antique']) {
         if (!run0.heads[key]) continue;
         const cat = input[key];
-        heads.push({ head: key, basis: 'store_share', measure: 'share', value_kind: 'store_category_sale', shift: { down: run0.heads[key].down, up: 0 },
+        heads.push({ head: key, basis: 'store_share', measure: 'share', value_kind: 'store_category_sale', shift: shift(key),
             parts: [part(key, null, (k) => {
                 const th = Number(L[key][k].threshold_pct);
                 if (th >= 100) return null;
                 return reachBy((x) => (input.sale + x > 0 ? ((cat + x) / (input.sale + x)) * 100 : 0), th, (th * input.sale - 100 * cat) / (100 - th),
                     (e) => ({ add: { kind: 'store_category', head: key, amount: e } }));
-            }, input.saleTarget > 0)] });
+            }, hasRules(key))] });
     }
     if (run0.heads.kitty) {
-        heads.push({ head: 'kitty', basis: 'store_target', measure: 'target', value_kind: 'store_kitty_net', shift: { down: 0, up: 0 },
+        heads.push({ head: 'kitty', basis: 'store_target', measure: 'target', value_kind: 'store_kitty_net', shift: shift('kitty'),
             parts: [part('kitty', input.kittyTarget, (k) => {
                 const th = Number(L.kitty[k].threshold_pct);
                 if (!(input.kittyTarget > 0)) return null;
                 return reachBy((x) => ((input.kittyVal + x) / input.kittyTarget) * 100, th, th * input.kittyTarget / 100 - input.kittyVal,
                     (e) => ({ add: { kind: 'store_kitty', amount: e } }));
-            }, false)] });
+            }, hasRules('kitty'))] });
     }
     const order = ['sale', 'diamond', 'antique', 'kitty'];
-    const gates = [];
-    /* The 80% rule is read where Diamond or Antique reached a slab. */
-    if (run0.gate && ['diamond', 'antique'].some((key) => run0.heads[key]?.idx >= 0)) {
-        const run1 = run({ gate: { key: 'store_sale_80' } });
-        const th = STAFF_STORE_SALE_GATE_PCT;
-        gates.push({ metric: 'store_sale_80', category: null, dir: 'down', threshold_pct: th, now_pct: cut2(run0.saleAch),
-            showrooms: input.showroom ? [input.showroom] : null,
-            more: running ? reachAt((x) => ((input.sale + x) / input.saleTarget) * 100, th, th * input.saleTarget / 100 - input.sale) : null,
-            changes: partChanges(order, run0, run1), ...scenarioTotals(run0, run1) });
+    const found = new Map();
+    for (const gate of run0.rules) {
+        const head = run0.heads[gate.head_slug];
+        if (!head || (gate.direction !== 'up' && head.idx < 0)) continue;
+        const key = staffGateKey(gate), now = run0.measures[key], th = Number(gate.threshold_pct);
+        if (now == null || !(now < th)) continue;
+        const id = `${key}|${th}`;
+        const seen = found.get(id);
+        if (!seen) found.set(id, { key, now, th, dir: gate.direction === 'up' ? 'up' : 'down' });
+        else if (gate.direction !== 'up') seen.dir = 'down';
     }
+    const pools = {
+        sale: { actual: input.sale, target: input.saleTarget }, diamond: { actual: input.diamond, target: input.diamondTarget },
+        antique: { actual: input.antique, target: input.antiqueTarget }, kitty: { actual: input.kittyVal, target: input.kittyTarget },
+        collection: { actual: input.collectionVal, target: input.collectionTarget },
+    };
+    const gates = [...found.values()].map(({ key, now, th, dir }) => {
+        const run1 = run({ gate: { key, value: th } });
+        const [metric, category] = METRIC_OF_KEY[key];
+        const pool = pools[key];
+        return { metric: key === 'sale' && th === 80 && dir === 'down' ? 'store_sale_80' : metric,
+            category, dir, threshold_pct: th, now_pct: cut2(now), showrooms: input.showroom ? [input.showroom] : null,
+            more: running && pool?.target > 0 && pool.actual != null
+                ? reachAt((x) => ((pool.actual + x) / pool.target) * 100, th, th * pool.target / 100 - pool.actual) : null,
+            changes: partChanges(order, run0, run1), ...scenarioTotals(run0, run1) };
+    });
     return { as_of: today, running, heads, gates,
         combined: combinedEntries({ run, run0, order, ladderHeads: heads.length, score, scorePct: ctx.scorePct }), score };
 };

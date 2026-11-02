@@ -149,9 +149,57 @@ test('staff incentive save carries the loaded staff class, config_version and ev
     assert.deepEqual(buildStaffIncentiveConfig(draft, loaded), {
         staff_class: 'store_manager', expected_version: 'a'.repeat(64),
         slabs: { sale: [{ threshold_pct: '80', rate: '-1', rate_type: 'flat' }], diamond: [], antique: [], kitty: [] },
+        gates: [],
     });
     assert.equal('expected_version' in buildStaffIncentiveConfig(draft, { staff_class: 'floor_manager' }), false);
     assert.equal(buildStaffIncentiveConfig(draft, null).staff_class, null);
+});
+
+test('staff gates: seed, dirty fingerprint and save preserve all rule choices and an explicitly empty list', () => {
+    const loaded = { staff_class: 'floor_manager', config_version: 'gates-v1', slabs: {}, gates: [{
+        head_slug: 'kitty', gate_metric: 'collection', gate_category: null,
+        threshold_pct: '90.00000000', slabs_down: 2, direction: 'up',
+    }] };
+    const draft = seedStaffIncentive(loaded);
+    const same = structuredClone(draft);
+    same.gates[0].threshold_pct = 90;
+    same.gates[0].slabs_down = '2.0';
+    assert.equal(staffFingerprint(same), staffFingerprint(draft));
+    for (const patch of [{ threshold_pct: 100 }, { slabs_down: 1 }, { direction: 'down' },
+        { head_slug: 'sale' }, { gate_metric: 'store_total_sale' }, { gate_category: 'pjws' }]) {
+        const edited = structuredClone(draft);
+        Object.assign(edited.gates[0], patch);
+        assert.notEqual(staffFingerprint(edited), staffFingerprint(draft), JSON.stringify(patch));
+    }
+    assert.deepEqual(buildStaffIncentiveConfig(draft, loaded).gates, [{
+        head_slug: 'kitty', gate_metric: 'collection', gate_category: null,
+        threshold_pct: '90', slabs_down: '2', direction: 'up',
+    }]);
+    const empty = { ...draft, gates: [] };
+    assert.notEqual(staffFingerprint(empty), staffFingerprint(draft));
+    assert.deepEqual(buildStaffIncentiveConfig(empty, loaded).gates, []);
+    assert.equal(buildStaffIncentiveConfig(empty, loaded).expected_version, 'gates-v1');
+});
+
+test('staff gates: invalid choices and incomplete shifts block saving; negative thresholds require review', () => {
+    const draft = seedStaffIncentive({ slabs: {}, gates: [{ head_slug: 'kitty', gate_metric: 'store_category_sale',
+        gate_category: '', threshold_pct: '', slabs_down: 1.5, direction: 'sideways' }] });
+    let review = reviewStaffIncentive(draft);
+    assert.deepEqual(Object.keys(review.errors), ['staff-gate-0-direction', 'staff-gate-0-category', 'staff-gate-0-threshold', 'staff-gate-0-slabs']);
+    Object.assign(draft.gates[0], { direction: 'up', gate_category: 'pjws', threshold_pct: -5, slabs_down: 2 });
+    review = reviewStaffIncentive(draft);
+    assert.deepEqual(review.errors, {});
+    assert.equal(review.warnings[0].id, 'staff-gate-0-threshold');
+    draft.gates[0].slabs_down = 0;
+    assert.equal(reviewStaffIncentive(draft).errors['staff-gate-0-slabs'], 'Enter 1 or more.');
+    draft.gates[0].head_slug = 'gold-plain'; draft.gates[0].gate_metric = 'unknown';
+    assert.ok(reviewStaffIncentive(draft).errors['staff-gate-0-head']);
+    assert.ok(reviewStaffIncentive(draft).errors['staff-gate-0-metric']);
+    for (const [field, suffix] of Object.entries({ head_slug: 'head', gate_metric: 'metric', gate_category: 'category',
+        direction: 'direction', threshold_pct: 'threshold', slabs_down: 'slabs' })) {
+        assert.equal(staffFieldForServerError({ list: 'gates', row: 2, field }), `staff-gate-1-${suffix}`);
+    }
+    assert.equal(staffFieldForServerError({ list: 'gates', row: 0, field: 'threshold_pct' }), null);
 });
 
 test('scoring: blank label blocks, weightage total and blanks warn, manual review covers rendered fields only', () => {

@@ -1,5 +1,6 @@
 import React from 'react';
 import { toReportCsv } from '../../utils/csv.js';
+import { GATE_METRICS, gateFieldId } from './incentiveGateModel.js';
 
 /* Target editor draft contract, shared by Set Showroom Targets, Set RSO
    Targets, Kitty Schemes, Set Staff Incentive and Set Scoring (the pattern
@@ -445,10 +446,19 @@ export const seedStaffIncentive = (data) => ({
         rate: numClean(row.rate),
         rate_type: row.rate_type === 'pct' ? 'pct' : 'flat',
     }))])),
+    gates: (data?.gates || []).map((row) => ({
+        head_slug: row.head_slug, gate_metric: row.gate_metric,
+        gate_category: row.gate_category || '', direction: row.direction || 'down',
+        threshold_pct: numClean(row.threshold_pct), slabs_down: numClean(row.slabs_down),
+    })),
 });
 
-export const staffFingerprint = (config) => JSON.stringify(STAFF_HEADS.map((head) => (config?.slabs?.[head.slug] || [])
-    .map((row) => [canonicalNumber(row.threshold_pct), canonicalNumber(row.rate), row.rate_type === 'pct' ? 'pct' : 'flat'])));
+export const staffFingerprint = (config) => JSON.stringify([
+    STAFF_HEADS.map((head) => (config?.slabs?.[head.slug] || [])
+        .map((row) => [canonicalNumber(row.threshold_pct), canonicalNumber(row.rate), row.rate_type === 'pct' ? 'pct' : 'flat'])),
+    (config?.gates || []).map((row) => [row.head_slug, row.gate_metric, row.gate_category || '', row.direction || 'down',
+        canonicalNumber(row.threshold_pct), canonicalNumber(row.slabs_down)]),
+]);
 
 export const reviewStaffIncentive = (config) => {
     const errors = {};
@@ -472,6 +482,24 @@ export const reviewStaffIncentive = (config) => {
             }
         });
     }
+    (config?.gates || []).forEach((row, index) => {
+        const id = (field) => gateFieldId('staff-gate', index, field);
+        if (!STAFF_HEADS.some((head) => head.slug === row.head_slug)) errors[id('head')] = 'Choose a staff incentive head.';
+        if (!GATE_METRICS.some((metric) => metric.value === row.gate_metric)) errors[id('metric')] = 'Choose a gate metric.';
+        if (!['up', 'down'].includes(row.direction)) errors[id('direction')] = 'Choose Up or Down.';
+        if (row.gate_metric === 'store_category_sale' &&
+            (!(row.gate_category || ['sale', 'diamond', 'antique'].includes(row.head_slug)) ||
+                (row.gate_category && !['diamond', 'antique', 'diamond-jewellery', 'pjws'].includes(row.gate_category)))) {
+            errors[id('category')] = 'Choose Diamond or Antique / PJWS for this gate.';
+        }
+        const threshold = numberState(row.threshold_pct);
+        if (threshold.blank || threshold.invalid) errors[id('threshold')] = ENTER_NUMBER;
+        else if (threshold.number < 0) warnings.push({ id: id('threshold'), message: negative(`Gate ${index + 1} threshold`, threshold.number) });
+        const shift = numberState(row.slabs_down);
+        if (shift.blank || shift.invalid) errors[id('slabs')] = ENTER_NUMBER;
+        else if (!Number.isInteger(shift.number)) errors[id('slabs')] = 'Enter a whole number.';
+        else if (shift.number < 1) errors[id('slabs')] = 'Enter 1 or more.';
+    });
     return { errors, warnings };
 };
 
@@ -495,10 +523,21 @@ export const buildStaffIncentiveConfig = (draft, loaded) => ({
         rate: row.rate,
         rate_type: row.rate_type === 'pct' ? 'pct' : 'flat',
     }))])),
+    gates: (draft?.gates || []).map((row) => ({
+        head_slug: row.head_slug, gate_metric: row.gate_metric,
+        gate_category: row.gate_category || null, direction: row.direction,
+        threshold_pct: row.threshold_pct, slabs_down: row.slabs_down,
+    })),
 });
 
 /** 400 body { list: 'slabs', head_slug, row (from 1), field: threshold_pct | rate }. */
 export const staffFieldForServerError = (data) => {
+    if (data?.list === 'gates') {
+        const index = rowIndexOf(data);
+        const name = { head_slug: 'head', gate_metric: 'metric', gate_category: 'category', direction: 'direction',
+            threshold_pct: 'threshold', slabs_down: 'slabs' }[data.field];
+        return index != null && name ? gateFieldId('staff-gate', index, name) : null;
+    }
     if (!data || typeof data !== 'object' || !STAFF_HEADS.some((head) => head.slug === data.head_slug)) return null;
     const index = rowIndexOf(data);
     if (index == null) return null;

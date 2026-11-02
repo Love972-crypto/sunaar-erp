@@ -256,6 +256,9 @@
 
 @media (max-width: 599px) {
     .tgs .rso-incentive-help summary { min-height: var(--touch-target-min); }
+    /* The shared gate editor keeps every input and action thumb-sized. */
+    .tgs .tgs-gates .ax-field-input,
+    .tgs .tgs-gates .ax-btn { min-height: var(--touch-target-min); }
 }
 
 /* ---------- Reference achievement ---------- */
