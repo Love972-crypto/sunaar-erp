@@ -1,16 +1,50 @@
 import { pool } from '../config/db.js';
 import { DEFAULT_CUTOFF } from './kittyStorage.service.js';
 import { enqueueJobs,reconcileVerifiedMonth } from './reportSyncJobs.service.js';
-import { planReportMonth, reportMonthsSinceOpening, shiftReportDay } from '../utils/reportSyncPlanning.js';
+import { reconcileObservedMonth } from './observedReportReconciliation.service.js';
+import { recentFromDate } from '../utils/reportSyncFreshness.js';
+import { planReportMonth, reportMonthsSinceOpening, reportMonthEnd, shiftReportDay } from '../utils/reportSyncPlanning.js';
 import { bindReportConfigRevision,reportProjectionRevision } from '../utils/reportSourceConfig.js';
+import { verifiedReportPublicationEnabled } from '../utils/reportPublicationMode.js';
 
 const DISCOVERY_LOCK = 'integrations:report-sync:discovery:v1';
 const streamKey = stream => [stream.pipeline, stream.windowKind ?? stream.window_kind, stream.configRevision ?? stream.config_revision].join('|');
 
+const observedSnapshotKey = (branchId,pipeline,month) => `${branchId}|${pipeline}|${month}`;
+/** This is a write-elision check, never permission to publish. Every expected
+ * day and its checkpoint must exist in the same roster/configuration snapshot.
+ * A changed, incomplete, retired or protected scope takes the locked path. */
+const observedPlanAlreadyActive = (snapshot,branchId,pipeline,month,stream) => {
+    if(!snapshot.complete||verifiedReportPublicationEnabled())return false;
+    const key=observedSnapshotKey(branchId,pipeline,month);
+    const checkpoints=snapshot.checkpoints.get(key)||[],groups=snapshot.jobs.get(key)||[];
+    if(checkpoints.some(cp=>cp.verified||cp.retirement_reason==='AUTHORITATIVE_SOURCE_ENABLED')
+        ||groups.some(group=>group.authority_unsafe))return false;
+    const dailyCheckpoints=checkpoints.filter(cp=>cp.window_kind==='day');
+    if(dailyCheckpoints.some(cp=>!cp.retired&&cp.config_revision!==stream.configRevision))return false;
+    const current=dailyCheckpoints.filter(cp=>cp.config_revision===stream.configRevision);
+    if(current.length!==1||current[0].retired||current[0].baseline_from!==stream.baselineFrom
+        ||current[0].planned_through<stream.plannedThrough)return false;
+    const daily=groups.filter(group=>group.window_kind==='day');
+    if(daily.some(group=>!group.retired&&group.config_revision!==stream.configRevision))return false;
+    const matching=daily.filter(group=>group.config_revision===stream.configRevision);
+    if(!matching.length||matching.some(group=>group.retired||!['shadow','observed'].includes(group.mode)))return false;
+    const dates=new Set();
+    for(const group of matching){
+        if(group.starts.length!==group.ends.length)return false;
+        for(let i=0;i<group.starts.length;i++){
+            if(group.starts[i]!==group.ends[i]||dates.has(group.starts[i]))return false;
+            dates.add(group.starts[i]);
+        }
+    }
+    return dates.size===stream.windows.length&&stream.windows.every(window=>dates.has(window.start));
+};
+
 /** Shadow discovery is automatic, bounded, restart-safe and roster-owned.
  * It creates control records only. No source request or financial-table write
  * is allowed here. Source adapters and verified publication remain gated. */
-export const discoverReportSyncJobs = async ({ now = new Date(), branchLimit = 10, enqueue = enqueueJobs, db = pool } = {}) => {
+export const discoverReportSyncJobs = async ({ now = new Date(), branchLimit = 10, enqueue = enqueueJobs,
+    reconcile = reconcileObservedMonth, db = pool } = {}) => {
     if (!Number.isInteger(branchLimit) || branchLimit < 1 || branchLimit > 50) throw new Error('Invalid discovery branch limit.');
     const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(now);
     const through = shiftReportDay(today, -1);
@@ -83,6 +117,13 @@ export const discoverReportSyncJobs = async ({ now = new Date(), branchLimit = 1
                     summary.windows += windows.length;
                     planned = true;
                 }
+                // A reverted configuration can reuse an already-planned hash.
+                // Reconcile even when its cursor produced no new windows. The
+                // fast discovery below owns this month's open-day prefix.
+                if (month < today.slice(0,7)) for (const stream of streams.filter(s=>s.windowKind==='day')) {
+                    await reconcile({pipeline:stream.pipeline,branchId:Number(branch.id),month,
+                        currentConfigRevision:stream.configRevision,through:stream.plannedThrough},{db});
+                }
                 if (planned) break; // one month per showroom per tick; older history remains discoverable
             }
             } catch (error) {
@@ -115,16 +156,18 @@ export const discoverReportSyncJobs = async ({ now = new Date(), branchLimit = 1
     }
 };
 
-/** Fast roster-owned discovery for incomplete observations of today's sales
- * and Kitty. The full month prefix is queued so planned_through never jumps
- * across a missing calendar day. It cannot activate verified publication. */
-export const discoverObservedCurrentDayJobs = async ({pipeline=null,now=new Date(),limit=500,db=pool,enqueue=enqueueJobs}={})=>{
+/** Fast roster-owned discovery covers every month intersecting the three-day
+ * freshness window, including month/year rollover. Full monthly prefixes
+ * preserve contiguous planning; this cannot activate verified publication. */
+export const discoverObservedCurrentDayJobs = async ({pipeline=null,now=new Date(),limit=500,db=pool,enqueue=enqueueJobs,
+    reconcile=reconcileObservedMonth}={})=>{
     if(![null,'sales','kitty'].includes(pipeline)||!Number.isSafeInteger(limit)||limit<1||limit>500
         ||!(now instanceof Date)||!Number.isFinite(+now))throw new Error('Invalid current-day discovery input.');
-    const date=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata'}).format(now),month=date.slice(0,7);
+    const date=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata'}).format(now);
+    const fromDate=recentFromDate(date),months=[...new Set([fromDate.slice(0,7),date.slice(0,7)])];
     const client=await db.connect();let locked=false,broken=null,inRead=false;
     const lockName='integrations:report-sync:current-day-discovery:v1';
-    const summary={state:'observed_partial',date,branches:0,windows:0,issues:[],sourceProofAvailable:false};
+    const summary={state:'observed_partial',date,fromDate,branches:0,windows:0,unchangedStreams:0,issues:[],sourceProofAvailable:false};
     const onError=error=>{broken=error;};client.on?.('error',onError);
     try{
         await client.query("SET statement_timeout='15s'");
@@ -139,41 +182,107 @@ export const discoverObservedCurrentDayJobs = async ({pipeline=null,now=new Date
                 AND c.window_kind='discovery' AND c.config_revision='current-day-v1'
             WHERE v.is_active=TRUE AND v.sells=TRUE AND v.active_since IS NOT NULL AND v.active_since<=$1::date
             ORDER BY c.last_discovery_at ASC NULLS FIRST,v.id LIMIT $2`,[date,limit,pipeline])).rows;
-        const settings=(await client.query(`SELECT s.kitty_periods_count AS k FROM targets.incentive_settings s
-            JOIN targets.schemes sc ON sc.id=s.scheme_id WHERE sc.period_month=$1::date LIMIT 2`,[`${month}-01`])).rows;
-        const cutoffRows=(await client.query(`SELECT scheme_name,prematured_inst_no FROM kitty.scheme_cutoffs
-            WHERE period_month=$1::date ORDER BY scheme_name LIMIT 10001`,[`${month}-01`])).rows;
+        const monthStarts=months.map(month=>`${month}-01`);
+        const settings=(await client.query(`SELECT sc.period_month::text AS month_start,s.kitty_periods_count AS k
+            FROM targets.incentive_settings s JOIN targets.schemes sc ON sc.id=s.scheme_id
+            WHERE sc.period_month=ANY($1::date[]) LIMIT 10001`,[monthStarts])).rows;
+        const cutoffRows=(await client.query(`SELECT period_month::text AS month_start,scheme_name,prematured_inst_no
+            FROM kitty.scheme_cutoffs WHERE period_month=ANY($1::date[])
+            ORDER BY period_month,scheme_name LIMIT 10001`,[monthStarts])).rows;
+        // Read the whole bounded roster once. Group day keys per revision so
+        // unchanged 500-showroom planning does not transfer thousands of job
+        // objects or repeat enqueue/reconciliation transactions every minute.
+        const branchIds=roster.map(branch=>Number(branch.id));
+        const snapshotCheckpoints=(await client.query(`SELECT branch_id,pipeline,window_kind,config_revision,
+            baseline_from::text AS baseline_from,planned_through::text AS planned_through,
+            retired_at IS NOT NULL AS retired,verified_through IS NOT NULL AS verified,retirement_reason
+            FROM integrations.sync_checkpoints WHERE branch_id=ANY($1::int[]) AND window_kind<>'discovery'
+              AND baseline_from>=$2::date AND baseline_from<$3::date LIMIT 20001`,
+        [branchIds,monthStarts[0],shiftReportDay(reportMonthEnd(months.at(-1)),1)])).rows;
+        const snapshotJobs=(await client.query(`WITH months AS (SELECT unnest($2::date[]) AS month_start)
+            SELECT j.branch_id,j.pipeline,m.month_start::text AS month_start,j.window_kind,j.config_revision,j.mode,
+                j.retired_at IS NOT NULL AS retired,
+                BOOL_OR(j.mode='live' OR j.last_verified_proof IS NOT NULL
+                    OR j.retirement_reason='AUTHORITATIVE_SOURCE_ENABLED') AS authority_unsafe,
+                ARRAY_AGG(j.window_start::text ORDER BY j.window_start,j.window_end) FILTER(WHERE j.window_kind='day') AS starts,
+                ARRAY_AGG(j.window_end::text ORDER BY j.window_start,j.window_end) FILTER(WHERE j.window_kind='day') AS ends
+            FROM integrations.sync_jobs j JOIN months m ON j.window_start<m.month_start+interval '1 month' AND j.window_end>=m.month_start
+            WHERE j.branch_id=ANY($1::int[])
+            GROUP BY j.branch_id,j.pipeline,m.month_start,j.window_kind,j.config_revision,j.mode,(j.retired_at IS NOT NULL)
+            LIMIT 20001`,[branchIds,monthStarts])).rows;
         await client.query('ROLLBACK');inRead=false;
-        const configurationError=settings.length>1?'REPORT_CONFIG_AMBIGUOUS':cutoffRows.length>10000?'REPORT_CONFIG_LIMIT_EXCEEDED':null;
-        const periods=settings.length?Number(settings[0].k):1,pipelines=pipeline?[pipeline]:['sales','kitty'];
+        if(settings.length>10000||cutoffRows.length>10000)throw Object.assign(new Error('Recent report configuration exceeds the limit.'),{code:'REPORT_CONFIG_LIMIT_EXCEEDED'});
+        const configs=new Map(months.map(month=>{
+            const selected=settings.filter(row=>row.month_start.slice(0,7)===month);
+            return [month,{periods:selected.length?Number(selected[0].k):1,
+                cutoffRows:cutoffRows.filter(row=>row.month_start.slice(0,7)===month),
+                errorCode:selected.length>1?'REPORT_CONFIG_AMBIGUOUS':null}];
+        }));
+        const snapshot={complete:snapshotCheckpoints.length<=20000&&snapshotJobs.length<=20000,checkpoints:new Map(),jobs:new Map()};
+        for(const cp of snapshotCheckpoints){
+            const key=observedSnapshotKey(cp.branch_id,cp.pipeline,cp.baseline_from.slice(0,7));
+            if(!snapshot.checkpoints.has(key))snapshot.checkpoints.set(key,[]);
+            snapshot.checkpoints.get(key).push(cp);
+        }
+        for(const group of snapshotJobs){
+            const key=observedSnapshotKey(group.branch_id,group.pipeline,group.month_start.slice(0,7));
+            if(!snapshot.jobs.has(key))snapshot.jobs.set(key,[]);
+            snapshot.jobs.get(key).push(group);
+        }
+        const pipelines=pipeline?[pipeline]:['sales','kitty'];
+        const heartbeats=[];
         // Four plans in flight leave connections for the API and publications.
         for(let offset=0;offset<roster.length;offset+=4){
             const settled=await Promise.allSettled(roster.slice(offset,offset+4).map(async branch=>{
-                let errorCode=null;
-                try{
-                    if(broken)throw broken;
-                    if(configurationError)throw Object.assign(new Error('Current month configuration unavailable.'),{code:configurationError});
-                    const streams=planReportMonth({month,activeSince:branch.active_since,through:date,periods,cutoffRows,defaultCutoff:DEFAULT_CUTOFF});
-                    for(const stream of streams.filter(s=>s.windowKind==='day'&&pipelines.includes(s.pipeline))){
-                        const result=await enqueue({...stream,branchId:Number(branch.id),mode:'observed'},{db});
-                        summary.windows+=Number(result.inserted);
+                const outcomes=[];
+                for(const selectedPipeline of pipelines){
+                    let errorCode=null;
+                    for(const month of months){
+                        try{
+                            if(broken)throw broken;
+                            const through=month===date.slice(0,7)?date:reportMonthEnd(month);
+                            if(branch.active_since>through)continue;
+                            const cfg=configs.get(month);
+                            if(selectedPipeline==='kitty'&&cfg.errorCode)throw Object.assign(new Error('Kitty configuration unavailable.'),{code:cfg.errorCode});
+                            const streams=planReportMonth({month,activeSince:branch.active_since,through,
+                                ...(selectedPipeline==='kitty'?cfg:{}),defaultCutoff:DEFAULT_CUTOFF});
+                            for(const stream of streams.filter(s=>s.windowKind==='day'&&s.pipeline===selectedPipeline)){
+                                if(observedPlanAlreadyActive(snapshot,Number(branch.id),selectedPipeline,month,stream)){
+                                    summary.unchangedStreams++;continue;
+                                }
+                                const result=await enqueue({...stream,branchId:Number(branch.id),mode:'observed'},{db});
+                                summary.windows+=Number(result.inserted);
+                                await reconcile({pipeline:selectedPipeline,branchId:Number(branch.id),month,
+                                    currentConfigRevision:stream.configRevision,through:stream.plannedThrough},{db});
+                            }
+                        }catch(error){
+                            if(broken)throw broken;
+                            const monthError=/^[A-Z][A-Z0-9_]{0,79}$/.test(error.code||'')?error.code:'REPORT_CURRENT_DAY_DISCOVERY_FAILED';
+                            errorCode??=monthError;
+                            summary.issues.push({branchId:Number(branch.id),branchCode:branch.code,pipeline:selectedPipeline,month,errorCode:monthError});
+                        }
                     }
-                }catch(error){
-                    if(broken)throw broken;
-                    errorCode=/^[A-Z][A-Z0-9_]{0,79}$/.test(error.code||'')?error.code:'REPORT_CURRENT_DAY_DISCOVERY_FAILED';
-                    summary.issues.push({branchId:Number(branch.id),branchCode:branch.code,errorCode});
+                    outcomes.push({pipeline:selectedPipeline,errorCode});
                 }
-                await client.query(`INSERT INTO integrations.sync_checkpoints
-                    (pipeline,branch_id,window_kind,config_revision,baseline_from,planned_through,last_discovery_at,last_discovery_error)
-                    SELECT pipeline,$1,'discovery','current-day-v1',$2::date,NULL,clock_timestamp(),$3
-                    FROM unnest($4::text[]) AS pipeline
-                    ON CONFLICT(pipeline,branch_id,window_kind,config_revision) DO UPDATE SET
-                        baseline_from=EXCLUDED.baseline_from,last_discovery_at=EXCLUDED.last_discovery_at,
-                        last_discovery_error=EXCLUDED.last_discovery_error,updated_at=clock_timestamp()`,[branch.id,branch.active_since,errorCode,pipelines]);
-                summary.branches++;
+                return {branch,outcomes};
             }));
             const rejected=settled.find(result=>result.status==='rejected');if(rejected)throw rejected.reason;
+            for(const result of settled){
+                const {branch,outcomes}=result.value;
+                for(const outcome of outcomes)heartbeats.push({branch_id:Number(branch.id),baseline_from:branch.active_since,
+                    pipeline:outcome.pipeline,error_code:outcome.errorCode});
+                summary.branches++;
+            }
         }
+        // At most 500 showrooms times two pipelines. Persist the whole bounded
+        // discovery heartbeat in one statement, instead of 1,000 round trips.
+        if(heartbeats.length)await client.query(`INSERT INTO integrations.sync_checkpoints
+            (pipeline,branch_id,window_kind,config_revision,baseline_from,planned_through,last_discovery_at,last_discovery_error)
+            SELECT h.pipeline,h.branch_id,'discovery','current-day-v1',h.baseline_from,NULL,clock_timestamp(),h.error_code
+            FROM jsonb_to_recordset($1::jsonb) AS h(branch_id integer,baseline_from date,pipeline text,error_code text)
+            ON CONFLICT(pipeline,branch_id,window_kind,config_revision) DO UPDATE SET
+                baseline_from=EXCLUDED.baseline_from,last_discovery_at=EXCLUDED.last_discovery_at,
+                last_discovery_error=EXCLUDED.last_discovery_error,updated_at=clock_timestamp()`,[JSON.stringify(heartbeats)]);
         return summary;
     }finally{
         if(!broken){try{if(inRead)await client.query('ROLLBACK');if(locked)await client.query('SELECT pg_advisory_unlock(hashtextextended($1,0))',[lockName]);await client.query('RESET statement_timeout');}catch(error){broken=error;}}

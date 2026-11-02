@@ -39,6 +39,23 @@ test('no event for healthy initial state; unverified observations and discovery 
     assert.deepEqual(discovery.pending.error_codes, ['CONFIG_READ_FAILED']);
 });
 
+test('a new ten-minute attempt-cadence failure alerts during the change cooldown and stays quiet once acknowledged', () => {
+    const initial = acknowledgeReportSyncAlert(prepareReportSyncAlert(row(), now, uuid), { accepted: true, now });
+    const overdue = prepareReportSyncAlert(row({ alert_state: initial, recent_attempt_overdue: 2 }), new Date(+now + 60000), uuid);
+    assert.equal(overdue.pending.counts.recent_attempt_overdue, 2);
+    assert.ok(overdue.pending.error_codes.includes('RECENT_SYNC_ATTEMPT_OVERDUE'));
+    const delivered = acknowledgeReportSyncAlert(overdue, { accepted: true, now: new Date(+now + 60000) });
+    assert.equal(prepareReportSyncAlert(row({ alert_state: delivered, recent_attempt_overdue: 2 }), new Date(+now + 120000), uuid).pending, undefined);
+    const stillMissing = prepareReportSyncAlert(row({ source_blocked: 0, error_codes: [], recent_attempt_overdue: 1 }), now, uuid);
+    assert.equal(stillMissing.pending.state, 'degraded');
+    assert.deepEqual(stillMissing.pending.error_codes, ['RECENT_SYNC_ATTEMPT_OVERDUE']);
+    const cadenceRecovered = prepareReportSyncAlert(row({ alert_state: delivered, recent_attempt_overdue: 0 }), new Date(+now + 3600000), uuid);
+    assert.equal(cadenceRecovered.pending.state, 'degraded', 'recent attempt recovery must not claim source/data recovery');
+    const manyErrors = prepareReportSyncAlert(row({ recent_attempt_overdue: 1, error_codes: Array.from({ length: 20 }, (_, index) => `A_ERROR_${index}`) }), now, uuid);
+    assert.equal(manyErrors.pending.error_codes.length, 8);
+    assert.ok(manyErrors.pending.error_codes.includes('RECENT_SYNC_ATTEMPT_OVERDUE'), 'bounded labels must retain the new cadence failure');
+});
+
 test('ack must be exactly 200 with matching event ID; redirects/errors/oversized bodies retry without raw error leaks', async () => {
     const payload = prepareReportSyncAlert(row(), now, uuid).pending;
     const request = async response => deliverReportSyncAlert(payload, { url: 'https://example.invalid/private', fetchImpl: async (_url, options) => {

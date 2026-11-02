@@ -17,7 +17,7 @@ export const runObservedRecoveryTick=async()=>{
 };
 export const startObservedReportRecoveryCron=()=>{
     if(task||process.env.DISABLE_OBSERVED_REPORT_RECOVERY==='1'||verifiedReportPublicationEnabled())return;
-    task=cron.schedule('*/2 * * * *',()=>{void runObservedRecoveryTick();},{timezone:'Asia/Kolkata'});
+    task=cron.schedule('* * * * *',()=>{void runObservedRecoveryTick();},{timezone:'Asia/Kolkata'});
     void runObservedRecoveryTick();
 };
 export const stopObservedReportRecoveryCron=()=>{task?.stop();task=null;};

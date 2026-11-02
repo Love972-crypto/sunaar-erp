@@ -1,0 +1,298 @@
+{
+  "date": "2026-11-02",
+  "baseCommit": "17c3f23020830d424649e2c9debe365fe7811af8",
+  "scope": "All eligible showrooms: Sales and Kitty observed daily recovery, monitoring and configuration reconciliation",
+  "backend": {
+    "passed": 193,
+    "failed": 0,
+    "optionalSkipped": 1,
+    "suites": [
+      {
+        "report": "final-related-regressions.json",
+        "generatedAt": "2026-11-02T07:51:58.561Z",
+        "summary": {
+          "files": 7,
+          "pass": 64,
+          "fail": 0,
+          "skip": 0,
+          "tests": 64,
+          "cancelled": 0,
+          "todo": 0,
+          "files_passed": 7,
+          "files_skipped": 0,
+          "files_failed": 0,
+          "failed_files": [],
+          "blocked_network_attempts": 0,
+          "blocked_dotenv_reads": 0,
+          "skip_reasons": [],
+          "module_mocks_files": [
+            "backend/test/kittyDaySync.test.js",
+            "backend/test/reportSourceGuard.test.js",
+            "backend/test/reportSyncHealth.test.js",
+            "backend/test/reportSyncHealthController.test.js"
+          ],
+          "duration_ms": 4648
+        }
+      },
+      {
+        "report": "reportSyncJobs-1793605536984.json",
+        "generatedAt": "2026-11-02T07:46:52.529Z",
+        "summary": {
+          "files": 1,
+          "pass": 36,
+          "fail": 0,
+          "skip": 0,
+          "tests": 36,
+          "cancelled": 0,
+          "todo": 0,
+          "files_passed": 1,
+          "files_skipped": 0,
+          "files_failed": 0,
+          "failed_files": [],
+          "blocked_network_attempts": 0,
+          "blocked_dotenv_reads": 0,
+          "skip_reasons": [],
+          "module_mocks_files": [],
+          "duration_ms": 75135
+        }
+      },
+      {
+        "report": "reportSyncFreshness-1793604390453.json",
+        "generatedAt": "2026-11-02T07:26:35.168Z",
+        "summary": {
+          "files": 1,
+          "pass": 6,
+          "fail": 0,
+          "skip": 0,
+          "tests": 6,
+          "cancelled": 0,
+          "todo": 0,
+          "files_passed": 1,
+          "files_skipped": 0,
+          "files_failed": 0,
+          "failed_files": [],
+          "blocked_network_attempts": 0,
+          "blocked_dotenv_reads": 0,
+          "skip_reasons": [],
+          "module_mocks_files": [],
+          "duration_ms": 4452
+        }
+      },
+      {
+        "report": "observedReportReconciliation-1793604351925.json",
+        "generatedAt": "2026-11-02T07:25:55.424Z",
+        "summary": {
+          "files": 1,
+          "pass": 12,
+          "fail": 0,
+          "skip": 0,
+          "tests": 12,
+          "cancelled": 0,
+          "todo": 0,
+          "files_passed": 1,
+          "files_skipped": 0,
+          "files_failed": 0,
+          "failed_files": [],
+          "blocked_network_attempts": 0,
+          "blocked_dotenv_reads": 0,
+          "skip_reasons": [],
+          "module_mocks_files": [],
+          "duration_ms": 3165
+        }
+      },
+      {
+        "report": "reportSyncRecentDiscovery-1793605412305.json",
+        "generatedAt": "2026-11-02T07:43:51.65Z",
+        "summary": {
+          "files": 1,
+          "pass": 16,
+          "fail": 0,
+          "skip": 0,
+          "tests": 16,
+          "cancelled": 0,
+          "todo": 0,
+          "files_passed": 1,
+          "files_skipped": 0,
+          "files_failed": 0,
+          "failed_files": [],
+          "blocked_network_attempts": 0,
+          "blocked_dotenv_reads": 0,
+          "skip_reasons": [],
+          "module_mocks_files": [],
+          "duration_ms": 19260
+        }
+      },
+      {
+        "report": "kittyObserved-1793605462369.json",
+        "generatedAt": "2026-11-02T07:44:26.879Z",
+        "summary": {
+          "files": 2,
+          "pass": 19,
+          "fail": 0,
+          "skip": 1,
+          "tests": 20,
+          "cancelled": 0,
+          "todo": 0,
+          "files_passed": 1,
+          "files_skipped": 1,
+          "files_failed": 0,
+          "failed_files": [],
+          "blocked_network_attempts": 0,
+          "blocked_dotenv_reads": 0,
+          "skip_reasons": [
+            {
+              "file": "backend/test/kittyObservedSource.postgres.test.js",
+              "reason": "Set KITTY_OBSERVED_SOURCE_TEST_URL to a newly created empty loopback database matching /^sunaar_kitty_observed_source_test_[a-z0-9_]+$/; no database was opened.",
+              "tests": 1
+            }
+          ],
+          "module_mocks_files": [
+            "backend/test/kittyObservedSource.postgres.test.js"
+          ],
+          "duration_ms": 4264
+        }
+      },
+      {
+        "report": "kittyWindow-1793604697236.json",
+        "generatedAt": "2026-11-02T07:31:38.004Z",
+        "summary": {
+          "files": 2,
+          "pass": 20,
+          "fail": 0,
+          "skip": 0,
+          "tests": 20,
+          "cancelled": 0,
+          "todo": 0,
+          "files_passed": 2,
+          "files_skipped": 0,
+          "files_failed": 0,
+          "failed_files": [],
+          "blocked_network_attempts": 0,
+          "blocked_dotenv_reads": 0,
+          "skip_reasons": [],
+          "module_mocks_files": [],
+          "duration_ms": 673
+        }
+      },
+      {
+        "report": "reportSyncAlerts-1793605267417.json",
+        "generatedAt": "2026-11-02T07:41:09.375Z",
+        "summary": {
+          "files": 2,
+          "pass": 20,
+          "fail": 0,
+          "skip": 0,
+          "tests": 20,
+          "cancelled": 0,
+          "todo": 0,
+          "files_passed": 2,
+          "files_skipped": 0,
+          "files_failed": 0,
+          "failed_files": [],
+          "blocked_network_attempts": 0,
+          "blocked_dotenv_reads": 0,
+          "skip_reasons": [],
+          "module_mocks_files": [],
+          "duration_ms": 1863
+        }
+      }
+    ],
+    "productionAccessByTests": false,
+    "disposableDatabasesDropped": true,
+    "ownedClusterStopped": true
+  },
+  "frontend": {
+    "modelTestsPassed": 8,
+    "build": {
+      "exitCode": 0,
+      "seconds": 10.61,
+      "entryAsset": "assets/index-Cd9fQoH2.js",
+      "qaFixtureEnabled": false
+    },
+    "browser": {
+      "fixtureOnly": true,
+      "layouts": 27,
+      "stateCombinations": 9,
+      "pageErrors": 0,
+      "mutations": 0,
+      "externalRequests": 0,
+      "accessibilityViolations": 0,
+      "themes": [
+        "light",
+        "dark",
+        "ai"
+      ],
+      "firstWidths": [
+        360,
+        905,
+        1240
+      ],
+      "expandedCardOverflowChecksPassed": true,
+      "finalCaptureType": "viewport; avoids tall-element screenshot crop artifacts"
+    }
+  },
+  "benchmark": {
+    "showrooms": 500,
+    "firstMs": 14264,
+    "repeatMs": 1470,
+    "repeatedEnqueues": 0,
+    "repeatedReconciles": 0,
+    "sourceCalls": 0,
+    "scope": "synthetic full recent discovery/reconciliation; source capacity not measured"
+  },
+  "productionObservations": {
+    "dlkSalesInserted": 163,
+    "deletedOrReplacedTransactions": 0,
+    "observedDates": [
+      "2026-10-30",
+      "2026-10-31",
+      "2026-11-01"
+    ],
+    "dashboardCheckedAt": "2026-11-02T07:35:21Z",
+    "dashboardRange": [
+      "2026-11-01",
+      "2026-11-02"
+    ],
+    "dashboardSourceLines": 81,
+    "dashboardBills": 54,
+    "dashboardSalesValue": 6681478,
+    "sourceCompleteness": "unverified",
+    "alertsConfigurationCheckedAt": "2026-11-02T07:54:33Z",
+    "webhookConfigured": true,
+    "webhookEnabled": true,
+    "webhookDeliveryTested": false
+  },
+  "changedFiles": [
+    "backend/src/cron/observedReportRecovery.js",
+    "backend/src/services/kittyStorage.service.js",
+    "backend/src/services/kittyWindow.service.js",
+    "backend/src/services/observedReportReconciliation.service.js",
+    "backend/src/services/observedReportRecovery.service.js",
+    "backend/src/services/reportSyncAlerts.service.js",
+    "backend/src/services/reportSyncCoordinator.service.js",
+    "backend/src/services/reportSyncHealth.service.js",
+    "backend/src/services/reportSyncJobs.service.js",
+    "backend/src/utils/reportSyncFreshness.js",
+    "backend/test/kittyObserved.postgres.test.js",
+    "backend/test/kittyWindow.postgres.test.js",
+    "backend/test/observedReportReconciliation.postgres.test.js",
+    "backend/test/observedReportRecovery.test.js",
+    "backend/test/reportSyncAlerts.postgres.test.js",
+    "backend/test/reportSyncAlerts.test.js",
+    "backend/test/reportSyncCoordinator.test.js",
+    "backend/test/reportSyncFreshness.postgres.test.js",
+    "backend/test/reportSyncJobs.postgres.test.js",
+    "backend/test/reportSyncRecentDiscovery.postgres.test.js",
+    "docs/implementation/evidence/report-sync-recent-recovery-20261102.json",
+    "docs/implementation/report-sync-recent-recovery-2026-11-02.md",
+    "web/src/pages/sales/ReportSyncHealth.jsx",
+    "web/src/pages/sales/reportSyncHealthModel.js",
+    "web/test/report-sync-health-model.test.mjs",
+    "web/test/report-sync-health.browser.mjs"
+  ],
+  "remaining": [
+    "Deploy merged release to Hostinger and verify multiple scheduled cycles",
+    "DBA branch-isolated source contract and authoritative Kitty monthly/period completeness",
+    "Actual 500-showroom source throughput and outage/restore acceptance"
+  ]
+}

@@ -948,12 +948,15 @@ const observedCents = (value) => {
 const observedObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
     && [Object.prototype, null].includes(Object.getPrototypeOf(value));
 
-/** Missing-only publication of a closed day inside the caller's fenced transaction.
- * Explicit allowOpenDay permits today's monotonic NEW/PRE refresh: all old
+/** Observed daily publication inside the caller's fenced transaction.
+ * Explicit allowOpenDay permits today's monotonic NEW/PRE refresh. A closed
+ * day's previously open snapshot may finish that same monotonic catch-up;
+ * rows already observed after closing retain exact-value protection. All old
  * identities/schemes must remain and no individual gross metric may decrease.
  * No source calls, schema preparation, BEGIN/COMMIT, completeness checkpoint or
  * zero certification. The caller must validate repeated source/cutoff responses.
- * Every existing branch/day row must be present and unchanged. The table lock
+ * A validated post-close read refreshes its branch rows' observation time even
+ * when their values agree. It does not certify source completeness. The table lock
  * coordinates with ordinary DELETE/INSERT replacement writers as well as peers.
  * Failures must make the caller roll back its entire attempt transaction. */
 export const persistObservedKittyDayTx = async (client, { date, branch, serviceRows, sourceStartedAt,
@@ -1050,7 +1053,10 @@ export const persistObservedKittyDayTx = async (client, { date, branch, serviceR
             p.new_acc_total,p.new_value_total,p.pre_acc_total,p.pre_value_total,p.net_acc_total,p.net_value_total,p.schemes,p.raw_row)
         IS DISTINCT FROM ROW(i._branch_id,i.code,i.rso_name,i.emp_code,i.rso_key,i.window_kind,i.period_start,i.period_end,
             i.new_acc_total,i.new_value_total,i.pre_acc_total,i.pre_value_total,i.net_acc_total,i.net_value_total,i.schemes,i.raw_row) AS conflict,
-        CASE WHEN $7::boolean THEN (ROW(p._branch_id,p.code,p.rso_name,p.emp_code,p.rso_key,p.window_kind,p.period_start,p.period_end)
+        p.synced_at < (($8::date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata') AS open_snapshot,
+        ($7::boolean OR p.synced_at < (($8::date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata')) AS can_grow,
+        CASE WHEN ($7::boolean OR p.synced_at < (($8::date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata'))
+        THEN (ROW(p._branch_id,p.code,p.rso_name,p.emp_code,p.rso_key,p.window_kind,p.period_start,p.period_end)
             IS DISTINCT FROM ROW(i._branch_id,i.code,i.rso_name,i.emp_code,i.rso_key,i.window_kind,i.period_start,i.period_end)
          OR p.new_acc_total IS NULL OR p.new_value_total IS NULL OR p.pre_acc_total IS NULL OR p.pre_value_total IS NULL
          OR i.new_acc_total<p.new_acc_total OR i.new_value_total<p.new_value_total
@@ -1078,26 +1084,27 @@ export const persistObservedKittyDayTx = async (client, { date, branch, serviceR
           ON i.store_code=p.store_code AND i.rso_name_raw=p.rso_name_raw
         WHERE p.period_month=$1::date AND p.period_no=$2 AND (p._branch_id=$3 OR UPPER(BTRIM(p.code))=$6
             OR regexp_replace(UPPER(BTRIM(p.store_code)), '^[0-9]+[[:space:]]*-[[:space:]]*', '')=$6)`,
-    [monthStart, no, branch.id, startedAt.toISOString(), payload, branch.code, openDay])).rows;
+    [monthStart, no, branch.id, startedAt.toISOString(), payload, branch.code, openDay, date])).rows;
     if (existing.some(row => row.newer))
         throw observedKittyError('KITTY_OBSERVED_SOURCE_STALE', 'Stored Kitty rows were published after source collection began.');
-    if (existing.some(row => row.missing_from_source || (openDay ? row.open_conflict : row.conflict)))
+    if (existing.some(row => row.missing_from_source || (row.can_grow ? row.open_conflict : row.conflict)))
         throw observedKittyError('KITTY_OBSERVED_CONFLICT', 'Existing Kitty rows are missing or changed in the observed response.');
     const existingKeys = new Set(existing.map(row => JSON.stringify([row.store_code, row.rso_name_raw])));
     const missing = normalized.filter(row => !existingKeys.has(JSON.stringify([row.store_code, row.rso_name_raw])));
-    let updatedRows = 0;
-    if (openDay && existing.some(row => row.conflict)) {
-        updatedRows = (await client.query(`UPDATE kitty.period_performance p SET
+    let updatedRows = 0, refreshedRows = 0;
+    if (existing.length && (!openDay || existing.some(row => row.conflict))) {
+        refreshedRows = (await client.query(`UPDATE kitty.period_performance p SET
             new_acc_total=i.new_acc_total,new_value_total=i.new_value_total,pre_acc_total=i.pre_acc_total,pre_value_total=i.pre_value_total,
             net_acc_total=i.net_acc_total,net_value_total=i.net_value_total,schemes=i.schemes,raw_row=i.raw_row,synced_at=clock_timestamp()
             FROM jsonb_to_recordset($4::jsonb) AS i(store_code text,rso_name_raw text,new_acc_total int,new_value_total numeric,
                 pre_acc_total int,pre_value_total numeric,net_acc_total int,net_value_total numeric,schemes jsonb,raw_row jsonb)
             WHERE p.period_month=$1::date AND p.period_no=$2 AND p._branch_id=$3 AND p.window_kind='day'
               AND p.store_code=i.store_code AND p.rso_name_raw=i.rso_name_raw
-              AND ROW(p.new_acc_total,p.new_value_total,p.pre_acc_total,p.pre_value_total,p.net_acc_total,p.net_value_total,p.schemes,p.raw_row)
-                IS DISTINCT FROM ROW(i.new_acc_total,i.new_value_total,i.pre_acc_total,i.pre_value_total,i.net_acc_total,i.net_value_total,i.schemes,i.raw_row)`,
-        [monthStart, no, branch.id, payload])).rowCount;
-        if (updatedRows !== existing.filter(row => row.conflict).length)
+              AND (NOT $5::boolean OR ROW(p.new_acc_total,p.new_value_total,p.pre_acc_total,p.pre_value_total,p.net_acc_total,p.net_value_total,p.schemes,p.raw_row)
+                IS DISTINCT FROM ROW(i.new_acc_total,i.new_value_total,i.pre_acc_total,i.pre_value_total,i.net_acc_total,i.net_value_total,i.schemes,i.raw_row))`,
+        [monthStart, no, branch.id, payload, openDay])).rowCount;
+        updatedRows = existing.filter(row => row.conflict).length;
+        if (refreshedRows !== (openDay ? updatedRows : existing.length))
             throw observedKittyError('KITTY_OBSERVED_CONFLICT', 'Observed Kitty update did not match its locked monotonic admission plan.');
     }
     let insertedRows = 0;
@@ -1115,8 +1122,10 @@ export const persistObservedKittyDayTx = async (client, { date, branch, serviceR
         VALUES($1::text,($1::text)::date,'day',$2,'partial',$3,$4,0,$5,NOW())`,
     [date, source, normalized.length, insertedRows, JSON.stringify({ code: 'KITTY_OBSERVED_DAY_RECOVERY', branch_id: branch.id,
         source_completeness: 'unverified', observed_rows: normalized.length, existing_rows: existing.length, inserted_rows: insertedRows,
-        updated_rows: updatedRows, open_day: openDay })]);
-    return { observedRows: normalized.length, existingRows: existing.length, insertedRows, ...(openDay ? { updatedRows } : {}), sourceProofAvailable: false };
+        updated_rows: updatedRows, refreshed_rows: refreshedRows,
+        open_snapshot_promotions: openDay ? 0 : existing.filter(row => row.open_snapshot).length, open_day: openDay })]);
+    return { observedRows: normalized.length, existingRows: existing.length, insertedRows,
+        ...(openDay || updatedRows > 0 ? { updatedRows } : {}), ...(refreshedRows > 0 ? { refreshedRows } : {}), sourceProofAvailable: false };
 };
 
 const verifiedKittyError = (code) => Object.assign(new Error('Kitty verified publication no longer matches its source, branch, configuration or stored snapshot.'), { code });
