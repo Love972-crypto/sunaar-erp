@@ -33,7 +33,7 @@ const publish = async (rows, extra = {}, commit = true) => {
 const count = async table => Number((await pool.query(`SELECT COUNT(*) AS n FROM kitty.${table}`)).rows[0].n);
 const seed = async (rows = [row()]) => {
     await publish(rows);
-    await pool.query("UPDATE kitty.period_performance SET synced_at='2026-01-01T00:00:00Z'");
+    await pool.query("UPDATE kitty.period_performance SET synced_at='2026-10-16T00:00:00Z'");
     await pool.query('DELETE FROM kitty.sync_log');
 };
 before(async () => {
@@ -68,7 +68,7 @@ test('missing-only publication is idempotent, preserves other branches and recor
     await seed();
     await pool.query(`INSERT INTO kitty.period_performance(period_month,period_no,period_start,period_end,window_kind,store_code,rso_name_raw,_branch_id,new_value_total)
         VALUES('2026-10-01',-15,$1,$1,'day','OTHER','Other-9',2,999)`, [date]);
-    assert.deepEqual(await publish([row(), row('Second-2', 200)]), { observedRows: 2, existingRows: 1, insertedRows: 1, sourceProofAvailable: false });
+    assert.deepEqual(await publish([row(), row('Second-2', 200)]), { observedRows: 2, existingRows: 1, insertedRows: 1, refreshedRows: 1, sourceProofAvailable: false });
     await pool.query("UPDATE kitty.period_performance SET synced_at='2026-01-01T00:00:00Z'");
     assert.equal((await publish([row(), row('Second-2', 200)])).insertedRows, 0);
     assert.equal(await count('period_performance'), 3);
@@ -213,7 +213,7 @@ test('explicit current day admits monotonic NEW/PRE growth and new RSOs, with ne
     growth.pre_value_total = growth.schemes.BDN.pre_value = growth.raw_row.BDN_PREVALUE = 120;
     growth.raw_row.GRANDACC = 1; growth.raw_row.GRANDVALUE = 30;
     const receipt = await publish([growth, row('Second-2', 200)], openOptions());
-    assert.deepEqual(receipt, { observedRows: 2, existingRows: 1, insertedRows: 1, updatedRows: 1, sourceProofAvailable: false });
+    assert.deepEqual(receipt, { observedRows: 2, existingRows: 1, insertedRows: 1, updatedRows: 1, refreshedRows: 1, sourceProofAvailable: false });
     const saved = (await pool.query("SELECT new_acc_total,pre_acc_total,net_acc_total,new_value_total::text AS new_value,pre_value_total::text AS pre_value,net_value_total::text AS net_value FROM kitty.period_performance WHERE rso_name_raw='First-1'")).rows[0];
     assert.deepEqual(saved, { new_acc_total: 2, pre_acc_total: 1, net_acc_total: 1, new_value: '150.00', pre_value: '120.00', net_value: '30.00' });
     const log = (await pool.query('SELECT status,error FROM kitty.sync_log')).rows[0];
@@ -239,7 +239,7 @@ test('current day rejects any decreasing scheme metric, missing old scheme/raw f
     assert.equal(await count('sync_log'), 0);
 });
 
-test('current day cannot drop existing rows, future dates stay forbidden and closed dates stay insert-only', { skip }, async () => {
+test('current day cannot drop existing rows, future dates stay forbidden and already post-close rows remain strict', { skip }, async () => {
     await seedOpen([row(), row('Second-2')]);
     await assert.rejects(publish([row()], openOptions()), { code: 'KITTY_OBSERVED_CONFLICT' });
     const today = openOptions().date;
@@ -257,4 +257,79 @@ test('caller rollback restores current-day updates and removes newly inserted ro
     assert.equal(await count('period_performance'), 1);
     assert.equal((await pool.query('SELECT new_value_total::text AS value FROM kitty.period_performance')).rows[0].value, '100.00');
     assert.equal(await count('sync_log'), 0);
+});
+
+const seedUnclosed = async (rows = [row()]) => {
+    await seed(rows);
+    await pool.query("UPDATE kitty.period_performance SET synced_at='2026-10-15T10:00:00Z' WHERE period_start=$1::date", [date]);
+};
+
+test('after midnight an open snapshot may catch up monotonically once and remains unverified', { skip }, async () => {
+    await seedUnclosed();
+    const growth = row('First-1', 150);
+    growth.pre_value_total = growth.schemes.BDN.pre_value = growth.raw_row.BDN_PREVALUE = 100;
+    const receipt = await publish([growth, row('Second-2', 200)]);
+    assert.deepEqual(receipt, { observedRows: 2, existingRows: 1, insertedRows: 1, updatedRows: 1, refreshedRows: 1, sourceProofAvailable: false });
+    const saved = (await pool.query(`SELECT new_value_total::text AS gross,pre_value_total::text AS premature,
+        net_value_total::text AS net,synced_at >= ((period_start+1)::timestamp AT TIME ZONE 'Asia/Kolkata') AS after_close
+        FROM kitty.period_performance WHERE rso_name_raw='First-1'`)).rows[0];
+    assert.deepEqual(saved, { gross: '150.00', premature: '100.00', net: '50.00', after_close: true });
+    const log = (await pool.query('SELECT status,error FROM kitty.sync_log')).rows[0], details = JSON.parse(log.error);
+    assert.equal(log.status, 'partial'); assert.equal(details.source_completeness, 'unverified');
+    assert.equal(details.open_day, false); assert.equal(details.open_snapshot_promotions, 1); assert.equal(details.updated_rows, 1);
+    // A later changed closed observation still requires authoritative reconciliation.
+    const later = structuredClone(growth); later.new_value_total = later.schemes.BDN.new_value = later.raw_row.BDN_NEWVALUE = 151;
+    await assert.rejects(publish([later, row('Second-2', 200)]), { code: 'KITTY_OBSERVED_CONFLICT' });
+});
+
+test('an identical post-close observation refreshes only the matched branch and logs no invented metric update', { skip }, async () => {
+    await seedUnclosed();
+    await pool.query(`INSERT INTO kitty.period_performance(period_month,period_no,period_start,period_end,window_kind,
+        store_code,code,rso_name_raw,_branch_id,new_value_total,synced_at)
+        VALUES('2026-10-01',-15,$1,$1,'day','OTHER','OTHER','Other-9',2,999,'2026-10-15T10:00:00Z')`, [date]);
+    const peer = (await pool.query("SELECT * FROM kitty.period_performance WHERE _branch_id=2")).rows[0];
+    const receipt=await publish([row()]);
+    assert.deepEqual(receipt,{observedRows:1,existingRows:1,insertedRows:0,refreshedRows:1,sourceProofAvailable:false});
+    assert.equal((await pool.query(`SELECT synced_at >= ((period_start+1)::timestamp AT TIME ZONE 'Asia/Kolkata') AS after_close
+        FROM kitty.period_performance WHERE _branch_id=1`)).rows[0].after_close, true);
+    assert.deepEqual((await pool.query('SELECT * FROM kitty.period_performance WHERE _branch_id=2')).rows[0], peer);
+    const details = JSON.parse((await pool.query('SELECT error FROM kitty.sync_log')).rows[0].error);
+    assert.equal(details.updated_rows, 0); assert.equal(details.refreshed_rows, 1); assert.equal(details.open_snapshot_promotions, 1);
+});
+
+test('rollover promotion rejects decreasing metrics, missing identities and lost schemes atomically', { skip }, async () => {
+    await seedUnclosed([row(), row('Second-2', 200)]);
+    const before = (await pool.query('SELECT * FROM kitty.period_performance ORDER BY rso_name_raw')).rows;
+    const lostScheme = row(); lostScheme.schemes = { CHANGED: lostScheme.schemes.BDN };
+    for (const rows of [[row('First-1', 99), row('Second-2', 200)], [row('First-1', 150)],
+        [lostScheme, row('Second-2', 200)], [row('Renamed-1', 150), row('Second-2', 200)]]) {
+        await assert.rejects(publish([...rows, row('New-3', 300)]), { code: 'KITTY_OBSERVED_CONFLICT' });
+    }
+    assert.deepEqual((await pool.query('SELECT * FROM kitty.period_performance ORDER BY rso_name_raw')).rows, before);
+    assert.equal(await count('sync_log'), 0);
+});
+
+test('rollover eligibility is per row and the exact IST closing instant is already closed', { skip }, async () => {
+    await seedUnclosed([row(), row('Second-2', 200)]);
+    await pool.query("UPDATE kitty.period_performance SET synced_at='2026-10-15T18:30:00Z' WHERE rso_name_raw='Second-2'");
+    await assert.rejects(publish([row('First-1', 150), row('Second-2', 201)]), { code: 'KITTY_OBSERVED_CONFLICT' });
+    assert.equal((await pool.query("SELECT new_value_total::text AS value FROM kitty.period_performance WHERE rso_name_raw='First-1'")).rows[0].value, '100.00');
+    const result = await publish([row('First-1', 150), row('Second-2', 200)]);
+    assert.equal(result.updatedRows, 1);
+});
+
+test('rollback restores rollover metrics, observation times and the partial receipt', { skip }, async () => {
+    await seedUnclosed();
+    const before = (await pool.query('SELECT * FROM kitty.period_performance')).rows;
+    assert.equal((await publish([row('First-1', 200), row('Second-2')], {}, false)).updatedRows, 1);
+    assert.deepEqual((await pool.query('SELECT * FROM kitty.period_performance')).rows, before);
+    assert.equal(await count('sync_log'), 0);
+});
+
+test('source-certified day remains protected even if an old observation timestamp predates closing', { skip }, async () => {
+    await seedUnclosed();
+    await pool.query(`INSERT INTO kitty.sync_log(month_key,sync_kind,source,status,finished_at)
+        VALUES($1,'day','verified-report-sync','verified',NOW())`, [`${date}#B1`]);
+    await assert.rejects(publish([row('First-1', 200)]), { code: 'KITTY_VERIFIED_SCOPE_PROTECTED' });
+    assert.equal((await pool.query('SELECT new_value_total::text AS value FROM kitty.period_performance')).rows[0].value, '100.00');
 });

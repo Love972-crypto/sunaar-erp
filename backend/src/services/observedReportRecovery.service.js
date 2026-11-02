@@ -11,9 +11,10 @@ import { discoverObservedCurrentDayJobs } from './reportSyncCoordinator.service.
 import { DEFAULT_CUTOFF, SAME_ALL, cutoffFingerprint, normaliseBranchCode, persistObservedKittyDayTx } from './kittyStorage.service.js';
 import { stitchKittyRows, buildKittyColumnIndex, indexKittyRows } from './kitty.service.js';
 import { persistObservedSalesDayTx } from './salesStorage.service.js';
-import { promoteObservedDailyJobs, claimObservedBatch, renewObservedBatch, recoverExpiredLeases,
+import { promoteObservedDailyJobs, rescheduleRecentObservedRetries, claimObservedBatch, renewObservedBatch, recoverExpiredLeases,
     finalizeObservedAttempt, finishAttempt } from './reportSyncJobs.service.js';
 import { bustPrefix, bustNamespace } from '../lib/responseCache.js';
+import { OBSERVED_BATCH_INTERVAL_SECONDS, observedRetrySeconds } from '../utils/reportSyncFreshness.js';
 
 const reject = code => { throw Object.assign(new Error(code), { code }); };
 const fixedCode = error => /^[A-Z][A-Z0-9_]{0,79}$/.test(error?.code || '') ? error.code : 'OBSERVED_RECOVERY_FAILED';
@@ -55,7 +56,8 @@ export const observedRowsHash = rows => {
 };
 const hashRows=observedRowsHash;
 
-export const loadObservedRecoveryScope = async (date, { db = pool } = {}) => {
+export const loadObservedRecoveryScope = async (date, { pipeline = 'kitty', db = pool } = {}) => {
+    if (!['sales', 'kitty'].includes(pipeline)) reject('REPORT_SYNC_INPUT_INVALID');
     const client = await db.connect(); let broken;
     try {
         await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
@@ -64,6 +66,12 @@ export const loadObservedRecoveryScope = async (date, { db = pool } = {}) => {
         const roster = (await client.query(`SELECT id,code,active_since::text AS active_since
             FROM core.v_active_branches WHERE is_active=TRUE AND sells=TRUE
               AND active_since IS NOT NULL AND active_since<=$1::date`, [date])).rows;
+        // Sales has no dependency on Kitty configuration. A missing, invalid
+        // or concurrently edited Kitty setting must not prevent a Sales read.
+        if (pipeline === 'sales') {
+            await client.query('ROLLBACK');
+            return { roster, cutoffRows: [], periods: 1, cfg: { default: DEFAULT_CUTOFF, perScheme: {} }, cutoffFingerprint: null };
+        }
         const cutoffs = (await client.query(`SELECT scheme_name,prematured_inst_no FROM kitty.scheme_cutoffs
             WHERE period_month=$1::date ORDER BY scheme_name`, [month])).rows;
         const settings = (await client.query(`SELECT s.kitty_periods_count AS k FROM targets.incentive_settings s
@@ -161,7 +169,7 @@ export const strictObservedKittyRows = (rowsByCutoff,cfg) => {
 const defaults={loadScope:loadObservedRecoveryScope,createSource:createObservedReportSource,
     discoverCurrentDay:discoverObservedCurrentDayJobs,
     today:()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata'}).format(new Date()),
-    queue:{promoteObservedDailyJobs,claimObservedBatch,renewObservedBatch,recoverExpiredLeases,finalizeObservedAttempt,finishAttempt},
+    queue:{promoteObservedDailyJobs,rescheduleRecentObservedRetries,claimObservedBatch,renewObservedBatch,recoverExpiredLeases,finalizeObservedAttempt,finishAttempt},
     publishers:{sales:persistObservedSalesDayTx,kitty:persistObservedKittyDayTx},
     bustCaches:()=>{bustPrefix('sales:');bustNamespace('targets:dashboard');}};
 
@@ -169,16 +177,17 @@ const defaults={loadScope:loadObservedRecoveryScope,createSource:createObservedR
  * adapter that can mark these observations verified. */
 export const createObservedRecoveryWorker = (overrides={}) => {
     const deps={...defaults,...overrides};
-    return async ({pipeline=null,workerId=`observed-${process.pid}`,minIntervalSeconds=120}={})=>{
+    return async ({pipeline=null,workerId=`observed-${process.pid}`,minIntervalSeconds=OBSERVED_BATCH_INTERVAL_SECONDS}={})=>{
         await deps.queue.recoverExpiredLeases({limit:500});
         const discovery=await deps.discoverCurrentDay({pipeline,limit:500});
         await deps.queue.promoteObservedDailyJobs({pipeline,limit:500});
+        await deps.queue.rescheduleRecentObservedRetries({pipeline,limit:3000});
         const batch=await deps.queue.claimObservedBatch({workerId,leaseSeconds:600,limit:500,pipeline,minIntervalSeconds});
         if(!batch)return {state:'idle',mode:'observed',sourceProofAvailable:false,
             ...(discovery?.issues?.length?{discoveryIssues:discovery.issues}:{})};
-        const currentDay=batch.date===deps.today(),retryAfterSeconds=currentDay?300:21600;
+        const currentDay=batch.date===deps.today(),retryAfterSeconds=observedRetrySeconds(batch.date,deps.today());
         const summary={state:'observed_partial',mode:'observed',pipeline:batch.pipeline,date:batch.date,
-            branches:batch.jobs.length,insertedRows:0,updatedRows:0,observedBranches:0,issues:[],sourceCalls:0,sourceProofAvailable:false,
+            branches:batch.jobs.length,insertedRows:0,updatedRows:0,refreshedRows:0,observedBranches:0,issues:[],sourceCalls:0,sourceProofAvailable:false,
             ...(discovery?.issues?.length?{discoveryIssues:discovery.issues}:{})};
         const remaining=new Map(batch.jobs.map(job=>[String(job.id),job]));
         let source,timer,renewing=false,leaseError=null,renewal=Promise.resolve();
@@ -198,7 +207,7 @@ export const createObservedRecoveryWorker = (overrides={}) => {
         };
         try{
             timer=setInterval(()=>{if(!renewing)renewal=renew();},30000);timer.unref?.();
-            const scope=await deps.loadScope(batch.date);
+            const scope=await deps.loadScope(batch.date,{pipeline:batch.pipeline});
             const byId=new Map(scope.roster.map(branch=>[Number(branch.id),branch]));
             const admitted=[];
             for(const job of batch.jobs){
@@ -206,7 +215,7 @@ export const createObservedRecoveryWorker = (overrides={}) => {
                 try{
                     if(!branch)reject('OBSERVATION_BRANCH_INELIGIBLE');
                     const stream=planReportMonth({month:batch.date.slice(0,7),activeSince:branch.active_since,through:batch.date,
-                        periods:scope.periods,cutoffRows:scope.cutoffRows,defaultCutoff:DEFAULT_CUTOFF})
+                        ...(batch.pipeline==='kitty'?{periods:scope.periods,cutoffRows:scope.cutoffRows}:{}),defaultCutoff:DEFAULT_CUTOFF})
                         .find(row=>row.pipeline===batch.pipeline&&row.windowKind==='day');
                     if(!stream||stream.configRevision!==job.config_revision)reject('OBSERVATION_CONFIGURATION_CHANGED');
                     admitted.push({job,branch});
@@ -258,12 +267,15 @@ export const createObservedRecoveryWorker = (overrides={}) => {
                             sourceStartedAt,expectedCutoffFingerprint:scope.cutoffFingerprint,source:'observed-report-recovery',allowOpenDay:currentDay})});
                     summary.insertedRows+=Number(outcome.insertedRows??outcome.observation?.insertedRows??0);
                     summary.updatedRows+=Number(outcome.updatedRows??outcome.observation?.updatedRows??0);
+                    summary.refreshedRows+=Number(outcome.refreshedRows??outcome.observation?.refreshedRows??0);
                     if(Number(outcome.sourceOwnershipConflicts??outcome.observation?.sourceOwnershipConflicts??0)>0)
                         summary.issues.push({branchId:Number(job.branch_id),errorCode:'SALES_OBSERVED_OWNER_REVIEW_REQUIRED'});
                     summary.observedBranches++;remaining.delete(String(job.id));
                 }catch(error){await recordFailure(job,error);}
             }
-            if(summary.insertedRows>0||summary.updatedRows>0){
+            // An unchanged Kitty observation can make yesterday's open
+            // snapshot readable; invalidate cached No data for that transition.
+            if(summary.insertedRows>0||summary.updatedRows>0||summary.refreshedRows>0){
                 try{deps.bustCaches();}catch{summary.cacheRefreshPending=true;}
             }
             return summary;

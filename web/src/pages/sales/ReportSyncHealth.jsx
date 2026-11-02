@@ -5,7 +5,7 @@ import { businessToday } from '../../utils/salesReporting.js';
 import { PageHeader,Surface,Tools,Section,Button,Banner,Pager,RecordList,SkeletonRows,Stat,EmptyState } from '../../anvatrix/index.js';
 import { AsyncContentRegion } from '../../components/ui/AsyncContentRegion.jsx';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
-import { reportHealthDefaults,reportHealthRangeError,healthStateLabel,healthReason,healthTimestamp,healthNumber,healthFullNumber,healthRows,healthQueueCount } from './reportSyncHealthModel.js';
+import { reportHealthDefaults,reportHealthRangeError,healthStateLabel,healthReason,healthTimestamp,healthNumber,healthFullNumber,healthRows,healthQueueCount,healthAttemptBanner,healthAttemptLabel,healthAttemptDates } from './reportSyncHealthModel.js';
 import './reportSyncHealth.css';
 
 const period=data=>!data||data.eligibleDays==null?'Not available':!data.eligibleDays?healthStateLabel(data.state)
@@ -24,6 +24,11 @@ export default function ReportSyncHealth(){
         meta:`Sales today: ${current(branch.sales.currentDay)} · Kitty today: ${current(branch.kitty.currentDay)}`,
         badge:{label:branch.needsAttention?'Needs attention':branch.state==='trading'?'View coverage':healthStateLabel(branch.state),tone:branch.needsAttention?'warning':'neutral'},
         facts:[{k:'Trading since',v:branch.activeSince||'Not yet trading'},
+            ...['sales','kitty'].flatMap(pipeline=>{const label=pipeline==='sales'?'Sales':'Kitty',attempt=branch.attempts[pipeline];return [
+                {k:`${label} · recent attempts`,v:healthAttemptLabel(attempt.state)},
+                {k:`${label} · latest attempt · IST`,v:healthTimestamp(attempt.lastAttemptAt)},
+                {k:`${label} · overdue attempt dates`,v:healthAttemptDates(attempt)},
+            ];}),
             {k:'Sales · selected dates',v:period(branch.sales.daily)},{k:'Kitty · selected dates',v:period(branch.kitty.daily)},
             {k:'Sales · proof as of',v:healthTimestamp(branch.sales.daily.verifiedAsOf)},{k:'Kitty · proof as of',v:healthTimestamp(branch.kitty.daily.verifiedAsOf)},
             {k:'Sales today · proof as of',v:healthTimestamp(branch.sales.currentDay?.verifiedAsOf)},{k:'Kitty today · proof as of',v:healthTimestamp(branch.kitty.currentDay?.verifiedAsOf)},
@@ -38,6 +43,7 @@ export default function ReportSyncHealth(){
         detail:<p className="ax-muted">A stored row is an observation. Verified coverage requires source evidence for the exact showroom and dates. An open day is a snapshot as of its proof time.</p>,
     }));
     const adapter=report?.sourceAdapter,alerts=report?.alerts,delivery=alerts?.deliveryStatus;
+    const attemptBanner=healthAttemptBanner(report);
     return <Surface className="report-sync-health">
         <PageHeader title="Report Sync Health" subtitle="Sales and Kitty coverage for every active branch. India business dates."
             primary={<Button label={health.isFetching?'Refreshing…':'Refresh health'} disabled={health.isFetching} onClick={health.refetch}/>}/>
@@ -60,6 +66,7 @@ export default function ReportSyncHealth(){
                 </div>
                 <Banner tone={adapter?.verifiedPublicationEnabled?'info':'warning'} title={adapter?.verifiedPublicationEnabled?'Authoritative sync enabled':adapter?.observedRecoveryEnabled?'Observed recovery enabled':'Automatic report sync not enabled'}
                     body={adapter?.verifiedPublicationEnabled?'Review each showroom’s proof time and missing dates. Current windows remain snapshots.':'Available rows can be recovered, but source completeness is not certified. Ask the source DBA or IT team to complete the authoritative connection.'}/>
+                <Banner {...attemptBanner}/>
                 <p className="ax-muted">Alerts: {!alerts?.configured?'Webhook not configured':!alerts.enabled?'Webhook configured · disabled':!alerts.schedulerEnabled?'Webhook enabled · scheduler disabled':'Webhook enabled'} · Report generated {healthTimestamp(report.generatedAt)}.</p>
                 {delivery?<p className="ax-muted">Alert deliveries: {healthFullNumber(delivery.pending)} pending · {healthFullNumber(delivery.failed)} failed · Last delivered {healthTimestamp(delivery.lastDeliveredAt)}.</p>:null}
                 <Section title="Branch Coverage" sub={`${healthFullNumber(rows.length)} active branches in this view · ${healthFullNumber(report.control?.queueIssueCount)} rejected jobs across all dates; ${report.control?.queueIssues?.length||0} shown in the issue sample.`}>

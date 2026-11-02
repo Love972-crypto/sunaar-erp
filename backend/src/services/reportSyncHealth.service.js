@@ -2,6 +2,10 @@ import { pool } from '../config/db.js';
 import { reportingDateRange } from '../utils/reportingDates.js';
 import { computePeriodWindows } from '../utils/kittyPeriods.js';
 import { loadReportCertifiedCoverage } from './reportCertifiedCoverage.service.js';
+import { planReportMonth } from '../utils/reportSyncPlanning.js';
+import { recentFromDate, REPORT_SYNC_FRESHNESS_TARGET_SECONDS } from '../utils/reportSyncFreshness.js';
+import { DEFAULT_CUTOFF } from './kittyStorage.service.js';
+import { verifiedReportPublicationEnabled } from '../utils/reportPublicationMode.js';
 
 const DAY_MS = 86_400_000;
 const istToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
@@ -43,6 +47,89 @@ const groupDaysByBranch = (rows) => {
         grouped.get(id).push(row);
     }
     return grouped;
+};
+
+/** Read-only attempt cadence, not source/data completeness. Expected cells come
+ * from the active roster and current configuration, including never-queued
+ * cells. Old/retired revisions cannot make a current window look fresh. */
+export const loadRecentReportAttemptFreshness = async (client, { now = new Date(), scopes = null } = {}) => {
+    if (!(now instanceof Date) || !Number.isFinite(+now) || (scopes !== null && (!Array.isArray(scopes)
+        || scopes.some(scope => !Number.isSafeInteger(Number(scope.branch_id)) || Number(scope.branch_id) < 1
+            || !['sales', 'kitty'].includes(scope.pipeline))))) throw new Error('Invalid report freshness scope.');
+    const to = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(now), from = recentFromDate(to);
+    const base = { checkedAt: now.toISOString(), from, to, targetSeconds: REPORT_SYNC_FRESHNESS_TARGET_SECONDS,
+        meaning: 'source_attempt_cadence_not_data_completeness' };
+    const ready = (await client.query(`SELECT to_regclass('integrations.sync_jobs') IS NOT NULL AS jobs,
+        to_regclass('integrations.sync_attempts') IS NOT NULL AS attempts,
+        to_regclass('targets.schemes') IS NOT NULL AND to_regclass('targets.incentive_settings') IS NOT NULL
+            AND to_regclass('kitty.scheme_cutoffs') IS NOT NULL AS configuration`)).rows[0];
+    if (!ready?.jobs || !ready.attempts || !ready.configuration) return { ...base, state: 'storage_not_configured', branches: [] };
+    const ids = scopes === null ? null : [...new Set(scopes.map(scope => Number(scope.branch_id)))];
+    const roster = (await client.query(`SELECT id,code,active_since::text AS active_since FROM core.v_active_branches
+        WHERE is_active=TRUE AND sells=TRUE AND active_since IS NOT NULL AND active_since<=$1::date
+            AND ($2::int[] IS NULL OR id=ANY($2::int[])) ORDER BY id`, [to, ids])).rows;
+    const months = [...new Set([from.slice(0, 7), to.slice(0, 7)])];
+    const settings = (await client.query(`SELECT sc.period_month::text AS month_start,s.kitty_periods_count AS periods
+        FROM targets.schemes sc JOIN targets.incentive_settings s ON s.scheme_id=sc.id
+        WHERE sc.period_month=ANY($1::date[])`, [months.map(month => `${month}-01`)])).rows;
+    const cutoffs = (await client.query(`SELECT period_month::text AS month_start,scheme_name,prematured_inst_no
+        FROM kitty.scheme_cutoffs WHERE period_month=ANY($1::date[]) ORDER BY period_month,scheme_name`, [months.map(month => `${month}-01`)])).rows;
+    const selected = scopes === null ? null : new Set(scopes.map(scope => `${Number(scope.branch_id)}|${scope.pipeline}`));
+    const expected = [];
+    for (const branch of roster) for (const pipeline of ['sales', 'kitty']) {
+        if (selected && !selected.has(`${Number(branch.id)}|${pipeline}`)) continue;
+        for (const month of months) {
+            const config = settings.filter(row => row.month_start.slice(0, 7) === month);
+            let revision = null;
+            try {
+                // Sales revision is independent of Kitty settings. Ambiguous
+                // Kitty configuration must not hide an overdue Sales attempt.
+                if (pipeline === 'kitty' && config.length > 1) throw new Error('Ambiguous Kitty configuration.');
+                const plan = planReportMonth({ month, activeSince: branch.active_since, through: to,
+                    periods: pipeline === 'sales' ? 1 : config.length ? Number(config[0].periods) : 1,
+                    cutoffRows: pipeline === 'sales' ? [] : cutoffs.filter(row => row.month_start.slice(0, 7) === month), defaultCutoff: DEFAULT_CUTOFF });
+                revision = plan.find(stream => stream.pipeline === pipeline && stream.windowKind === 'day')?.configRevision || null;
+            } catch { /* Missing valid configuration remains an explicit unknown. */ }
+            for (let date = from; date <= to; date = addDays(date, 1)) if (date.startsWith(month) && date >= branch.active_since) {
+                expected.push({ branch_id: Number(branch.id), branch_code: branch.code, pipeline, date, config_revision: revision });
+            }
+        }
+    }
+    if (!expected.length) return { ...base, state: 'ready', branches: [] };
+    const rows = (await client.query(`SELECT e.branch_id,e.branch_code,e.pipeline,e.date::text AS date,
+        e.config_revision IS NOT NULL AS configuration_available,j.id IS NOT NULL AS job_present,
+        j.status AS job_status,a.last_attempt_at,
+        FLOOR(GREATEST(0,EXTRACT(EPOCH FROM ($2::timestamptz-COALESCE(a.last_attempt_at,
+            GREATEST(j.created_at,e.date::timestamp AT TIME ZONE 'Asia/Kolkata'))))))::int AS monitor_age_seconds
+        FROM jsonb_to_recordset($1::jsonb) AS e(branch_id int,branch_code text,pipeline text,date date,config_revision text)
+        LEFT JOIN integrations.sync_jobs j ON j.branch_id=e.branch_id AND j.pipeline=e.pipeline AND j.mode='observed'
+            AND j.window_kind='day' AND j.window_start=e.date AND j.window_end=e.date
+            AND j.config_revision=e.config_revision AND j.retired_at IS NULL
+        LEFT JOIN LATERAL (SELECT MAX(a.started_at) AS last_attempt_at FROM integrations.sync_attempts a
+            WHERE a.job_id=j.id AND a.started_at<=$2::timestamptz
+              AND COALESCE(a.error_code,'') NOT IN ('OBSERVATION_CONFIGURATION_CHANGED','CONFIG_SUPERSEDED',
+                  'OBSERVATION_CONFIGURATION_AMBIGUOUS','OBSERVATION_BRANCH_INELIGIBLE',
+                  'REPORT_CONFIG_AMBIGUOUS','REPORT_CONFIG_LIMIT_EXCEEDED')) a ON TRUE
+        ORDER BY e.branch_id,e.pipeline,e.date`, [JSON.stringify(expected), now.toISOString()])).rows;
+    const grouped = new Map();
+    for (const row of rows) {
+        const key = `${row.branch_id}|${row.pipeline}`;
+        const group = grouped.get(key) || { branchId: Number(row.branch_id), branchCode: row.branch_code, pipeline: row.pipeline,
+            state: 'within_target', expectedDays: 0, overdueDays: 0, missingJobDays: 0, neverAttemptedDays: 0,
+            lastAttemptAt: null, overdueDates: [], cells: [] };
+        const stamp = row.last_attempt_at ? new Date(row.last_attempt_at).toISOString() : null;
+        const overdue = Number(row.monitor_age_seconds) >= REPORT_SYNC_FRESHNESS_TARGET_SECONDS;
+        group.expectedDays++;
+        if (!row.job_present) group.missingJobDays++;
+        if (!stamp) group.neverAttemptedDays++;
+        if (overdue) { group.overdueDays++; group.overdueDates.push(row.date); }
+        if (stamp && (!group.lastAttemptAt || stamp > group.lastAttemptAt)) group.lastAttemptAt = stamp;
+        group.cells.push({ date: row.date, jobPresent: row.job_present, configurationAvailable: row.configuration_available,
+            jobStatus: row.job_status, lastAttemptAt: stamp, monitorAgeSeconds: Number(row.monitor_age_seconds), overdue });
+        group.state = group.overdueDays ? 'overdue' : group.neverAttemptedDays ? 'awaiting_attempt' : 'within_target';
+        grouped.set(key, group);
+    }
+    return { ...base, state: 'ready', branches: [...grouped.values()] };
 };
 
 const daySummary = (branch, range, facts, available, firstCapturedDate = null, certificates = null) => {
@@ -110,6 +197,9 @@ export const getReportSyncHealth = async (options = {}) => {
             to_regclass('targets.schemes') IS NOT NULL AND to_regclass('targets.incentive_settings') IS NOT NULL AS period_config`)).rows[0];
         const roster = (await client.query(`SELECT id,code,active_since::text AS active_since,sells
             FROM core.v_active_branches WHERE is_active=TRUE ORDER BY code`)).rows.map((row) => ({ ...row, id: Number(row.id) }));
+        const attemptFreshness = verifiedReportPublicationEnabled()
+            ? { state: 'not_applicable_authoritative', meaning: 'observed_worker_attempt_cadence', branches: [] }
+            : await loadRecentReportAttemptFreshness(client);
         const sellingIds = roster.filter((branch) => branch.sells && branch.active_since !== null && branch.active_since <= range.to).map((branch) => branch.id);
         const certificates = {};
         for (const pipeline of ['sales', 'kitty']) certificates[pipeline] = await loadReportCertifiedCoverage(client,
@@ -209,7 +299,7 @@ export const getReportSyncHealth = async (options = {}) => {
             kittyWindowMeaning: 'whole stored month/period bounds; never prorated to the selected dates',
             kittyPeriodSettings: months.map(({ month }) => ({ month,
                 ...(settingsByMonth.get(month) || { periodsCount: null, state: 'not_configured' }) })),
-            availability, roster: { activeBranches: branches.length, sellingShowrooms: branches.filter((branch) => branch.sells).length,
+            availability, attemptFreshness, roster: { activeBranches: branches.length, sellingShowrooms: branches.filter((branch) => branch.sells).length,
                 tradingShowrooms: branches.filter((branch) => branch.state === 'trading').length,
                 notTradingShowrooms: branches.filter((branch) => branch.state === 'not_trading').length,
                 notOpenShowrooms: branches.filter((branch) => branch.state === 'not_open').length,

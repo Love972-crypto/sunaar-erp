@@ -7,6 +7,8 @@ import { pool } from '../config/db.js';
 import { assertValidatedReportProof } from './reportSourceCoverage.service.js';
 import { bindReportConfigRevision, reportProjectionRevision } from '../utils/reportSourceConfig.js';
 import { verifiedReportPublicationEnabled } from '../utils/reportPublicationMode.js';
+import { OBSERVED_RECENT_DAYS, OBSERVED_RETRY_SECONDS, OBSERVED_BATCH_INTERVAL_SECONDS,
+    recentFromDate, observedRetrySeconds } from '../utils/reportSyncFreshness.js';
 
 const fail = (code, message) => Object.assign(new Error(message), { code });
 const invalid = () => { throw fail('REPORT_SYNC_INPUT_INVALID', 'Invalid report sync control input.'); };
@@ -236,12 +238,41 @@ export const promoteObservedDailyJobs = async ({pipeline=null,limit=500}={}, {db
     return {promoted:result.rowCount};
 };
 
+/** Upgrade existing six-hour recent retries without restarting their clock.
+ * Each due time is anchored to its immutable completed attempt. This single
+ * statement never takes checkpoint locks after job locks, and skips a lease
+ * acquired concurrently. Retired configurations and historical days stay put. */
+export const rescheduleRecentObservedRetries = async ({pipeline=null,limit=3000}={}, {db=pool}={}) => {
+    pipelineOf(pipeline,true);limit=integer(limit,1,3000);
+    const date=today();
+    const result=await db.query(`WITH selected AS (
+        SELECT j.id,a.finished_at+($4::int*interval '1 second') AS due_at
+        FROM integrations.sync_jobs j
+        JOIN integrations.sync_checkpoints c ON c.pipeline=j.pipeline AND c.branch_id=j.branch_id
+            AND c.window_kind=j.window_kind AND c.config_revision=j.config_revision
+        JOIN core.v_active_branches b ON b.id=j.branch_id
+        JOIN integrations.sync_attempts a ON a.job_id=j.id AND a.lease_generation=j.lease_generation
+        WHERE j.mode='observed' AND j.window_kind='day' AND j.retired_at IS NULL AND c.retired_at IS NULL
+            AND j.status IN ('retry','source_blocked','observed_partial') AND a.finished_at IS NOT NULL
+            AND b.is_active=TRUE AND b.sells=TRUE AND b.active_since IS NOT NULL
+            AND j.window_start>=b.active_since AND j.window_start>=$2::date AND j.window_end<=$3::date
+            AND ($1::text IS NULL OR j.pipeline=$1)
+            AND j.next_attempt_at>a.finished_at+($4::int*interval '1 second')
+        ORDER BY j.next_attempt_at,j.id LIMIT $5 FOR UPDATE OF j SKIP LOCKED)
+        UPDATE integrations.sync_jobs j SET next_attempt_at=s.due_at,updated_at=clock_timestamp()
+        FROM selected s WHERE j.id=s.id AND j.retired_at IS NULL
+            AND j.status IN ('retry','source_blocked','observed_partial') AND j.next_attempt_at>s.due_at`,
+    [pipeline,recentFromDate(date),date,OBSERVED_RETRY_SECONDS,limit]);
+    return {rescheduled:result.rowCount};
+};
+
 /** One source response can serve up to 500 branch-day jobs. A global gate plus
  * persisted leases/cooldown prevents overlapping fetches after process restarts.
  * Config revisions remain per branch and must be checked by the source adapter. */
-export const claimObservedBatch = async ({workerId,leaseSeconds=600,limit=500,pipeline=null,minIntervalSeconds=600}, {db=pool}={}) => {
+export const claimObservedBatch = async ({workerId,leaseSeconds=600,limit=500,pipeline=null,minIntervalSeconds=OBSERVED_BATCH_INTERVAL_SECONDS}, {db=pool}={}) => {
     label(workerId,120);leaseSeconds=integer(leaseSeconds,30,600);limit=integer(limit,1,500);
     minIntervalSeconds=integer(minIntervalSeconds,0,86400);pipelineOf(pipeline,true);
+    const date=today(),recentFrom=recentFromDate(date);
     return tx(db,async client=>{
         const gate=(await client.query("SELECT pg_try_advisory_xact_lock(hashtext('report-sync-observed-batch-claim'),0) AS acquired")).rows[0];
         if(!gate.acquired)return null;
@@ -259,13 +290,20 @@ export const claimObservedBatch = async ({workerId,leaseSeconds=600,limit=500,pi
         const previous=(await client.query(`SELECT observation->>'batchSequence' AS sequence FROM integrations.sync_attempts
             WHERE observation ? 'batchId' ORDER BY id DESC LIMIT 1`)).rows[0];
         const batchSequence=previous?.sequence==null?1:integer(previous.sequence,1,Number.MAX_SAFE_INTEGER-1)+1;
-        const preferCurrent=batchSequence%4!==0;
+        // Six recent pipeline/day groups (two pipelines, three days), then a
+        // reserved historical turn. Neither lane can permanently starve.
+        const preferRecent=batchSequence%(OBSERVED_RECENT_DAYS*2+1)!==0;
         const seed=(await client.query(`SELECT j.pipeline,j.window_start::text AS date FROM integrations.sync_jobs j
             JOIN core.v_active_branches b ON b.id=j.branch_id JOIN integrations.sync_checkpoints c
               ON c.pipeline=j.pipeline AND c.branch_id=j.branch_id AND c.window_kind=j.window_kind AND c.config_revision=j.config_revision
-            WHERE ${eligible} AND ($1::text IS NULL OR j.pipeline=$1)
-            ORDER BY CASE WHEN (j.window_end=$2::date)=$3::boolean THEN 0 ELSE 1 END,
-                c.last_dispatched_at ASC NULLS FIRST,j.next_attempt_at,j.window_end DESC,j.id LIMIT 1`,[pipeline,today(),preferCurrent])).rows[0];
+            LEFT JOIN LATERAL (SELECT a.started_at FROM integrations.sync_attempts a
+                WHERE a.job_id=j.id AND j.window_end>=$4::date ORDER BY a.lease_generation DESC LIMIT 1) last_attempt ON TRUE
+            WHERE ${eligible} AND c.retired_at IS NULL AND ($1::text IS NULL OR j.pipeline=$1)
+            ORDER BY CASE WHEN (j.window_end>=$4::date)=$3::boolean THEN 0 ELSE 1 END,
+                CASE WHEN j.window_end>=$4::date THEN last_attempt.started_at END ASC NULLS FIRST,
+                CASE WHEN j.window_end<$4::date THEN c.last_dispatched_at END ASC NULLS FIRST,
+                CASE WHEN j.window_end>=$4::date THEN j.window_end END DESC NULLS LAST,
+                j.next_attempt_at,j.window_end DESC,j.id LIMIT 1`,[pipeline,date,preferRecent,recentFrom])).rows[0];
         if(!seed)return null;
         // Pick exactly one revision per branch, then lock its checkpoint before its job.
         const candidates=(await client.query(`WITH ranked AS (
@@ -275,7 +313,7 @@ export const claimObservedBatch = async ({workerId,leaseSeconds=600,limit=500,pi
             WHERE ${eligible} AND j.pipeline=$1 AND j.window_start=$3::date AND j.window_end=$3::date)
             SELECT r.* FROM ranked r JOIN integrations.sync_checkpoints c
               ON c.pipeline=r.pipeline AND c.branch_id=r.branch_id AND c.window_kind=r.window_kind AND c.config_revision=r.config_revision
-            WHERE r.rank=1 ORDER BY c.last_dispatched_at ASC NULLS FIRST,r.branch_id LIMIT $4 FOR UPDATE OF c SKIP LOCKED`,[seed.pipeline,today(),seed.date,limit])).rows;
+            WHERE r.rank=1 AND c.retired_at IS NULL ORDER BY c.last_dispatched_at ASC NULLS FIRST,r.branch_id LIMIT $4 FOR UPDATE OF c SKIP LOCKED`,[seed.pipeline,date,seed.date,limit])).rows;
         if(!candidates.length)return null;
         const gates=(await client.query(`SELECT id,pg_try_advisory_xact_lock(hashtext('report-sync:' || $1),id) AS acquired
             FROM unnest($2::int[]) AS id ORDER BY id`,[seed.pipeline,candidates.map(j=>j.branch_id)])).rows;
@@ -292,7 +330,7 @@ export const claimObservedBatch = async ({workerId,leaseSeconds=600,limit=500,pi
             RETURNING ${jobSelect}`,[JSON.stringify(selected),workerId,leaseSeconds])).rows;
         if(!jobs.length)return null;
         const batchId=crypto.randomUUID(),ids=jobs.map(j=>String(j.id));
-        const schedulingLane=seed.date===today()?'current':'backfill';
+        const schedulingLane=seed.date===date?'current':seed.date>=recentFrom?'recent':'backfill';
         await client.query(`INSERT INTO integrations.sync_attempts(job_id,lease_generation,worker_id,observation)
             SELECT id,lease_generation,$2,jsonb_build_object('batchId',$3::text,'batchSequence',$4::bigint,'schedulingLane',$5::text)
             FROM integrations.sync_jobs WHERE id=ANY($1::bigint[])`,[ids,workerId,batchId,batchSequence,schedulingLane]);
@@ -364,6 +402,8 @@ export const finalizeObservedAttempt = async ({jobId,leaseToken,leaseGeneration,
         const saved=await persist(client);
         const observedRows=integer(saved?.observedRows,1,10000000),existingRows=integer(saved?.existingRows,0,10000000),insertedRows=integer(saved?.insertedRows,0,10000000);
         const updatedRows=saved?.updatedRows==null?0:integer(saved.updatedRows,0,existingRows);
+        const refreshedRows=saved?.refreshedRows==null?0:integer(saved.refreshedRows,0,existingRows);
+        if(refreshedRows>0&&job.pipeline!=='kitty')invalid();
         const sourceOwnershipConflicts=saved?.sourceOwnershipConflicts==null?0:integer(saved.sourceOwnershipConflicts,0,existingRows);
         if(sourceOwnershipConflicts>0&&(job.pipeline!=='sales'||job.window_end!==today()))invalid();
         if(saved.sourceProofAvailable!==false||observedRows!==metadata.sourceRows||existingRows+insertedRows!==observedRows)
@@ -372,8 +412,9 @@ export const finalizeObservedAttempt = async ({jobId,leaseToken,leaseGeneration,
         const sourceOwnerReviewRequired=sourceOwnershipConflicts>0||job.last_observation?.sourceOwnerReviewRequired===true;
         const reviewCode=sourceOwnerReviewRequired?'SALES_OBSERVED_OWNER_REVIEW_REQUIRED':null;
         const receipt={...metadata,observedRows,existingRows,insertedRows,updatedRows,sourceOwnershipConflicts,sourceOwnerReviewRequired,sourceProofAvailable:false,
+            ...(refreshedRows>0?{refreshedRows}:{}),
             ...(attempt.observation.batchSequence!=null?{batchSequence:attempt.observation.batchSequence,schedulingLane:attempt.observation.schedulingLane}:{})};
-        const delay=retryAfterSeconds??(job.window_end===today()?300:21600);
+        const delay=retryAfterSeconds??observedRetrySeconds(job.window_end,today());
         const changed=await client.query(`UPDATE integrations.sync_jobs SET status='observed_partial',last_error_code=$6,last_observation=$4::jsonb,
             lease_token=NULL,lease_owner=NULL,lease_expires_at=NULL,next_attempt_at=clock_timestamp()+($5::int*interval '1 second'),updated_at=clock_timestamp()
             WHERE id=$1 AND lease_token=$2::uuid AND lease_generation=$3 AND status='leased' AND lease_expires_at>clock_timestamp()`,
@@ -382,7 +423,8 @@ export const finalizeObservedAttempt = async ({jobId,leaseToken,leaseGeneration,
         const recorded=await client.query(`UPDATE integrations.sync_attempts SET finished_at=clock_timestamp(),outcome='observed_partial',observation=$3::jsonb,proof=NULL,error_code=$4
             WHERE job_id=$1 AND lease_generation=$2 AND finished_at IS NULL`,[jobId,leaseGeneration,JSON.stringify(receipt),reviewCode]);
         if(recorded.rowCount!==1)throw fail('REPORT_SYNC_LEASE_LOST','Report sync attempt is no longer owned.');
-        return {jobId:String(jobId),outcome:'observed_partial',observedRows,existingRows,insertedRows,updatedRows,sourceOwnershipConflicts,sourceOwnerReviewRequired,observation:receipt};
+        return {jobId:String(jobId),outcome:'observed_partial',observedRows,existingRows,insertedRows,updatedRows,
+            ...(refreshedRows>0?{refreshedRows}:{}),sourceOwnershipConflicts,sourceOwnerReviewRequired,observation:receipt};
     });
 };
 

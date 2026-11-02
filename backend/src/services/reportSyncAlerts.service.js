@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { pool } from '../config/db.js';
+import { loadRecentReportAttemptFreshness } from './reportSyncHealth.service.js';
 
 const LOCK = 'integrations:report-sync:alerts:v1';
-const COUNT_KEYS = ['pending','retry','source_blocked','expired_leases','observed_partial','verified','snapshot_verified','pending_overdue'];
+const COUNT_KEYS = ['pending','retry','source_blocked','expired_leases','observed_partial','verified','snapshot_verified','pending_overdue','recent_attempt_overdue'];
 const COOLDOWN_MS = 30 * 60 * 1000;
 const config = (env = process.env) => {
     let url;
@@ -74,24 +75,28 @@ export const prepareReportSyncAlert = (row, now = new Date(), uuid = randomUUID)
     const counts = Object.fromEntries(COUNT_KEYS.map(key => [key, count(row[key])]));
     let previous = row.alert_state && typeof row.alert_state === 'object' && !Array.isArray(row.alert_state) ? row.alert_state : {};
     if (previous.scope_active_since != null && (previous.scope_active_since !== row.active_since || previous.scope_branch_code !== row.branch_code)) previous = {};
-    const errors = [...new Set([...(row.error_codes || []), ...(row.discovery_errors || []), row.last_discovery_error,
+    const errorCandidates = [...new Set([...(row.error_codes || []), ...(row.discovery_errors || []), row.last_discovery_error,
         counts.observed_partial ? 'SOURCE_REPORT_UNVERIFIED' : null,
+        counts.recent_attempt_overdue ? 'RECENT_SYNC_ATTEMPT_OVERDUE' : null,
         row.awaiting_verification && previous.delivered_state === 'degraded' ? 'SOURCE_VERIFICATION_PENDING' : null]
-        .filter(code => typeof code === 'string' && /^[A-Z][A-Z0-9_]{0,79}$/.test(code)))].sort().slice(0,8);
-    const degraded = counts.retry + counts.source_blocked + counts.expired_leases + counts.pending_overdue + counts.observed_partial > 0
+        .filter(code => typeof code === 'string' && /^[A-Z][A-Z0-9_]{0,79}$/.test(code)))].sort();
+    const errors = [...(counts.recent_attempt_overdue ? ['RECENT_SYNC_ATTEMPT_OVERDUE'] : []),
+        ...errorCandidates.filter(code => code !== 'RECENT_SYNC_ATTEMPT_OVERDUE')].slice(0,8);
+    const degraded = counts.retry + counts.source_blocked + counts.expired_leases + counts.pending_overdue + counts.observed_partial + counts.recent_attempt_overdue > 0
         || Boolean(row.last_discovery_error) || Boolean(row.discovery_errors?.length)
         || (previous.delivered_state === 'degraded' && (counts.pending > 0 || row.awaiting_verification));
     const state = degraded ? 'degraded' : 'recovered';
     // Buckets suppress per-window count churn; state/error changes and material
     // backlog growth still produce a fresh event after the cooldown.
     const bucket = n => n === 0 ? 0 : n <= 10 ? 1 : n <= 100 ? 2 : n <= 1000 ? 3 : 4;
-    const fingerprint = hash([state, errors, ['retry','source_blocked','expired_leases','pending_overdue','observed_partial'].map(key => bucket(counts[key])), row.oldest_pending_date ?? null]);
+    const fingerprint = hash([state, errors, ['retry','source_blocked','expired_leases','pending_overdue','observed_partial','recent_attempt_overdue'].map(key => bucket(counts[key])), row.oldest_pending_date ?? null]);
     const next = { ...previous, scope_active_since: row.active_since ?? null, scope_branch_code: row.branch_code,
         checked_at: now.toISOString(), observed_state: state, observed_fingerprint: fingerprint };
     if (previous.pending) return next;
     if (!degraded && previous.delivered_state !== 'degraded') return next;
     if (previous.delivered_fingerprint === fingerprint) return next;
-    if (degraded && previous.delivered_state === 'degraded' && previous.delivered_at && +now - Date.parse(previous.delivered_at) < COOLDOWN_MS) return next;
+    const newCadenceFailure = counts.recent_attempt_overdue > 0 && !previous.delivered_error_codes?.includes('RECENT_SYNC_ATTEMPT_OVERDUE');
+    if (degraded && !newCadenceFailure && previous.delivered_state === 'degraded' && previous.delivered_at && +now - Date.parse(previous.delivered_at) < COOLDOWN_MS) return next;
     if (!Number.isSafeInteger(Number(row.branch_id)) || Number(row.branch_id) < 1 || !/^[A-Z0-9][A-Z0-9_-]{0,39}$/.test(row.branch_code || '')
         || !['sales','kitty'].includes(row.pipeline)) throw new Error('Report alert branch scope is invalid.');
     next.pending = { schema: 'sunaar.report-sync-alert.v1', event_id: uuid(), event_type: degraded ? 'problem' : 'recovery',
@@ -108,6 +113,7 @@ export const acknowledgeReportSyncAlert = (previous, { accepted, now = new Date(
     if (accepted) {
         next.delivered_at = now.toISOString(); next.delivered_state = previous.pending.state;
         next.delivered_fingerprint = previous.pending_fingerprint; next.delivered_event_id = previous.pending.event_id;
+        next.delivered_error_codes = previous.pending.error_codes;
         delete next.pending; delete next.pending_fingerprint; delete next.next_attempt_at;
         next.attempts = 0; next.last_delivery_code = null;
     } else {
@@ -141,7 +147,7 @@ export const deliverReportSyncAlert = async (payload, { url, fetchImpl = globalT
  * lock serializes senders, but no database transaction remains open over HTTP.
  * A crash after receiver acceptance retries the same UUID: at least once.
  * Discovery/financial facts/proof are never modified by this service. */
-export const runReportSyncAlerts = async ({ db = pool, fetchImpl = globalThis.fetch, now = new Date(), batchSize = 50, deliveryLimit = 10, env = process.env } = {}) => {
+export const runReportSyncAlerts = async ({ db = pool, fetchImpl = globalThis.fetch, now = new Date(), batchSize = 100, deliveryLimit = 10, env = process.env } = {}) => {
     const settings = config(env);
     if (!settings?.enabled) return { state: settings ? 'disabled' : 'not_configured', scanned: 0, delivered: 0, failed: 0 };
     if (!Number.isInteger(batchSize) || batchSize < 1 || batchSize > 100 || !Number.isInteger(deliveryLimit) || deliveryLimit < 1 || deliveryLimit > 10
@@ -194,7 +200,10 @@ export const runReportSyncAlerts = async ({ db = pool, fetchImpl = globalThis.fe
         FROM selected c LEFT JOIN integrations.sync_jobs j ON j.branch_id=c.branch_id AND j.pipeline=c.pipeline
           AND j.retired_at IS NULL AND j.window_start>=c.active_since
         GROUP BY c.pipeline,c.branch_id,c.branch_code,c.active_since,c.alert_state,c.discovery_errors`, [now.toISOString(), batchSize, discoveryKinds, authority])).rows;
+        const freshness = authority ? null : await loadRecentReportAttemptFreshness(client, { now, scopes: rows });
+        const freshByScope = new Map((freshness?.branches || []).map(row => [`${row.branchId}|${row.pipeline}`, row]));
         for (const row of rows) {
+            row.recent_attempt_overdue = freshByScope.get(`${Number(row.branch_id)}|${row.pipeline}`)?.overdueDays || 0;
             const state = prepareReportSyncAlert(row, now);
             if (state.pending && !row.alert_state?.pending) summary.queued++;
             await client.query(`UPDATE integrations.sync_checkpoints SET alert_state=$3::jsonb

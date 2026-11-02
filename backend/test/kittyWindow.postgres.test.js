@@ -41,6 +41,7 @@ before(async () => {
         CREATE OR REPLACE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since,b.sells FROM core.branches b; -- production shape: no WHERE`);
     for (const file of ['kitty-schema.sql', 'collections-schema.sql'])
         await pool.query(await fs.readFile(new URL(`../db/${file}`, import.meta.url), 'utf8'));
+    await pool.query(await fs.readFile(new URL('../db/migrations/2026_10_01_kitty_day_windows.sql', import.meta.url), 'utf8'));
     await pool.query('CREATE TABLE IF NOT EXISTS kitty.monthly_performance_fixture PARTITION OF kitty.monthly_performance DEFAULT');
     await pool.query('CREATE TABLE IF NOT EXISTS collections.daily_performance_fixture PARTITION OF collections.daily_performance DEFAULT');
     await pool.query(`INSERT INTO core.branches VALUES
@@ -108,4 +109,67 @@ test('a branch manager sees only their own showroom; a future range has no windo
     const future = await kittyForRange({ user: admin, from: '2026-09-25', to: '2026-09-30', today: TODAY });
     assert.equal(future.kitty.window.available, false);
     assert.equal(future.kitty.status, 'no_window');
+});
+
+const daily = (branch, code, rso, value, accounts, synced, day = '2026-09-23') => pool.query(
+    `INSERT INTO kitty.period_performance(period_month,period_no,period_start,period_end,window_kind,
+        store_code,code,rso_name_raw,rso_key,_branch_id,new_value_total,new_acc_total,synced_at)
+     VALUES('2026-09-01',-EXTRACT(DAY FROM $1::date)::int,$1,$1,'day',$2,$2,$3,$4,$5,$6,$7,$8::timestamptz)`,
+    [day, code, rso, `E:${rso}`, branch, value, accounts, synced]);
+const cleanDays = () => pool.query("DELETE FROM kitty.period_performance WHERE window_kind='day'");
+
+test('one stale showroom does not hide a ready closed-day peer or inherit its readiness', { skip }, async () => {
+    try {
+        await daily(1, 'CHK', 'A-1', 123000, 3, '2026-09-23T19:00:00Z');
+        await daily(2, 'DLK', 'C-3', 999000, 9, '2026-09-23T10:00:00Z');
+        await daily(6, 'ZER', 'Z-9', 0, 0, '2026-09-23T19:00:00Z');
+        const report = await kittyForRange({ user: admin, from: '2026-09-23', to: '2026-09-23', today: TODAY });
+        assert.equal(report.kitty.window.pieces[0].kind, 'day'); assert.equal(report.kitty.window.exact, true);
+        assert.equal(store(report, 'kitty', 'CHK').gross_new_value, 123000);
+        assert.equal(store(report, 'kitty', 'DLK').gross_new_value, null);
+        assert.equal(store(report, 'kitty', 'DLK').status, 'no_rows');
+        assert.equal(store(report, 'kitty', 'ZER').gross_new_value, 0);
+        assert.equal(report.kitty.total.gross_new_value, 123000);
+        assert.equal(report.kitty.total.observedShowrooms, 2);
+    } finally { await cleanDays(); }
+});
+
+test('ready data outside the permitted or selected showroom cannot choose its reporting window', { skip }, async () => {
+    try {
+        await daily(1, 'CHK', 'A-1', 123000, 3, '2026-09-23T19:00:00Z');
+        await daily(2, 'DLK', 'C-3', 999000, 9, '2026-09-23T10:00:00Z');
+        for (const scope of [{ user: manager }, { user: admin, branchCodes: ['DLK'] }]) {
+            const report = await kittyForRange({ ...scope, from: '2026-09-23', to: '2026-09-23', today: TODAY });
+            assert.equal(report.kitty.window.pieces[0].kind, 'periods');
+            assert.deepEqual(report.kitty.stores.map(row => row.branch_code), ['DLK']);
+            assert.equal(store(report, 'kitty', 'DLK').gross_new_value, null);
+        }
+    } finally { await cleanDays(); }
+});
+
+test('all rows of a closed-day showroom must be refreshed before any of its total is served', { skip }, async () => {
+    try {
+        await daily(1, 'CHK', 'A-1', 123000, 3, '2026-09-23T19:00:00Z');
+        await daily(1, 'CHK', 'B-2', 999000, 9, '2026-09-23T10:00:00Z');
+        await daily(2, 'DLK', 'C-3', 456000, 4, '2026-09-23T19:00:00Z');
+        const report = await kittyForRange({ user: admin, from: '2026-09-23', to: '2026-09-23', today: TODAY });
+        assert.equal(report.kitty.window.pieces[0].kind, 'day');
+        assert.equal(store(report, 'kitty', 'CHK').gross_new_value, null);
+        assert.equal(store(report, 'kitty', 'DLK').gross_new_value, 456000);
+        assert.equal(report.kitty.total.gross_new_value, 456000);
+    } finally { await cleanDays(); }
+});
+
+test('today remains a so-far day observation and daily recovery never replaces the MTD figure', { skip }, async () => {
+    try {
+        await daily(1, 'CHK', 'A-1', 123000, 3, '2026-09-24T01:00:00Z', TODAY);
+        await daily(2, 'DLK', 'C-3', 456000, 4, '2026-09-24T01:00:00Z', TODAY);
+        const day = await kittyForRange({ user: admin, from: TODAY, to: TODAY, today: TODAY });
+        assert.equal(day.kitty.window.pieces[0].kind, 'day'); assert.equal(day.kitty.window.soFar, true);
+        assert.equal(store(day, 'kitty', 'DLK').gross_new_value, 456000);
+        const mtd = await kittyForRange({ user: admin, from: '2026-09-01', to: TODAY, today: TODAY });
+        assert.equal(mtd.kitty.window.pieces[0].kind, 'month');
+        assert.equal(store(mtd, 'kitty', 'CHK').gross_new_value, 3370000);
+        assert.equal(store(mtd, 'kitty', 'DLK').gross_new_value, 500000);
+    } finally { await cleanDays(); }
 });

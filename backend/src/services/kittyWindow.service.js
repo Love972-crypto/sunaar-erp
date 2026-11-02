@@ -19,9 +19,9 @@
    So a range is answered with the SMALLEST stored month/period window(s)
    that cover it; when those are wider and the range is ONE day with a
    stored day window, that day answers instead, exactly. A day window never
-   answers a longer range: the sync re-runs a day only until the next IST day
-   ends, while the month and its periods keep settling (grace re-sync, heal
-   queue), so a sum of days would drift below them. Never a pro-rated or
+   answers a longer range: daily observations and the source's month/period
+   reports can settle at different times, so summing days is not a substitute
+   for the corresponding report window. Never a pro-rated or
    estimated share. A window that reaches today is "so far".
    Figures are strict sums: one unknown amount makes the figure unknown, and
    a showroom without rows in a window (a day included) has no figure
@@ -85,8 +85,9 @@ const storedDay = ({ from, to, today, daysStored }) => {
  * The stored windows that answer a range. Pure.
  * @param {{ from, to, today, periodsByMonth?: Map<'YYYY-MM', Array<{no,start,end,rows}>>, periodsAllowed?: boolean,
  *           daysStored?: Set<'YYYY-MM-DD'> }} args
- *   `daysStored`: days whose stored day window is today's or final (written by
- *   a sync that ran after the day ended — kittyForRange checks synced_at).
+ *   `daysStored`: days with at least one selected showroom observed today or
+ *   after that day ended. kittyForRange separately excludes stale showroom
+ *   groups; this timestamp check does not certify source completeness.
  * @returns {{ available, reason?, pieces: Array<{ month, kind: 'month'|'periods'|'day', periodNos, start, end }>,
  *             from, to, exact, soFar }}
  *   `to` is clipped to today: no Kitty exists after it. `exact` is true when the
@@ -217,21 +218,20 @@ export const kittyForRange = async ({ user, from, to, branchCodes = null, today 
                 periodsByMonth.set(row.ym, list);
             }
         }
-        /* A day window answers only a one-day range. A past day counts only
-           when its rows were written after it ended (synced at or after the
-           next IST midnight): a day last written while still open — day
-           sync switched off or failing from then on — is not that day's
-           figure, so the covering window answers, as for an unrecorded day. */
+        /* A day window answers only a one-day range. Closed-day readiness is
+           per selected showroom: every one of that showroom's rows must have
+           been observed after the next IST midnight. A stale peer must neither
+           suppress a ready showroom nor inherit its ready status. */
         const daysStored = new Set();
         for (const day of certifiedDays) daysStored.add(day);
         const lastDay = range.to < today ? range.to : today;
         if (presence.kitty === true && presence.day_windows === true && range.from === lastDay) {
             const { rows } = await client.query(
                 `SELECT period_start::text AS day FROM kitty.period_performance
-                  WHERE window_kind = 'day' AND period_start = $1::date
-                  GROUP BY period_start
+                  WHERE window_kind = 'day' AND period_start = $1::date AND _branch_id = ANY($3::int[])
+                  GROUP BY period_start, _branch_id
                  HAVING period_start >= $2::date
-                     OR MIN(synced_at) >= ((period_start + 1)::timestamp AT TIME ZONE 'Asia/Kolkata')`, [range.from, today]);
+                     OR MIN(synced_at) >= ((period_start + 1)::timestamp AT TIME ZONE 'Asia/Kolkata')`, [range.from, today, ids]);
             for (const row of rows) daysStored.add(row.day);
         }
         const kittyWindow = resolveKittyWindow({ from: range.from, to: range.to, today, periodsByMonth, daysStored, certifiedDays, certifiedPeriodsByMonth });
@@ -243,7 +243,10 @@ export const kittyForRange = async ({ user, from, to, branchCodes = null, today 
                         ${strict('new_value_total')}::float AS gross_new_value, ${strict('new_acc_total')}::bigint AS new_accounts
                    FROM kitty.period_performance
                   WHERE window_kind = 'day' AND period_start = ANY($1::date[]) AND _branch_id = ANY($2::int[])
-                  GROUP BY period_start, _branch_id`, [dayPieces.map((piece) => piece.start), ids]);
+                  GROUP BY period_start, _branch_id
+                 HAVING period_start >= $3::date
+                     OR MIN(synced_at) >= ((period_start + 1)::timestamp AT TIME ZONE 'Asia/Kolkata')`,
+                [dayPieces.map((piece) => piece.start), ids, today]);
             for (const piece of dayPieces) {
                 kittyRows.set(piece, new Map(rows.filter((row) => row.day === piece.start).map((row) => [Number(row._branch_id), row])));
             }

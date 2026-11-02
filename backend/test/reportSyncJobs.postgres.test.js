@@ -318,6 +318,7 @@ test('coalesced observed claim crosses config revisions but stays one pipeline/d
 test('observations atomically record additive counts, remain retryable and never certify a checkpoint',opts,async()=>{
     await enqueueJobs(plan({mode:'observed'}));const batch=await observedClaim(),job=batch.jobs[0];
     const result=await finishObserved(batch,job);assert.equal(result.insertedRows,1);assert.equal(result.outcome,'observed_partial');
+    assert.equal(Object.hasOwn(result,'refreshedRows'),false);
     const stored=(await pool.query(`SELECT status,last_verified_proof,last_observation,EXTRACT(EPOCH FROM(next_attempt_at-NOW()))::int AS delay
         FROM integrations.sync_jobs WHERE id=$1`,[job.id])).rows[0];
     assert.equal(stored.status,'observed_partial');assert.equal(stored.last_verified_proof,null);
@@ -329,6 +330,25 @@ test('observations atomically record additive counts, remain retryable and never
     await pool.query("UPDATE integrations.sync_jobs SET next_attempt_at=NOW()-interval '1 second' WHERE id=$1",[job.id]);
     await pool.query("UPDATE integrations.sync_jobs SET next_attempt_at=NOW()+interval '1 day' WHERE id<>$1",[job.id]);
     const retry=await observedClaim();assert.equal(retry.jobs[0].id,job.id);assert.equal(Number(retry.jobs[0].attempt_count),2);
+});
+test('timestamp-only Kitty refresh survives the atomic receipt without inflating financial counts or certifying coverage',opts,async()=>{
+    await enqueueJobs(plan({mode:'observed',pipeline:'kitty'}));
+    const batch=await observedClaim(),job=batch.jobs[0];
+    await assert.rejects(finishObserved(batch,job,{persist:async client=>{
+        await client.query("UPDATE core.branches SET name='Invalid refresh' WHERE id=1");
+        return {observedRows:2,existingRows:2,insertedRows:0,refreshedRows:3,sourceProofAvailable:false};
+    }}),{code:'REPORT_SYNC_INPUT_INVALID'});
+    assert.equal((await pool.query('SELECT name FROM core.branches WHERE id=1')).rows[0].name,'Fixture');
+    assert.equal((await pool.query('SELECT outcome FROM integrations.sync_attempts WHERE job_id=$1',[job.id])).rows[0].outcome,null);
+    const result=await finishObserved(batch,job,{persist:async()=>({observedRows:2,existingRows:2,insertedRows:0,refreshedRows:2,sourceProofAvailable:false})});
+    assert.equal(result.insertedRows,0);assert.equal(result.updatedRows,0);assert.equal(result.refreshedRows,2);
+    assert.equal(result.observation.refreshedRows,2);assert.equal(result.observation.sourceProofAvailable,false);
+    const stored=(await pool.query('SELECT status,last_observation,last_verified_proof FROM integrations.sync_jobs WHERE id=$1',[job.id])).rows[0];
+    assert.equal(stored.status,'observed_partial');assert.equal(stored.last_verified_proof,null);
+    assert.equal(stored.last_observation.refreshedRows,2);assert.equal(stored.last_observation.updatedRows,0);
+    const attempt=(await pool.query('SELECT observation,proof FROM integrations.sync_attempts WHERE job_id=$1',[job.id])).rows[0];
+    assert.deepEqual(attempt.observation,stored.last_observation);assert.equal(attempt.proof,null);
+    assert.ok((await cursor()).every(cp=>cp.verified_through===null));
 });
 test('observed publisher rollback, malformed receipts, stale roster and lease fencing preserve facts',opts,async()=>{
     await enqueueJobs(plan({mode:'observed'}));const batch=await observedClaim(),job=batch.jobs[0];let called=false;
@@ -397,22 +417,22 @@ test('current-day discovery queues the contiguous month for the complete roster 
     const tomorrow=new Date(Date.parse(`${date}T00:00:00Z`)+86400000).toISOString().slice(0,10);
     await assert.rejects(enqueueJobs(plan({mode:'observed',baselineFrom:tomorrow,plannedThrough:tomorrow,windows:[{start:tomorrow,end:tomorrow}]})),{code:'REPORT_SYNC_INPUT_INVALID'});
 });
-test('persistent observed lanes reserve three current-day turns then one historical turn across restarts',opts,async()=>{
+test('persistent observed lanes reserve six recent turns then one historical turn across restarts',opts,async()=>{
     const date=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata'}).format(new Date());
     for(const pipeline of ['sales','kitty']){
         await enqueueJobs(plan({mode:'observed',pipeline}));
         await enqueueJobs(plan({mode:'observed',pipeline,configRevision:'current-fixture',baselineFrom:date,plannedThrough:date,windows:[{start:date,end:date}]}));
     }
     const turns=[];
-    for(let i=1;i<=8;i++){
+    for(let i=1;i<=14;i++){
         const batch=await observedClaim();assert.ok(batch);assert.equal(batch.batchSequence,i);
         turns.push({pipeline:batch.pipeline,lane:batch.schedulingLane});
         for(const job of batch.jobs)await finishAttempt({...lease(job),outcome:'source_blocked',retryAfterSeconds:300});
         await pool.query("UPDATE integrations.sync_jobs SET next_attempt_at=NOW()-interval '1 second' WHERE window_end=$1::date AND status='source_blocked'",[date]);
     }
-    assert.deepEqual(turns.map(turn=>turn.lane),['current','current','current','backfill','current','current','current','backfill']);
-    assert.notEqual(turns[0].pipeline,turns[1].pipeline);assert.notEqual(turns[3].pipeline,turns[7].pipeline);
-    assert.equal(await count('sync_attempts'),8);assert.ok((await cursor()).every(cp=>cp.verified_through===null));
+    assert.deepEqual(turns.map(turn=>turn.lane),[...Array(6).fill('current'),'backfill',...Array(6).fill('current'),'backfill']);
+    assert.notEqual(turns[0].pipeline,turns[1].pipeline);assert.notEqual(turns[6].pipeline,turns[13].pipeline);
+    assert.equal(await count('sync_attempts'),14);assert.ok((await cursor()).every(cp=>cp.verified_through===null));
 });
 test('today Sales owner conflicts remain visible and cannot be silently cleared by a later observation',opts,async()=>{
     const date=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata'}).format(new Date());
@@ -434,7 +454,9 @@ test('today discovery persists one branch failure without excluding healthy peer
         if(input.branchId===1)throw Object.assign(new Error('private text'),{code:'REPORT_SYNC_PLAN_GAP'});
         return enqueueJobs(input,options);
     }});
-    assert.equal(result.branches,2);assert.equal(result.issues.length,1);
+    assert.equal(result.branches,2);assert.equal(result.issues.length,2);
+    assert.deepEqual(new Set(result.issues.map(issue=>`${issue.branchId}|${issue.pipeline}|${issue.errorCode}`)),
+        new Set(['1|sales|REPORT_SYNC_PLAN_GAP','1|kitty|REPORT_SYNC_PLAN_GAP']));
     const health=await getSyncControlStatus();assert.equal(health.discoveryIssues.length,2);
     assert.ok(health.discoveryIssues.every(issue=>issue.discovery_kind==='current-day-v1'&&issue.error_code==='REPORT_SYNC_PLAN_GAP'));
     assert.ok(health.discoveryCoverage.every(row=>row.expected_branches===2&&row.discovered_branches===2&&row.issue_branches===1),
