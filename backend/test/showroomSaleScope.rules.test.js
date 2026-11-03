@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     SALE_SCOPE_MAX_NAME, SALE_SCOPE_MAX_OTHERS, normalizeSaleOthers, parseSaleOthersInput,
-    saleScopeApplies, saleScopeFilterSql, showroomSaleScope,
+    saleCategoryKeySql, saleLineMasterSql, saleScopeApplies, saleScopeFilterSql, showroomSaleScope,
 } from '../src/services/showroomSaleScope.rules.js';
 
 test('Oct 2026 and earlier keep the all-lines sale; Nov 2026 onward is scoped', () => {
@@ -37,6 +37,19 @@ test('the SQL filter binds the Others list at the given parameter', () => {
     assert.match(sql, /= ANY\(\$4::text\[\]\)/);
     assert.throws(() => saleScopeFilterSql(0));
     assert.throws(() => saleScopeFilterSql('x'));
+});
+
+test('an Others-tagged line is read through the Categories master', () => {
+    const sql = saleScopeFilterSql(2);
+    // master Diamond / Gold / Antique names count; master Others only when listed
+    assert.match(sql, /FROM core\.categories c/);
+    assert.match(sql, /c\.main_category IN \('gold-plain', 'diamond-jewellery', 'pjws'\) OR \(c\.main_category = 'others'/);
+    // the SP master category wins, then category, then product category
+    assert.match(sql, /WHEN UPPER\(BTRIM\(mastercat, E' \\t\\r\\n'\)\) THEN 1 WHEN UPPER\(BTRIM\(cat, E' \\t\\r\\n'\)\) THEN 2/);
+    // a line the master does not know never counts
+    assert.match(sql, /LIMIT 1\), FALSE\)/);
+    assert.equal(saleCategoryKeySql('x'), "UPPER(BTRIM(x, E' \\t\\r\\n'))");
+    assert.match(saleLineMasterSql('c.id', 't'), /IN \(UPPER\(BTRIM\(t\.mastercat/);
 });
 
 test('admin input is validated before it is saved', () => {

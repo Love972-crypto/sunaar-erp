@@ -3,8 +3,9 @@
  * From November 2026 a showroom's Target vs Achievement "Sale" — and every
  * figure built on it (achievement %, "% of sale" ratio targets, the incentive
  * and payout gates) — counts only Gold Plain, Diamond and Antique / PJWS
- * lines. Others lines are left out unless the month's scheme names their
- * master category in targets.schemes.sale_included_others (none by default).
+ * lines, as the Categories master (core.categories) names them. Others lines
+ * are left out unless the month's scheme names their Categories-master name
+ * in targets.schemes.sale_included_others (none by default).
  * October 2026 and earlier months keep the all-lines sale, unchanged.
  *
  * Shared by the dashboard (salesInsights.branchHeadActuals) and the
@@ -34,16 +35,41 @@ export const saleScopeApplies = (month) => String(month ?? '').slice(0, 7) >= SA
 export const showroomSaleScope = (month, scheme) =>
     saleScopeApplies(month) ? { others: normalizeSaleOthers(scheme?.sale_included_others) } : null;
 
+/** SQL key for a category name: trimmed of spaces, tabs and line breaks
+ *  (a master name can carry a pasted newline), upper case. */
+export const saleCategoryKeySql = (expr) => `UPPER(BTRIM(${expr}, E' \\t\\r\\n'))`;
+
+/** Precedence of a line's category fields when matched to the Categories
+ *  master: the SP master category first, then category, then product category. */
+const LINE_FIELDS = ['mastercat', 'cat', 'productcat'];
+
+/** SQL for the Categories master row that names a sale line, or no row.
+ *  `alias` qualifies the line's columns ('' for an unaliased table). Returns
+ *  the scalar sub-select of `selectSql` from that one master row. */
+export const saleLineMasterSql = (selectSql, alias = '') => {
+    const p = alias ? `${alias}.` : '';
+    const keys = LINE_FIELDS.map((field) => saleCategoryKeySql(`${p}${field}`));
+    const name = saleCategoryKeySql('c.category_name');
+    return `(SELECT ${selectSql} FROM core.categories c
+              WHERE ${name} IN (${keys.join(', ')})
+              ORDER BY CASE ${name} WHEN ${keys[0]} THEN 1 WHEN ${keys[1]} THEN 2 ELSE 3 END, c.is_active DESC, c.id
+              LIMIT 1)`;
+};
+
 /** SQL filter for one scoped sale line; `$<paramIndex>` is the bound
- *  text[] of Others names. An unmapped line counts as Others, as everywhere
- *  else, and a line with no master category never matches the list. */
+ *  text[] of Others names. A line counts when its stored main category is
+ *  Gold Plain / Diamond / Antique, or when it is stored as Others but the
+ *  Categories master names it under one of those (the SP's master category
+ *  is often a category name such as STUDED SOLITARE, which the stored
+ *  mapping misses), or when the master names it an Others category on the
+ *  list. A line the master does not know never counts. */
 export const saleScopeFilterSql = (paramIndex) => {
     const index = Number(paramIndex);
     if (!Number.isInteger(index) || index < 1) throw new Error('saleScopeFilterSql needs a parameter index.');
     const core = SALE_SCOPE_CORE_CATEGORIES.map((slug) => `'${slug}'`).join(', ');
-    return `(_main_category IN (${core}) OR (COALESCE(_main_category, 'others') = 'others' AND UPPER(BTRIM(mastercat)) = ANY($${index}::text[])))`;
+    const counts = `c.main_category IN (${core}) OR (c.main_category = 'others' AND ${saleCategoryKeySql('c.category_name')} = ANY($${index}::text[]))`;
+    return `(_main_category IN (${core}) OR (COALESCE(_main_category, 'others') = 'others' AND COALESCE(${saleLineMasterSql(counts)}, FALSE)))`;
 };
-
 /** Validate an admin's Others list for saving. Returns the clean list, or
  *  throws a 400-style error describing the first problem. */
 export const parseSaleOthersInput = (value) => {
