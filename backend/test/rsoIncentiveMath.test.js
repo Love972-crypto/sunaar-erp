@@ -1601,6 +1601,8 @@ test('ENGINE: mid-month with K = 3, a window that has not started yet is not "sy
         const early = (await scriptedEngine(onlyFirst(basis, '2026-10-05', 1))).by.get('E:401').heads.kitty;
         assert.equal('periods_stale' in early, false, `${basis}: P2 and P3 have not started on the 5th`);
         assert.equal(early.periods_count, 3, basis);
+        assert.deepEqual(early.periods.map((p) => p.not_started === true), [false, true, true], `${basis}: P2 and P3 read as not started`);
+        assert.deepEqual(early.periods.slice(1).map((p) => [p.slab_rate, p.total]), [[null, 0], [null, 0]], `${basis}: nothing worked out for them`);
         /* On the 12th P2 has started: with it still unstored the month really is syncing. */
         const late = (await scriptedEngine(onlyFirst(basis, '2026-10-12', 1))).by.get('E:401').heads.kitty;
         assert.equal(late.periods_stale, true, `${basis}: P2 started on the 11th and is not stored`);
