@@ -36,7 +36,7 @@ import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
 import { buildStoreDashboardRows, dashboardNumber, kittySummaryOf, ratioTargetKey, storeEligibleForMonth, STORE_ACTUAL_SCOPE, STORE_ACTUAL_SCOPE_LABEL } from './targetDashboard.rules.js';
 import * as crmDataFill from './crmDataFill.service.js';   // Phase-3 scoring: Data Fill Rate source
 import { branchHeadActuals } from './salesInsights.service.js';
-import { parseSaleOthersInput, saleOtherKey, saleScopeApplies, saleScopeFilterSql, showroomSaleScope, SALE_SCOPE_FROM_MONTH } from './showroomSaleScope.rules.js';
+import { parseSaleOthersInput, saleCategoryKeySql, saleLineMasterSql, saleScopeApplies, saleScopeFilterSql, showroomSaleScope, SALE_SCOPE_FROM_MONTH } from './showroomSaleScope.rules.js';
 import { reportingSelection as reportingSelectionAll, normalizeReportingBranches } from './reportingScope.service.js';
 
 const reportingSelection = (user, branchCode, branchCodes, opts = {}) =>
@@ -399,29 +399,74 @@ const readSaleScopeState = async (client, schemeId) => {
     return rows[0] ?? null;
 };
 
-/** The month's sale scope, and the Others master categories an admin can pick
- *  (those sold in the 12 months up to the month, plus any already included). */
+/** The month's sale scope, read against the Categories master (core.categories):
+ *  - options: the master's Others categories an admin can include, with
+ *    what each sold in the 12 months up to the month (plus any included name
+ *    no longer in the master, so it can be removed);
+ *  - countedByMaster: sale lines the SP tagged Others whose category the
+ *    master names Gold Plain / Diamond / Antique — they count in Sale;
+ *  - notInMaster: sale lines whose category the master does not know at all
+ *    (no main category) — they never count until added on Categories. */
 export const getSaleScope = async ({ month }) => {
     const pm = normMonth(month);
     const applies = saleScopeApplies(pm);
     const scheme = await getScheme(pm);
     const included = showroomSaleScope(pm, scheme)?.others ?? [];
-    const { rows } = await pool.query(
-        `SELECT DISTINCT UPPER(BTRIM(mastercat)) AS name
-           FROM sales.transactions
-          WHERE COALESCE(_main_category, 'others') = 'others'
-            AND NULLIF(BTRIM(mastercat), '') IS NOT NULL
-            AND sale_date >= ($1::date - INTERVAL '12 months')
-            AND sale_date <  ($1::date + INTERVAL '1 month')
-          ORDER BY 1`, [pm]);
-    const options = [...new Set([...rows.map((row) => saleOtherKey(row.name)).filter(Boolean), ...included])].sort();
+    const masterKey = saleCategoryKeySql('c.category_name');
+    const lineKey = (field) => saleCategoryKeySql(`t.${field}`);
+    const [master, sold] = await Promise.all([
+        pool.query(
+            `SELECT DISTINCT ON (${masterKey}) ${masterKey} AS key,
+                    BTRIM(c.category_name, E' \\t\\r\\n') AS label, c.is_active
+               FROM core.categories c
+              WHERE c.main_category = 'others' AND ${masterKey} <> ''
+              ORDER BY ${masterKey}, c.is_active DESC, c.id`),
+        pool.query(
+            `WITH lines AS (
+                SELECT t.finalsalepricewithtax AS value,
+                       NULLIF(${lineKey('mastercat')}, '') AS mc,
+                       NULLIF(${lineKey('cat')}, '') AS ct,
+                       NULLIF(${lineKey('productcat')}, '') AS pc,
+                       ${saleLineMasterSql(`${masterKey}`, 't')} AS key,
+                       ${saleLineMasterSql('c.main_category', 't')} AS main_category
+                  FROM sales.transactions t
+                 WHERE COALESCE(t._main_category, 'others') = 'others'
+                   AND t.sale_date >= ($1::date - INTERVAL '11 months')
+                   AND t.sale_date <  ($1::date + INTERVAL '1 month'))
+             SELECT key, main_category,
+                    CASE WHEN key IS NULL
+                         THEN COALESCE(CASE WHEN mc NOT IN ('OTHERS', 'OTHER') THEN mc END, ct, pc, mc) END AS sold_name,
+                    COUNT(*)::int AS lines, SUM(value)::float AS value
+               FROM lines
+              GROUP BY 1, 2, 3`, [pm]),
+    ]);
+    const soldByKey = new Map();
+    const countedByMaster = [];
+    const notInMaster = [];
+    for (const row of sold.rows) {
+        const figures = { lines: row.lines, value: row.value };
+        if (row.key == null) notInMaster.push({ name: row.sold_name ?? null, ...figures });
+        else if (row.main_category === 'others') soldByKey.set(row.key, figures);
+        else countedByMaster.push({ name: row.key, mainCategory: row.main_category, ...figures });
+    }
+    const byValue = (a, b) => (b.value ?? 0) - (a.value ?? 0) || String(a.name ?? '').localeCompare(String(b.name ?? ''));
+    const options = master.rows
+        .filter((row) => row.is_active || included.includes(row.key))
+        .map((row) => ({ name: row.key, label: row.label, inMaster: true, active: row.is_active,
+            ...(soldByKey.get(row.key) ?? { lines: 0, value: 0 }) }));
+    for (const name of included) {
+        if (!options.some((option) => option.name === name))
+            options.push({ name, label: name, inMaster: false, active: false, lines: 0, value: 0 });
+    }
+    options.sort((a, b) => a.label.localeCompare(b.label));
     return {
         month: pm.slice(0, 7), from: SALE_SCOPE_FROM_MONTH.slice(0, 7), applies,
         heads: ['gold_plain', 'diamond', 'pjws'], included, options,
+        countedByMaster: countedByMaster.sort(byValue), notInMaster: notInMaster.sort(byValue),
+        soldWindow: { months: 12, to: pm.slice(0, 7) },
         schemeStatus: scheme?.status ?? null,
     };
 };
-
 /** Save which Others master categories count in the month's showroom sale.
  *  Months before Nov 2026 keep the all-lines sale and cannot be changed.
  *  A locked month needs a reason (it moves payout figures). Audited. */
@@ -443,6 +488,15 @@ export const saveSaleScope = async ({ month, others, user, reason = null, source
             ? requireChangeReason(reason, 'change the sale categories of a locked month')
             : optionalChangeReason(reason);
         const before = await readSaleScopeState(client, scheme.id);
+        const { rows: masterRows } = await client.query(
+            `SELECT DISTINCT ${saleCategoryKeySql('category_name')} AS key
+               FROM core.categories WHERE main_category = 'others' AND is_active`);
+        const allowed = new Set([...masterRows.map((row) => row.key), ...(before?.sale_included_others ?? [])]);
+        const unknown = clean.filter((name) => !allowed.has(name));
+        if (unknown.length) {
+            throw httpError(400, `Not an Others category in the Categories master: ${unknown.join(', ')}.`,
+                { code: 'SALE_SCOPE_NOT_IN_MASTER' });
+        }
         await client.query(
             `UPDATE targets.schemes SET sale_included_others = $2::text[], updated_at = NOW() WHERE id = $1`,
             [scheme.id, clean]);

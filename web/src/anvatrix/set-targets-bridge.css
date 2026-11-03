@@ -546,13 +546,57 @@
     margin-top: 0;
 }
 
-/* Showroom sale scope (from Nov 2026): picker, optional reason, Save. */
-.tgs-sale-scope {
+/* Showroom sale scope (from Nov 2026): Categories-master groups as
+   bordered row lists (tick, name, tag, 12-month sold figure), then the
+   reason and Save. Phones keep the row but let the name wrap. */
+.tgs-scope { display: grid; gap: var(--space-4); min-width: 0; }
+.tgs-scope > .tgs-note { margin: 0; }
+.tgs-scope-group { display: grid; gap: var(--space-2); min-width: 0; }
+.tgs-scope-group-head { display: grid; gap: var(--space-1); }
+.tgs-scope-group-title { margin: 0; font-size: var(--fs-base); line-height: 20px; font-weight: 600; color: var(--ink); }
+.tgs-scope-group-note { margin: 0; font-size: var(--fs-xs); line-height: 16px; color: var(--ink-muted); }
+.tgs-scope-rows {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+    overflow: hidden;
+}
+.tgs-scope-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(6.5rem, auto);
+    align-items: center;
+    gap: var(--space-3);
+    min-height: var(--touch-target);
+    padding: 0 var(--space-3);
+}
+.tgs-scope-row + .tgs-scope-row { border-top: 1px solid var(--border); }
+.tgs-scope-row[data-checked] { background: var(--surface-selected); }
+.tgs-scope-empty { display: flex; color: var(--ink-muted); font-size: var(--fs-sm); }
+.tgs-scope-check { min-width: 0; padding-block: var(--space-2); }
+.tgs-scope-check .ax-check-text,
+.tgs-scope-name { min-width: 0; overflow-wrap: anywhere; font-size: var(--fs-base); line-height: 20px; color: var(--ink); }
+.tgs-scope-name[data-missing] { color: var(--ink-muted); font-style: italic; }
+.tgs-scope-tags { display: inline-flex; gap: var(--space-1); justify-self: end; }
+.tgs-scope-figure { display: grid; justify-items: end; font-variant-numeric: tabular-nums; }
+.tgs-scope-figure[data-missing] { font-size: var(--fs-xs); color: var(--ink-muted); }
+.tgs-scope-value { font-size: var(--fs-base); line-height: 20px; font-weight: 600; color: var(--ink); }
+.tgs-scope-lines { font-size: var(--fs-xs); line-height: 16px; color: var(--ink-muted); }
+.tgs-scope-actions {
     display: flex;
     flex-wrap: wrap;
     align-items: flex-end;
+    justify-content: flex-end;
     gap: var(--space-2) var(--space-3);
-    min-width: 0;
 }
-.tgs-sale-scope > * { min-width: 0; flex: 1 1 16rem; }
-.tgs-sale-scope > .ax-btn { flex: 0 0 auto; }
+.tgs-scope-actions > .ax-field { flex: 1 1 16rem; min-width: 0; }
+.tgs-scope-buttons { display: flex; gap: var(--space-2); }
+@media (max-width: 599px) {
+    .tgs-scope-row { grid-template-columns: minmax(0, 1fr) auto; row-gap: 0; padding-block: var(--space-1); }
+    .tgs-scope-tags { grid-column: 1; grid-row: 2; justify-self: start; padding-bottom: var(--space-1); }
+    .tgs-scope-figure { grid-column: 2; grid-row: 1 / span 2; }
+    .tgs-scope-actions { flex-direction: column; align-items: stretch; }
+    .tgs-scope-buttons { justify-content: flex-end; }
+}
