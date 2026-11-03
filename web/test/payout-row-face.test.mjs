@@ -837,11 +837,14 @@ test('owner 16-Oct-2026, 09:45: on 16 Oct a mid-month RSO\'s P2 −1,000 says it
         periods: [AHEAD(1, '01', '10'), AHEAD(2, '11', '20'), AHEAD(3, '21', '31')] } }));
     assert.equal(ahead, 'Kitty ₹0 target ₹1.2 L · achieved ₹0 (0%)'
         + ' P1 · 1–10 Oct target ₹40,000 · starts 1 Oct — P2 · 11–20 Oct target ₹40,000 · starts 11 Oct — P3 · 21–31 Oct target ₹40,000 · starts 21 Oct —');
-    /* A Fixed % or Previous-slab month never sends the key; were one to hold it, its rows read exactly as now. */
+    /* A Fixed % or Previous-slab window not started yet (owner 3-Nov-2026) names only its target and its first day,
+       its amount "—", never ₹0; its started windows read exactly as before. */
     const fixed = { target: 120000, actual: 17000, net_value: 9000, achievement_pct: 14.2, slab_down: 0, gates: [], pay: 300, negative_cut: 100, total: 200, periods_count: 3, periods: [
         { ...MID.periods[0] }, { ...MID.periods[1], negative_cut: 100, cut_rate: 10, total: -100 }, { ...AHEAD(3, '21', '31'), final_value: undefined }] };
-    const fixedAhead = { ...fixed, periods: fixed.periods.map(({ not_started: _ns, ...window }) => window) };
-    assert.equal(renderHead({ headKey: 'kitty', label: 'Kitty', rowOpen: true, h: fixed }), renderHead({ headKey: 'kitty', label: 'Kitty', rowOpen: true, h: fixedAhead }));
+    const fixedText = textOf(renderHead({ headKey: 'kitty', label: 'Kitty', rowOpen: true, h: fixed }));
+    assert.match(fixedText, / P3 · 21–31 Oct target ₹40k · starts 21 Oct —$/);
+    const fixedStarted = textOf(renderHead({ headKey: 'kitty', label: 'Kitty', rowOpen: true, h: { ...fixed, periods: fixed.periods.slice(0, 2) } }));
+    assert.equal(fixedText.slice(0, fixedText.indexOf(' P3 · ')), fixedStarted);
 });
 
 /* ── The page drawn (owner 9-Oct-2026, round 2) ────────────────────────────

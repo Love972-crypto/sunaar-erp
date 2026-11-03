@@ -7,7 +7,7 @@ import { payoutReportColumns, payoutReportCsv } from '../src/pages/targets/targe
 import {
     PAYOUT_MONTH_OVER_TEXT, PAYOUT_POSSIBILITY_BLANK_TEXT, PAYOUT_WHAT_IF_NOTE, payoutConditionText, payoutCouldGet, payoutGateInfo, payoutGateLabel,
     payoutGateNeedsText, payoutHeadWhatIf, payoutLiveWhatIf, payoutPossibilityMissingText, payoutReportInfoRows, payoutWhatIfMissingText,
-    payoutWindowLabel, payoutWorkbookSheets,
+    payoutPeriodText, payoutWindowLabel, payoutWorkbookSheets,
 } from '../src/pages/targets/payoutWorkbook.js';
 import { buildXlsx } from '../src/utils/xlsxWriter.js';
 
@@ -1372,4 +1372,9 @@ test('the sheets build into an .xlsx that SheetJS reads back: the names in order
     const stored = Buffer.from(await buildXlsx({ sheets, compress: false })).toString('utf8');
     assert.match(stored, /<pane xSplit="3" ySplit="1" topLeftCell="D2" activePane="bottomRight" state="frozen"\/>/);
     assert.match(stored, /<pane xSplit="3" ySplit="2" topLeftCell="D3" activePane="bottomRight" state="frozen"\/>/);
+});
+
+test('a Fixed % Kitty window not started yet names only its target and its first day', () => {
+    assert.equal(payoutPeriodText({ no: 2, from: '2026-11-11', to: '2026-11-20', target: 40000, actual: 0, net_value: 0, achievement_pct: 0, slab_rate: null, pay: 0, negative_cut: 0, not_started: true, total: 0 }),
+        'target ₹40k · starts 11 Nov');
 });

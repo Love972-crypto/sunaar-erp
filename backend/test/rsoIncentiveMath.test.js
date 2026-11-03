@@ -1593,6 +1593,22 @@ test('ENGINE: with K = 1, or K = 3 whose windows are not stored yet, a month on 
     assert.deepEqual([403, 405, 406].map((code) => stale.get(`E:${code}`).base_incentive), [240, -900, -900], '403\'s month NET is +8,000 at 3%');
 });
 
+test('ENGINE: mid-month with K = 3, a window that has not started yet is not "syncing" - only the started windows need stored rows, so the periods show instead of the monthly fallback', async () => {
+    const rsos = { 401: [1, [[10000, 10000]]] };
+    const onlyFirst = (basis, today, stored) => ({ ...kittyFixture(basis, { rsos, today }),
+        kittyWindows: OCT_THIRDS.slice(0, stored).map((w) => ({ period_no: w.no, s: w.start, e: w.end, n: 1 })) });
+    for (const basis of ['fixed_pct', 'carry_next_period']) {
+        const early = (await scriptedEngine(onlyFirst(basis, '2026-10-05', 1))).by.get('E:401').heads.kitty;
+        assert.equal('periods_stale' in early, false, `${basis}: P2 and P3 have not started on the 5th`);
+        assert.equal(early.periods_count, 3, basis);
+        assert.deepEqual(early.periods.map((p) => p.not_started === true), [false, true, true], `${basis}: P2 and P3 read as not started`);
+        assert.deepEqual(early.periods.slice(1).map((p) => [p.slab_rate, p.total]), [[null, 0], [null, 0]], `${basis}: nothing worked out for them`);
+        /* On the 12th P2 has started: with it still unstored the month really is syncing. */
+        const late = (await scriptedEngine(onlyFirst(basis, '2026-10-12', 1))).by.get('E:401').heads.kitty;
+        assert.equal(late.periods_stale, true, `${basis}: P2 started on the 11th and is not stored`);
+    }
+});
+
 test('PG: the highest slab met is paid, below the lowest threshold pays nothing, a down-gate drops exactly one slab and a gate whose metric has no target does not apply', { skip }, async () => {
     const month = '2001-07';
     await ok(saveStore, { body: { month, rows: [{ branch_id: 1, head_slug: 'sale', method: 'absolute', param: 1000000 }] } });

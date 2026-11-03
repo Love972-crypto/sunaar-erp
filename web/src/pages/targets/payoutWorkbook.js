@@ -167,8 +167,10 @@ export const payoutHeadSubText = (h, label, showrooms) => {
 
 /** One Kitty window's line of a Fixed % or Previous-slab month (K ≥ 2): its
  *  target, achievement, net, and its slab or its cut. A carry month's window
- *  reads payoutCarryWindowText instead. */
+ *  reads payoutCarryWindowText instead. A window not started yet names only
+ *  its target and its first day. */
 export const payoutPeriodText = (p) => {
+    if (p.not_started === true) return `target ${known(p.target) ? compactRs(p.target) : 'not set'} · ${startsText(p.from)}`;
     const netDiffers = known(p.net_value) && Number(p.net_value) !== Number(p.actual);
     let text = `target ${known(p.target) ? compactRs(p.target) : 'not set'} · achieved ${known(p.actual) ? compactRs(p.actual) : 'not reported'} (${p.achievement_pct ?? ''}%)`;
     if (netDiffers) text += ` · net ${compactRs(p.net_value)}`;

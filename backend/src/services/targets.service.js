@@ -5379,7 +5379,7 @@ export const computeIncentive = async ({ month, user, today = istTodayYmd(), wha
        cycle is carried to the next one, and only the last cycle's negative is
        cut at the Deduct %. Every other basis reads as it always did. */
     const kittyCarry = cfg.settings?.kitty_negative_basis === 'carry_next_period';
-    let periodWindows = null, periodData = new Map(), periodsStale = false;
+    let periodWindows = null, periodData = new Map(), periodsStale = false, unstartedNos = new Set();
     if (kPeriods > 1) {
         const [storedWin, byRso] = await Promise.all([
             src.read('kitty_period_windows', () => kittyStoredWindows({ month }), { optional: true, empty: new Map() }),
@@ -5388,9 +5388,16 @@ export const computeIncentive = async ({ month, user, today = istTodayYmd(), wha
         src.assertAllRead();   // a failed period read must not fall back to the monthly path or pay 0
         periodWindows = kittyPeriodWindows(normMonth(month), kPeriods);
         periodData = byRso;
-        periodsStale = storedWin.size > periodWindows.length
+        /* A window that has not started by today (IST) is never synced
+           (syncPeriods skips it), so it has no rows yet and that is not stale:
+           without this, every K ≥ 2 month read as "syncing" until its last
+           window began. A row already stored for it must still match, and a
+           month with nothing stored at all is still the first sync pending. */
+        const asOf = typeof today === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(today) ? today : null;
+        periodsStale = storedWin.size === 0 || storedWin.size > periodWindows.length
             || !periodWindows.every((w) => {
                 const s = storedWin.get(w.no);
+                if (!s && asOf && w.start > asOf) { unstartedNos.add(w.no); return true; }
                 return s && s.rows > 0 && s.start === w.start && s.end === w.end;
             });
     }
@@ -5671,6 +5678,12 @@ export const computeIncentive = async ({ month, user, today = istTodayYmd(), wha
                 let sumGross = 0, sumNet = 0, sumPay = 0, sumCut = 0;
                 const periods = periodWindows.map((w, i) => {
                     const pTarget = i === periodWindows.length - 1 ? r2(target - baseTarget * (kPeriods - 1)) : baseTarget;
+                    /* Not started and not synced yet: only its target is known,
+                       so nothing is worked out for it (as a carry cycle). */
+                    if (unstartedNos.has(w.no)) {
+                        return { no: w.no, from: w.start, to: w.end, days: w.days, target: pTarget, actual: 0, net_value: 0,
+                            achievement_pct: 0, slab_rate: null, pay: 0, negative_cut: 0, not_started: true, total: 0 };
+                    }
                     const d = perRso?.get(w.no) || { gross: 0, net: 0 };
                     const pAch = pctOf(d.gross, pTarget);
                     let pPay = 0, pCut = 0, pRate = null, cutRate = null, cutFrom = null;

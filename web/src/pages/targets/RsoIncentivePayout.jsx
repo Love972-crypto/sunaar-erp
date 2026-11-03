@@ -258,7 +258,7 @@ const HeadLine = ({ label, h, showrooms, headKey, rowOpen, whatIfView }) => {
             <div className="tva-mini__prow" key={p.no}>
                                 <span className="tva-mini__pwin">P{p.no} · {payoutWindowLabel(p.from, p.to)}</span>
                                 <span className="tva-mini__pmid">{payoutPeriodText(p)}</span>
-                                <span className="ax-list-meta">{rs(p.total)}</span>
+                                <span className="ax-list-meta">{p.not_started === true ? '—' : rs(p.total)}</span>
                             </div>);
 
         })}
