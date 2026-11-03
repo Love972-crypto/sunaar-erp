@@ -42,6 +42,10 @@ export const targetsApi = {
 
     store:     (month)        => api.get(`/targets/store${qs({ month: monthParam(month) })}`).then(r => r.data),
     saveStore: (month, rows)  => api.put('/targets/store', { month: monthParam(month), rows }).then(r => r.data),
+    /* From Nov 2026 the showroom sale is Gold Plain + Diamond + Antique; these
+       pick which Others categories still count (none by default). */
+    saleScope:     (month)                 => api.get(`/targets/sale-scope${qs({ month: monthParam(month) })}`).then(r => r.data),
+    saveSaleScope: (month, others, reason) => api.put('/targets/sale-scope', withReason({ month: monthParam(month), others }, reason)).then(r => r.data),
 
     rso:       (month, page, perPage, q) => api.get(`/targets/rso${qs({ month: monthParam(month), page, perPage, q })}`).then(r => r.data),
     saveRso:   (month, rows)  => api.put('/targets/rso', { month: monthParam(month), rows }).then(r => r.data),

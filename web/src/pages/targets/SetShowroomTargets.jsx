@@ -27,6 +27,7 @@ import {
   useAchievementReference } from
 './TargetCards.jsx';
 import { EntityHistoryPanel } from '../org/EntityHistoryPanel.jsx';
+import { ShowroomSaleScope } from './ShowroomSaleScope.jsx';
 
 
 const ADMIN_ROLES = ['super_admin', 'admin'];
@@ -520,6 +521,8 @@ function ShowroomTargetsEditor({ month, onMonthChange }) {
         title="This month is locked"
         body={isAdmin ? 'You can still amend targets as an admin.' : 'Ask an admin to unlock to edit.'} /> :
       null}
+
+      <ShowroomSaleScope month={month} isAdmin={isAdmin} isLocked={isLocked} />
 
       <Section
         id="tgx-store-targets"

@@ -14,7 +14,7 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { prettyMonth } from '../../utils/numberFormat.js';
 import { toReportCsv, downloadCsv } from '../../utils/csv.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
-import { isTargetConfigured, summarizeTargetHead } from '../../utils/targetReporting.js';
+import { isTargetConfigured, saleScopeNote, summarizeTargetHead } from '../../utils/targetReporting.js';
 import { validMonthParam } from './targetEditorModel.js';
 import { Surface, PageHeader, Section, Tools } from '../../anvatrix/Chrome.jsx';
 import { Button } from '../../anvatrix/Button.jsx';
@@ -265,6 +265,7 @@ export default function TargetDashboard() {
     const data = dashQ.data;
     const stores = useMemo(() => [...(data?.stores || [])].sort(bySaleDesc), [data]);
     const prevStores = prevQ.data?.stores || null;
+    const scopeNote = saleScopeNote(data?.metadata?.storeSaleScope, prevQ.data?.metadata?.storeSaleScope);
     const allRsos = data?.rsos || [];
     const scheme = data?.scheme;
 
@@ -419,6 +420,7 @@ export default function TargetDashboard() {
             <p className="ax-section-sub" role="note">
                 Observed source records · complete synchronization is unverified. Kitty uses gross new value for the month.
             </p>
+            {scopeNote ? <p className="ax-section-sub" role="note">{scopeNote}</p> : null}
 
             {dashQ.loading && !data ? <SkeletonRows count={5} /> : null}
 

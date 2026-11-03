@@ -95,6 +95,7 @@ const run = async () => {
         'targets-schema.sql',       // Target vs Achievement: schemes, heads, store/rso targets
         'migrations/2026_11_02_staff_incentive_gates.sql', // Explicit per-class staff gate configuration, including empty lists
         'migrations/2026_11_02_rso_target_removal.sql', // Super Admin target-list exclusion, separate from alert dismissal
+        'migrations/2026_11_03_showroom_sale_scope.sql', // Showroom sale: Others included from Nov 2026 (default none)
         /* MUST follow targets-schema.sql, which creates the table: this only
            widens the kitty_negative_basis CHECK of a database built before
            16-Oct-2026. Until it is applied, saving a month on "Carry to next

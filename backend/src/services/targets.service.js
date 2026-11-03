@@ -36,6 +36,7 @@ import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
 import { buildStoreDashboardRows, dashboardNumber, kittySummaryOf, ratioTargetKey, storeEligibleForMonth, STORE_ACTUAL_SCOPE, STORE_ACTUAL_SCOPE_LABEL } from './targetDashboard.rules.js';
 import * as crmDataFill from './crmDataFill.service.js';   // Phase-3 scoring: Data Fill Rate source
 import { branchHeadActuals } from './salesInsights.service.js';
+import { parseSaleOthersInput, saleOtherKey, saleScopeApplies, saleScopeFilterSql, showroomSaleScope, SALE_SCOPE_FROM_MONTH } from './showroomSaleScope.rules.js';
 import { reportingSelection as reportingSelectionAll, normalizeReportingBranches } from './reportingScope.service.js';
 
 const reportingSelection = (user, branchCode, branchCodes, opts = {}) =>
@@ -383,6 +384,81 @@ export const setLock = async (month, locked, user, { reason = null, sourceRef = 
     } finally {
         client.release(broken);
     }
+};
+
+/* ═══════════════════════════════════════════════════════════════════════
+   SHOWROOM SALE SCOPE (from Nov 2026)
+   Sale = Gold Plain + Diamond + Antique / PJWS, plus only the Others master
+   categories a month includes (none by default). See showroomSaleScope.rules.js.
+   ═══════════════════════════════════════════════════════════════════════ */
+
+const readSaleScopeState = async (client, schemeId) => {
+    const { rows } = await client.query(
+        `SELECT id, to_char(period_month, 'YYYY-MM') AS period_month, sale_included_others
+           FROM targets.schemes WHERE id = $1`, [schemeId]);
+    return rows[0] ?? null;
+};
+
+/** The month's sale scope, and the Others master categories an admin can pick
+ *  (those sold in the 12 months up to the month, plus any already included). */
+export const getSaleScope = async ({ month }) => {
+    const pm = normMonth(month);
+    const applies = saleScopeApplies(pm);
+    const scheme = await getScheme(pm);
+    const included = showroomSaleScope(pm, scheme)?.others ?? [];
+    const { rows } = await pool.query(
+        `SELECT DISTINCT UPPER(BTRIM(mastercat)) AS name
+           FROM sales.transactions
+          WHERE COALESCE(_main_category, 'others') = 'others'
+            AND NULLIF(BTRIM(mastercat), '') IS NOT NULL
+            AND sale_date >= ($1::date - INTERVAL '12 months')
+            AND sale_date <  ($1::date + INTERVAL '1 month')
+          ORDER BY 1`, [pm]);
+    const options = [...new Set([...rows.map((row) => saleOtherKey(row.name)).filter(Boolean), ...included])].sort();
+    return {
+        month: pm.slice(0, 7), from: SALE_SCOPE_FROM_MONTH.slice(0, 7), applies,
+        heads: ['gold_plain', 'diamond', 'pjws'], included, options,
+        schemeStatus: scheme?.status ?? null,
+    };
+};
+
+/** Save which Others master categories count in the month's showroom sale.
+ *  Months before Nov 2026 keep the all-lines sale and cannot be changed.
+ *  A locked month needs a reason (it moves payout figures). Audited. */
+export const saveSaleScope = async ({ month, others, user, reason = null, sourceRef = null }) => {
+    const pm = normMonth(month);
+    if (!saleScopeApplies(pm)) {
+        throw httpError(400, `Sale categories can be chosen from ${SALE_SCOPE_FROM_MONTH.slice(0, 7)}. Earlier months count every sale line.`,
+            { code: 'SALE_SCOPE_NOT_APPLICABLE' });
+    }
+    const clean = parseSaleOthersInput(others);
+    let broken;
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        const scheme = await ensureScheme(pm, user, client);
+        assertEditable(scheme, user);
+        await client.query(`SELECT id FROM targets.schemes WHERE id = $1${FOR_UPDATE}`, [scheme.id]);
+        const why = scheme.status === 'locked'
+            ? requireChangeReason(reason, 'change the sale categories of a locked month')
+            : optionalChangeReason(reason);
+        const before = await readSaleScopeState(client, scheme.id);
+        await client.query(
+            `UPDATE targets.schemes SET sale_included_others = $2::text[], updated_at = NOW() WHERE id = $1`,
+            [scheme.id, clean]);
+        const after = await readSaleScopeState(client, scheme.id);
+        await writeTargetsChange(client, {
+            entityType: 'target_scheme', schemeId: scheme.id, action: 'update', user,
+            before, after, reason: why, sourceRef,
+        });
+        await client.query('COMMIT');
+    } catch (e) {
+        broken = await rollback(client);
+        throw e;
+    } finally {
+        client.release(broken);
+    }
+    return getSaleScope({ month: pm });
 };
 
 /* ═══════════════════════════════════════════════════════════════════════
@@ -1290,6 +1366,7 @@ const ensureIncentive = async () => {
                implicit gates again. The month already exists independently
                of RSO incentive_settings and its Kitty-period fallback. */
             ALTER TABLE targets.schemes ADD COLUMN IF NOT EXISTS staff_incentive_gates_configured TEXT[] NOT NULL DEFAULT '{}';
+            ALTER TABLE targets.schemes ADD COLUMN IF NOT EXISTS sale_included_others TEXT[] NOT NULL DEFAULT '{}';
             CREATE TABLE IF NOT EXISTS targets.incentive_slabs (
                 id SERIAL PRIMARY KEY,
                 scheme_id INTEGER NOT NULL REFERENCES targets.schemes(id) ON DELETE CASCADE,
@@ -3844,9 +3921,17 @@ const storeAchievement = async ({ month, user }) => {
     const params = [pm, diamondSlug, antiqueSlug];
     const scope = salesBranchScope(user, params);
     const sum = (filter = '') => `COALESCE(SUM(finalsalepricewithtax) ${filter}, 0)`;
+    /* From Nov 2026 the showroom sale is Gold Plain + Diamond + Antique and
+       only the Others categories the month's scheme includes. */
+    const saleScope = showroomSaleScope(pm, saleScopeApplies(pm) ? await getScheme(pm) : null);
+    let saleSql = sum();
+    if (saleScope) {
+        params.push(saleScope.others);
+        saleSql = sum(`FILTER (WHERE ${saleScopeFilterSql(params.length)})`);
+    }
     const { rows } = await pool.query(
         `SELECT _branch_id AS branch_id,
-                (${sum()})::float AS sale,
+                (${saleSql})::float AS sale,
                 (${sum('FILTER (WHERE _main_category = $2)')})::float AS diamond,
                 (${sum('FILTER (WHERE _main_category = $3)')})::float AS antique
            FROM sales.transactions st
@@ -4096,6 +4181,7 @@ export const getDashboard = async ({ month, user, branchCodes = null }) => {
     const scheme = await getScheme(monthStart);
     const actualWindow = dashboardActualWindow(monthStart);
     const { diamondSlug, antiqueSlug } = await headFilters();
+    const saleScope = showroomSaleScope(monthStart, scheme);
 
     /* The snapshot (selection + store actuals) runs concurrently with the
        target, Kitty, RSO and collection reads: the DB is remote, so sequential
@@ -4106,7 +4192,7 @@ export const getDashboard = async ({ month, user, branchCodes = null }) => {
             const selection = await reportingSelection(user, null, codes, { client });
             const actuals = actualWindow.available && selection.ids.length
                 ? await branchHeadActuals({ user, from: actualWindow.from, to: actualWindow.to, selection, client,
-                    diamondSlug, antiqueSlug, scope: STORE_ACTUAL_SCOPE, withBuckets: true })
+                    diamondSlug, antiqueSlug, scope: STORE_ACTUAL_SCOPE, withBuckets: true, saleScope })
                 : new Map();
             /* Kitty and instalment collection for the month on the same snapshot. */
             const kitty = await kittyBranchSummary({ month: monthStart, selection, client,
@@ -4224,6 +4310,9 @@ export const getDashboard = async ({ month, user, branchCodes = null }) => {
             ratioTargetBasis: 'ROUND(param * showroom sale actual / 100, 0) in SQL NUMERIC',
             kittyHeadline: 'grossNewValue', kittyIncludedInTotalSales: false,
             rsoActualBasis: 'null_strict',
+            storeSaleScope: { from: SALE_SCOPE_FROM_MONTH.slice(0, 7), applied: Boolean(saleScope),
+                heads: saleScope ? ['gold_plain', 'diamond', 'pjws'] : 'all_lines',
+                includedOthers: saleScope ? saleScope.others : null },
         },
     };
 };

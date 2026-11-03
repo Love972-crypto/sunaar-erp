@@ -545,3 +545,14 @@
 .tgx--payout .tva-tabpanel > .ax-section {
     margin-top: 0;
 }
+
+/* Showroom sale scope (from Nov 2026): picker, optional reason, Save. */
+.tgs-sale-scope {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: var(--space-2) var(--space-3);
+    min-width: 0;
+}
+.tgs-sale-scope > * { min-width: 0; flex: 1 1 16rem; }
+.tgs-sale-scope > .ax-btn { flex: 0 0 auto; }

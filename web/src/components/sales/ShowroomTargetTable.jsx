@@ -69,7 +69,7 @@ import { showroomDetailLink } from '../../pages/sales/salesDetailNavigation.js';
 import { compactRs, fullN, fullRs, prettyDate } from '../../utils/numberFormat.js';
 import {
   baseTarget, baseTier, describeTargetCoverage, headAchievement, isTargetConfigured,
-  moneyShare, paiseToDecimal, paiseToNumber, ratioPercent, sumPaise, summarizeTargetHead, toPaise } from
+  moneyShare, paiseToDecimal, paiseToNumber, ratioPercent, saleScopeNote, sumPaise, summarizeTargetHead, toPaise } from
 '../../utils/targetReporting.js';
 
 export const TARGET_HEADS = [
@@ -1061,7 +1061,7 @@ const observedTotalRow = (rows, stores, variant) => {
 /** The 'performance' variant's one footnote: the achievement rule, the
  *  targets left out for missing records, unclassified sales outside the
  *  category columns, Kitty beside the total, and the target window. */
-const PerformanceFootnote = ({ rows, month, actualWindow, scope }) => {
+const PerformanceFootnote = ({ rows, month, actualWindow, scope, saleRule }) => {
   const excluded = rows.filter((row) => row.store.coverage_state === 'missing' &&
   toPaise(baseTarget(row.store.heads?.sale)) > 0);
   const excludedTarget = paiseToNumber(sumPaise(excluded.map((row) => toPaise(baseTarget(row.store.heads?.sale)))));
@@ -1073,7 +1073,7 @@ const PerformanceFootnote = ({ rows, month, actualWindow, scope }) => {
   excluded.length > 1 ?
   [`${excluded.map((row) => row.code).join(', ')}: ${compactRs(excludedTarget)} of targets stay out until their records arrive.`] :
   []),
-  ...(unclassified != null && unclassified !== 0 ?
+  ...(saleRule ? [saleRule] : unclassified != null && unclassified !== 0 ?
   [`${compactRs(unclassified)} of unclassified sales (no main category) is in Total sales but in no category column.`] :
   []),
   'Kitty new is a monthly source shown beside Total sales, never inside it.',
@@ -1104,12 +1104,15 @@ const PerformanceFootnote = ({ rows, month, actualWindow, scope }) => {
  *   sales (the 'user' role), so the block is labelled "Periods · my sales"
  *   beside the showroom-total figures in the same row.
  * @param {boolean}  [props.canEditTargets] 'performance' only: show 'Edit head targets'.
+ * @param {object}   [props.saleScope] /targets/dashboard metadata.storeSaleScope; from Nov 2026
+ *   Total sales counts Gold Plain, Diamond, Antique / PJWS and chosen Others only.
  */
 export const ShowroomTargetTable = ({
   stores = NO_STORES, month, actualWindow, loading = false, error = null, onRetry, scopeLabel,
   branchCodes = NO_STORES, caption = 'Showroom targets and achievement', variant = 'targets',
-  periods = null, canEditTargets = false
+  periods = null, canEditTargets = false, saleScope = null
 }) => {
+  const saleRule = saleScopeNote(saleScope);
   const navigate = useNavigate();
   const compact = useCompactView();
   const performance = variant === 'performance';
@@ -1190,6 +1193,7 @@ export const ShowroomTargetTable = ({
                     <span className="ax-list-meta" style={WRAP}>
                         Achievement is total actual ÷ total base-tier target across showrooms with a positive target and actual records, never an average of percentages. Kitty is a monthly source and is not included in Total Sales.
                     </span>
+                                            {saleRule && <span className="ax-list-meta" style={WRAP}>{saleRule}</span>}
                 </div>
       }
             {!performance && !tableError && !initialLoading && list.length > 0 && <SelectionSummary rows={rows} stores={list} />}
@@ -1243,7 +1247,7 @@ export const ShowroomTargetTable = ({
                 </> :
       null}
             {performance && !tableError && !initialLoading && list.length > 0 &&
-      <PerformanceFootnote rows={rows} month={month} actualWindow={actualWindow} scope={scopeLabel} />
+      <PerformanceFootnote rows={rows} month={month} actualWindow={actualWindow} scope={scopeLabel} saleRule={saleRule} />
       }
         </ResponsiveGrid>
     </PhoneExact.Provider>);
