@@ -5388,9 +5388,16 @@ export const computeIncentive = async ({ month, user, today = istTodayYmd(), wha
         src.assertAllRead();   // a failed period read must not fall back to the monthly path or pay 0
         periodWindows = kittyPeriodWindows(normMonth(month), kPeriods);
         periodData = byRso;
-        periodsStale = storedWin.size > periodWindows.length
+        /* A window that has not started by today (IST) is never synced
+           (syncPeriods skips it), so it has no rows yet and that is not stale:
+           without this, every K ≥ 2 month read as "syncing" until its last
+           window began. A row already stored for it must still match, and a
+           month with nothing stored at all is still the first sync pending. */
+        const asOf = typeof today === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(today) ? today : null;
+        periodsStale = storedWin.size === 0 || storedWin.size > periodWindows.length
             || !periodWindows.every((w) => {
                 const s = storedWin.get(w.no);
+                if (!s && asOf && w.start > asOf) return true;
                 return s && s.rows > 0 && s.start === w.start && s.end === w.end;
             });
     }
