@@ -241,3 +241,19 @@ export function remainingTargetDays(month, todayYmd) {
     if (month > current) return length;
     return length - Number(today[3]) + 1;
 }
+
+/** From Nov 2026 a showroom's Sale counts Gold Plain + Diamond + Antique / PJWS
+ *  and only the Others categories the month includes (server
+ *  metadata.storeSaleScope). Returns the dashboard sentence, or null before
+ *  the rule. When last month counted every line, the comparison says so. */
+export function saleScopeNote(scope, previousScope) {
+    if (!scope?.applied) return null;
+    const others = Array.isArray(scope.includedOthers) ? scope.includedOthers : [];
+    const base = others.length
+        ? `Sale counts Gold Plain, Diamond and Antique / PJWS plus ${others.length === 1 ? 'one Others category' : `${others.length} Others categories`} (${others.join(', ')}).`
+        : 'Sale counts Gold Plain, Diamond and Antique / PJWS only; Others are not counted.';
+    const mixed = previousScope && !previousScope.applied
+        ? ' Last month counted every sale line, so the comparison is not like for like.'
+        : '';
+    return base + mixed;
+}

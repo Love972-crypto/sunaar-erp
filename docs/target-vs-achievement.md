@@ -132,6 +132,14 @@ RSO identity = `rsoname` + emp_code parser regex `(?:[\s,/_\-]+|^)(\d+)\s*$`.
 
 > **S-4 — Superseded (W4-07, 15-Sep-2026): scope and dashboard formulas.** Dashboard store actuals use `reportingWhere`: the date window, active roster showrooms on or after their opening date, and the resolved showroom selection (empty = all authorized; one unknown code denies the set). Store actuals are read as the whole showroom (`showroom_total`) for every role. RSO rows stay emp-code keyed across all showrooms for the whole month. On the dashboards a ratio target is `ROUND(param × showroom sale actual ÷ 100, 0)` in SQL; the saved `resolved_value` used by the editor and incentive layer is `ROUND(sale target × param ÷ 100, 2)`. Overall achievement is Σ actual ÷ Σ base (first) tier target, never an average of percentages (owner decision OQ-13). Incentive math keeps `storeAchievement` / `rsoAchievement`. Dictionary rows: `target_ratio`, `target_tier`, `overall_achievement`, `scope_label`.
 
+> **S-5 — Showroom sale scope (owner decision, Nov 2026).** From **November 2026**, a showroom's Target vs Achievement **Sale** counts only Gold Plain (`gold-plain`), Diamond (`diamond-jewellery`) and Antique / PJWS (`pjws`) lines. Others lines, including lines with no main category, are **not** counted unless the month's scheme names their master category in `targets.schemes.sale_included_others` (`TEXT[]`, trimmed upper case, empty by default). Months up to **October 2026 are unchanged** (all lines). Everything built on the showroom Sale follows the scoped figure: achievement %, the "% of sale" ratio targets (Diamond / Antique), the store incentive slabs and the payout (`storeAchievement`). The Diamond, Antique and Kitty actuals and RSO achievement are not changed. Rule module: `backend/src/services/showroomSaleScope.rules.js`.
+>
+> - `GET /api/targets/sale-scope?month=YYYY-MM` (view): `{ applies, included, options }`, where `options` are the Others master categories seen in the last 12 months plus the ones already included.
+> - `PUT /api/targets/sale-scope` (admin): `{ month, others: [...], reason? }`. A reason is required when the month is locked. Months before Nov 2026 are refused (`SALE_SCOPE_NOT_APPLICABLE`). The change is written to the targets change log.
+> - The admin picks the list under **Set targets → Showrooms → Sale counts**. The picker starts empty. The list is not copied when a scheme is copied to the next month.
+> - `GET /api/targets/dashboard` returns `metadata.storeSaleScope = { from: '2026-11', applied, heads, includedOthers }`. The dashboards print the rule under the table. When the previous month predates the rule, they also say the month-on-month comparison is not like for like.
+> - Migration: `backend/db/migrations/2026_11_03_showroom_sale_scope.sql`.
+
 ---
 
 ## 5. Layer 3 — Incentive engine (Phase 2 — captured now so nothing is lost)

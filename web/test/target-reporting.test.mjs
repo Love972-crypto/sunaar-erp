@@ -165,3 +165,12 @@ test('remaining target days count today in the running month only', () => {
     assert.equal(remainingTargetDays('2026-13', '2026-09-14'), null);
     assert.equal(remainingTargetDays('bad', '2026-09-14'), null);
 });
+
+test('saleScopeNote explains the Nov 2026 showroom sale rule', async () => {
+    const { saleScopeNote } = await import('../src/utils/targetReporting.js');
+    assert.equal(saleScopeNote(null), null);
+    assert.equal(saleScopeNote({ applied: false, heads: 'all_lines' }), null);
+    assert.match(saleScopeNote({ applied: true, includedOthers: [] }), /only; Others are not counted\.$/);
+    assert.match(saleScopeNote({ applied: true, includedOthers: ['SILVER'] }), /plus one Others category \(SILVER\)/);
+    assert.match(saleScopeNote({ applied: true, includedOthers: ['COIN', 'SILVER'] }, { applied: false }), /2 Others categories \(COIN, SILVER\)\. Last month counted every sale line/);
+});

@@ -32,6 +32,7 @@ import { parseRso } from '../utils/rso.js';
 import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
 import { appendReportInfoSheet, formatIstDateTime, salesScopeLabel } from '../utils/exportMeta.js';
 import { stockSumSql } from './stockReporting.rules.js';
+import { saleScopeFilterSql } from './showroomSaleScope.rules.js';
 
 /* ─── Constants ─────────────────────────────────────────────────────── */
 const CATEGORY_SLUGS = ['gold-plain', 'diamond-jewellery', 'pjws', 'others'];
@@ -1032,27 +1033,35 @@ const CATEGORY_ACTUAL_FILTERS = Object.freeze([
     ['others', `COALESCE(_main_category, 'others') = 'others'`],
 ]);
 export const branchHeadActuals = async ({ user, from, to, selection, client = pool,
-    diamondSlug = BUCKET_TO_SLUG.diamond, antiqueSlug = BUCKET_TO_SLUG.pjws, scope = 'permission', withBuckets = false } = {}) => {
+    diamondSlug = BUCKET_TO_SLUG.diamond, antiqueSlug = BUCKET_TO_SLUG.pjws, scope = 'permission', withBuckets = false,
+    saleScope = null } = {}) => {
     if (!selection || !Array.isArray(selection.ids))
         throw new Error('branchHeadActuals needs a resolved reporting selection.');
     const range = reportingDateRange(from, to);
     const where = reportingWhere(scope === 'showroom_total' ? null : user, range.from, range.to, null, selection);
     const diamond = `_main_category = $${where.nextIdx}`;
     const antique = `_main_category = $${where.nextIdx + 1}`;
+    /* saleScope (Target vs Achievement from Nov 2026): the sale total counts
+       Gold Plain + Diamond + Antique and only the listed Others categories.
+       Without it the sale is every line, as the Sales reports show it. */
+    const scoped = saleScope && Array.isArray(saleScope.others);
+    const sale = scoped
+        ? strictSum('finalsalepricewithtax', { filter: saleScopeFilterSql(where.nextIdx + 2) })
+        : saleValue();
     const categoryColumns = CATEGORY_ACTUAL_FILTERS.map(([key, filter]) =>
         `(${strictSum('finalsalepricewithtax', { filter })})::float AS category_${key}`).join(',\n                ');
     const { rows } = await client.query(
         `SELECT _branch_id                                                        AS branch_id,
                 COUNT(*)::int                                                     AS pieces,
-                (${saleValue()})::float                                           AS sale_total,
-                (${saleValue()})::text                                            AS sale_total_exact,
+                (${sale})::float                                                  AS sale_total,
+                (${sale})::text                                                   AS sale_total_exact,
                 (${strictSum('finalsalepricewithtax', { filter: diamond })})::float AS diamond,
                 (${strictSum('finalsalepricewithtax', { filter: antique })})::float AS antique,
                 ${categoryColumns},${unclassifiedColumns()},
                 (${strictSum('finalsalepricewithtax', { filter: `_main_category = 'others'` })})::float AS bucket_others_mapped
            FROM sales.v_transactions ${where.sql}
           GROUP BY _branch_id`,
-        [...where.params, diamondSlug, antiqueSlug],
+        [...where.params, diamondSlug, antiqueSlug, ...(scoped ? [saleScope.others] : [])],
     );
     const result = new Map(rows.map((row) => {
         const categories = Object.fromEntries(CATEGORY_ACTUAL_FILTERS.map(([key]) => [key, reportNumber(row[`category_${key}`])]));

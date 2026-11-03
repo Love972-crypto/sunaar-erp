@@ -881,6 +881,7 @@ export const SalesDashboard = () => {
                             loading={targetsQ.loading}
                             scopeLabel={ownSalesViewer ? storeScopeLabel : undefined}
                             branchCodes={branchCodes}
+                            saleScope={targets?.metadata?.storeSaleScope}
                         />
                     </Section>
 

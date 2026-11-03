@@ -381,6 +381,20 @@ export const copy = async (req, res) => {
     } catch (e) { fail(res, e); }
 };
 /* Unlock needs a reason (it reopens a month's payout targets); lock may carry one. */
+/* ─── showroom sale scope (from Nov 2026) ─────────────────────────── */
+export const getSaleScope = async (req, res) => {
+    try { ok(res, await svc.getSaleScope({ month: monthOf(req) })); }
+    catch (e) { fail(res, e); }
+};
+export const saveSaleScope = async (req, res) => {
+    try {
+        const r = await svc.saveSaleScope({ month: monthOf(req), others: req.body?.others, user: req.user,
+            ...auditOf(req, 'PUT /api/targets/sale-scope') });
+        bustDashboard(); ok(res, r);
+    }
+    catch (e) { fail(res, e); }
+};
+
 export const lock = async (req, res) => {
     try { const r = await svc.setLock(monthOf(req), true, req.user, auditOf(req, 'POST /api/targets/lock')); bustDashboard(); ok(res, r); }
     catch (e) { fail(res, e); }

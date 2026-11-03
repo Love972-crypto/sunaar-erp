@@ -45,6 +45,9 @@ router.put ('/store',          allowAdmin, ctrl.saveStore);
 router.get ('/store/template', allowSet,   ctrl.storeTemplate);
 router.post('/store/import',   allowAdmin, upload.single('file'), ctrl.storeImport);
 router.post('/store/clear',    allowAdmin, ctrl.clearStore);
+/* showroom sale scope (from Nov 2026): which Others categories count in Sale */
+router.get ('/sale-scope',     allowView,  ctrl.getSaleScope);
+router.put ('/sale-scope',     allowAdmin, ctrl.saveSaleScope);
 
 /* rso targets — grid is employee-driven + paginated; identity = emp code */
 router.get ('/rso',          allowView,  ctrl.getRso);
