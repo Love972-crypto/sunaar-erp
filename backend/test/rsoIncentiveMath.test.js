@@ -785,7 +785,7 @@ after(async () => {
 const SCRIPTED_BRANCHES = [1, 2, 3, 4, 5, 6, 7, 8].map((id) => ({ id, code: `S${id}`, name: `Showroom ${id}` }));
 const monthBefore = (month) => { const [y, m] = month.split('-').map(Number); return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`; };
 const scriptedEngine = async (fixture, fn = () => service.computeIncentive({ month: fixture.month, user: { role: 'admin' }, ...(fixture.today ? { today: fixture.today } : {}) })) => {
-    const query = pool.query, warn = console.warn;
+    const query = pool.query, connect = pool.connect, warn = console.warn;
     const statements = [];
     const answer = (list = []) => {
         if (list instanceof Error) throw list;
@@ -808,6 +808,7 @@ const scriptedEngine = async (fixture, fn = () => service.computeIncentive({ mon
         if (/FROM targets\.rso_targets/.test(text)) return answer(fixture.rsoTargets);
         if (/SELECT emp_code, role, is_active/.test(text)) return answer(fixture.roles);
         if (/SELECT id, code, name FROM core\.branches/.test(text)) return answer(SCRIPTED_BRANCHES);
+        if (/FROM core\.v_active_branches[\s\S]*id\s*=\s*ANY/i.test(text)) return answer(fixture.kittyRoster);
         if (/FROM targets\.store_targets st/.test(text)) return answer(fixture.storeTargets);
         if (/FROM sales\.transactions st/.test(text)) return answer(fixture.storeSale);
         if (/WITH base AS/.test(text)) return answer(fixture.split);
@@ -815,17 +816,19 @@ const scriptedEngine = async (fixture, fn = () => service.computeIncentive({ mon
         if (/OVER \(PARTITION BY q\.emp\)/.test(text)) return answer(fixture.spread);
         if (/slsdisc/.test(text)) return answer(fixture.bills);
         /* Kitty (2c): the month table's NET and New Value, the stored windows and each RSO's window figures. */
+        if (/AS has_kitty_periods/.test(text)) return answer([{ has_kitty_periods: true }]);
         if (/SUM\(net_value_total\)[\s\S]*FROM kitty\.monthly_performance WHERE period_month = \$1 AND rso_key IS NOT NULL GROUP BY rso_key/.test(text)) return answer(fixture.kittyNet);
         if (/SUM\(new_value_total\)[\s\S]*FROM kitty\.monthly_performance\s+WHERE period_month = \$1\s+GROUP BY rso_key, _branch_id/.test(text)) return answer(fixture.kittyGross);
         if (/FROM kitty\.period_performance WHERE period_month = \$1 AND period_no > 0 GROUP BY period_no/.test(text)) return answer(fixture.kittyWindows);
         if (/FROM kitty\.period_performance\s+WHERE period_month = \$1 AND period_no > 0 AND rso_key IS NOT NULL/.test(text)) return answer(fixture.kittyPeriods);
         return answer();
     };
+    pool.connect = async () => ({ query: (...args) => pool.query(...args), release() {} });
     console.warn = () => {};
     try {
         const payout = await fn();
         return { payout, statements, by: new Map(payout.rows.map((row) => [row.rso_key, row])) };
-    } finally { pool.query = query; console.warn = warn; }
+    } finally { pool.query = query; pool.connect = connect; console.warn = warn; }
 };
 const salaryRow = (code, branch) => ({ rso_key: `E:${code}`, rso_name: `Synthetic RSO ${code}`, emp_code: String(code), salary: '100000.00', branch_id: branch });
 
@@ -1176,7 +1179,7 @@ test('ENGINE: a month whose own plan was never saved - only the settings row the
         primary: [{ rso_key: 'E:201', branch_id: 1, code: 'S1' }],
         bills: [billRow('3101', 80000, 40000, ['diamond'], { sellers: ['E:201'] })],
     });
-    const periodReads = (run) => run.statements.filter((sql) => /kitty\.period_performance/.test(sql)).length;
+    const periodReads = (run) => run.statements.filter((sql) => /FROM kitty\.period_performance/.test(sql)).length;
     const planReads = (run) => run.statements.filter((sql) => /FROM targets\.incentive_slabs WHERE scheme_id=\$1 AND staff_class='rso'/.test(sql)).length;
     /* What the Incentive page is sent for October by who opens it (loadIncentivePayout is what its request runs): the
        manager of the RSO's showroom, and the RSO's own login. The page puts its "plan is not saved yet" note above the
@@ -1513,8 +1516,8 @@ test('ENGINE: on "Carry to next cycle, cut on last" a cycle that has not started
     }
 });
 
-test('ENGINE: today\'s date moves nothing outside "Carry to next cycle, cut on last" - a month on "fixed_pct" or "prev_period_slab", and a carry month whose windows are not stored yet (one cycle, the month), pay the same on 30 September, 16 October, 21 October and after the month', async () => {
-    for (const [basis, option] of [['fixed_pct', {}], ['prev_period_slab', {}], ['carry_next_period', { stale: true }], ['carry_next_period', { periods: 1, rsos: { 401: [1, [[32000, 4000]]], 402: [1, [[10000, -2000]]] } }]]) {
+test('ENGINE: changing today preserves the fixed and previous-slab payouts with stored figures, and the single-period monthly payout', async () => {
+    for (const [basis, option] of [['fixed_pct', {}], ['prev_period_slab', {}], ['carry_next_period', { periods: 1, rsos: { 401: [1, [[32000, 4000]]], 402: [1, [[10000, -2000]]] } }]]) {
         const rows = async (today) => (await scriptedEngine(kittyFixture(basis, { ...option, today }))).payout.rows;
         const after = await rows('2026-11-01');
         for (const today of ['2026-09-30', '2026-10-16', '2026-10-21']) assert.deepEqual(await rows(today), after, `${basis} ${JSON.stringify(option)} on ${today}`);
@@ -1564,7 +1567,7 @@ test('ENGINE: the same month on "fixed_pct" and on "prev_period_slab" is paid ex
     const carryRun = await scriptedEngine(kittyFixture('carry_next_period'));
     const again = await scriptedEngine(kittyFixture('fixed_pct'));
     assert.deepEqual([...carryRun.statements].sort(), [...again.statements].sort());
-    assert.equal(carryRun.statements.filter((sql) => /kitty\.period_performance/.test(sql)).length, 2);
+    assert.equal(carryRun.statements.filter((sql) => /FROM kitty\.period_performance/.test(sql)).length, 2);
 });
 
 test('ENGINE: with K = 1, or K = 3 whose windows are not stored yet, a month on "Carry to next cycle, cut on last" is one cycle and that cycle is the last - a negative month is cut at the Deduct % exactly as fixed_pct cuts it, a positive one is paid exactly as before, and the head says which basis', async () => {
@@ -1593,20 +1596,169 @@ test('ENGINE: with K = 1, or K = 3 whose windows are not stored yet, a month on 
     assert.deepEqual([403, 405, 406].map((code) => stale.get(`E:${code}`).base_incentive), [240, -900, -900], '403\'s month NET is +8,000 at 3%');
 });
 
-test('ENGINE: mid-month with K = 3, a window that has not started yet is not "syncing" - only the started windows need stored rows, so the periods show instead of the monthly fallback', async () => {
-    const rsos = { 401: [1, [[10000, 10000]]] };
-    const onlyFirst = (basis, today, stored) => ({ ...kittyFixture(basis, { rsos, today }),
-        kittyWindows: OCT_THIRDS.slice(0, stored).map((w) => ({ period_no: w.no, s: w.start, e: w.end, n: 1 })) });
-    for (const basis of ['fixed_pct', 'carry_next_period']) {
-        const early = (await scriptedEngine(onlyFirst(basis, '2026-10-05', 1))).by.get('E:401').heads.kitty;
-        assert.equal('periods_stale' in early, false, `${basis}: P2 and P3 have not started on the 5th`);
-        assert.equal(early.periods_count, 3, basis);
-        assert.deepEqual(early.periods.map((p) => p.not_started === true), [false, true, true], `${basis}: P2 and P3 read as not started`);
-        assert.deepEqual(early.periods.slice(1).map((p) => [p.slab_rate, p.total]), [[null, 0], [null, 0]], `${basis}: nothing worked out for them`);
-        /* On the 12th P2 has started: with it still unstored the month really is syncing. */
-        const late = (await scriptedEngine(onlyFirst(basis, '2026-10-12', 1))).by.get('E:401').heads.kitty;
-        assert.equal(late.periods_stale, true, `${basis}: P2 started on the 11th and is not stored`);
+const novemberWindows = [
+    ['2026-11-01', '2026-11-10'], ['2026-11-11', '2026-11-20'], ['2026-11-21', '2026-11-30'],
+];
+const novemberKitty = (basis, today, stored) => {
+    const values = [[10000, 10000], [0, -5000], [0, 0]];
+    const fixture = kittyFixture(basis, { today, rsos: { 401: [1, values] } });
+    return { ...fixture, month: '2026-11',
+        kittyWindows: novemberWindows.slice(0, stored).map(([s, e], i) => ({ period_no: i + 1, s, e, n: 1, branch_ids: [1] })),
+        kittyPeriods: fixture.kittyPeriods.slice(0, stored) };
+};
+
+for (const [basis, secondTotal, lastTotal] of [['fixed_pct', -500, 0], ['prev_period_slab', -150, 0], ['carry_next_period', 0, -500]]) {
+    test(`ENGINE: ${basis} keeps confirmed Kitty cycles visible when P2 or P3 opens, then calculates the reported amount`, async () => {
+        const read = async (today, stored) => (await scriptedEngine(novemberKitty(basis, today, stored))).by.get('E:401').heads.kitty;
+        const firstDay = await read('2026-11-01', 0);
+        assert.equal(firstDay.periods_pending, true);
+        assert.equal(firstDay.total, null, 'the first observation has not arrived');
+        assert.deepEqual(firstDay.periods.map(p => [p.from, p.to]), novemberWindows);
+        assert.deepEqual(firstDay.periods.map(p => p.not_started === true), [false, true, true]);
+        for (const [beforeDate, startDate, stored] of [['2026-11-10', '2026-11-11', 1], ['2026-11-20', '2026-11-21', 2]]) {
+            const before = await read(beforeDate, stored);
+            const pending = await read(startDate, stored);
+            const observed = await read(startDate, stored + 1);
+            assert.equal(before.periods[stored].not_started, true);
+            assert.equal(pending.periods_pending, true);
+            assert.deepEqual(pending.periods.map(p => [p.from, p.to]), novemberWindows);
+            assert.deepEqual(pending.periods.slice(0, stored), before.periods.slice(0, stored), 'earlier cycles keep their figures');
+            assert.equal(pending.total, stored === 1 ? 300 : 300 + secondTotal);
+            const missing = pending.periods[stored];
+            assert.equal(missing.sync_pending, true);
+            assert.notEqual(missing.not_started, true);
+            for (const field of ['actual', 'net_value', 'pay', 'negative_cut', 'total'])
+                assert.equal(missing[field], null, `pending P${stored + 1} ${field}`);
+            if (basis === 'carry_next_period') assert.equal(missing.final_value, null);
+            assert.ok(pending.periods.slice(stored + 1).every(p => p.not_started === true));
+            assert.notEqual(observed.periods_pending, true);
+            assert.deepEqual(observed.periods.slice(0, stored), before.periods.slice(0, stored));
+            assert.notEqual(observed.periods[stored].sync_pending, true);
+            assert.equal(observed.periods[stored].total, stored === 1 ? secondTotal : lastTotal);
+            assert.equal(observed.total, 300 + secondTotal + (stored === 2 ? lastTotal : 0));
+            if (stored === 2) {
+                assert.equal(observed.periods[2].net_value, 0, 'a reported zero is known');
+                if (basis === 'carry_next_period') assert.equal(observed.periods[2].carry_in, -5000);
+            }
+        }
+    });
+}
+
+test('ENGINE: P3 observed at one showroom does not complete another showroom\'s P3', async () => {
+    const fixture = novemberKitty('fixed_pct', '2026-11-21', 3);
+    const peers = kittyFixture('fixed_pct', { rsos: { 402: [2, [[10000, 10000], [0, -5000]]], 403: [1, [[10000, 10000], [0, -5000]]] } });
+    for (const field of ['salaries', 'rsoTargets', 'kittyPeriods', 'kittyNet', 'kittyGross']) fixture[field].push(...peers[field]);
+    for (const window of fixture.kittyWindows.slice(0, 2)) Object.assign(window, { branch_ids: [1, 2], n: 3 });
+    const { by } = await scriptedEngine(fixture);
+    const p3 = (code) => by.get(`E:${code}`).heads.kitty.periods[2];
+    assert.equal(p3(401).net_value, 0, 'observed zero at showroom 1');
+    assert.equal(p3(402).sync_pending, true);
+    assert.equal(p3(402).total, null);
+    assert.deepEqual([p3(403).sync_pending === true, p3(403).net_value], [false, 0], 'no RSO activity in a covered showroom');
+});
+
+test('ENGINE: a transfer requires coverage for the showrooms worked in each cycle', async () => {
+    const fixture = novemberKitty('fixed_pct', '2026-11-24', 3);
+    fixture.kittyPeriods[2].gross = fixture.kittyPeriods[2].net = 2000;
+    fixture.kittyRoster = [1, 2].map(id => ({ id, active_since: '2020-01-01' }));
+    fixture.spread = [
+        { rso_key: 'E:401', branch_id: 1, code: 'S1', first_day: '2026-11-01', last_day: '2026-11-22' },
+        { rso_key: 'E:401', branch_id: 2, code: 'S2', first_day: '2026-11-23', last_day: '2026-11-24' },
+    ];
+    const read = async () => (await scriptedEngine(fixture)).by.get('E:401').heads.kitty;
+    const waiting = await read();
+    assert.deepEqual(waiting.periods.map(p => p.total), [300, -500, null]);
+    assert.equal(waiting.periods[2].sync_pending, true, 'one credited row cannot cover a second working showroom');
+    Object.assign(fixture.kittyWindows[2], { n: 2, branch_ids: [1, 2] });
+    const reported = await read();
+    assert.deepEqual(reported.periods.map(p => p.total), [300, -500, 60]);
+    assert.notEqual(reported.periods_pending, true);
+});
+
+test('ENGINE: a showroom opening in P3 has no payable or pending figures for its pre-opening periods', async () => {
+    const fixture = novemberKitty('carry_next_period', '2026-11-21', 3);
+    fixture.kittyRoster = [{ id: 1, active_since: '2026-11-21' }];
+    fixture.kittyWindows = fixture.kittyWindows.slice(2);
+    fixture.kittyPeriods = fixture.kittyPeriods.slice(2);
+    fixture.kittyPeriods[0].gross = fixture.kittyPeriods[0].net = 10000;
+    const head = (await scriptedEngine(fixture)).by.get('E:401').heads.kitty;
+    assert.deepEqual(head.periods.map(p => p.not_trading === true), [true, true, false]);
+    assert.deepEqual(head.periods.map(p => p.total), [null, null, 300]);
+    assert.notEqual(head.periods_pending, true);
+    assert.equal(head.total, 300);
+});
+
+test('ENGINE: a missing older cycle can block a later carry or negative previous-slab cut once the month ends', async () => {
+    for (const [basis, waitsForPrior] of [['fixed_pct', false], ['prev_period_slab', true], ['carry_next_period', true]]) {
+        const fixture = novemberKitty(basis, '2026-12-01', 3);
+        fixture.kittyWindows.splice(1, 1);
+        fixture.kittyPeriods.splice(1, 1);
+        fixture.kittyPeriods[1].net = -5000;
+        const head = (await scriptedEngine(fixture)).by.get('E:401').heads.kitty;
+        assert.equal(head.periods[0].total, 300);
+        assert.equal(head.periods[1].sync_pending, true);
+        assert.equal(head.periods[2].sync_pending === true, waitsForPrior, basis);
+        assert.equal(head.periods[2].total, waitsForPrior ? null : -500, basis);
     }
+});
+
+test('ENGINE: finalization refuses a pending Kitty cycle or mismatched stored bounds', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-11-21T04:30:00Z') });
+    const pending = novemberKitty('carry_next_period', '2026-11-21', 2);
+    const mismatch = novemberKitty('carry_next_period', '2026-11-21', 3);
+    mismatch.kittyWindows[1].s = '2026-11-12';
+    for (const fixture of [pending, mismatch]) {
+        await assert.rejects(scriptedEngine(fixture, () => service.finalizeIncentive({ month: fixture.month, user: admin })),
+            { status: 409, code: 'KITTY_PERIODS_INCOMPLETE' });
+    }
+});
+
+test('PG: P2 and P3 stay visible from their first day through the first stored zero and subsequent activity', { skip }, async () => {
+    const month = '2009-11', code = 618;
+    await ok(saveRso, { body: { month, rows: [{ emp_code: String(code), rso_name: 'Kitty rollover', branch_id: 1,
+        salary: 20000, heads: [{ head_slug: 'kitty', method: 'absolute', param: 120000 }] }] } });
+    await incentive(month, { settings: { kitty_periods_count: 3, kitty_negative_basis: 'carry_next_period', kitty_negative_deduct_pct: 10 },
+        slabs: { kitty: CARRY_LADDER } });
+    await neutralScoring(month);
+    await kittyMonth(month, code, 1, 30000, 20000); // different monthly basis exposes an unintended fallback
+    const write = (no, from, to, gross, net) => kittyPeriod(month, no, `${month}-${from}`, `${month}-${to}`, code, 1, gross, net);
+    const read = async day => {
+        const result = await withEngines(() => computeIncentive({ month, user: admin, today: `${month}-${day}`, whatIf: false }));
+        return result.rows.find(row => row.rso_key === `E:${code}`).heads.kitty;
+    };
+
+    await write(1, '01', '10', 10000, 10000);
+    assert.equal((await read('10')).periods[1].not_started, true);
+    const openingP2 = await read('11');
+    assert.deepEqual(openingP2.periods.map(p => [p.total, p.sync_pending === true]), [[300, false], [null, true], [0, false]]);
+    assert.equal(openingP2.total, 300);
+    await write(2, '11', '20', 0, -5000);
+    const confirmedP2 = await read('20');
+    assert.deepEqual(confirmedP2.periods.map(p => p.final_value), [10000, -5000, null]);
+    assert.equal(confirmedP2.periods[2].not_started, true);
+
+    const openingP3 = await read('21');
+    assert.deepEqual(openingP3.periods.slice(0, 2), confirmedP2.periods.slice(0, 2));
+    assert.equal(openingP3.periods[2].sync_pending, true);
+    assert.equal(openingP3.periods[2].total, null);
+    assert.equal(openingP3.total, 300);
+    await write(3, '21', '30', 0, null);
+    const unknownNet = await read('21');
+    assert.deepEqual([unknownNet.periods[2].sync_pending, unknownNet.periods[2].negative_cut, unknownNet.total], [true, null, 300]);
+    const refresh = (gross, net) => pool.query(`UPDATE kitty.period_performance SET new_value_total=$3, net_value_total=$4
+        WHERE period_month=$1::date AND period_no=3 AND rso_key=$2`, [`${month}-01`, `E:${code}`, gross, net]);
+    await refresh(null, 0);
+    assert.equal((await read('21')).periods[2].sync_pending, true, 'a missing gross cannot pick a slab');
+    await refresh(0, 0);
+    const zero = await read('21');
+    assert.deepEqual([zero.periods[2].net_value, zero.periods[2].carry_in, zero.periods[2].negative_cut, zero.total], [0, -5000, 500, -200]);
+    await refresh(10000, 10000);
+    const updated = await read('21');
+    assert.deepEqual([updated.periods[2].final_value, updated.periods[2].pay, updated.total], [5000, 150, 450]);
+    await kittyPeriod(month, 3, `${month}-21`, `${month}-30`, code, 2, 1000, null);
+    const partial = await read('21');
+    assert.equal(partial.periods[2].sync_pending, true, 'one known shop amount cannot hide another unknown in SUM');
+    assert.equal(partial.total, 300);
 });
 
 test('PG: the highest slab met is paid, below the lowest threshold pays nothing, a down-gate drops exactly one slab and a gate whose metric has no target does not apply', { skip }, async () => {
@@ -2281,10 +2433,15 @@ test('PG: a role change moves the incentive by itself until the month is finaliz
 
 /** Run fn and return what it resolved to with every statement the pool was sent. */
 const recording = async (fn) => {
-    const query = pool.query;
+    const query = pool.query, connect = pool.connect;
     const statements = [];
-    pool.query = function recorded(sql, ...rest) { statements.push(String(sql?.text ?? sql)); return query.call(pool, sql, ...rest); };
-    try { return { result: await fn(), statements }; } finally { pool.query = query; }
+    const record = read => (sql, ...rest) => { statements.push(String(sql?.text ?? sql)); return read(sql, ...rest); };
+    pool.query = record(query.bind(pool));
+    pool.connect = function recordingConnect(callback) {
+        if (callback) return connect.call(pool, callback);
+        return connect.call(pool).then(client => ({ query: record(client.query.bind(client)), release: () => client.release() }));
+    };
+    try { return { result: await fn(), statements }; } finally { pool.query = query; pool.connect = connect; }
 };
 const slabColumns = async (month) => (await pool.query(
     `SELECT s.head_slug, s.tier, s.basis FROM targets.incentive_slabs s JOIN targets.schemes m ON m.id = s.scheme_id
@@ -2634,7 +2791,7 @@ test('PG: a month with only the settings row the RSO targets import writes is wo
     /* June's ladder: 2% of the own Diamond sale of 1,50,000 = 3,000 (the template pays 1% at 150% of the target: 1,500),
        and June's bill rule: one Diamond bill, 100. */
     assert.deepEqual([row.heads.diamond.slab_rate, row.heads.diamond.total, row.heads.kitty_bill.total, row.total], [2, 3000, 100, 3100]);
-    assert.equal(statements.filter((sql) => /kitty\.period_performance/.test(sql)).length, 2, 'July\'s own periods count, 2: its period windows are read');
+    assert.equal(statements.filter((sql) => /FROM kitty\.period_performance/.test(sql)).length, 2, 'July\'s own periods count, 2: its period windows are read');
 
     /* Finalize is refused while July's own plan is not saved, and writes nothing: no snapshot row, no stamp, no history entry. */
     await assert.rejects(withEngines(() => finalizeIncentive({ month: july, user: admin, reason: 'Synthetic finalize', sourceRef: 'test' })), refusedOn('last month\'s plan'));

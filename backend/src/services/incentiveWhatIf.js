@@ -416,6 +416,7 @@ const rsoKittyCarry = (k, w, P, today) => {
     const fed = windows.map((win, i) => (forcedAt[i] == null ? win : { ...win, target: 100, gross: pickValueFor(k.slabs, forcedAt[i]) }));
     const carried = P.kittyCarryWindows(fed, k.slabs, { down, up, cutPct: k.cutPct, today });
     const periods = carried.periods.map((p, i) => {
+        if (p.not_trading) return { no: p.no, total: null };
         const win = windows[i];
         const ach = win.target > 0 ? ((Number(win.gross) || 0) / win.target) * 100 : 0;
         const idx = forcedAt[i] ?? pickIdx(k.slabs, ach);
@@ -434,6 +435,7 @@ const rsoKittyPeriods = (k, w, today) => {
     let lastPaid = null;
     let sumPay = 0, sumCut = 0;
     const periods = windows.map((win) => {
+        if (win.not_trading) return { no: win.no, total: null };
         const notStarted = windowNotStarted(win, today);
         const pAch = pctOf(win.gross, win.target);
         let idx = pickIdx(k.slabs, pAch);
@@ -624,7 +626,10 @@ const matchesEngine = (row, run) => {
     if (periods) {
         const mine = run.heads.kitty?.periods;
         if (!mine || mine.length !== periods.length) return false;
-        for (let i = 0; i < periods.length; i++) if (r2(mine[i].total) !== periods[i].total || mine[i].no !== periods[i].no) return false;
+        for (let i = 0; i < periods.length; i++) {
+            const amount = mine[i].total == null ? null : r2(mine[i].total);
+            if (amount !== periods[i].total || mine[i].no !== periods[i].no) return false;
+        }
     }
     return run.base === row.base_incentive && run.total === row.total;
 };
@@ -820,6 +825,7 @@ const buildRsoWhatIf = (row, input, ctx) => {
                 shift: { down: res.down, up: res.up },
                 parts: res.periods.map((p, i) => {
                     const win = k.windows[i];
+                    if (win.not_trading) return null;
                     const gross = Number(win.gross) || 0;
                     const reach = (j) => {
                         const th = Number(k.slabs[j].threshold_pct);
@@ -831,7 +837,7 @@ const buildRsoWhatIf = (row, input, ctx) => {
                         period: { no: p.no, from: win.from, to: win.to, running: windowRunning(win, today), not_started: p.notStarted },
                         target: win.target, slabs: k.slabs, rateTypeOf: KITTY_RATE_TYPE, floorRate: true,
                         open: running && windowRunning(win, today), reach, partOf: (r) => r.heads.kitty.periods[i], withGates });
-                }) });
+                }).filter(Boolean) });
         }
     }
 
@@ -995,6 +1001,9 @@ const attach = (build, { rows, inputs, captureError = null, scoreOf, tiers = nul
         const built = [];
         let failed = 0;
         for (const row of rows) {
+            // Every scenario quotes a whole-row payout. Wait for the missing Kitty
+            // cycle before projecting a slab or a total from these figures.
+            if (row.heads?.kitty?.periods_pending || row.heads?.kitty?.not_trading) continue;
             const input = inputs.get(row.rso_key);
             const sc = scoreOf(row);
             const scorePct = sc && !sc.skipped ? sc.payout_pct : null;

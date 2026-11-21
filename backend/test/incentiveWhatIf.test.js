@@ -135,6 +135,8 @@ const scripted = async (fixture, fn) => {
         if (/SUM\(net_value_total\)[\s\S]*FROM kitty\.monthly_performance WHERE period_month = \$1 AND rso_key IS NOT NULL GROUP BY rso_key/.test(text)) return answer(fixture.kittyNet ?? []);
         if (/SUM\(net_value_total\)[\s\S]*FROM kitty\.monthly_performance WHERE period_month = \$1 AND _branch_id IS NOT NULL GROUP BY _branch_id/.test(text)) return answer(fixture.kittyNetBranch ?? []);
         if (/SUM\(new_value_total\)[\s\S]*FROM kitty\.monthly_performance\s+WHERE period_month = \$1\s+GROUP BY rso_key, _branch_id/.test(text)) return answer(fixture.kittyGross ?? []);
+        if (text.includes('AS has_kitty_periods')) return answer([{ has_kitty_periods: true }]);
+        if (/FROM core\.v_active_branches[\s\S]*id\s*=\s*ANY/i.test(text)) return answer(fixture.kittyRoster ?? []);
         if (/FROM kitty\.period_performance WHERE period_month = \$1 AND period_no > 0 GROUP BY period_no/.test(text)) return answer(fixture.kittyWindows ?? []);
         if (/FROM kitty\.period_performance\s+WHERE period_month = \$1 AND period_no > 0 AND rso_key IS NOT NULL/.test(text)) return answer(fixture.kittyPeriods ?? []);
         if (/\) roster/.test(text)) return answer(fixture.roster ?? []);
@@ -216,6 +218,38 @@ const nimraFixture = (over = {}) => ({
 });
 
 const slabCol = (part, key) => part.slabs.map((s) => s[key]);
+
+test('Kitty projections wait for the opening cycle and resume on its first confirmed zero', async () => {
+    const ready = nimraFixture({ today: '2026-10-21' });
+    const pending = await rsoRun({ ...ready,
+        kittyWindows: ready.kittyWindows.filter((w) => w.period_no < 3),
+        kittyPeriods: ready.kittyPeriods.filter((p) => p.period_no < 3),
+    });
+    const before = pending.by.get('E:771');
+    assert.equal(before.heads.kitty.periods[2].sync_pending, true);
+    assert.equal(before.what_if, undefined);
+    assert.deepEqual(pending.whatIfWarnings, []);
+
+    const after = (await rsoRun(ready)).by.get('E:771');
+    assert.equal(after.heads.kitty.periods[2].actual, 0);
+    assert.deepEqual(after.heads.kitty.periods.slice(0, 2), before.heads.kitty.periods.slice(0, 2));
+    assert.equal(headOf(after, 'kitty').parts[2].period.running, true);
+});
+
+test('a showroom opening in P3 gets projections for its trading cycle', async () => {
+    for (const basis of ['fixed_pct', 'carry_next_period']) {
+        const fx = nimraFixture();
+        fx.settings = { ...fx.settings, kitty_negative_basis: basis };
+        fx.kittyRoster = [{ id: 1, active_since: '2026-10-21' }, { id: 2, active_since: '2020-01-01' }];
+        fx.kittyWindows.forEach((w) => { w.branch_ids = w.period_no === 3 ? [1, 2] : [2]; });
+        fx.kittyPeriods = fx.kittyPeriods.filter(p => p.rso_key !== 'E:771' || p.period_no === 3);
+        const { by, whatIfWarnings } = await rsoRun(fx);
+        const row = by.get('E:771');
+        assert.deepEqual(row.heads.kitty.periods.map(p => p.total), [null, null, 0]);
+        assert.deepEqual(headOf(row, 'kitty').parts.map(p => p.period.no), [3]);
+        assert.deepEqual(whatIfWarnings, []);
+    }
+});
 
 test('Nimra-like row: the payout is exactly the screenshot, and the Diamond ladder pays each slab\'s own rate on today\'s own sale of 5,43,017', async () => {
     const { by, whatIfWarnings } = await rsoRun(nimraFixture());

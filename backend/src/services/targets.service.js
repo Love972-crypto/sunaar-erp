@@ -42,6 +42,7 @@ import { reportingSelection as reportingSelectionAll, normalizeReportingBranches
 const reportingSelection = (user, branchCode, branchCodes, opts = {}) =>
     reportingSelectionAll(user, branchCode, branchCodes, { ...opts, sellingOnly: true });
 import { withReportingSnapshot } from './reportingSnapshot.service.js';
+import { loadReportCertifiedCoverage } from './reportCertifiedCoverage.service.js';
 import { writeEntityChangeTx, requireEntityActor, isEntityAuditUnavailable } from './entityChange.service.js';
 import { appendReportInfoSheet, REPORT_INFO_SHEET } from '../utils/exportMeta.js';
 import { attachRsoWhatIf, attachStaffWhatIf } from './incentiveWhatIf.js';
@@ -4784,8 +4785,8 @@ const kittyNetByBranch = async ({ month }) => {
 
 /* ─── RSO kitty PERIODS (kitty.period_performance; K ≥ 2 months only) ───
    kitty_periods_count K splits the month into K day-windows; the sync
-   pipeline (kitty.service.js) fills the table. These readers stay pure
-   Postgres, 42P01-guarded like every other kitty reader here. */
+   pipeline (kitty.service.js) fills the table. The payout checks whether
+   the table exists before reading period figures on its reporting snapshot. */
 
 /** Pure twin of computePeriodWindows in kitty.service.js — keep identical.
  *  pm = 'YYYY-MM-01'. floor(days/K) per window, remainder days +1 on the
@@ -4809,39 +4810,34 @@ const kittyPeriodWindows = (pm, K) => {
     return windows;
 };
 
-/** Stored windows for the month → Map(period_no → {start, end, rows}).
- *  Used to detect stale/mismatched period data (K changed mid-month, sync
- *  not caught up) so the engine can fall back to the monthly path. */
-const kittyStoredWindows = async ({ month }) => {
-    const pm = normMonth(month);
-    const map = new Map();
-    try {
-        const { rows } = await pool.query(
-            `SELECT period_no, MIN(period_start)::text AS s, MIN(period_end)::text AS e, COUNT(*)::int AS n
-               FROM kitty.period_performance WHERE period_month = $1 AND period_no > 0 GROUP BY period_no`, [pm]);   // period_no < 0 = FTD day windows, never periods
-        for (const r of rows) map.set(Number(r.period_no), { start: r.s, end: r.e, rows: Number(r.n) });
-    } catch (e) { if (e.code !== '42P01') throw e; }   // 42P01 = table absent by design; anything else is NOT a 0 (batch 19)
-    return map;
+/** Window shape and the showrooms whose report has arrived. All rows must
+ *  agree on the dates, including during a change to the month's split. */
+const kittyStoredWindows = async (client, month) => {
+    const { rows } = await client.query(
+        `SELECT period_no, CASE WHEN MIN(period_start)=MAX(period_start) THEN MIN(period_start)::text END AS s,
+                CASE WHEN MIN(period_end)=MAX(period_end) THEN MIN(period_end)::text END AS e, COUNT(*)::int AS n,
+                ARRAY_AGG(DISTINCT _branch_id) FILTER (WHERE _branch_id IS NOT NULL) AS branch_ids
+           FROM kitty.period_performance WHERE period_month = $1 AND period_no > 0 GROUP BY period_no`, [normMonth(month)]);
+    return new Map(rows.map(r => [Number(r.period_no), {
+        start: r.s, end: r.e, rows: Number(r.n), branches: new Set((r.branch_ids || []).map(Number)),
+    }]));
 };
 
 /** Per-RSO per-period gross/net → Map(rso_key → Map(period_no → {gross, net})). */
-const kittyPeriodsByRso = async ({ month }) => {
-    const pm = normMonth(month);
+const kittyPeriodsByRso = async (client, month) => {
+    const { rows } = await client.query(
+        `SELECT rso_key, period_no,
+                CASE WHEN COUNT(new_value_total) = COUNT(*) THEN SUM(new_value_total)::float END AS gross,
+                CASE WHEN COUNT(net_value_total) = COUNT(*) THEN SUM(net_value_total)::float END AS net
+           FROM kitty.period_performance
+          WHERE period_month = $1 AND period_no > 0 AND rso_key IS NOT NULL
+          GROUP BY rso_key, period_no`, [normMonth(month)]);
     const map = new Map();
-    try {
-        const { rows } = await pool.query(
-            `SELECT rso_key, period_no,
-                    COALESCE(SUM(new_value_total), 0)::float AS gross,
-                    COALESCE(SUM(net_value_total), 0)::float AS net
-               FROM kitty.period_performance
-              WHERE period_month = $1 AND period_no > 0 AND rso_key IS NOT NULL
-              GROUP BY rso_key, period_no`, [pm]);
-        for (const r of rows) {
-            const inner = map.get(r.rso_key) || new Map();
-            inner.set(Number(r.period_no), { gross: Number(r.gross) || 0, net: Number(r.net) || 0 });
-            map.set(r.rso_key, inner);
-        }
-    } catch (e) { if (e.code !== '42P01') throw e; }   // 42P01 = table absent by design; anything else is NOT a 0 (batch 19)
+    for (const r of rows) {
+        const periods = map.get(r.rso_key) || new Map();
+        periods.set(Number(r.period_no), { gross: dashboardNumber(r.gross), net: dashboardNumber(r.net) });
+        map.set(r.rso_key, periods);
+    }
     return map;
 };
 
@@ -5336,6 +5332,12 @@ const showroomMean = (branchIds, valueOf) => {
  *  is recovered in full; scoring never shrinks or grows it. */
 const scoredTotal = (base, payoutPct) => r2(base < 0 ? base : base * payoutPct / 100);
 
+const uncalculatedKittyPeriod = ({ no, from, to, days, target }, state) => ({
+    no, from, to, days, target, [state]: true,
+    actual: null, net_value: null, achievement_pct: null, slab_rate: null,
+    pay: null, negative_cut: null, total: null,
+});
+
 /** The RSO Kitty windows of a K ≥ 2 month whose "Negative cut basis" is
  *  "Carry to next cycle, cut on last" (kitty_negative_basis
  *  'carry_next_period', owner 16-Oct-2026, the second table of the owner's
@@ -5377,6 +5379,7 @@ const kittyCarryWindows = (windows, slabs, { down = 0, up = 0, cutPct = 0, today
     const asOf = typeof today === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(today) ? today : null;
     let carry = 0;   // never from last month
     let gross = 0, net = 0, pay = 0, cut = 0, started = true;
+    let awaitingCarry = false;
     const periods = windows.map((w, i) => {
         const wGross = Number(w.gross) || 0, wNet = Number(w.net) || 0;
         const ach = w.target > 0 ? (wGross / w.target) * 100 : 0;   // New Value ÷ Target, as pctOf
@@ -5390,6 +5393,11 @@ const kittyCarryWindows = (windows, slabs, { down = 0, up = 0, cutPct = 0, today
             return { no: w.no, from: w.from, to: w.to, days: w.days, target: w.target, actual: r2(wGross),
                 net_value: r2(wNet), achievement_pct: round1(ach), slab_rate: null, pay: 0, negative_cut: 0,
                 not_started: true, carry_in: 0, premature: r2(wGross - wNet), final_value: null, total: 0 };
+        }
+        if (w.not_trading) return { ...uncalculatedKittyPeriod(w, 'not_trading'), carry_in: null, premature: null, final_value: null };
+        if (w.sync_pending || awaitingCarry) {
+            awaitingCarry = true;   // later started cycles need this cycle's outgoing carry
+            return { ...uncalculatedKittyPeriod(w, 'sync_pending'), carry_in: null, premature: null, final_value: null };
         }
         const carryIn = carry;
         const final = wNet + carryIn;
@@ -5420,7 +5428,7 @@ const kittyCarryWindows = (windows, slabs, { down = 0, up = 0, cutPct = 0, today
             ...(cutOnLast ? { cut_rate: cutRate } : {}),
             carry_in: r2(carryIn), premature: r2(wGross - wNet), final_value: finalValue, total: r2(wPay - wCut) };
     });
-    return { periods, gross, net, pay, cut, dropped: started ? carry : 0 };
+    return { periods, gross, net, pay, cut, dropped: started && !awaitingCarry && !periods.at(-1)?.not_trading ? carry : 0 };
 };
 
 /* Owner 22-Oct-2026 (the what-if, incentiveWhatIf.js): the engine's own
@@ -5513,36 +5521,71 @@ export const computeIncentive = async ({ month, user, today = istTodayYmd(), wha
        "incentive on net value at current slab". */
     const kittyBranch = kittyGross.byBranch;
 
-    /* RSO kitty periods (K ≥ 2 only — K = 1 stays on the legacy monthly path
-       with ZERO extra queries). Stale = stored windows missing/mismatched vs
-       the computed split (K just changed / first sync pending) → fall back to
-       the monthly path for now and flag it; the 10-min sync self-heals. */
+    /* A new cycle may open before its first report arrives. Its missing rows
+       do not invalidate matching periods already earned on their own slabs. */
     const kPeriods = Math.max(1, Math.trunc(Number(cfg.settings?.kitty_periods_count) || 1));
     /* "Carry to next cycle, cut on last" (owner 16-Oct-2026): a negative Kitty
        cycle is carried to the next one, and only the last cycle's negative is
        cut at the Deduct %. Every other basis reads as it always did. */
     const kittyCarry = cfg.settings?.kitty_negative_basis === 'carry_next_period';
-    let periodWindows = null, periodData = new Map(), periodsStale = false, unstartedNos = new Set();
+    let periodWindows = null, periodData = new Map(), storedPeriods = new Map(), periodsStale = false;
+    const unstartedNos = new Set(), certifiedEmpty = new Map(), openings = new Map();
+    const asOf = typeof today === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(today) ? today : null;
+    const kittyBranchIds = (s, w) => {
+        const worked = spread.get(s.rso_key)?.filter(b => b.from <= w.end && b.to >= w.start);
+        if (worked?.length) return worked.map(b => b.branch_id);
+        const assigned = s.branch_id ?? primary.get(s.rso_key)?.branch_id ?? maps.empByKey.get(s.rso_key)?.branch_id;
+        return assigned == null ? [] : [Number(assigned)];
+    };
     if (kPeriods > 1) {
-        const [storedWin, byRso] = await Promise.all([
-            src.read('kitty_period_windows', () => kittyStoredWindows({ month }), { optional: true, empty: new Map() }),
-            src.read('kitty_periods', () => kittyPeriodsByRso({ month }), { optional: true, empty: new Map() }),
-        ]);
-        src.assertAllRead();   // a failed period read must not fall back to the monthly path or pay 0
         periodWindows = kittyPeriodWindows(normMonth(month), kPeriods);
-        periodData = byRso;
-        /* A window that has not started by today (IST) is never synced
-           (syncPeriods skips it), so it has no rows yet and that is not stale:
-           without this, every K ≥ 2 month read as "syncing" until its last
-           window began. A row already stored for it must still match, and a
-           month with nothing stored at all is still the first sync pending. */
-        const asOf = typeof today === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(today) ? today : null;
-        periodsStale = storedWin.size === 0 || storedWin.size > periodWindows.length
-            || !periodWindows.every((w) => {
-                const s = storedWin.get(w.no);
-                if (!s && asOf && w.start > asOf) { unstartedNos.add(w.no); return true; }
-                return s && s.rows > 0 && s.start === w.start && s.end === w.end;
+        // Period publication replaces rows. Read the shape, figures and empty
+        // proofs from one snapshot so two publications cannot produce a zero.
+        await withReportingSnapshot(async client => {
+            const presence = await client.query(`SELECT to_regclass('kitty.period_performance') IS NOT NULL AS has_kitty_periods`);
+            if (presence.rows[0]?.has_kitty_periods) {
+                storedPeriods = await src.read('kitty_period_windows', () => kittyStoredWindows(client, month));
+                src.assertAllRead();
+                periodData = await src.read('kitty_periods', () => kittyPeriodsByRso(client, month));
+                src.assertAllRead();
+            }
+            periodsStale = [...storedPeriods].some(([no, stored]) => {
+                const w = periodWindows[no - 1];
+                return !w || stored.rows <= 0 || stored.start !== w.start || stored.end !== w.end;
             });
+            if (periodsStale) return;
+            const branchesToCheck = new Set();
+            for (const s of salaries) {
+                for (const w of periodWindows) {
+                    if (asOf && w.start > asOf) {
+                        if (!storedPeriods.has(w.no)) unstartedNos.add(w.no);
+                        continue;
+                    }
+                    const ids = kittyBranchIds(s, w);
+                    if (ids.length <= 1 && storedPeriods.has(w.no) && periodData.get(s.rso_key)?.has(w.no)) continue;
+                    for (const id of ids) if (!storedPeriods.get(w.no)?.branches.has(id)) branchesToCheck.add(id);
+                }
+            }
+            if (branchesToCheck.size) {
+                const ids = [...branchesToCheck];
+                const roster = await client.query(`SELECT id, active_since::text AS active_since
+                    FROM core.v_active_branches WHERE is_active = TRUE AND sells = TRUE AND id = ANY($1::int[])`, [ids]);
+                for (const b of roster.rows) openings.set(Number(b.id), b.active_since);
+                const evidence = await src.read('kitty_period_windows', () => loadReportCertifiedCoverage(client, {
+                    pipeline: 'kitty', branchIds: ids, from: periodWindows[0].start,
+                    to: periodWindows.at(-1).end, today: asOf || istTodayYmd(),
+                }));
+                src.assertAllRead();
+                for (const proof of evidence.windows) {
+                    if (proof.windowKind !== 'period' || proof.expectedRowCount !== 0) continue;
+                    if (!certifiedEmpty.has(proof.periodNo)) certifiedEmpty.set(proof.periodNo, new Set());
+                    certifiedEmpty.get(proof.periodNo).add(proof.branchId);
+                }
+            }
+            // Keep the historical monthly estimate when no split was ever
+            // stored. Once any period is known it remains visible after close.
+            if (!storedPeriods.size && !certifiedEmpty.size && (!asOf || asOf > periodWindows.at(-1).end)) periodsStale = true;
+        });
     }
 
     const stMap = new Map();
@@ -5639,6 +5682,7 @@ export const computeIncentive = async ({ month, user, today = istTodayYmd(), wha
                     windows: periodWindows.map((w, i) => {
                         const d = perRso?.get(w.no) || { gross: 0, net: 0 };
                         return { no: w.no, from: w.start, to: w.end, days: w.days, gross: d.gross, net: d.net,
+                            ...(heads.kitty?.periods?.[i]?.not_trading ? { not_trading: true } : {}),
                             target: i === periodWindows.length - 1 ? r2(target - baseTarget * (kPeriods - 1)) : baseTarget };
                     }) };
             } else kitty = { ...common, mode: 'monthly', gross: Number(kittyGross.byRso.get(rk) || 0), net: Number(kittyNet.get(rk) || 0) };
@@ -5759,6 +5803,21 @@ export const computeIncentive = async ({ month, user, today = istTodayYmd(), wha
         if (otherSpecial > 0) { total += otherSpecial; heads.special_other = { special_pay: r2(otherSpecial), total: r2(otherSpecial) }; }
 
         if (slabsSorted.kitty?.length) {
+            const perRso = periodData.get(rk);
+            const periodState = (w) => {
+                const stored = storedPeriods.get(w.no);
+                const credited = stored && perRso?.get(w.no);
+                const incomplete = credited && (credited.gross == null || credited.net == null);
+                if (asOf && w.start > asOf) return incomplete ? 'not_started' : null;
+                if (incomplete) return 'sync_pending';
+                const ids = kittyBranchIds(s, w);
+                if (credited && ids.length <= 1) return null;
+                const through = asOf && asOf < w.end ? asOf : w.end;
+                const eligible = ids.filter(id => !openings.has(id) || (openings.get(id) && openings.get(id) <= through));
+                if (ids.length && !eligible.length) return credited ? null : 'not_trading';
+                if (!eligible.length || eligible.some(id => !stored?.branches.has(id) && !certifiedEmpty.get(w.no)?.has(id))) return 'sync_pending';
+                return null;
+            };
             if (kPeriods > 1 && !periodsStale && kittyCarry) {
                 /* ── K ≥ 2 on "Carry to next cycle, cut on last" (owner
                    16-Oct-2026). The same windows, targets and month-level gates
@@ -5780,11 +5839,11 @@ export const computeIncentive = async ({ month, user, today = istTodayYmd(), wha
                 const { down, up, gateNotes } = gateShift('kitty', (g) => g.gate_metric === 'collection'
                     ? (Number(tgt.collection) > 0 ? pctOf(Number(collAct.get(rk) || 0), Number(tgt.collection)) : null)
                     : storeMetric(gateBranches, g.gate_metric, 'kitty'));
-                const perRso = periodData.get(rk);
                 const baseTarget = r2(target / kPeriods);
                 const carried = kittyCarryWindows(periodWindows.map((w, i) => {
                     const d = perRso?.get(w.no) || { gross: 0, net: 0 };
-                    return { no: w.no, from: w.start, to: w.end, days: w.days, gross: d.gross, net: d.net,
+                    const state = periodState(w);
+                    return { no: w.no, from: w.start, to: w.end, days: w.days, gross: d.gross, net: d.net, ...(state ? { [state]: true } : {}),
                         target: i === periodWindows.length - 1 ? r2(target - baseTarget * (kPeriods - 1)) : baseTarget };
                 }), slabsSorted.kitty, { down, up, cutPct: Number(cfg.settings?.kitty_negative_deduct_pct || 0), today });
                 total += carried.pay - carried.cut;
@@ -5804,7 +5863,6 @@ export const computeIncentive = async ({ month, user, today = istTodayYmd(), wha
                 const { down, up, gateNotes } = gateShift('kitty', (g) => g.gate_metric === 'collection'
                     ? (Number(tgt.collection) > 0 ? pctOf(Number(collAct.get(rk) || 0), Number(tgt.collection)) : null)
                     : storeMetric(gateBranches, g.gate_metric, 'kitty'));
-                const perRso = periodData.get(rk);
                 const baseTarget = r2(target / kPeriods);
                 /* Negative-window cut basis (owner 2026-07-31, per month on Set RSO
                    Incentive). 'fixed_pct' = legacy flat %; 'prev_period_slab' = cut
@@ -5818,6 +5876,7 @@ export const computeIncentive = async ({ month, user, today = istTodayYmd(), wha
                 const fallbackCutPct = Number(cfg.settings?.kitty_negative_deduct_pct || 0);
                 const cutOnPrevSlab = cfg.settings?.kitty_negative_basis === 'prev_period_slab';
                 let lastPaid = null;   // { no, rate } — windows run in order, so one carry is enough
+                let previousSlabUnknown = false;
                 let sumGross = 0, sumNet = 0, sumPay = 0, sumCut = 0;
                 const periods = periodWindows.map((w, i) => {
                     const pTarget = i === periodWindows.length - 1 ? r2(target - baseTarget * (kPeriods - 1)) : baseTarget;
@@ -5828,6 +5887,11 @@ export const computeIncentive = async ({ month, user, today = istTodayYmd(), wha
                             achievement_pct: 0, slab_rate: null, pay: 0, negative_cut: 0, not_started: true, total: 0 };
                     }
                     const d = perRso?.get(w.no) || { gross: 0, net: 0 };
+                    const state = periodState(w) || (cutOnPrevSlab && previousSlabUnknown && d.net < 0 ? 'sync_pending' : null);
+                    if (state) {
+                        if (state === 'sync_pending') previousSlabUnknown = true;
+                        return uncalculatedKittyPeriod({ no: w.no, from: w.start, to: w.end, days: w.days, target: pTarget }, state);
+                    }
                     const pAch = pctOf(d.gross, pTarget);
                     let pPay = 0, pCut = 0, pRate = null, cutRate = null, cutFrom = null;
                     if (d.net < 0) {
@@ -5840,7 +5904,10 @@ export const computeIncentive = async ({ month, user, today = istTodayYmd(), wha
                         const slab = slabsSorted.kitty[Math.min(slabsSorted.kitty.length - 1, Math.max(0, idx - down + up))] || slabsSorted.kitty[0];
                         pRate = Math.max(0, Number(slab?.rate || 0));   // floored — a slab can never pay negative
                         pPay = d.net * pRate / 100;
-                        if (pPay > 0) lastPaid = { no: w.no, rate: pRate };   // ₹0 window carries no slab forward
+                        if (pPay > 0) {
+                            lastPaid = { no: w.no, rate: pRate };   // ₹0 window carries no slab forward
+                            previousSlabUnknown = false;
+                        }
                     }
                     sumGross += d.gross; sumNet += d.net; sumPay += pPay; sumCut += pCut;
                     return { no: w.no, from: w.start, to: w.end, days: w.days, target: pTarget, actual: r2(d.gross),
@@ -5886,6 +5953,17 @@ export const computeIncentive = async ({ month, user, today = istTodayYmd(), wha
             heads.kitty = { target, ...blankTarget('kitty'), actual: r2(gross), net_value: r2(net), achievement_pct: round1(ach), slab_down: down, ...(up ? { slab_up: up } : {}), gates: gateNotes, pay: r2(kittyPay), negative_cut: r2(negCut), total: r2(kittyPay - negCut),
                 ...(kittyCarry ? { negative_basis: 'carry_next_period' } : {}) };
             if (kPeriods > 1 && periodsStale) heads.kitty.periods_stale = true;   // period data resyncing → monthly fallback shown
+            }
+            const kitty = heads.kitty;
+            if (kitty.periods?.some(w => w.sync_pending)) {
+                kitty.periods_pending = true;
+                delete kitty.reconcile;   // a partial sum cannot reconcile to a monthly total yet
+            }
+            if (kitty.periods?.some(w => w.not_trading) && kitty.periods.every(w => w.not_trading || w.not_started)) {
+                kitty.not_trading = true;
+            }
+            if ((kitty.periods_pending || kitty.not_trading) && !kitty.periods.some(w => !w.sync_pending && !w.not_started && !w.not_trading)) {
+                Object.assign(kitty, { actual: null, net_value: null, achievement_pct: null, pay: null, negative_cut: null, total: null });
             }
         }
 
@@ -6040,6 +6118,10 @@ export const finalizeIncentive = async ({ month, user, reason = null, sourceRef 
     /* computeIncentive reads the plan again. Should a save have emptied it in
        between, what was computed is not the month's own plan either. */
     if (computed.plan_source) throw planNotSaved(computed.plan_source);
+    if (computed.rows.some(row => row.heads?.kitty?.periods_pending || row.heads?.kitty?.periods_stale)) {
+        throw httpError(409, 'Kitty period data is still syncing. Finalize after all started Kitty periods are available.',
+            { code: 'KITTY_PERIODS_INCOMPLETE' });
+    }
     refuseIfScoringUnavailable(computed);
     const cols = 8;
     const ph = [], vals = [];

@@ -1028,6 +1028,13 @@ export const payoutShareText = (head, label, format, codes = '') => {
 export const KITTY_CARRY_BASIS = 'carry_next_period';
 export const payoutKittyCarries = (head) => head?.negative_basis === KITTY_CARRY_BASIS;
 
+/** A pending cycle has dates and a target, but contributes no figures yet. */
+export const payoutKittyPendingNote = (head) => {
+    if (!head?.periods_pending) return '';
+    const names = (head.periods || []).filter((period) => period.sync_pending).map((period) => `P${period.no}`);
+    return `${names.join(', ') || 'Kitty cycle'} sync pending. Totals include only synced Kitty cycles.`;
+};
+
 /* A figure of a carry line written the way the owner's sheet writes it, the
    minus before the ₹ ("−₹2,000"). The sign goes with the figure as shown:
    −0, and a negative under half a rupee (−0.40), read ₹0, never "−₹0";
@@ -1299,6 +1306,9 @@ export const payoutBillRule = (rows) => (rows || []).find((row) => row?.heads?.k
  *  payout that uses neither, so an older month's file gains no line. */
 export const payoutHeadNotes = (rows, headDefs) => {
     const notes = [];
+    if (rows?.some((row) => row.heads?.kitty?.periods_pending)) {
+        notes.push(['Kitty cycle sync pending', 'Totals include only synced Kitty cycles. See Kitty cycle status for each RSO.']);
+    }
     const shareHeads = payoutShareHeads(rows, headDefs);
     if (shareHeads.length) {
         notes.push(['Showroom share', `${shareHeads.join(' and ')}: the slab is picked by showroom share `
@@ -1382,14 +1392,14 @@ export const payoutReportColumns = ({ rows = [], headDefs = [] } = {}) => {
         const number = Number(value);
         return value === null || value === undefined || value === '' || !Number.isFinite(number) ? '' : Math.round(number);
     };
-    const headRupees = (value) => rupees(value ?? 0);
     const pct = (value) => (value === null || value === undefined ? '' : value);
     const paramOf = (row, key) => (row.scoring?.params || []).find((param) => param.param_key === key);
     const columns = [
         { key: 'emp_code', label: 'Emp Code', text: true, type: 'text', format: (value) => value ?? '' },
         { key: 'name', label: 'Name', type: 'text', format: (value) => value ?? '' },
         { key: 'branch_code', label: 'Showroom', text: true, type: 'text', format: (value, row) => value || (payoutBranchId(row.branch_id) == null ? 'Unassigned' : '') },
-        ...headDefs.map((head) => ({ key: `heads.${head.key}.total`, label: `${head.label} (₹)`, type: 'money', format: headRupees })),
+        ...headDefs.map((head) => ({ key: `heads.${head.key}.total`, label: `${head.label} (₹)`, type: 'money',
+            format: (value, row) => rupees(head.key === 'kitty' && (row?.heads?.kitty?.periods_pending || row?.heads?.kitty?.not_trading) ? value : value ?? 0) })),
     ];
     if (hasScoring) columns.push({ key: 'base_incentive', label: 'Base Incentive (₹)', type: 'money', format: (value, row) => rupees(value ?? row.total) });
     columns.push({ key: 'total', label: 'Incentive Total (₹)', type: 'money', format: rupees });
@@ -1400,6 +1410,10 @@ export const payoutReportColumns = ({ rows = [], headDefs = [] } = {}) => {
             columns.push({ key: `score:${param.key}:score`, label: `${param.label} Score`, type: 'number', format: (_value, row) => paramOf(row, param.key)?.score ?? '' });
             columns.push({ key: `score:${param.key}:ach`, label: `${param.label} Ach %`, type: 'pct', format: (_value, row) => pct(paramOf(row, param.key)?.ach_pct) });
         }
+    }
+    if (rows.some((row) => row.heads?.kitty?.periods_pending || row.heads?.kitty?.not_trading)) {
+        columns.push({ key: 'heads.kitty', label: 'Kitty cycle status', type: 'text',
+            format: (kitty) => kitty?.not_trading ? 'Showroom not trading' : payoutKittyPendingNote(kitty) });
     }
     return { columns, hasScoring };
 };

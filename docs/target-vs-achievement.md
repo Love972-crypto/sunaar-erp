@@ -199,10 +199,14 @@ behaviour above, exactly). For K ≥ 2:
 - the month-level gates above (collection <75% only when the RSO has a
   collection target; showroom kitty <80%) are evaluated **once** and demote
   **every** window's slab together;
-- data = `kitty.period_performance` (same SP per window; synced by the kitty
-  cron — intraday keeps the current window fresh, midnight resyncs all; if
-  stored windows don't match the configured K yet, the engine falls back to
-  the monthly path with a `periods_stale` flag until the sync catches up);
+- the period figures come from `kitty.period_performance`. At midnight IST
+  on its first day, a cycle with no report yet shows **Sync pending**.
+  Earlier confirmed incentives stay visible and count toward the subtotal.
+  A pending cycle contributes no payout or deduction until the source reports
+  it. A confirmed zero is shown as ₹0.
+- a stored split with conflicting dates, or a closed month with no period
+  evidence at all, retains the monthly estimate (`periods_stale`).
+  Finalize waits for all started cycles needed for the payout.
 - **RSO only** — SM/FM/Other staff kitty stays monthly.
 
 **Kitty — negative-window cut basis (owner 2026-07-31, K ≥ 2 only):**

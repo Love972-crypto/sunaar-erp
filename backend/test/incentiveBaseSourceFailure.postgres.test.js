@@ -83,9 +83,9 @@ const DATA = {
 DATA['2001-07'] = {
     ...DATA['2001-06'],
     kitty_period_windows: [
-        { period_no: 1, s: '2001-07-01', e: '2001-07-10', n: 3 },
-        { period_no: 2, s: '2001-07-11', e: '2001-07-20', n: 3 },
-        { period_no: 3, s: '2001-07-21', e: '2001-07-31', n: 3 },
+        { period_no: 1, s: '2001-07-01', e: '2001-07-10', n: 3, branch_ids: [1, 2] },
+        { period_no: 2, s: '2001-07-11', e: '2001-07-20', n: 3, branch_ids: [1, 2] },
+        { period_no: 3, s: '2001-07-21', e: '2001-07-31', n: 3, branch_ids: [1, 2] },
     ],
     kitty_periods: [
         { rso_key: 'E:101', period_no: 1, gross: 20000, net: 18000 },
@@ -132,7 +132,7 @@ const SOURCES = {
 const RSO_SOURCES = ['rso_sales', 'category_split', 'primary_branch', 'store_sale', 'collection', 'kitty', 'kitty_net', 'kitty_period_windows', 'kitty_periods'];
 const STAFF_SOURCES = ['store_sale', 'kitty', 'kitty_net_branch'];
 /* Optional by design: a deployment may not have the table (42P01). */
-const OPTIONAL = ['collection', 'kitty', 'kitty_net', 'kitty_net_branch', 'kitty_period_windows', 'kitty_periods'];
+const OPTIONAL = ['collection', 'kitty', 'kitty_net', 'kitty_net_branch'];
 
 /* Non-source queries over schemas this fixture does not create (the scoring
    layer's optional sources, etc.) answer empty, like payoutScoringFailure. A
@@ -140,17 +140,23 @@ const OPTIONAL = ['collection', 'kitty', 'kitty_net', 'kitty_net_branch', 'kitty
    42P01. */
 const ABSENT_SCHEMA = /\b(sales|payments|collections|crm|customer_reference|google_reviews|analytics|inventory|orders|training|vendors|integrations|kitty)\./;
 const withSources = async (fn, modes = {}) => {
-    const query = pool.query;
-    const seen = { absent42P01: [] };
-    pool.query = async function sourceQuery(sql, ...rest) {
+    const query = pool.query, connect = pool.connect;
+    const seen = { absent42P01: [], periodStorageMissing: false };
+    const withFixtures = (read) => async (sql, ...rest) => {
         const text = String(sql?.text ?? sql);
+        if (/AS has_kitty_periods/.test(text)) {
+            if (modes.period_table !== 'absent') return { rows: [{ has_kitty_periods: true }] };
+            const result = await read(sql, ...rest);
+            seen.periodStorageMissing = result.rows[0].has_kitty_periods === false;
+            return result;
+        }
         const name = Object.keys(SOURCES).find((key) => SOURCES[key](text));
         if (name) {
             const mode = modes[name] ?? 'ok';
             if (mode === 'fail') throw Object.assign(new Error('Connection terminated unexpectedly'), { code: '57P01' });
             if (mode === 'js') throw new TypeError(`Cannot read properties of undefined (reading 'rows') [${name}]`);
             if (mode === 'absent') {
-                try { return await query.call(pool, sql, ...rest); } catch (error) {
+                try { return await read(sql, ...rest); } catch (error) {
                     if (error?.code === '42P01') seen.absent42P01.push(name);
                     throw error;
                 }
@@ -160,12 +166,19 @@ const withSources = async (fn, modes = {}) => {
             assert.ok(answer, `fixture has ${name} rows for ${month}`);
             return { rows: answer.map((row) => ({ ...row })), rowCount: answer.length };
         }
-        try { return await query.call(pool, sql, ...rest); } catch (error) {
+        try { return await read(sql, ...rest); } catch (error) {
             if (!['42P01', '3F000', '42883'].includes(error?.code) || !ABSENT_SCHEMA.test(text)) throw error;
             return { rows: [], rowCount: 0 };
         }
     };
-    try { return { result: await fn(), seen }; } finally { pool.query = query; }
+    pool.query = withFixtures(query.bind(pool));
+    pool.connect = function fixtureConnect(callback) {
+        if (callback) return connect.call(pool, callback); // pg.Pool.query uses the callback form
+        return connect.call(pool).then(client => ({
+            query: withFixtures(client.query.bind(client)), release: () => client.release(),
+        }));
+    };
+    try { return { result: await fn(), seen }; } finally { pool.query = query; pool.connect = connect; }
 };
 const run = async (fn, modes) => (await withSources(fn, modes)).result;
 
@@ -250,13 +263,14 @@ after(async () => {
    was implemented. BASE_BASELINE: every read succeeds (full rows and heads).
    BASE_ABSENT: each optional source's table genuinely missing (42P01) - row
    totals and head totals. The scorecard is the default one ensureScoring()
-   seeds, so these are the SCORED totals, exactly as the page showed them. */
+   seeds. Positive bases receive the 90% tier. The standing recovery rule keeps
+   a negative base in full, so E:103 keeps −200 and the June total is 6,955. */
 const BASE_BASELINE = {
     "2001-06": {
-        rso: { grandTotal: 6975, rows: [
+        rso: { grandTotal: 6955, rows: [
             {"rso_key": "E:101", "total": 4635, "base_incentive": 5150, "payout_pct": 90, "heads": {"diamond": {"target": 60000, "actual": 70000, "achievement_pct": 116.7, "slab_rate": 2, "slab_down": 1, "gates": ["store_total_sale < 80%"], "slab_pay": 1300, "tag_bonus_pay": 200, "special_sale": 5000, "special_pay": 100, "total": 1600}, "antique": {"target": 30000, "actual": 35000, "achievement_pct": 116.7, "slab_rate": 1500, "slab_down": 0, "gates": [], "slab_pay": 1500, "tag_bonus_pay": 0, "special_sale": 0, "special_pay": 0, "total": 1500}, "special_other": {"special_pay": 250, "total": 250}, "kitty": {"target": 50000, "actual": 55000, "net_value": 40000, "achievement_pct": 110, "slab_down": 0, "slab_up": 1, "gates": ["kitty_vs_store_kitty ≥ 100% ↑1"], "pay": 800, "negative_cut": 0, "total": 800}, "collection": {"target": 100000, "actual": 95000, "achievement_pct": 95, "pay": 1000, "total": 1000}}},
             {"rso_key": "E:102", "total": 2520, "base_incentive": 2800, "payout_pct": 90, "heads": {"diamond": {"target": 60000, "actual": 40000, "achievement_pct": 66.7, "slab_rate": 1, "slab_down": 0, "gates": [], "slab_pay": 400, "tag_bonus_pay": 100, "special_sale": 0, "special_pay": 0, "total": 500}, "antique": {"target": 30000, "actual": 10000, "achievement_pct": 33.3, "slab_rate": 500, "slab_down": 0, "gates": [], "slab_pay": 500, "tag_bonus_pay": 0, "special_sale": 0, "special_pay": 0, "total": 500}, "kitty": {"target": 60000, "actual": 65000, "net_value": 60000, "achievement_pct": 108.3, "slab_down": 0, "slab_up": 1, "gates": ["kitty_vs_store_kitty ≥ 100% ↑1"], "pay": 1200, "negative_cut": 0, "total": 1200}, "collection": {"target": 100000, "actual": 120000, "achievement_pct": 120, "pay": 600, "total": 600}}},
-            {"rso_key": "E:103", "total": -180, "base_incentive": -200, "payout_pct": 90, "heads": {"diamond": {"target": 45000, "actual": 10000, "achievement_pct": 22.2, "slab_rate": 1, "slab_down": 1, "gates": ["store_total_sale < 80%"], "slab_pay": 100, "tag_bonus_pay": 0, "special_sale": 0, "special_pay": 0, "total": 100}, "antique": {"target": 30000, "actual": 0, "achievement_pct": 0, "slab_rate": 500, "slab_down": 0, "gates": [], "slab_pay": 500, "tag_bonus_pay": 0, "special_sale": 0, "special_pay": 0, "total": 500}, "kitty": {"target": 20000, "actual": 2000, "net_value": -8000, "achievement_pct": 10, "slab_down": 0, "gates": [], "pay": 0, "negative_cut": 800, "total": -800}, "collection": {"target": 100000, "actual": 50000, "achievement_pct": 50, "pay": 0, "total": 0}}},
+            {"rso_key": "E:103", "total": -200, "base_incentive": -200, "payout_pct": 90, "heads": {"diamond": {"target": 45000, "actual": 10000, "achievement_pct": 22.2, "slab_rate": 1, "slab_down": 1, "gates": ["store_total_sale < 80%"], "slab_pay": 100, "tag_bonus_pay": 0, "special_sale": 0, "special_pay": 0, "total": 100}, "antique": {"target": 30000, "actual": 0, "achievement_pct": 0, "slab_rate": 500, "slab_down": 0, "gates": [], "slab_pay": 500, "tag_bonus_pay": 0, "special_sale": 0, "special_pay": 0, "total": 500}, "kitty": {"target": 20000, "actual": 2000, "net_value": -8000, "achievement_pct": 10, "slab_down": 0, "gates": [], "pay": 0, "negative_cut": 800, "total": -800}, "collection": {"target": 100000, "actual": 50000, "achievement_pct": 50, "pay": 0, "total": 0}}},
         ] },
         staff: { grandTotal: 6426, rows: [
             {"emp_code": "902", "total": 4635, "base_incentive": 5150, "payout_pct": 90, "heads": {"sale": {"achievement_pct": 130, "slab_rate": null, "slab_pay": 3000, "slab_down": 0, "gates": [], "total": 3000, "target": 100000, "actual": 130000}, "diamond": {"achievement_pct": 38.5, "slab_rate": 0.5, "slab_pay": 250, "slab_down": 0, "gates": [], "total": 250, "actual": 50000}, "antique": {"achievement_pct": 15.4, "slab_rate": null, "slab_pay": 700, "slab_down": 0, "gates": [], "total": 700, "actual": 20000}, "kitty": {"achievement_pct": 162.5, "slab_rate": 2, "slab_pay": 1200, "slab_down": 0, "gates": [], "total": 1200, "target": 40000, "actual": 65000, "net_value": 60000}}},
@@ -277,20 +291,17 @@ const BASE_BASELINE = {
 };
 const BASE_ABSENT = {
     "2001-06": {
-        collection: {"rso": {"grandTotal": 5535, "rows": [{"rso_key": "E:101", "total": 3735, "heads": {"diamond": 1600, "antique": 1500, "special_other": 250, "kitty": 800, "collection": 0}}, {"rso_key": "E:102", "total": 1980, "heads": {"diamond": 500, "antique": 500, "kitty": 1200, "collection": 0}}, {"rso_key": "E:103", "total": -180, "heads": {"diamond": 100, "antique": 500, "kitty": -800, "collection": 0}}]}},
-        kitty: {"rso": {"grandTotal": 6075, "rows": [{"rso_key": "E:101", "total": 4275, "heads": {"diamond": 1600, "antique": 1500, "special_other": 250, "kitty": 400, "collection": 1000}}, {"rso_key": "E:102", "total": 1980, "heads": {"diamond": 500, "antique": 500, "kitty": 600, "collection": 600}}, {"rso_key": "E:103", "total": -180, "heads": {"diamond": 100, "antique": 500, "kitty": -800, "collection": 0}}]}, "staff": {"grandTotal": 5598, "rows": [{"emp_code": "902", "total": 4095, "heads": {"sale": 3000, "diamond": 250, "antique": 700, "kitty": 600}}, {"emp_code": "901", "total": 1503, "heads": {"sale": 1000, "diamond": 150, "antique": 200, "kitty": 320}}]}},
+        collection: {"rso": {"grandTotal": 5515, "rows": [{"rso_key": "E:101", "total": 3735, "heads": {"diamond": 1600, "antique": 1500, "special_other": 250, "kitty": 800, "collection": 0}}, {"rso_key": "E:102", "total": 1980, "heads": {"diamond": 500, "antique": 500, "kitty": 1200, "collection": 0}}, {"rso_key": "E:103", "total": -200, "heads": {"diamond": 100, "antique": 500, "kitty": -800, "collection": 0}}]}},
+        kitty: {"rso": {"grandTotal": 6055, "rows": [{"rso_key": "E:101", "total": 4275, "heads": {"diamond": 1600, "antique": 1500, "special_other": 250, "kitty": 400, "collection": 1000}}, {"rso_key": "E:102", "total": 1980, "heads": {"diamond": 500, "antique": 500, "kitty": 600, "collection": 600}}, {"rso_key": "E:103", "total": -200, "heads": {"diamond": 100, "antique": 500, "kitty": -800, "collection": 0}}]}, "staff": {"grandTotal": 5598, "rows": [{"emp_code": "902", "total": 4095, "heads": {"sale": 3000, "diamond": 250, "antique": 700, "kitty": 600}}, {"emp_code": "901", "total": 1503, "heads": {"sale": 1000, "diamond": 150, "antique": 200, "kitty": 320}}]}},
         kitty_net: {"rso": {"grandTotal": 5895, "rows": [{"rso_key": "E:101", "total": 3915, "heads": {"diamond": 1600, "antique": 1500, "special_other": 250, "kitty": 0, "collection": 1000}}, {"rso_key": "E:102", "total": 1440, "heads": {"diamond": 500, "antique": 500, "kitty": 0, "collection": 600}}, {"rso_key": "E:103", "total": 540, "heads": {"diamond": 100, "antique": 500, "kitty": 0, "collection": 0}}]}},
         kitty_net_branch: {"staff": {"grandTotal": 4770, "rows": [{"emp_code": "902", "total": 3555, "heads": {"sale": 3000, "diamond": 250, "antique": 700, "kitty": 0}}, {"emp_code": "901", "total": 1215, "heads": {"sale": 1000, "diamond": 150, "antique": 200, "kitty": 0}}]}},
-        kitty_period_windows: {"rso": {"grandTotal": 6975, "rows": [{"rso_key": "E:101", "total": 4635, "heads": {"diamond": 1600, "antique": 1500, "special_other": 250, "kitty": 800, "collection": 1000}}, {"rso_key": "E:102", "total": 2520, "heads": {"diamond": 500, "antique": 500, "kitty": 1200, "collection": 600}}, {"rso_key": "E:103", "total": -180, "heads": {"diamond": 100, "antique": 500, "kitty": -800, "collection": 0}}]}},
-        kitty_periods: {"rso": {"grandTotal": 6975, "rows": [{"rso_key": "E:101", "total": 4635, "heads": {"diamond": 1600, "antique": 1500, "special_other": 250, "kitty": 800, "collection": 1000}}, {"rso_key": "E:102", "total": 2520, "heads": {"diamond": 500, "antique": 500, "kitty": 1200, "collection": 600}}, {"rso_key": "E:103", "total": -180, "heads": {"diamond": 100, "antique": 500, "kitty": -800, "collection": 0}}]}},
     },
     "2001-07": {
         collection: {"rso": {"grandTotal": 6192, "rows": [{"rso_key": "E:101", "total": 3717, "heads": {"diamond": 1600, "antique": 1500, "special_other": 250, "kitty": 780, "collection": 0}}, {"rso_key": "E:102", "total": 1935, "heads": {"diamond": 500, "antique": 500, "kitty": 1150, "collection": 0}}, {"rso_key": "E:103", "total": 540, "heads": {"diamond": 100, "antique": 500, "kitty": 0, "collection": 0}}]}},
         kitty: {"rso": {"grandTotal": 7632, "rows": [{"rso_key": "E:101", "total": 4617, "heads": {"diamond": 1600, "antique": 1500, "special_other": 250, "kitty": 780, "collection": 1000}}, {"rso_key": "E:102", "total": 2475, "heads": {"diamond": 500, "antique": 500, "kitty": 1150, "collection": 600}}, {"rso_key": "E:103", "total": 540, "heads": {"diamond": 100, "antique": 500, "kitty": 0, "collection": 0}}]}, "staff": {"grandTotal": 5598, "rows": [{"emp_code": "902", "total": 4095, "heads": {"sale": 3000, "diamond": 250, "antique": 700, "kitty": 600}}, {"emp_code": "901", "total": 1503, "heads": {"sale": 1000, "diamond": 150, "antique": 200, "kitty": 320}}]}},
         kitty_net: {"rso": {"grandTotal": 7677, "rows": [{"rso_key": "E:101", "total": 4617, "heads": {"diamond": 1600, "antique": 1500, "special_other": 250, "kitty": 780, "collection": 1000}}, {"rso_key": "E:102", "total": 2520, "heads": {"diamond": 500, "antique": 500, "kitty": 1200, "collection": 600}}, {"rso_key": "E:103", "total": 540, "heads": {"diamond": 100, "antique": 500, "kitty": 0, "collection": 0}}]}},
         kitty_net_branch: {"staff": {"grandTotal": 4770, "rows": [{"emp_code": "902", "total": 3555, "heads": {"sale": 3000, "diamond": 250, "antique": 700, "kitty": 0}}, {"emp_code": "901", "total": 1215, "heads": {"sale": 1000, "diamond": 150, "antique": 200, "kitty": 0}}]}},
-        kitty_period_windows: {"rso": {"grandTotal": 6975, "rows": [{"rso_key": "E:101", "total": 4635, "heads": {"diamond": 1600, "antique": 1500, "special_other": 250, "kitty": 800, "collection": 1000}}, {"rso_key": "E:102", "total": 2520, "heads": {"diamond": 500, "antique": 500, "kitty": 1200, "collection": 600}}, {"rso_key": "E:103", "total": -180, "heads": {"diamond": 100, "antique": 500, "kitty": -800, "collection": 0}}]}},
-        kitty_periods: {"rso": {"grandTotal": 5895, "rows": [{"rso_key": "E:101", "total": 3915, "heads": {"diamond": 1600, "antique": 1500, "special_other": 250, "kitty": 0, "collection": 1000}}, {"rso_key": "E:102", "total": 1440, "heads": {"diamond": 500, "antique": 500, "kitty": 0, "collection": 600}}, {"rso_key": "E:103", "total": 540, "heads": {"diamond": 100, "antique": 500, "kitty": 0, "collection": 0}}]}},
+        kitty_period_windows: {"rso": {"grandTotal": 6955, "rows": [{"rso_key": "E:101", "total": 4635, "heads": {"diamond": 1600, "antique": 1500, "special_other": 250, "kitty": 800, "collection": 1000}}, {"rso_key": "E:102", "total": 2520, "heads": {"diamond": 500, "antique": 500, "kitty": 1200, "collection": 600}}, {"rso_key": "E:103", "total": -200, "heads": {"diamond": 100, "antique": 500, "kitty": -800, "collection": 0}}]}},
     },
 };
 const SOURCE_LABEL = {
@@ -341,7 +352,7 @@ test('PG: a missing table (genuine 42P01) behind each optional base source gives
             const expected = BASE_ABSENT[month][name];
             if (expected.rso) {
                 const { result, seen } = await withSources(() => computeIncentive({ month, user: admin }), { [name]: 'absent' });
-                if (!(name.startsWith('kitty_period') && month === JUNE)) assert.ok(seen.absent42P01.includes(name), `${month}/${name}: PostgreSQL answered 42P01`);
+                assert.ok(seen.absent42P01.includes(name), `${month}/${name}: PostgreSQL answered 42P01`);
                 assert.deepEqual(headTotals(result, 'rso_key'), expected.rso, `${month}/${name}: RSO as before`);
             }
             if (expected.staff) {
@@ -350,6 +361,16 @@ test('PG: a missing table (genuine 42P01) behind each optional base source gives
                 assert.deepEqual(headTotals(result, 'emp_code'), expected.staff, `${month}/${name}: showroom as before`);
             }
         }
+    }
+});
+
+test('PG: an absent Kitty period table is detected once for both period reads on the same snapshot', { skip }, async () => {
+    const { result, seen } = await withSources(() => computeIncentive({ month: JULY, user: admin }), { period_table: 'absent' });
+    assert.equal(seen.periodStorageMissing, true, 'PostgreSQL identified the missing optional table');
+    const expected = BASE_ABSENT[JULY].kitty_period_windows.rso.rows;
+    for (const row of result.rows) {
+        assert.equal(row.heads.kitty.periods_stale, true);
+        assert.equal(row.heads.kitty.total, expected.find(r => r.rso_key === row.rso_key).heads.kitty);
     }
 });
 

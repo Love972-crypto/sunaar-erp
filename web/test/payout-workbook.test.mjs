@@ -997,6 +997,56 @@ test('review 22-Oct-2026: the Kitty warnings the page shows (period data syncing
     assert.equal(headersOf(sheetNamed(sheetsOf([nimra()]), 'Kitty')).includes('Note'), false);
 });
 
+test('a started Kitty cycle awaiting its first sync keeps its dates and target, with only synced cycles in the exported subtotal', () => {
+    const row = nimra();
+    delete row.what_if;
+    const head = row.heads.kitty;
+    const pending = { no: 3, from: '2026-11-21', to: '2026-11-30', days: 10, target: 41000, sync_pending: true };
+    head.periods = head.periods.slice(0, 2).map((period) => ({ ...period, from: period.from.replace('-10-', '-11-'), to: period.to.replace('-10-', '-11-') }));
+    head.periods.push(pending);
+    head.periods_pending = true;
+    assert.equal(payoutWindowLabel(pending.from, pending.to), '21–30 Nov');
+    assert.equal(payoutPeriodText(pending), 'target ₹41,000');
+    assert.equal(payoutPeriodText(pending, true), 'target not set');
+    const sheets = sheetsOf([row]);
+    const kitty = recordOf(sheetNamed(sheets, 'Kitty'), row.name);
+    assert.match(payoutWhatIfMissingText({ rows: [row] }), /pending Kitty cycles/);
+    assert.match(payoutPossibilityMissingText({ rows: [row] }), /pending Kitty cycles/);
+    assert.deepEqual(Object.fromEntries(Object.entries(kitty).filter(([key]) => key.startsWith('P3 '))),
+        { 'P3 Target (₹)': 41000, 'P3 Slab': 'Sync pending' });
+    assert.deepEqual([kitty['P1 Pays (₹)'], kitty['P2 Pays (₹)'], kitty['Kitty incentive (₹)']], [8415, 14620, 23035]);
+    const payout = recordOf(sheetNamed(sheets, 'Payout'), row.name);
+    assert.equal(payout['Kitty cycle status'], 'P3 sync pending. Totals include only synced Kitty cycles.');
+    assert.equal(kitty.Note, payout['Kitty cycle status']);
+    assert.equal(payout['Kitty (₹)'], 23035);
+    assert.match(payoutReportCsv({ rows: [row], headDefs: HEAD_DEFS_RSO, meta: META }).csv, /P3 sync pending/);
+
+    // On the first day of P1 the report may have no synced Kitty amount at all.
+    Object.assign(head, { total: null, periods: [{ ...pending, no: 1, from: '2026-11-01', to: '2026-11-10' }] });
+    const first = recordOf(sheetNamed(sheetsOf([row]), 'Payout'), row.name);
+    assert.equal(first['Kitty (₹)'], undefined);
+    const col = payoutReportColumns({ rows: [row], headDefs: HEAD_DEFS_RSO }).columns.find((item) => item.key === 'heads.kitty.total');
+    assert.equal(col.format(null, row), '');
+    assert.equal(col.format(0, row), 0);
+});
+
+test('a pre-opening Kitty cycle shows the showroom status and leaves all its figures blank', () => {
+    const row = nimra();
+    delete row.what_if;
+    const head = row.heads.kitty;
+    const period = { no: 1, from: '2026-11-01', to: '2026-11-10', target: 41000, not_trading: true, total: null };
+    Object.assign(head, { not_trading: true, actual: null, net_value: null, achievement_pct: null, total: null, periods: [period] });
+    assert.equal(payoutPeriodText(period), 'Showroom not trading');
+    const sheets = sheetsOf([row]);
+    const kitty = recordOf(sheetNamed(sheets, 'Kitty'), row.name);
+    assert.deepEqual(Object.fromEntries(Object.entries(kitty).filter(([key]) => key.startsWith('P1 '))), { 'P1 Slab': 'Showroom not trading' });
+    assert.equal(kitty['Kitty incentive (₹)'], undefined);
+    const payout = recordOf(sheetNamed(sheets, 'Payout'), row.name);
+    assert.equal(payout['Kitty (₹)'], undefined);
+    assert.equal(payout['Kitty cycle status'], 'Showroom not trading');
+    assert.match(payoutReportCsv({ rows: [row], headDefs: HEAD_DEFS_RSO, meta: META }).csv, /Showroom not trading/);
+});
+
 test('Kitty sheet, a carry month of 3 cycles: P1/P2/P3 groups, the Kitty incentive, the condition met on the whole head, the running cycle\'s next slab only', () => {
     const sheet = sheetNamed(sheetsOf([nimra()]), 'Kitty');
     const group = (P) => [`${P} Target (₹)`, `${P} New Value (₹)`, `${P} Ach %`, `${P} PreMature (₹)`, `${P} Old Cycle Premature (₹)`, `${P} Final Value (₹)`,

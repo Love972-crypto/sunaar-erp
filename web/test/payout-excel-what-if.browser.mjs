@@ -648,6 +648,66 @@ try {
     session = ADMIN;
     rsoPayout = RSO_PAYOUT;
 
+    /* A page open before midnight receives the new cycle at its IST opening.
+       Keep the same row expanded while the source goes from pending to observed. */
+    for (const opening of [2, 3]) {
+        const startDay = opening === 2 ? '11' : '21';
+        const midnight = Date.parse(`2026-11-${startDay}T00:00:00+05:30`);
+        const cyclePayout = (state) => {
+            const periods = nimra.heads.kitty.periods.map((sample) => {
+                const bounds = { no: sample.no, target: sample.target, days: 10,
+                    from: sample.from.replace('-10-', '-11-'), to: `2026-11-${sample.no * 10}` };
+                if (sample.no > opening || (sample.no === opening && state === 'before')) return { ...bounds, not_started: true };
+                if (sample.no === opening && state === 'pending') return { ...bounds, sync_pending: true };
+                return { ...sample, ...bounds };
+            });
+            const reported = periods.filter(p => !p.sync_pending && !p.not_started);
+            const sum = (key) => reported.reduce((amount, p) => amount + p[key], 0);
+            const total = sum('total'), actual = sum('actual');
+            const kitty = { ...nimra.heads.kitty, periods, total, actual, net_value: sum('net_value'),
+                achievement_pct: round2(actual * 100 / nimra.heads.kitty.target), periods_pending: state === 'pending' };
+            return { month: '2026-11', finalized: false, grandTotal: total,
+                rows: [{ ...plain, rso_key: nimra.rso_key, emp_code: nimra.emp_code, name: nimra.name,
+                    branch_code: nimra.branch_code, base_incentive: total, total, heads: { kitty } }] };
+        };
+        for (const theme of ['light', 'dark', 'ai']) {
+            const probe = await openContext(ADMIN, { viewport: { width: 360, height: 800 }, timezoneId: 'UTC' });
+            await probe.context.addInitScript((value) => localStorage.setItem('sunaar-theme', value), theme);
+            const view = probe.page;
+            await view.clock.install({ time: new Date(midnight - 120_000) });
+            rsoPayout = cyclePayout('before');
+            await view.goto(`${base}/sales/incentive?month=2026-11`);
+            await rowHead(view, '771').click();
+            const card = headCard(panelOf(view, nimra.name), 'Kitty');
+            const periods = card.locator('.tva-mini__prow');
+            const current = periods.nth(opening - 1);
+            await current.getByText(/starts/i).waitFor();
+            const earlier = await periods.allTextContents();
+            rsoPayout = cyclePayout('pending');
+            await view.clock.fastForward(120_001);
+            await current.getByText('Sync pending', { exact: true }).waitFor();
+            assert.deepEqual((await periods.allTextContents()).slice(0, opening - 1), earlier.slice(0, opening - 1));
+            assert.doesNotMatch(await current.innerText(), /₹0\b/);
+            for (const width of [360, 390, 430, 768, 905, 1024, 1240, 1280, 1440]) {
+                await view.setViewportSize({ width, height: 800 });
+                assert.ok(await current.isVisible(), `P${opening} at ${width}px in ${theme}`);
+                assert.equal(await view.locator('[data-theme]').first().getAttribute('data-theme'), theme);
+                assert.ok(await view.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
+                    `P${opening} caused horizontal overflow at ${width}px in ${theme}`);
+                if (opening === 3 && theme === 'light' && (width === 360 || width === 1240)) {
+                    await cropShot(view, card, path.join(output, `payout-kitty-p3-pending-${width}.png`));
+                }
+            }
+            rsoPayout = cyclePayout('ready');
+            await view.clock.fastForward(600_001);
+            await current.getByText('Sync pending', { exact: true }).waitFor({ state: 'detached' });
+            assert.match(await current.innerText(), new RegExp(inr(nimra.heads.kitty.periods[opening - 1].total)));
+            await probe.context.close();
+        }
+        report.checks.push({ opens: `2026-11-${startDay} IST`, period: opening, states: ['upcoming', 'pending', 'observed'] });
+    }
+    rsoPayout = RSO_PAYOUT;
+
     /* ── 6. Phone probe at 360 / 390 / 430 with the row open ─────────── */
     report.phoneLayout = [];
     await phoneSweep(browser, {

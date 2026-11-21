@@ -1,7 +1,7 @@
 import { compactRs, fullN, fullRs } from '../../utils/numberFormat.js';
 import { istTimestamp, REPORT_TIME_ZONE } from '../../utils/csv.js';
 import {
-    payoutBillList, payoutKittyCarries, payoutReportColumns, payoutShareText, payoutTargetText,
+    payoutBillList, payoutKittyCarries, payoutKittyPendingNote, payoutReportColumns, payoutShareText, payoutTargetText,
 } from './targetEditorModel.js';
 import { payoutRs, scorecardUnreadable } from './payoutRowFace.js';
 
@@ -169,7 +169,9 @@ export const payoutHeadSubText = (h, label, showrooms) => {
  *  target, achievement, net, and its slab or its cut. A carry month's window
  *  reads payoutCarryWindowText instead. A window not started yet names only
  *  its target and its first day. */
-export const payoutPeriodText = (p) => {
+export const payoutPeriodText = (p, targetBlank = false) => {
+    if (p.not_trading) return 'Showroom not trading';
+    if (p.sync_pending) return `target ${!targetBlank && known(p.target) ? rs(p.target) : 'not set'}`;
     if (p.not_started === true) return `target ${known(p.target) ? compactRs(p.target) : 'not set'} · ${startsText(p.from)}`;
     const netDiffers = known(p.net_value) && Number(p.net_value) !== Number(p.actual);
     let text = `target ${known(p.target) ? compactRs(p.target) : 'not set'} · achieved ${known(p.actual) ? compactRs(p.actual) : 'not reported'} (${p.achievement_pct ?? ''}%)`;
@@ -856,6 +858,7 @@ export const payoutWhatIfMissingText = ({ rows = [], finalized = false, canViewL
     if (rows.some(scorecardUnreadable)) {
         return 'The scorecard could not be read, so nothing is worked out for this month. Refresh to try again.';
     }
+    if (rows.some((row) => row.heads?.kitty?.periods_pending)) return 'Estimates are waiting for the pending Kitty cycles to sync.';
     return 'Not worked out for this payout. Refresh to try again.';
 };
 
@@ -870,6 +873,7 @@ export const payoutPossibilityMissingText = ({ rows = [], finalized = false, can
             : 'Possibility columns are worked out on live figures only, and this month is finalized.';
     }
     if (rows.some(scorecardUnreadable)) return 'The scorecard could not be read, so no possibility is worked out. Refresh to try again.';
+    if (rows.some((row) => row.heads?.kitty?.periods_pending)) return 'Possibility columns are waiting for the pending Kitty cycles to sync.';
     return 'Possibility columns are not worked out for this payout. Refresh to try again.';
 };
 /* A head sheet where some people have a what-if and some do not (the
@@ -913,6 +917,8 @@ const addingUp = (parts, total) => {
    still syncing (the monthly figure is shown), and the cycles' net not the
    month's net. */
 const kittyNote = (head) => [
+    head?.not_trading ? 'Showroom not trading' : '',
+    payoutKittyPendingNote(head),
     head?.periods_stale ? 'Period data syncing: monthly figure for now' : '',
     head?.reconcile ? `Period net ${rs(head.reconcile.periods_net)} ≠ month net ${rs(head.reconcile.month_net)}: check before finalizing` : '',
 ].filter(Boolean).join(' · ') || null;
@@ -1011,6 +1017,8 @@ const slabNowColumns = (entries, slabOf, header = 'Slab now') => (entries.some((
    "Cut 10%" for a cut (Previous slab: "Cut 2.5% (P1 slab)"). */
 const cycleSlabText = (head, period) => {
     if (!period) return null;
+    if (period.not_trading) return 'Showroom not trading';
+    if (period.sync_pending) return 'Sync pending';
     if (period.not_started === true) return firstUpper(startsText(period.from));
     const periods = list(head?.periods);
     const at = periods.indexOf(period);
@@ -1298,30 +1306,34 @@ const kittySheet = (def, holders, ctx) => {
         const carries = cycleRows.some((row) => payoutKittyCarries(head(row)));
         const nets = cycleRows.some((row) => !payoutKittyCarries(head(row)));
         const premature = cycleRows.some((row) => list(head(row).periods).some((period) => known(period.premature)));
+        const hasFigures = (item) => item && !item.not_started && !item.sync_pending && !item.not_trading;
         /* Each cycle's Pays add up to the Kitty incentive (a cycle not
            started pays nothing yet), to the rupee or to the paisa. */
         const pays = (row) => {
             const periods = list(head(row).periods);
-            const cells = addingUp(periods.map((item) => (item.not_started === true ? null : item.total)), head(row).total);
+            const cells = addingUp(periods.map((item) => hasFigures(item) ? item.total : null), head(row).total);
             return new Map(periods.map((item, index) => [Number(item.no), cells[index]]));
         };
         for (const no of nos) {
             const P = `P${no}`;
             const period = (row) => list(head(row).periods).find((item) => Number(item.no) === no) || null;
-            /* A cycle not started yet: its target, nothing else is worked out. */
-            const started = (row) => { const item = period(row); return item && item.not_started !== true ? item : null; };
+            const reported = (row) => { const item = period(row); return hasFigures(item) ? item : null; };
             const carry = (row) => payoutKittyCarries(head(row));
-            columns.push(column(`${P} Target (₹)`, 'money', (row) => whole(period(row)?.target), W_MONEY),
-                column(`${P} New Value (₹)`, 'money', (row) => whole(started(row)?.actual), W_MONEY),
-                column(`${P} Ach %`, 'pct', (row) => num(started(row)?.achievement_pct), W_PCT));
-            if (premature) columns.push(column(`${P} PreMature (₹)`, 'money', (row) => whole(started(row)?.premature), W_MONEY));
+            const target = (row) => {
+                const item = period(row);
+                return item?.not_trading || (head(row).target_blank && item?.sync_pending) ? null : whole(item?.target);
+            };
+            columns.push(column(`${P} Target (₹)`, 'money', target, W_MONEY),
+                column(`${P} New Value (₹)`, 'money', (row) => whole(reported(row)?.actual), W_MONEY),
+                column(`${P} Ach %`, 'pct', (row) => num(reported(row)?.achievement_pct), W_PCT));
+            if (premature) columns.push(column(`${P} PreMature (₹)`, 'money', (row) => whole(reported(row)?.premature), W_MONEY));
             if (carries) {
-                columns.push(column(`${P} Old Cycle Premature (₹)`, 'money', (row) => (carry(row) ? whole(started(row)?.carry_in) : null), W_MONEY),
-                    column(`${P} Final Value (₹)`, 'money', (row) => (carry(row) ? whole(started(row)?.final_value) : null), W_MONEY));
+                columns.push(column(`${P} Old Cycle Premature (₹)`, 'money', (row) => (carry(row) ? whole(reported(row)?.carry_in) : null), W_MONEY),
+                    column(`${P} Final Value (₹)`, 'money', (row) => (carry(row) ? whole(reported(row)?.final_value) : null), W_MONEY));
             }
-            if (nets) columns.push(column(`${P} Net (₹)`, 'money', (row) => (carry(row) ? null : whole(started(row)?.net_value)), W_MONEY));
+            if (nets) columns.push(column(`${P} Net (₹)`, 'money', (row) => (carry(row) ? null : whole(reported(row)?.net_value)), W_MONEY));
             columns.push(column(`${P} Slab`, 'text', (row) => cycleSlabText(head(row), period(row)), W_SLAB),
-                column(`${P} Pays (₹)`, 'money', (row) => (started(row) ? pays(row).get(no) ?? null : null), W_MONEY));
+                column(`${P} Pays (₹)`, 'money', (row) => pays(row).get(no) ?? null, W_MONEY));
         }
     }
     columns.push(column(`${def.label} incentive (₹)`, 'money', (row) => payoutRupees(head(row).total), W_MONEY),

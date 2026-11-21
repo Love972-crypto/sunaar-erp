@@ -1,5 +1,5 @@
 import { Section, PageHeader, Surface } from "../../anvatrix/Chrome.jsx";
-import { Pager, RecordList, Stat } from "../../anvatrix/Data.jsx";
+import { Banner, Pager, RecordList, Stat } from "../../anvatrix/Data.jsx";
 import { SearchField } from "../../anvatrix/Fields.jsx";
 import { useMedia } from '../../anvatrix/theme.js';
 import { phoneLabel } from '../../components/shared/PhoneLabel.jsx';
@@ -25,7 +25,7 @@ import { downloadCsv } from '../../utils/csv.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import {
   TargetLoadFailure, TargetLoadingState, istDateTime, istTime, notRsoRoleLabel, payoutBillList, payoutBillRule, payoutBillSummary, payoutBreakdownGap,
-  payoutCarryAmount, payoutCarryWindowText, payoutHeadNotes, payoutKittyCarries, payoutPartRs, payoutPlanNote, payoutReportCsv, payoutShareHeads,
+  payoutCarryAmount, payoutCarryWindowText, payoutHeadNotes, payoutKittyCarries, payoutKittyPendingNote, payoutPartRs, payoutPlanNote, payoutReportCsv, payoutShareHeads,
   payoutShowroomRows, payoutUndoFinalizeText, reasonRefusal, TARGET_REASON_MAX } from
 './targetEditorModel.js';
 import { TargetMonthFilter } from './TargetMonthFilter.jsx';
@@ -224,7 +224,8 @@ const HeadLine = ({ label, h, showrooms, headKey, rowOpen, whatIfView }) => {
                     {h.slab_down ? <span className="ax-list-meta tva-mini__slab">−{h.slab_down} slab</span> : null}
                     {h.slab_up ? <span className="ax-list-meta tva-mini__slab">+{h.slab_up} slab</span> : null}
                 </span>
-                <span className="tva-mini__amount ax-list-meta">{paidByCycle ? payoutCarryAmount({ total: h.total }, rs) : rs(h.total)}</span>
+                <span className="tva-mini__amount ax-list-meta">{h.not_trading ? 'Showroom not trading' : h.periods_pending && !known(h.total) ? 'Sync pending' :
+                  paidByCycle ? payoutCarryAmount({ total: h.total }, rs) : rs(h.total)}</span>
             </div>
             {/* A share head reads in full rupees, not the compact ₹ L / ₹ Cr of the
                 other lines: the share decides the slab, so the two figures behind
@@ -245,7 +246,7 @@ const HeadLine = ({ label, h, showrooms, headKey, rowOpen, whatIfView }) => {
             {h.periods?.length > 0 &&
       <div className="tva-mini__periods">
                     {h.periods.map((p, i) => {
-          if (carry) {
+          if (carry && !p.sync_pending && !p.not_trading) {
             return (
               <div className="tva-mini__prow tva-mini__prow--carry" key={p.no}>
                                     <span className="tva-mini__pwin">P{p.no} · {payoutWindowLabel(p.from, p.to)}</span>
@@ -257,13 +258,14 @@ const HeadLine = ({ label, h, showrooms, headKey, rowOpen, whatIfView }) => {
           return (
             <div className="tva-mini__prow" key={p.no}>
                                 <span className="tva-mini__pwin">P{p.no} · {payoutWindowLabel(p.from, p.to)}</span>
-                                <span className="tva-mini__pmid">{payoutPeriodText(p)}</span>
-                                <span className="ax-list-meta">{p.not_started === true ? '—' : rs(p.total)}</span>
+                                <span className="tva-mini__pmid">{payoutPeriodText(p, h.target_blank)}</span>
+                                <span className="ax-list-meta">{p.not_trading ? null : p.sync_pending ? 'Sync pending' : p.not_started === true ? '—' : rs(p.total)}</span>
                             </div>);
 
         })}
                 </div>
       }
+            {h.periods_pending && <div className="tva-mini__note">{payoutKittyPendingNote(h)}</div>}
             {h.periods_stale && <div className="tva-mini__note">{PAYOUT_STALE_NOTE}</div>}
             {h.reconcile && <div className="tva-mini__note tva-mini__note--warn">{payoutReconcileNote(h.reconcile)}</div>}
             <HeadWhatIf label={label} view={whatIfView} />
@@ -813,9 +815,25 @@ export default function RsoIncentivePayout() {
     { refetchInterval: (query) => query.state.data?.finalized && !live ? false : 10 * 60 * 1000 }
   );
   const data = payoutQ.data;
+  const kittyPending = data?.rows?.some((row) => row.heads?.kitty?.periods_pending);
+  const kittyStale = data?.rows?.some((row) => row.heads?.kitty?.periods_stale);
+  const kittyIncomplete = Boolean(kittyPending || kittyStale);
   const loading = payoutQ.loading;
   const error = payoutQ.error;
   const load = payoutQ.refetch;
+  // A live row left open overnight should change at the cycle's IST opening,
+  // even when the normal ten-minute poll falls on either side of midnight.
+  useEffect(() => {
+    if (!isRso || (data?.finalized && !live)) return;
+    const head = data?.rows?.find((row) => row.heads?.kitty?.periods?.length)?.heads.kitty;
+    const next = head?.periods.find((period) => period.not_started);
+    if (!next) return;
+    const opensAt = Date.parse(`${next.from}T00:00:00+05:30`);
+    const delay = opensAt - Date.now();
+    if (!Number.isFinite(delay) || opensAt <= payoutQ.updatedAt || delay > 2_147_483_647) return;
+    const timer = setTimeout(() => load(), Math.max(0, delay));
+    return () => clearTimeout(timer);
+  }, [data, isRso, live, load, payoutQ.updatedAt]);
   const loadMessage = error ?
   getApiErrorMessage(queryClient.getQueryState(payoutKey)?.error, 'The incentive payout could not be computed.') :
   '';
@@ -833,7 +851,7 @@ export default function RsoIncentivePayout() {
   /* Runs from the ConfirmDialog. The ref blocks a second activation that
      lands before React re-renders the dialog as busy. */
   const finalize = async () => {
-    if (finalizePending.current || !isAdmin) return;
+    if (finalizePending.current || !isAdmin || kittyIncomplete) return;
     finalizePending.current = true;
     setFinalizing(true);setFinalizeFailure('');
     const label = tabDef.label;
@@ -1110,7 +1128,7 @@ export default function RsoIncentivePayout() {
           ref={finalizeRef}><Button label={
 
 
-          data?.finalized ? 'Re-finalize' : 'Finalize & Save'} variant="primary" size="sm" onClick={() => {if (!finalizePending.current) {setFinalizeFailure('');setConfirmFinalize(true);}}} disabled={!data || Boolean(error) || Boolean(data?.scoring_unavailable) || finalizing} /></span>
+          data?.finalized ? 'Re-finalize' : 'Finalize & Save'} variant="primary" size="sm" onClick={() => {if (!finalizePending.current) {setFinalizeFailure('');setConfirmFinalize(true);}}} disabled={!data || Boolean(error) || Boolean(data?.scoring_unavailable) || kittyIncomplete || finalizing} /></span>
 
         }
                 {/* Secondary actions: inline from 768px, behind one button on a phone. */}
@@ -1162,6 +1180,10 @@ export default function RsoIncentivePayout() {
         on the page changes; a Finalize the server refuses for this reason
         puts the server's own words in the alert above. */}
             {isRso && !loading && !error && <PlanNotSavedNote planSource={data?.plan_source} />}
+            {!loading && !error && kittyIncomplete &&
+              <Banner tone="warning" title="Kitty cycle sync pending"
+                body={(kittyPending ? 'Totals include only synced Kitty cycles.' : 'Kitty shows a monthly estimate while the cycle dates are checked.')
+                  + (isAdmin ? (data?.finalized && !live ? ' View live to check before finalizing again.' : ' You can finalize once the cycles have synced.') : '')} />}
             {/* Paid by role (owner 1-Oct-2026): a saved RSO target of someone who
         was not an RSO when the month ended is not counted here; the payout of
         the role they held pays them. Named, so nobody leaves this list
