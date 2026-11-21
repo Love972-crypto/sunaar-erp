@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 import { pool } from '../src/config/db.js';
 
 const spCalls = [];                 // { from, to, cutoff }
-const sp = { fail: new Set(), empty: new Set(), warnings: new Set(), failedMonthStarts: new Set(), failMonth: false };   // dd/mm/yyyy days that throw / answer nothing; month ranges throw
+const sp = { fail: new Set(), empty: new Set(), warnings: new Set(), failedRanges: new Set(), failMonth: false };
 const rowsFor = () => [
     { BO_CODE: 'CHK', RSO_NAME: 'AARZOO-153', 'BDN 20_NEWACC': 2, 'BDN 20_NEWVALUE': 40000, 'BDN 20_PREACC': 0, 'BDN 20_PREVALUE': 0 },
     { BO_CODE: 'DLK', RSO_NAME: 'MEERA-9', 'BDN 20_NEWACC': 1, 'BDN 20_NEWVALUE': 15000, 'BDN 20_PREACC': 1, 'BDN 20_PREVALUE': 5000 },
@@ -32,10 +32,11 @@ mock.module(new URL('../src/config/mssql.js', import.meta.url).href, { namedExpo
                 execute: async () => {
                     const call = { from: inputs.FromDateInpuT, to: inputs.ToDateInput, cutoff: inputs.PreMaturedINSTNO };
                     spCalls.push(call);
-                    if (call.from !== call.to && (sp.failMonth || sp.failedMonthStarts.has(call.from))) throw Object.assign(new Error('JewelDB month range timed out'), { code: 'EREQUEST' });
+                    const range = `${call.from}..${call.to}`;
+                    if (call.from !== call.to && (sp.failMonth || sp.failedRanges.has(range))) throw Object.assign(new Error('JewelDB month range timed out'), { code: 'EREQUEST' });
                     if (call.from === call.to && sp.fail.has(call.from)) throw Object.assign(new Error('JewelDB timeout'), { code: 'EREQUEST' });
                     if (call.from === call.to && sp.empty.has(call.from)) return { recordset: [] };
-                    if (sp.warnings.has(call.from)) inputs.info({ message: 'Error executing dynamic SQL: linked server login timeout expired' });
+                    if (sp.warnings.has(range)) inputs.info({ message: 'Error executing dynamic SQL: linked server login timeout expired' });
                     return { recordset: rowsFor() };
                 },
             };
@@ -88,7 +89,7 @@ const kinds = () => events.map((e) => e.kind);
 
 beforeEach(() => {
     spCalls.length = 0; events.length = 0;
-    sp.fail.clear(); sp.empty.clear(); sp.warnings.clear(); sp.failedMonthStarts.clear(); sp.failMonth = false;
+    sp.fail.clear(); sp.empty.clear(); sp.warnings.clear(); sp.failedRanges.clear(); sp.failMonth = false;
     store.ready = true; store.failDayWrite.clear(); store.repairs = []; store.windows = []; store.k = 1; store.historical = null; store.configError = null; store.missingConfig = false;
     delete process.env.KITTY_DAY_WINDOWS;
 });
@@ -150,16 +151,57 @@ test('a failed month sync still records the days, then fails the run with the mo
 });
 
 test('previous-month outage does not starve the current month or its periods during grace', async () => {
-    sp.failedMonthStarts.add('01/10/2026');
+    sp.failedRanges.add('01/10/2026..31/10/2026');
     store.k = 3;
     await assert.rejects(syncActive({ source: 'intraday-cron', now: new Date('2026-11-02T05:10:00Z') }), /month range timed out/);
     assert.deepEqual(events.filter((event) => event.kind === 'month').map((event) => event.yyyyMM), ['2026-11']);
-    assert.deepEqual(events.filter((event) => event.kind === 'period').map((event) => [event.yyyyMM, event.no]), [['2026-11', 1]],
-        'the current period uses the same injected date and future periods are not fetched');
+    assert.deepEqual(events.filter((event) => event.kind === 'period').map((event) => [event.yyyyMM, event.no]),
+        [['2026-10', 1], ['2026-10', 3], ['2026-11', 1]], 'each eligible period runs even after a failed month');
     assert.deepEqual(events.filter((event) => event.kind === 'day').map((event) => event.day), ['2026-11-02', '2026-11-01']);
     assert.deepEqual(events.find((event) => event.kind === 'cycle'), {
         kind: 'cycle', day: '2026-11-02', source: 'intraday-cron', complete: false, issues: ['2026-10: month sync failed'],
     }, 'successful current work stands while the failed previous month keeps the cycle incomplete');
+});
+
+for (const [period, firstDay, lastDay, previousDay] of [[2, '11', '20', '10'], [3, '21', '30', '20']]) {
+    test(`a November monthly report timeout on P${period}'s first day still publishes that period and both IST days`, async () => {
+        store.k = 3;
+        store.windows = [
+            { period_no: 1, period_start: '2026-11-01', period_end: '2026-11-10', row_count: 2 },
+            { period_no: 2, period_start: '2026-11-11', period_end: '2026-11-20', row_count: 2 },
+        ].slice(0, period - 1);
+        sp.warnings.add('01/11/2026..30/11/2026');
+        const now = new Date(`2026-11-${firstDay}T03:00:00Z`);
+        await assert.rejects(syncActive({ source: 'intraday-cron', now }), { code: 'SOURCE_REPORT_INCOMPLETE' });
+
+        assert.deepEqual(spCalls.map(c => [c.from, c.to]), [
+            ['01/11/2026', '30/11/2026'], [`${firstDay}/11/2026`, `${lastDay}/11/2026`],
+            [`${firstDay}/11/2026`, `${firstDay}/11/2026`], [`${previousDay}/11/2026`, `${previousDay}/11/2026`],
+        ]);
+        assert.equal(events.some(e => e.kind === 'month'), false, 'a partial monthly response cannot replace existing figures');
+        assert.deepEqual(events.filter(e => e.kind === 'period'), [{ kind: 'period', yyyyMM: '2026-11', no: period }]);
+        assert.deepEqual(events.filter(e => e.kind === 'day').map(e => e.day), [`2026-11-${firstDay}`, `2026-11-${previousDay}`]);
+        assert.deepEqual(events.filter(e => e.kind === 'window-failed').map(e => [e.key, e.error.code]), [['2026-11', 'SOURCE_REPORT_INCOMPLETE']]);
+        assert.deepEqual(events.find(e => e.kind === 'cycle'), {
+            kind: 'cycle', day: `2026-11-${firstDay}`, source: 'intraday-cron', complete: false, issues: ['2026-11: month sync failed'],
+        });
+    });
+}
+
+test('a period with its own linked-server timeout keeps its stored figures when the monthly report also fails', async () => {
+    store.k = 3;
+    store.windows = [1, 2, 3].map((period, i) => ({
+        period_no: period, period_start: `2026-11-${['01', '11', '21'][i]}`, period_end: `2026-11-${period * 10}`, row_count: 2,
+    }));
+    sp.failedRanges.add('01/11/2026..30/11/2026');
+    sp.warnings.add('21/11/2026..30/11/2026');
+    await assert.rejects(syncActive({ source: 'intraday-cron', now: new Date('2026-11-21T03:00:00Z') }), /JewelDB month range timed out/);
+    assert.deepEqual(events.filter(e => e.kind === 'window-failed').map(e => [e.key, e.error.code]), [
+        ['2026-11', 'EREQUEST'], ['2026-11#P3', 'SOURCE_REPORT_INCOMPLETE'],
+    ]);
+    assert.equal(events.some(e => e.kind === 'period' || e.kind === 'month'), false);
+    assert.deepEqual(events.filter(e => e.kind === 'day').map(e => e.day), ['2026-11-21', '2026-11-20']);
+    assert.deepEqual(events.find(e => e.kind === 'cycle').issues, ['2026-11: month sync failed', '2026-11: period sync incomplete']);
 });
 
 test('active months and cycle date use one IST clock across year end and after grace', async () => {
@@ -204,7 +246,7 @@ test('before the migration, or with KITTY_DAY_WINDOWS=off, no day SP call is mad
 });
 
 test('resolved partial SP rows accompanied by failure PRINT are logged and never replace a stored day', async () => {
-    sp.warnings.add('30/09/2026');
+    sp.warnings.add('30/09/2026..30/09/2026');
     const result = await syncDayWindows({ now: MIDNIGHT_IST_OCT_1 });
     assert.equal(result.find((day) => day.day === '2026-09-30').failed, true);
     assert.deepEqual(events.filter((event) => event.kind === 'day').map((event) => event.day), ['2026-10-01']);

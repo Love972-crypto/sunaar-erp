@@ -462,12 +462,10 @@ export const syncDayWindows = async ({ source = 'midnight-cron', now = new Date(
     return results;
 };
 
-/** Sync the "active" months: current always; previous during the first
- *  GRACE_DAYS of a new month. Periods ride along after each month sync —
- *  midnight = all windows, intraday = current + self-heal; a period failure
- *  never blocks the month sync (warn + next tick heals). Then today's and
- *  yesterday's day windows (IST), which never throw and run even when a
- *  month failed (its error is rethrown after them). `now` is for tests. */
+/** Sync the current month and, during GRACE_DAYS, the previous month.
+ *  The month, periods and IST days each request and validate their own report.
+ *  Rethrow a monthly failure after those independent windows have run so the
+ *  scheduler can retry it. `now` is for tests. */
 export const syncActive = async ({ source = 'midnight-cron', now = new Date() } = {}) => {
     assertLegacyReportPublicationAllowed();
     const today = istYmd(now);
@@ -476,13 +474,15 @@ export const syncActive = async ({ source = 'midnight-cron', now = new Date() } 
     let monthError = null;
     const issues = [];
     for (const mm of months) {
-        let r;
-        try { r = await syncMonth(mm, { source }); }
-        // One month's source failure must not prevent the other active month
-        // from refreshing. The cycle still fails after all independent work.
-        catch (e) { monthError ??= e; issues.push(`${mm}: month sync failed`); continue; }
-        if (r.skipped) issues.push(`${mm}: ${r.reason}`);
-        inserted += Number(r.inserted || 0); deleted += Number(r.deleted || 0);
+        try {
+            const month = await syncMonth(mm, { source });
+            if (month.skipped) issues.push(`${mm}: ${month.reason}`);
+            inserted += Number(month.inserted || 0);
+            deleted += Number(month.deleted || 0);
+        } catch (error) {
+            monthError ??= error;
+            issues.push(`${mm}: month sync failed`);
+        }
         try {
             const periods = source.includes('intraday') ? await syncPeriodsIntraday(mm, { source, now }) : await syncPeriods(mm, { source, today });
             if (periods.reason === 'in-progress' || periods.synced?.some((p) => p.failed || p.skipped)) issues.push(`${mm}: period sync incomplete`);
