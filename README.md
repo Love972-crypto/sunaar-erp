@@ -1,320 +1,304 @@
-# Sunaar — The Jeweller   ·   ERP
+# Sunaar ERP
 
-> A role-aware enterprise ERP for jewellery houses.
-> Auth + Reports stack: **React (Vite)** web · **PostgreSQL** · **Express** API ·
-> **Capacitor** for Android APK · **Gmail SMTP** for OTPs.
+**The operating system of a jewellery showroom chain.** One web app (and Android app) where owners,
+branch managers, sales staff (RSOs) and outside vendors see live stock, sales, targets, customers,
+vendor orders and training — each person seeing only what their role allows.
 
-The UI follows a **modern iOS-glass aesthetic** with **Oswald** as the
-sole typeface and gold as a restrained accent. The full design rulebook
-lives at **[`/docs/design-system/`](docs/design-system/)** — read
-[AGENTS.md](AGENTS.md) and [CLAUDE.md](CLAUDE.md) before making any
-UI / UX / component / layout change.
+![Node.js](https://img.shields.io/badge/Node.js-Express-339933?logo=node.js&logoColor=white)
+![React](https://img.shields.io/badge/React_18-Vite_5-61DAFB?logo=react&logoColor=black)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-main_DB-4169E1?logo=postgresql&logoColor=white)
+![SQL Server](https://img.shields.io/badge/SQL_Server-report_DB-CC2927?logo=microsoftsqlserver&logoColor=white)
+![Capacitor](https://img.shields.io/badge/Capacitor_6-Android-119EFF?logo=capacitor&logoColor=white)
+
+> **Note on secrets.** This is the full source code, including the full git history. Passwords,
+> keys, staff personal email addresses and server addresses were replaced with `***REDACTED***`
+> before publishing. You must supply your own values in `.env` files (see [Setup](#5-run-it-locally)).
 
 ---
 
-## 1.  Project layout
+## Contents
 
+1. [What problem it solves](#1-what-problem-it-solves)
+2. [Who uses it](#2-who-uses-it)
+3. [What it can do (modules)](#3-what-it-can-do-modules)
+4. [How it works](#4-how-it-works)
+5. [Run it locally](#5-run-it-locally)
+6. [Configuration (.env)](#6-configuration-env)
+7. [Tests](#7-tests)
+8. [Deploying to a server](#8-deploying-to-a-server)
+9. [Folder map](#9-folder-map)
+10. [Branches in this repository](#10-branches-in-this-repository)
+11. [Good to know](#11-good-to-know)
+
+---
+
+## 1. What problem it solves
+
+A jewellery chain already has a billing / stock system at every counter (here: an in-house
+**SQL Server database called JewelDB**). That system is good at billing, but bad at answering
+everyday management questions:
+
+- *Which showroom is short of 5–10 g gold rings right now?*
+- *How is each salesperson doing against this month's target, and what incentive have they earned?*
+- *Which customers have a birthday this week, and did anyone actually call them?*
+- *Which vendor orders are late?*
+
+Sunaar ERP **pulls the numbers out of JewelDB on a schedule, stores them in its own PostgreSQL
+database, adds everything JewelDB does not have** (targets, CRM calling, vendors, training,
+floor management…) and shows it all in one role-aware app.
+
+## 2. Who uses it
+
+There are three kinds of account. Every API call is checked against the account's role, and
+non-admin users only ever receive data for their own branch.
+
+| Account type | Roles | Signs in with |
+|---|---|---|
+| **Admin** | `super_admin`, `admin` | email + password |
+| **Employee** | `branch_manager`, `manager`, `floor_manager`, `inventory`, `user` (RSO / sales staff), `other_staff` | email **or** employee code + password |
+| **Vendor** | vendor account (outside supplier) | vendor portal login |
+
+Forgotten passwords are reset with a one-time code (OTP) sent by email.
+
+## 3. What it can do (modules)
+
+| Module | What it does |
+|---|---|
+| **Dashboard** | Home page that changes with the user's role. |
+| **Stock** | Live stock by category; daily stock snapshots; a *Daily Stock Movement Ledger*; **stock norms** (target number of pieces per product × weight slab × branch), category norms and norm coverage — so you can see what each showroom is short of. |
+| **Sales** | Sales dashboard with drill-down by branch, RSO and category; sales audit; report-sync health; vendor turn; **"What Is Sold"** — a next-day replenishment list with piece photos. |
+| **Targets & incentives** | Showroom and RSO targets, kitty (savings) scheme targets, RSO and staff incentive plans with gates and scoring, manual scores and payout workbooks. |
+| **Kitty & collections** | Savings-scheme (kitty) and collection figures, synced from the report database. |
+| **Payments** | Analytics by payment method (super admin only). |
+| **CRM** | Conversion / non-conversion / returns; monthly scheme-calling register; customer follow-ups (tasks and calls); data fill-rate; Customer MIS, customer directory and **Customer 360**; **Celebrations** (birthday / anniversary wishes with photo proof); walk-in register import (xlsx / xls / csv). |
+| **Customer references & Google reviews** | Registers for references and reviews (reviews can arrive from an n8n automation or an Excel import). |
+| **Floor management** | The showroom-gate **"walking wheel"**: hands each walk-in customer to the next salesperson in turn, and records the result. Visits that end without a purchase can be sent as leads to Sunaar CRM through a signed webhook. |
+| **Advance orders & fulfilment** | Customer orders with up to 5 photos, a fulfilment state machine and reminders. |
+| **Vendors** | Staff side: vendor approval, capacity review, product review, vendor orders, exceptions, PDF / Excel exports. **Vendor portal**: suppliers manage their own products, orders and advance orders. |
+| **Organisation** | Branches, users, admins, staff, categories, activity history, and the WhatsApp Business (Meta Cloud API) integration. |
+| **Reports** | Reports that run SQL Server stored procedures directly (super admin only). |
+| **Training & resources** | Training library, management and reports, with a built-in PDF / video viewer. Media is streamed from public Google Drive links (no Drive API key needed); viewing time is tracked by heartbeats. |
+| **Realtime notifications** | Pages update live (new vendor orders, approvals…) using Server-Sent Events. |
+
+## 4. How it works
+
+### The big picture
+
+```mermaid
+flowchart LR
+    subgraph Showrooms
+      POS[(JewelDB<br/>SQL Server<br/>billing & stock)]
+    end
+    subgraph "Sunaar ERP server"
+      CRON[Scheduled sync jobs<br/>node-cron]
+      API[Express API<br/>backend/]
+      PG[(PostgreSQL<br/>main ERP database)]
+    end
+    WEB[React web app<br/>web/]
+    APK[Android app<br/>Capacitor]
+    VEND[Vendor portal]
+    MAIL[Gmail SMTP<br/>OTP & alerts]
+    WA[WhatsApp Business]
+    CRM[Sunaar CRM]
+
+    POS -- stored procedures --> CRON --> PG
+    POS -- live reports --> API
+    API <--> PG
+    WEB & APK & VEND -- HTTPS + JWT --> API
+    API -- Server-Sent Events --> WEB
+    API --> MAIL
+    API <--> WA
+    API -- no-purchase leads webhook --> CRM
 ```
-Sunaar The Jeweller ERP/
-├── backend/      Node + Express + PostgreSQL + Nodemailer
-│   ├── db/       schema.sql, migrate.js, seed.js
-│   └── src/      config · controllers · middleware · routes · services · utils
-└── web/          React + Vite + React Router + Framer + Axios
-    ├── src/
-    │   ├── api/         axios client + auth API
-    │   ├── components/  AuthLayout, Brand, ProtectedRoute, ui/Field, ui/OtpInput
-    │   ├── context/     AuthContext (token, role, me)
-    │   ├── pages/       Login, ForgotPassword (3-stage OTP), Dashboard, Unauthorized
-    │   └── styles/      theme.css (design tokens) + globals.css
-    └── capacitor.config.json
-```
 
----
+### Step by step
 
-## 2.  Roles & user storage (two tables)
+1. **Data comes in from JewelDB.** Background jobs in `backend/src/cron/` call JewelDB stored
+   procedures (for example `SP_StockReportsAllBranchsInHo` for stock and `SP_RSO_Daily_Performance`
+   for sales) on a schedule and write the results into PostgreSQL. Each area (stock, sales,
+   payments, CRM, ledger, collections, kitty, scheme calling) has a **daily job** and a
+   **"healing" job** that re-fetches days that failed or changed. A PostgreSQL advisory lock makes
+   sure only one server process runs the jobs. JewelDB is only read, never written.
+2. **The ERP adds its own data.** Targets, CRM calls, vendors, orders, training, floor-wheel turns
+   and so on live only in PostgreSQL. Tables are grouped into schemas (`identity`, `core`, `hr`,
+   `audit`, `inventory`, `sales`, `payments`, `crm`, `vendors`, …).
+3. **The API serves it.** `backend/server.js` starts an Express app. Each request goes
+   *route → controller → service*; pure business rules live in `*.rules.js` files so they can be
+   unit-tested. `auth.middleware.js` checks the JWT on every request and reloads the account, and
+   `requireRole(...)` decides who may call each route.
+4. **The web app shows it.** `web/` is a React + Vite single-page app. It calls the API with axios
+   and caches results with TanStack React Query. Live updates arrive through `EventSource`
+   (Server-Sent Events at `/api/events`).
+5. **Android.** The same web app is wrapped as an Android app with Capacitor (`web/android`).
 
-The system splits users across **two tables**, by access tier:
+### Tech stack
 
-| Table        | Roles inside                                | Identifying fields                              |
-|--------------|---------------------------------------------|-------------------------------------------------|
-| `admins`     | `super_admin`, `admin`                      | `email`                                         |
-| `employees`  | `branch_manager`, `manager`, `user`         | `email`, `emp_code` (unique), `branch_id` (FK)  |
+| Layer | Technology |
+|---|---|
+| API | Node.js, Express (ES modules), helmet, compression, CORS, express-rate-limit, morgan |
+| Auth | JWT (`jsonwebtoken`) + `bcryptjs`, email OTP for password reset |
+| Main database | PostgreSQL (`pg`) |
+| Report database | Microsoft SQL Server (`mssql`), read-only stored procedures |
+| Jobs | `node-cron` with a PostgreSQL advisory lock |
+| Files | `multer` uploads, `sharp` (WebP images), `pdfkit` (PDFs), `xlsx` (Excel), `archiver` (zip) |
+| Email | `nodemailer` over Gmail SMTP |
+| Realtime | Server-Sent Events |
+| Web | React 18, Vite 5, React Router 6, TanStack React Query, axios, react-hot-toast, pdf.js |
+| Design | Plain CSS with design tokens (`web/src/anvatrix/design/tokens.css`), rules in `DESIGN.md` and `docs/design-system/` |
+| Mobile | Capacitor 6 (Android, minSdk 22, targetSdk 34) |
 
-Login is **100% database-driven** — there are no hardcoded fallback
-users anywhere in the application code.  `findAccountByIdentifier()`
-(in [`backend/src/services/account.service.js`](backend/src/services/account.service.js))
-is the single lookup: it queries `admins` first, then `employees`.
+## 5. Run it locally
 
-* Admins authenticate with their **email**.
-* Employees authenticate with **email OR `emp_code`** (auto-detected by
-  the presence of `@`).
-* Forgot-password flow always requires an **email** (so an OTP can be
-  delivered).
+### What you need
 
-Roles are enforced on the frontend (`ProtectedRoute roles={…}`) and on
-the backend (`requireRole(...)`). Six staff roles total:
+- **Node.js 20 or newer** and npm
+- **PostgreSQL** (any recent version)
+- *Optional:* access to a **SQL Server JewelDB** with the same stored procedures. Without it the app
+  still starts, but stock / sales / report numbers stay empty — turn the sync jobs off with
+  `DISABLE_CRONS=1`.
+- *Optional:* a Gmail account with an **App Password** for OTP emails.
 
-| Tier      | role             | display          |
-|-----------|------------------|------------------|
-| admins    | `super_admin`    | Super Admin      |
-| admins    | `admin`          | Admin            |
-| employees | `branch_manager` | Branch Manager   |
-| employees | `manager`        | Manager          |
-| employees | `inventory`      | Inventory        |
-| employees | `user`           | User             |
+### Steps
 
----
+```bash
+# 1. Get the code
+git clone https://github.com/Love972-crypto/sunaar-erp.git
+cd sunaar-erp
 
-## 3.  Backend — Setup
-
-```powershell
+# 2. Backend
 cd backend
 npm install
-# Create the schema + roles + branches
-npm run migrate
-# Seed demo users (one per role) — password: ***REDACTED***
-npm run seed
-# Start the API
-npm run dev
-```
+cp .env.example .env          # then open .env and fill in your own values (see section 6)
+npm run migrate               # creates all schemas and tables in PostgreSQL
+npm run seed                  # optional: demo admin / employee accounts
+npm run dev                   # API on http://localhost:5000  (health check: /api/health)
 
-Server runs on `http://localhost:5000`.
-
-### Accounts (after seeding)
-
-**Admins** (table: `admins`) — login by email
-
-| Email                     | Name            | Role           | Password         |
-|---------------------------|-----------------|----------------|------------------|
-| admin@anvatrix.org        | Vipin Panchal   | Super Admin    | ***REDACTED***  |
-| admin@sunaar.com          | Admin Demo      | Admin          | ***REDACTED***       |
-
-**Employees** (table: `employees`) — login by email **or** emp&nbsp;code
-
-| Emp Code | Email                | Name           | Role           | Branch | Password   |
-|----------|----------------------|----------------|----------------|--------|------------|
-| EMP001   | branch@sunaar.com    | Rohan Sharma   | Branch Manager | BR1    | ***REDACTED*** |
-| EMP002   | manager@sunaar.com   | Anita Verma    | Manager        | BR1    | ***REDACTED*** |
-| EMP003   | user@sunaar.com      | Kabir Singh    | User           | BR2    | ***REDACTED*** |
-
-### API endpoints
-
-```
-POST  /api/auth/login              { identifier, password }       (email OR emp_code)
-POST  /api/auth/forgot-password    { email }                      → OTP emailed
-POST  /api/auth/verify-otp         { email, otp }                 → reset_token
-POST  /api/auth/reset-password     { reset_token, new_password }
-GET   /api/auth/me                 (Bearer token)
-GET   /api/reports/overview        (Bearer token, role-gated)
-GET   /api/health
-```
-
-### Environment (`backend/.env`)
-
-Already filled in with the credentials you provided:
-
-```
-DB_HOST=***REDACTED***    DB_PORT=32777    DB_NAME=Sunaar The Jeweller ERP
-MAIL_HOST=smtp.gmail.com   MAIL_USER=admin@anvatrix.org
-JWT_SECRET=…               OTP_EXPIRES_MINUTES=10
-```
-
-> **Note**: the Gmail App Password is already configured. Rate-limits are in
-> place on `/login` (10 / 15 min) and `/forgot-password` (5 / hour).
-
----
-
-## 4.  Web Frontend — Setup
-
-```powershell
+# 3. Web app (new terminal)
 cd web
 npm install
-npm run dev
+npm run dev                   # http://localhost:5173  (proxies /api to localhost:5000)
 ```
 
-Web app runs on `http://localhost:5173` and proxies `/api → :5000`
-via `vite.config.js`.
+> **Seed passwords.** The demo passwords in `backend/db/seed.js` were replaced with
+> `***REDACTED***`. Put your own passwords there before running `npm run seed`.
 
-### What you get on the login screen
+### Android app
 
-* **iOS-style frosted glass auth card** on a light, low-noise background
-* **Pure-typography wordmark** — "Sunaar The Jeweller" set in Oswald, no logo / monogram / glyph
-* **Email + password** with inline validation and show/hide toggle
-* **"Forgot password" → OTP** 3-stage flow (Email → 6-digit OTP → New password)
-* **Toast notifications** with restrained styling (no editorial flourishes)
-* **Resend OTP** with 45-second cooldown
-* **No motion on the brand** — animation is reserved for state changes (modals, drawers, feedback), never decoration
-
-After login, users land at `/dashboard` which adapts to their role
-(KPI grid + role-scoped report from `GET /api/reports/overview`).
-
----
-
-## 5.  Mobile (Android APK) — Capacitor
-
-On Windows, install JDK 17, Android SDK Platform 34, Build Tools 34.0.0 and
-Android SDK Platform-Tools. Point `ANDROID_HOME` to that SDK directory. The
-native Android project and Gradle wrapper are included in `web/android`.
-
-```powershell
+```bash
 cd web
-npm ci
-npm run cap:build:apk
+npm run build
+npm run cap:sync
+npm run cap:open:android      # opens Android Studio; or  npm run cap:build:apk  (Windows)
 ```
 
-The command builds the mobile web assets in `web/.capacitor-dist`, syncs them
-into the Android app and produces a debug-signed APK at
-`web/android/app/build/outputs/apk/debug/app-debug.apk`. Use
-`npm run cap:open:android` to open the synced project in Android Studio.
-The debug build appears as **Sunaar ERP Pilot** (`com.anvatrix.sunaar.pilot`) so
-the showroom can install it alongside the existing `com.anvatrix.sunaar` app.
-Release builds require the company's own signing key.
+## 6. Configuration (.env)
 
-### Pointing the APK at your backend
+`backend/.env.example` lists every setting. The important ones:
 
-The bundled app loads from `https://localhost` on the phone. Its API is set
-at build time by `VITE_API_BASE_URL` in `web/.env.production`. To build for
-an alternative test backend, provide an absolute HTTPS API URL in PowerShell
-for that build. The backend must allow the app origin `https://localhost`.
+| Group | Variables | Meaning |
+|---|---|---|
+| Server | `PORT`, `NODE_ENV`, `CORS_ORIGIN` | API port (default 5000), environment, allowed web origins in production |
+| PostgreSQL | `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_SSL`, `PG_POOL_MAX` | Main database connection |
+| Login | `JWT_SECRET` (**required, 32+ random characters**), `JWT_EXPIRES_IN` | Signs login tokens. The server refuses to start with a weak secret. |
+| Email | `MAIL_HOST`, `MAIL_PORT`, `MAIL_USER`, `MAIL_PASSWORD`, `MAIL_FROM_NAME`, `MAIL_FROM_EMAIL`, `ALERT_EMAIL` | OTP mails and sync-failure alerts |
+| Vendor email *(optional)* | `VENDOR_MAIL_*`, `APP_URL` | Separate sender for vendor order mails |
+| OTP | `OTP_LENGTH`, `OTP_EXPIRES_MINUTES`, `OTP_MAX_ATTEMPTS` | Password-reset codes |
+| JewelDB | `SQL_SERVER`, `SQL_PORT`, `SQL_DATABASE`, `SQL_USER`, `SQL_PASSWORD`, `SQL_ENCRYPT`, `SQL_TRUST_CERT`, `SQL_REQUEST_TIMEOUT_MS`, `REPORT_STOCK_CACHE_MS` | Report database connection |
+| WhatsApp *(optional)* | `WHATSAPP_CREDENTIALS_KEY`, `WHATSAPP_PUBLIC_BASE_URL` | Encryption key for stored Meta credentials (must differ from `JWT_SECRET`) |
+| CRM leads *(optional)* | `ERP_CRM_NP_WEBHOOK_URL`, `ERP_CRM_NP_WEBHOOK_SECRET`, `ERP_CRM_NP_WEBHOOK_ORIGIN` | Where no-purchase walk-ins are sent, signed with HMAC |
+| Training *(optional)* | `TRAINING_MEDIA_TOKEN_SECRET` | Key for short-lived video tickets |
+| Uploads | `UPLOAD_ROOT`, `UPLOAD_FALLBACK_URL` | Where old uploaded files live |
+| Jobs | `DISABLE_CRONS=1`, and per-job `DISABLE_*`, `*_CRON_*`, `*_HEAL_*` | Turn sync jobs off or change their timing |
 
-```powershell
-$env:VITE_API_BASE_URL = 'https://your-test-server.example/api'
-npm run cap:build:apk
-Remove-Item Env:VITE_API_BASE_URL
+Web app (`web/.env`): `VITE_API_BASE_URL` (API address), `VITE_APP_NAME`, and optional
+`VITE_PROXY_TARGET` for the dev proxy. **Point these at your own server** before building.
+
+## 7. Tests
+
+```bash
+cd backend && npm test        # ~75 test files (node:test runner)
+cd web && npm test            # unit tests
+cd web && npm run test:browser   # Playwright checks (needs Playwright installed separately)
 ```
 
----
+The backend test runner is deliberately strict: it only runs when `DB_HOST` points at your own
+machine (loopback) and blocks network access, so tests can never touch a live database. Files named
+`*.postgres.test.js` need a local PostgreSQL; without one they are skipped.
 
-## 6.  Design system reference
+## 8. Deploying to a server
 
-The full **AI Design Operating System** lives at
-[`docs/design-system/`](docs/design-system/). Required reading before
-any UI change:
+Production runs on a Linux VPS:
 
-- [AGENTS.md](AGENTS.md) — constitution for AI coding tools
-- [CLAUDE.md](CLAUDE.md) — pointer for Claude Code
-- [docs/design-system/README.md](docs/design-system/README.md) — folder index
-- [docs/design-system/AI_EXECUTION_RULES.md](docs/design-system/AI_EXECUTION_RULES.md) — 5-step workflow + Task Completion Report
-- [docs/design-system/ANTI_PATTERNS.md](docs/design-system/ANTI_PATTERNS.md) — what never to do
-- [docs/design-system/DESIGN_SYSTEM.md](docs/design-system/DESIGN_SYSTEM.md) — tokens
-- [docs/design-system/COMPONENT_RULES.md](docs/design-system/COMPONENT_RULES.md) — shared component contracts
-- [docs/design-system/RESPONSIVE_RULES.md](docs/design-system/RESPONSIVE_RULES.md) — breakpoints & mobile UX
-- [docs/design-system/UX_RULES.md](docs/design-system/UX_RULES.md) — UX laws
-- [docs/design-system/STATE_PATTERNS.md](docs/design-system/STATE_PATTERNS.md) — loading / empty / error
-- [docs/design-system/LAYOUT_ENGINE.md](docs/design-system/LAYOUT_ENGINE.md) — grid, pagination, overflow
-- [docs/design-system/MOTION_SYSTEM.md](docs/design-system/MOTION_SYSTEM.md) — animation
-- [docs/design-system/ACCESSIBILITY.md](docs/design-system/ACCESSIBILITY.md) — a11y
-- [docs/design-system/COPY_GUIDELINES.md](docs/design-system/COPY_GUIDELINES.md) — text & tone
-- [docs/design-system/VISION.md](docs/design-system/VISION.md) — product philosophy
+- **API**: `backend/` run by **PM2** (process name `sunaar-erp-api`).
+- **Web**: `web/dist` (built with `vite build`) served by **nginx**, which also proxies `/api` and
+  `/uploads` to the API.
+- **Typical release**: `git pull --ff-only` → `npx vite build --outDir dist-new` → swap `dist` /
+  `dist-old` → `pm2 restart sunaar-erp-api --update-env`. Roll back by restoring `dist-old`.
+- **nginx settings that matter**: `proxy_read_timeout` ≥ 660 s (some JewelDB reports take up to
+  10 minutes), `client_max_body_size 50m`, and `/uploads` must go to Node (never served straight
+  from disk — vendor photos are served only through signed links).
 
-### Source of truth
+Dated, step-by-step release notes are in `docs/deploy/`.
 
-Tokens live in code, not docs:
+## 9. Folder map
 
-- [`web/src/styles/theme.css`](web/src/styles/theme.css) — colors, glass, fonts, radii, shadows, eases
-- [`web/src/styles/responsive-system.css`](web/src/styles/responsive-system.css) — spacing, type scale, control sizes, breakpoints, z-index
+```
+sunaar-erp/
+├── backend/                 Express API
+│   ├── server.js            entry point (middleware, routes, health check, cron start)
+│   ├── src/
+│   │   ├── routes/          URL → controller
+│   │   ├── controllers/     request / response handling
+│   │   ├── services/        business logic (+ *.rules.js pure rules)
+│   │   ├── middleware/      auth, roles, export policy, rate limits
+│   │   ├── cron/            JewelDB sync, healing, reminders, clean-up jobs
+│   │   ├── realtime/        Server-Sent Events bus
+│   │   ├── config/          PostgreSQL, SQL Server and mailer connections
+│   │   └── lib/, utils/
+│   ├── db/                  schema SQL, 40+ migrations, migrate.js, seed.js
+│   ├── scripts/             one-off backfill / check / verify scripts (read production .env – run with care)
+│   ├── integrations/n8n/    report-sync alert validator
+│   └── test/                backend test suite
+├── web/                     React + Vite app
+│   ├── src/pages/           one folder per module (stock, sales, crm, vendors, training, …)
+│   ├── src/anvatrix/        design-system components and tokens
+│   ├── src/api/             axios client + one file per domain
+│   ├── src/context/, hooks/, realtime/, styles/, utils/
+│   └── android/             Capacitor Android project
+├── docs/                    specs, design system, deploy runbooks, audits, handover notes
+├── tools/
+│   ├── stock-site/          standalone live-stock website (also published as sunaar-stock-site)
+│   ├── merch-norms/         offline merchandise-norms site
+│   ├── training-video/      narrated training-video pipeline (Remotion + Playwright)
+│   ├── celebrations-video/  same, for celebrations
+│   └── perf-probe.mjs       times live API endpoints
+├── stock-mapping/           gold / bangle category-code mapping data + Python resolvers
+├── fine-register/           Google Apps Script code for staff fine registers in Google Sheets
+├── DESIGN.md, AGENTS.md     UI rules and engineering rules (read before changing the UI)
+└── *.md                     planning documents (Customer 360, Stock + Norms, ERP redesign, …)
+```
 
-Shared UI primitives:
+## 10. Branches in this repository
 
-- [`web/src/components/shared/`](web/src/components/shared) — `AppButton`, `AppInput`, `AppDropdown`, `AppDatePicker`, `AppFilterBar`, `AppPagination`, `AppDataTable`, `MobileDataCard`, `ResponsiveGrid`, `PageContainer`
-- [`web/src/components/ui/`](web/src/components/ui) — `AsyncContentRegion`, `AsyncTableRegion`, `TableSkeleton`, `FormDrawer`, `ConfirmDialog`, `BulkUploadDialog`, `SearchableSelect`, `OtpInput`, `PasswordInput`, `DateDisplayField`, `Icons`
+| Branch | What it is |
+|---|---|
+| **`latest-working-copy`** (default) | The newest code, including work that was not yet committed when this repository was published. **Start here.** |
+| `codex/…`, `feature/…`, `backup/…` and others | The original development branches, with their full history. |
+| `stash-1`, `stash-2` | Two sets of saved-but-unfinished changes, kept as branches so nothing is lost. |
 
-### Rules in one breath
+Tags from the original repository are kept as well. The original project README is in
+[`docs/README-original.md`](docs/README-original.md).
 
-- **Oswald only.** No Italiana / Cormorant / Manrope / Inter / system.
-- **iOS glass aesthetic** — restrained, light, frosted. No heritage / editorial / gem motifs.
-- **Tokens only** — `var(--*)`, never raw px / hex / font-size / shadow / radius.
-- **Shared components only** — extend with props, never fork into page-level variants.
-- **Test breakpoints** — 360, 390, 430, 768, 1024, 1280, 1440 for every UI change.
-- **All four states** — loading, empty, error, loaded — defined per data-fetching component.
+## 11. Good to know
 
----
-
-## 7.  Roadmap (next, when you’re ready)
-
-- Users CRUD (Super Admin only) + role assignment
-- Branches CRUD + branch-scoped reports
-- Inventory · Stock · Karigar · Customers · Invoicing modules
-- Refresh tokens + device-bound sessions
-- Two-factor auth (Email OTP at sign-in, optional)
-- iOS build via Capacitor (`npx cap add ios`)
-
-> # ⛔ STOP — the deploy lines below are OUT OF DATE (22-Sep-2026)
->
-> **Every `git pull` line in this section will break the application if it is run
-> today.** They pull `main`, and `origin/main` is still at `e3b864e`
-> (7-Sep-2026). It holds **19 of the 38 files** `backend/db/migrate.js` runs, its
-> `backend/db/migrations/` folder holds **6 of 25**, and it carries a **16-file**
-> `migrate.js` of its own — so a pull also overwrites the runner, and you would
-> never even get the 38-file list to count against.
->
-> `migrate.js` **skips a missing file in complete silence and still exits 0**
-> (`backend/db/migrate.js:111`). So the run prints a clean success over a
-> half-built database. With `session_version` missing, **nobody can log in at
-> all** — `backend/src/middleware/auth.middleware.js:53` reads it on every
-> single request.
->
-> Two of the lines below are worse still: they begin
-> `git checkout -- … package.json package-lock.json`, which **discards whatever is
-> on the server** before pulling.
->
-> ### What to do instead
->
-> The current code is on the branch **`backup/2026-09-21-erp-rebuild`**
-> (commit `88a8cc3`, private repository). Follow
-> **`docs/implementation/HANDOVER_2026-09.md` § 6.5** — nineteen steps, in order,
-> starting with the routed checkout in Step 1. It is the only deploy procedure
-> for this application that has been checked against the tree as it stands.
->
-> Whichever way the code reaches the server, do Step 2 before anything else:
-> open `backend/db/migrate.js` and count the entries. **It must be 38.** If it is
-> **16**, you are on `main` — stop, and go back to Step 1.
->
-> The lines below are kept only as a record of how this server used to be
-> updated. **Do not copy one.**
-
-- Deploy (clean — discards local edits in BOTH backend and web, then installs any new deps before building):
-
-  cd /opt/sunaar-erp && git checkout -- web/package-lock.json backend/package.json backend/package-lock.json && git pull && cd backend && npm install && cd .. && cd web && npm install && npm install motion && npm run build && cd .. && pm2 restart sunaar-erp-api --update-env
-
-  Older form (web only — use if backend package.json hasn't been touched on this server):
-
-  cd /opt/sunaar-erp && git checkout -- web/package-lock.json && git pull && cd web && npm install && npm run build && cd .. && pm2 restart sunaar-erp-api --update-env
-
-  FOR ENV: cd /opt/sunaar-erp/backend
-nano .env
-
-
-Mobile APK: scp "d:\Apps\Sunaar The Jeweller ERP\web\android\app\build\outputs\apk\debug\app-debug.apk" root@***REDACTED***:/var/www/sunaar-erp-web/current/sunaar.apk
-
-
-
-
-
-Most Imp: cd /opt/sunaar-erp && git pull && cd web && npm run build && cd .. && pm2 restart sunaar-erp-api --update-env
-
-
-
-cd /opt/sunaar-erp && git pull && cd web && npm run build && cd .. && pm2 restart sunaar-erp-api --update-env
-
-
-
-
-
-cd /opt/sunaar-erp && git pull && cd web && npm ci --include=dev && npm run build && npm run migrate && cd ../backend && npm ci --omit=dev && npm run migrate && cd .. && pm2 restart sunaar-erp-api --update-env
-
-
-cd /opt/sunaar-erp \
-&& git pull --ff-only \
-&& cd backend \
-&& npm ci --omit=dev \
-&& npm run migrate \
-&& cd ../web \
-&& npm ci --include=dev \
-&& npm run build \
-&& cd .. \
-&& pm2 restart sunaar-erp-api --update-env \
-&& pm2 status \
-&& pm2 logs sunaar-erp-api --lines 50 --nostream
-
-
+- **Removed before publishing:** all real `.env` files, passwords, API keys, staff personal email
+  addresses, server IP addresses / host names, and three fine-register Excel sheets containing staff
+  data. Anything that looked like `***REDACTED***` was a secret.
+- **The app depends on JewelDB.** Stock, sales, payments, kitty and collections all come from its
+  stored procedures. If you connect a different billing system, these are the places to change:
+  `backend/src/config/mssql.js` and the sync services under `backend/src/cron/` and
+  `backend/src/services/`.
+- **Missing data shows as "no data", never as zero**, and every branch list comes from
+  `core.v_active_branches` (see `AGENTS.md`).
+- **There is no CI in this repository**; run the tests locally before a release.
+- **Node version** is not pinned; Node 20 LTS or newer works.
