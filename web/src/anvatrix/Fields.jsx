@@ -4,6 +4,7 @@ import { Button, IconButton } from './Button.jsx';
 import { formatDate, formatRange, leaveMs, MONTHS_SHORT, sameDay, toDate } from './format.js';
 import { Icon } from './icons.jsx';
 import { useMedia, usePortalNode } from './theme.js';
+import { useDialogFocus } from '../hooks/useDialogFocus.js';
 
 function Field({ label, required, error, help, children, className = '', htmlFor }) {
     const autoId = useId();
@@ -185,10 +186,12 @@ function useAnchorPortal() {
     return usePortalNode() || (typeof document !== 'undefined' ? document.body : null);
 }
 
-export function Sheet({ open, title, onClose, children, footer }) {
+export function Sheet({ open, title, onClose, children, footer, showClose = false }) {
     const node = useAnchorPortal();
     const [shown, setShown] = useState(open);
     const [state, setState] = useState(open ? 'open' : 'closed');
+    const panel = useRef(null);
+    useDialogFocus({ open: Boolean(showClose && open && shown), containerRef: panel, onClose });
     useEffect(() => {
         if (open) {
             setShown(true);
@@ -200,20 +203,21 @@ export function Sheet({ open, title, onClose, children, footer }) {
         return () => window.clearTimeout(timer);
     }, [open]);
     useEffect(() => {
-        if (!shown) return undefined;
+        if (!shown || showClose) return undefined;
         const onKey = (event) => {
             if (event.key === 'Escape') { event.preventDefault(); onClose(); }
         };
         document.addEventListener('keydown', onKey);
         return () => document.removeEventListener('keydown', onKey);
-    }, [shown, onClose]);
+    }, [shown, showClose, onClose]);
     if (!shown) return null;
     return createPortal(
         <div className="ax-scrim ax-scrim-sheet ax-overlay" data-state={state} onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-            <div className="ax-modal ax-modal-sheet" role="dialog" aria-modal="true" aria-label={title}>
+            <div ref={panel} className="ax-modal ax-modal-sheet" role="dialog" aria-modal="true" aria-label={title}>
                 <div className="ax-sheet-grip" />
                 <div className="ax-modal-head">
                     <h2 className="ax-modal-title">{title}</h2>
+                    {showClose && <IconButton label={`Close ${title}`} icon="close" onClick={onClose} />}
                 </div>
                 <div className="ax-modal-body">{children}</div>
                 {footer ? <div className="ax-modal-foot">{footer}</div> : null}

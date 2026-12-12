@@ -66,6 +66,15 @@ export const mis = respond((req) => workflows.followUpMis({
 }));
 export const sourceOptions = respond((req) => workflows.sourceOptions({ customerId: req.query.customerId, user: req.user }));
 export const workQueue = respond((req) => workflows.workQueue({ view: req.query.view, page: req.query.page, user: req.user }));
+export const occasionReminders = respond((req) => {
+    const now = Date.now();
+    const issued = req.user.iat;
+    if (!Number.isSafeInteger(issued) || issued <= 0 || issued > Math.floor(now / 1000)
+        || workflows.istDay(issued * 1000) !== workflows.istDay(now)) {
+        throw Object.assign(new Error('Sign in today to view customer reminders.'), { status: 401 });
+    }
+    return workflows.occasionReminders({ page: req.query.page, user: req.user }, { now });
+});
 export const customers = respond((req) => workflows.customerLookup({ q: req.query.q, user: req.user }));
 /* taskId asks for hand-over candidates of that task (step 3 "Hand over to
    someone else"); customerId for the assignees of a new follow-up. */

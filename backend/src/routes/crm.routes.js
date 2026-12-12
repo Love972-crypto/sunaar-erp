@@ -7,6 +7,10 @@ import { Router } from 'express';
 import { requireAuth, requireRole } from '../middleware/auth.middleware.js';
 import * as ctrl from '../controllers/crm.controller.js';
 import * as celeb from '../controllers/celebrations.controller.js';
+import * as celebrationEvents from '../controllers/celebrationEvents.controller.js';
+import * as wish from '../controllers/occasionWish.controller.js';
+import * as managerCalls from '../controllers/managerCallReview.controller.js';
+import { REVIEW_ROLES } from '../services/managerCallReview.service.js';
 import * as schemeCalling from '../controllers/schemeCalling.controller.js';
 import * as workflows from '../controllers/customerWorkflow.controller.js';
 import { CUSTOMER_PROFILE_ROLE_NAMES } from '../services/crmCustomer.service.js';
@@ -86,7 +90,18 @@ const allowLinkManage = requireRole(...LINK_OVERRIDE_ROLES);
 
 /* Read-only union of follow-up tasks, promised scheme callbacks and today's
    unwished occasions, each scoped by its own source rules (W5-01, CRM-07). */
+const allowManagerReview = requireRole(...REVIEW_ROLES);
+router.get('/manager-calls', allowManagerReview, managerCalls.review);
+router.get('/manager-calls/assignees', allowManagerReview, managerCalls.assignees);
+router.get('/manager-calls/wishes/:id', allowManagerReview, managerCalls.detail);
+router.get('/manager-calls/wishes/:id/attachment', allowManagerReview, managerCalls.download('attachment'));
+router.get('/manager-calls/wishes/:id/photo', allowManagerReview, managerCalls.download('photo'));
+router.post('/manager-calls/reassign', allowManagerReview, managerCalls.reassign);
 router.get('/work-queue', allowSchemeCalling, workflows.workQueue);
+router.get('/occasion-reminders', requireRole('user'), workflows.occasionReminders);
+router.get('/occasion-wish', requireRole('user'), wish.guardWish, wish.detail);
+router.post('/occasion-wish', requireRole('user'), wish.guardWish, wish.parseWish, wish.save);
+router.get('/occasion-wish/:id/attachment', requireRole('user'), wish.guardWish, wish.attachment);
 
 /* Fixed paths before /follow-ups/:taskId. */
 router.get('/follow-ups', allowSchemeCalling, workflows.list);
@@ -124,6 +139,10 @@ router.get('/scheme-calling/:taskId/calls',  allowSchemeCalling, schemeCalling.c
 router.post('/scheme-calling/:taskId/calls', allowSchemeCalling, schemeCalling.appendCall);
 
 router.get('/celebrations',                allowCeleb,       celeb.list);
+router.get('/celebrations/events',         allowCelebManage, celebrationEvents.listEvents);
+router.get('/celebrations/events/:id/guests', allowCelebManage, celebrationEvents.invitedGuests);
+router.get('/celebrations/event-guests',   allowCelebManage, celebrationEvents.lookupGuests);
+router.post('/celebrations/events',        allowCelebManage, celebrationEvents.createEvent);
 router.get('/celebrations/filter-options', allowCeleb,       celeb.filterOptions);
 router.get('/celebrations/issues',         allowCelebManage, celeb.issues);
 router.get('/celebrations/report',         allowCeleb,       celeb.report);

@@ -8,6 +8,12 @@
    role string. With neither field there is nothing to show: null. */
 const text = (value) => (typeof value === 'string' ? value.trim() : '');
 
+// The account response names the employee's primary assignment. Managers can
+// have further branch permissions, which are independent of this label.
+export const employeeShowroom = (user) => user?.account_type === 'employee'
+    ? text(user.branch_name) || text(user.branch_code)
+    : '';
+
 export const shellIdentity = (user) => {
     const name = text(user?.full_name);
     const role = text(user?.role_display);

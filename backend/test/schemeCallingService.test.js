@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { ownsRsoCodeInShowroomSql } from '../src/utils/rso.js';
+const scopedSchemeRso = { role:'user',emp_code:'E42',branch_ids:[7],sub:5,account_type:'employee' };
 import { pool } from '../src/config/db.js';
 import {
     appendCall,
@@ -879,7 +881,7 @@ const assertNoProfileLeak = (result, calls) => {
 test('scheme detail carries only scoped identity and linked-bill totals for RSOs, managers and the owner', async () => {
     for (const { user, taskParams, identityParams, accessScope } of [
         {
-            user: { role: 'user', emp_code: 'E42', branch_ids: [7], sub: 5 },
+            user: scopedSchemeRso,
             taskParams: [99, 42], identityParams: ['7/0012', [7], 42], accessScope: 'own_and_assigned_customers',
         },
         {
@@ -1030,7 +1032,7 @@ test('linked-bill totals follow the calling scope: admins all customers, manager
             { user: { role: 'branch_manager', branch_ids: [7] }, accessScope: 'authorized_showrooms', inScope: true },
             { user: { role: 'manager', branch_ids: [7] }, accessScope: 'authorized_showrooms', inScope: true },
             { user: { role: 'floor_manager', branch_ids: [7] }, accessScope: 'authorized_showrooms', inScope: true },
-            { user: { role: 'user', emp_code: 'E42', branch_ids: [7], sub: 5 }, accessScope: 'own_and_assigned_customers', inScope: true },
+            { user: scopedSchemeRso, accessScope: 'own_and_assigned_customers', inScope: true },
             { user: { role: 'branch_manager', branch_ids: [9] }, inScope: false },
             { user: { role: 'user', emp_code: 'E42', branch_ids: [9], sub: 5 }, inScope: false },
         ]) {
@@ -1095,7 +1097,9 @@ const isEmptyDatabase = async (db) => {
 /** Synthetic schema and rows for both PostgreSQL tests; returns task ids. */
 const createSchemeFixture = async (db, { migrate = true } = {}) => {
     await db.query(`
-        CREATE SCHEMA core; CREATE SCHEMA crm; CREATE SCHEMA kitty; CREATE SCHEMA payments;
+        CREATE SCHEMA core; CREATE SCHEMA crm; CREATE SCHEMA kitty; CREATE SCHEMA payments; CREATE SCHEMA hr;
+        CREATE TABLE hr.employees(id INTEGER PRIMARY KEY, emp_code text, full_name text, is_active boolean, role text, branch_id int, branch_ids int[]);
+        INSERT INTO hr.employees VALUES (5,'E42','Synthetic RSO',true,'user',7,ARRAY[7]),(6,'43','Second RSO',true,'user',7,ARRAY[7]);
         CREATE TABLE core.branches (id INTEGER PRIMARY KEY, code TEXT NOT NULL, name TEXT, sells BOOLEAN NOT NULL DEFAULT TRUE);
         CREATE TABLE crm.customers (
             id BIGSERIAL PRIMARY KEY, branch_id INTEGER NOT NULL REFERENCES core.branches(id),
@@ -1259,7 +1263,7 @@ test('disposable PostgreSQL: scheme detail sends only scoped identity and linked
         });
 
         for (const [user, accessScope] of [
-            [{ role: 'user', emp_code: 'E42', branch_ids: [7], sub: 5 }, 'own_and_assigned_customers'],
+            [scopedSchemeRso, 'own_and_assigned_customers'],
             [{ role: 'branch_manager', branch_ids: [7] }, 'authorized_showrooms'],
             [{ role: 'super_admin' }, 'full_business'],
         ]) {
@@ -1279,19 +1283,16 @@ test('disposable PostgreSQL: scheme detail sends only scoped identity and linked
             assert.ok(identityIndex >= 0 && lifetimeIndex > identityIndex);
         }
 
-        /* The RSO owns a historical scheme in a showroom outside their access:
-           the scheme detail still opens, the customer context does not. */
+        /* A matching numeric scheme code at a showroom outside current membership
+           cannot expose the task or its associated customer. */
         statements.length = 0;
-        const away = await detail({ user: { role: 'user', emp_code: 'E42', branch_ids: [7], sub: 5 }, taskId: awayTaskId });
-        assert.equal(away.customer_profile, null);
-        assert.equal(statements.filter((sql) => isIdentityQuery(sql)).length, 1);
-        assert.equal(statements.some((sql) => isLifetimeQuery(sql)), false);
-        assert.equal(JSON.stringify(away).includes('999'), false);
+        await assert.rejects(detail({ user: scopedSchemeRso, taskId: awayTaskId }), {status:404});
+        assert.equal(statements.some((sql) => isIdentityQuery(sql) || isLifetimeQuery(sql)), false);
 
         await assert.rejects(detail({ user: { role: 'user', emp_code: '09', branch_ids: [7], sub: 6 }, taskId: homeTaskId }), (error) => error.status === 404);
         await assert.rejects(detail({ user: { role: 'branch_manager', branch_ids: [9] }, taskId: homeTaskId }), (error) => error.status === 404);
 
-        const rso42 = { role: 'user', emp_code: 'E42', branch_ids: [7], sub: 5 };
+        const rso42 = scopedSchemeRso;
         assert.equal((await callingContext({ user: rso42, uniqueCustomerId: '7/0055' })).identity.customer_name, 'Synthetic own customer');
         assert.equal(await callingContext({ user: rso42, uniqueCustomerId: '7/0066' }), null);
         assert.equal(await callingContext({ user: { role: 'user', emp_code: 'ABC', branch_ids: [7] }, uniqueCustomerId: '7/0055' }), null);
@@ -1849,7 +1850,7 @@ test('list Call status filter: queue narrows the rows and their total only; the 
 
     /* Scope and the calling order for an RSO and an admin. */
     await withRegisterQueries({}, async (calls) => {
-        const own = await list({ user: { role: 'user', emp_code: 'E42', branch_ids: [7], sub: 5 }, queue: 'not_called' });
+        const own = await list({ user: scopedSchemeRso, queue: 'not_called' });
         assert.deepEqual(countsCall(calls).params, [cycleStart, businessDay(0), 42, 'not_called']);
         assert.deepEqual(own.scope, { kind: 'own', rso_emp_code: 42, resolved: true });
         calls.length = 0;
@@ -1992,7 +1993,7 @@ test('list rows carry the calculated pending amount and the calling group; figur
        tiles count the rows listed under them. */
     const pendingBlock = { accounts: 19, customers: 17, installments: 26, amount: 33500, amount_accounts: 18 };
     const queueBlock = { callback_due: 3, not_called: 6, retry: 4, waiting: 2, closed: 4 };
-    for (const user of [queueManager, { role: 'user', emp_code: 'E42', branch_ids: [7], sub: 5 }]) {
+    for (const user of [queueManager, scopedSchemeRso]) {
         await withRegisterQueries({ branchSync: [{ branch_id: 7, coverage_state: 'missing' }] }, async () => {
             const result = await list({ user, dueStatus: 'pending', order: 'queue' });
             assert.deepEqual([result.coverage.eligibleShowrooms, result.coverage.coveredShowrooms], [1, 0], user.role);
@@ -2261,9 +2262,9 @@ test('list Draw date filter: drawDate is the last list filter to bind, sits in t
 
         /* An RSO: their own code is $3. */
         calls.length = 0;
-        await list({ user: { role: 'user', emp_code: 'E42', branch_ids: [7], sub: 5 }, dueStatus: 'pending', drawDate: drawDay });
+        await list({ user: scopedSchemeRso, dueStatus: 'pending', drawDate: drawDay });
         assert.deepEqual(countsCall(calls).params, [cycleStart, today, 42, drawDay]);
-        assert.equal(whereOf(countsCall(calls).sql), `${pendingWhere} AND t.draw_date=$4::date AND t.rso_emp_code=$3`);
+        assert.equal(whereOf(countsCall(calls).sql), `${pendingWhere} AND t.draw_date=$4::date AND t.rso_emp_code=$3 AND ${squash(ownsRsoCodeInShowroomSql(scopedSchemeRso, 't.branch_id'))}`);
 
         /* A plain column filter: a past register takes it too, and a date
            outside the calling month is not an error. */
@@ -2367,8 +2368,8 @@ test('list withDrawDates: one more statement counts the same list per draw date,
         assert.deepEqual(drawDatesCall(calls).params, [cycleStart, today, [7], 7, '0012']);
         assertParametersMatch([drawDatesCall(calls)]);
         calls.length = 0;
-        await list({ user: { role: 'user', emp_code: 'E42', branch_ids: [7], sub: 5 }, dueStatus: 'pending', withDrawDates: '1', drawDate: drawDay });
-        assert.equal(squash(drawDatesCall(calls).sql), `${DRAW_DATES_SELECT} ${pendingWhere} AND t.rso_emp_code=$3 ${DRAW_DATES_GROUP}`);
+        await list({ user: scopedSchemeRso, dueStatus: 'pending', withDrawDates: '1', drawDate: drawDay });
+        assert.equal(squash(drawDatesCall(calls).sql), `${DRAW_DATES_SELECT} ${pendingWhere} AND t.rso_emp_code=$3 AND ${squash(ownsRsoCodeInShowroomSql(scopedSchemeRso, 't.branch_id'))} ${DRAW_DATES_GROUP}`);
         assert.deepEqual(drawDatesCall(calls).params, [cycleStart, today, 42]);
         calls.length = 0;
         const past = await list({ user: queueManager, cycleMonth: '2020-01', drawDate: '2020-01-18', withDrawDates: '1' });
@@ -2582,9 +2583,9 @@ test('call sheet: an opened account reads exactly the task, the customer history
     ];
     for (const { user, taskParams, historyParams, siblingParams, scopeSql } of [
         {
-            user: { role: 'user', emp_code: 'E42', branch_ids: [7], sub: 5 },
+            user: scopedSchemeRso,
             taskParams: [99, 42], historyParams: [7, '0012', 42], siblingParams: [7, '0012', cycleStart, 99, 42],
-            scopeSql: 'AND s.rso_emp_code=$5',
+            scopeSql: `AND s.rso_emp_code=$5 AND ${ownsRsoCodeInShowroomSql(scopedSchemeRso, 's.branch_id')}`,
         },
         {
             user: { role: 'branch_manager', branch_ids: [7] },
@@ -2680,7 +2681,7 @@ test('call sheet: 404 outside the viewer scope, read-only for a past month or an
         [{ role: 'branch_manager', branch_ids: [7] }, true],
         [{ role: 'manager', branch_ids: [7] }, true],
         [{ role: 'floor_manager', branch_ids: [7] }, true],
-        [{ role: 'user', emp_code: 'E42', branch_ids: [7], sub: 5 }, true],
+        [scopedSchemeRso, true],
         [{ role: 'user', emp_code: 'E42', branch_ids: ['7'], sub: 5 }, true],
         [{ role: 'user', emp_code: 'E42', branch_ids: [9], sub: 5 }, false],
         [{ role: 'user', emp_code: 'E42', sub: 5 }, false],
@@ -2946,8 +2947,8 @@ test('disposable PostgreSQL: the calling order, the Call status filter, the summ
         const admin = { role: 'super_admin' };
         const manager = { role: 'branch_manager', branch_ids: [7] };
         const awayManager = { role: 'manager', branch_ids: [9] };
-        const rso = { role: 'user', emp_code: 'E42', branch_ids: [7], sub: 5 };
-        const otherRso = { role: 'user', emp_code: '43', branch_ids: [7], sub: 6 };
+        const rso = scopedSchemeRso;
+        const otherRso = { role: 'user', emp_code: '43', branch_ids: [7], sub: 6, account_type:'employee' };
         const ids = (rows) => rows.map((row) => row.task_id);
         const tile = (accounts, customers, installments, amount, amountAccounts) => ({ accounts, customers, installments, amount, amount_accounts: amountAccounts });
         const figures = (accounts, customers, installments, amount, amountAccounts, called) => (
@@ -2994,14 +2995,13 @@ test('disposable PostgreSQL: the calling order, the Call status filter, the summ
         assert.ok(ids(dueToday.rows).includes(id.barred), 'the callback filter keeps a do-not-contact customer');
         assert.equal(ids(callbackDue.rows).includes(id.barred), false, 'the calling group does not: that account is done');
 
-        /* ── Scope of the list: a manager their showroom, an RSO their own
-           accounts at every showroom. ── */
+        /* Calling rows are limited to the RSO's ownership in their current showrooms. */
         const showroomList = await list({ user: manager, dueStatus: 'pending', order: 'queue' });
         assert.deepEqual(ids(showroomList.rows), callingOrder.filter((taskId) => taskId !== id.away));
         assert.deepEqual(ids((await list({ user: awayManager, dueStatus: 'pending', order: 'queue' })).rows), [id.away]);
         const ownList = await list({ user: rso, dueStatus: 'pending', order: 'queue' });
-        assert.deepEqual(ids(ownList.rows), [id.due, id.carried, id.home, id.away, id.paid, id.barred]);
-        assert.deepEqual(ownList.pending, tile(6, 6, 7, 2800, 4));
+        assert.deepEqual(ids(ownList.rows), [id.due, id.carried, id.home, id.paid, id.barred]);
+        assert.deepEqual(ownList.pending, tile(5, 5, 6, 2800, 4));
 
         /* ── Summary: pairs, showrooms and totals from the same rows. ── */
         const showroomOf = (result, code) => result.showrooms.find((row) => row.showroom_code === code);
@@ -3069,10 +3069,10 @@ test('disposable PostgreSQL: the calling order, the Call status filter, the summ
         assert.deepEqual(own.rsos.map((row) => [row.branch_id, row.on_roster]), [[7, true], [9, false]]);
         assert.deepEqual(own.showrooms.map((row) => [row.showroom_code, row.on_roster, row.closed, row.pending]), [
             ['CHK', true, false, figures(5, 5, 6, 2800, 4, 2)],
-            ['MMK', false, false, figures(1, 1, 1, null, 0, 0)],
+            ['MMK', false, false, null],
         ], 'own figures per showroom, the other showroom as an off-roster row');
         assert.deepEqual(own.totals, {
-            pending: figures(6, 6, 7, 2800, 4, 2),
+            pending: figures(5, 5, 6, 2800, 4, 2),
             collection: {
                 [cycle]: { value: 350, observed_showrooms: null, eligible_showrooms: null },
                 [previous]: { value: 1500, observed_showrooms: null, eligible_showrooms: null },
@@ -3080,7 +3080,7 @@ test('disposable PostgreSQL: the calling order, the Call status filter, the summ
         });
         addsUp(own);
 
-        /* The Calling list tiles and the summary total are the same figures. */
+        /* Pending calling totals use the same current ownership as the named rows. */
         for (const [listed, summarised] of [[calling, all], [showroomList, ofShowroom], [ownList, own]]) {
             const { called, ...total } = summarised.totals.pending;
             assert.deepEqual(listed.pending, total);
@@ -3099,7 +3099,7 @@ test('disposable PostgreSQL: the calling order, the Call status filter, the summ
         const ownSheet = await callSheet({ user: rso, taskId: id.due });
         assert.deepEqual([ownSheet.siblings, ownSheet.customer360], [[], true], "another RSO's account of the same customer is not named");
         assert.deepEqual(ids((await callSheet({ user: otherRso, taskId: id.overdue })).siblings), [id.later]);
-        assert.equal((await callSheet({ user: rso, taskId: id.away })).customer360, false, 'an own account at a showroom the RSO is not assigned to');
+        await assert.rejects(callSheet({ user: rso, taskId: id.away }), {status:404});
         const barredSheet = await callSheet({ user: manager, taskId: id.barred });
         assert.deepEqual([barredSheet.editable, barredSheet.callable], [true, false], 'do not contact: viewable, not callable');
         await assert.rejects(callSheet({ user: rso, taskId: id.overdue }), (error) => error.status === 404);
@@ -3210,15 +3210,14 @@ test('disposable PostgreSQL: the Draw date filter and the draw dates of the list
         const dueToday = await list({ user: admin, callbackStatus: 'due_today', withDrawDates: '1' });
         assert.deepEqual([ids(dueToday.rows), dueToday.drawDates], [[id.passed], drawDates([[passedDay, 1]], 0)], 'promised last month for today');
 
-        /* ── Scope: a manager their showroom, an RSO their own accounts at
-           every showroom, a login with no employee number nothing. ── */
+        /* Draw-date counts use the same current assignments as the calling rows. */
         assert.deepEqual((await list({ user: { role: 'branch_manager', branch_ids: [7] }, ...pendingList })).drawDates,
             drawDates([[passedDay, 1], [soonDay, 1], [laterDay, 1]], 1));
         const awayList = await list({ user: { role: 'manager', branch_ids: [9] }, ...pendingList, drawDate: soonDay });
         assert.deepEqual([ids(awayList.rows), awayList.drawDates], [[id.soonAway], drawDates([[soonDay, 1]], 1)]);
-        const own = await list({ user: { role: 'user', emp_code: 'E42', branch_ids: [7], sub: 5 }, ...pendingList, drawDate: passedDay });
-        assert.deepEqual([ids(own.rows), own.drawDates], [[id.passed], drawDates([[passedDay, 1], [laterDay, 1]], 2)], 'home and away are theirs and have no date');
-        assert.deepEqual((await list({ user: { role: 'user', emp_code: '43', branch_ids: [7], sub: 6 }, ...pendingList })).drawDates, drawDates([[soonDay, 2]], 0));
+        const own = await list({ user: scopedSchemeRso, ...pendingList, drawDate: passedDay });
+        assert.deepEqual([ids(own.rows), own.drawDates], [[id.passed], drawDates([[passedDay, 1], [laterDay, 1]], 1)], 'only their own showroom accounts contribute draw dates');
+        assert.deepEqual((await list({ user: { role: 'user', emp_code: '43', branch_ids: [7], sub: 6, account_type:'employee' }, ...pendingList })).drawDates, drawDates([[soonDay, 1]], 0));
         const noCode = await list({ user: { role: 'user', emp_code: 'ABC', branch_ids: [7], sub: 7 }, ...pendingList, drawDate: soonDay });
         assert.deepEqual([noCode.total, noCode.pending, noCode.drawDates, noCode.drawDate], [0, null, null, soonDay], 'no draw dates, not an empty list of them');
 

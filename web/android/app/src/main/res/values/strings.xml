@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Sunaar — The Jeweller</string>
+    <string name="title_activity_main">Sunaar — The Jeweller</string>
+    <string name="package_name">com.anvatrix.sunaar</string>
+    <string name="custom_url_scheme">com.anvatrix.sunaar</string>
+</resources>

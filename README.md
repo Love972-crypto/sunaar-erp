@@ -152,37 +152,36 @@ After login, users land at `/dashboard` which adapts to their role
 
 ## 5.  Mobile (Android APK) — Capacitor
 
+On Windows, install JDK 17, Android SDK Platform 34, Build Tools 34.0.0 and
+Android SDK Platform-Tools. Point `ANDROID_HOME` to that SDK directory. The
+native Android project and Gradle wrapper are included in `web/android`.
+
 ```powershell
 cd web
-npm install
-# 1) Build the web bundle
-npm run build
-# 2) Add the Android platform (once)
-npx cap add android
-# 3) Sync the dist/ into the Android project
-npx cap sync
-# 4a) Open in Android Studio
-npx cap open android
-# 4b) …or build a debug APK from CLI
+npm ci
 npm run cap:build:apk
-# → output: web/android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
-> **Prereqs**: Android Studio (Hedgehog or newer) + JDK 17 + Android SDK 34.
-> For a release / signed APK, generate a keystore and follow
-> https://capacitorjs.com/docs/android/deploying-to-google-play
+The command builds the mobile web assets in `web/.capacitor-dist`, syncs them
+into the Android app and produces a debug-signed APK at
+`web/android/app/build/outputs/apk/debug/app-debug.apk`. Use
+`npm run cap:open:android` to open the synced project in Android Studio.
+The debug build appears as **Sunaar ERP Pilot** (`com.anvatrix.sunaar.pilot`) so
+the showroom can install it alongside the existing `com.anvatrix.sunaar` app.
+Release builds require the company's own signing key.
 
 ### Pointing the APK at your backend
 
-When packaged as an APK, the app cannot reach `localhost`. Set the API base
-to your machine's LAN IP (or a deployed URL) **before** building:
+The bundled app loads from `https://localhost` on the phone. Its API is set
+at build time by `VITE_API_BASE_URL` in `web/.env.production`. To build for
+an alternative test backend, provide an absolute HTTPS API URL in PowerShell
+for that build. The backend must allow the app origin `https://localhost`.
 
+```powershell
+$env:VITE_API_BASE_URL = 'https://your-test-server.example/api'
+npm run cap:build:apk
+Remove-Item Env:VITE_API_BASE_URL
 ```
-# web/.env
-VITE_API_BASE_URL=http://***REDACTED***:5000/api
-```
-
-Then `npm run cap:sync` again.
 
 ---
 

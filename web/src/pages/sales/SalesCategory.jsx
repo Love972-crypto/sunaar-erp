@@ -91,6 +91,8 @@ export const SalesCategory = () => {
     const meta = supportedCategory ? META[cat] : { label: 'Sales category', desc: '' };
     const { user } = useAuth();
     const allowExport = canExportSales(user);
+    /* Vendor shares are purchasing information, not an RSO's own sales. */
+    const showVendors = user?.role !== 'user';
     const navigate = useNavigate();
 
     const reporting = useSalesReportingFilters();
@@ -171,7 +173,7 @@ export const SalesCategory = () => {
     const vendorsQ = useApiQuery(
         ['sales', 'vendors', { from, to, cat, branchCodes, page: vnPage, q: vnDQ, sortBy: vnSortBy, perPage: PAGINATION_PAGE_SIZE }],
         () => salesApi.vendors({ from, to, cat, branchCodes, page: vnPage, perPage: PAGINATION_PAGE_SIZE, q: vnDQ, sortBy: vnSortBy }),
-        { enabled: validReport && !invalidSelection },
+        { enabled: validReport && !invalidSelection && showVendors },
     );
     const vn = vendorsQ.data;
     const busyVn = vendorsQ.isFetching;
@@ -438,7 +440,7 @@ export const SalesCategory = () => {
         ],
     }));
 
-    const retryAll = () => Promise.all([coreQ.refetchAll(), dailyQ.refetch(), vendorsQ.refetch(), productsQ.refetch(), ...(showTx ? [txQuery.refetch()] : [])]);
+    const retryAll = () => Promise.all([coreQ.refetchAll(), dailyQ.refetch(), ...(showVendors ? [vendorsQ.refetch()] : []), productsQ.refetch(), ...(showTx ? [txQuery.refetch()] : [])]);
 
     return (
         <Surface>
@@ -740,7 +742,7 @@ export const SalesCategory = () => {
                         <p className="ax-muted" role="note">These labels come from sales source text. Line and bill counts are not unique customer counts; bills can overlap between source classifications.</p>
                     </Section>
 
-                    <PaginatedSection
+                    {showVendors ? <PaginatedSection
                         id="sc-vendors"
                         title="Vendor contribution"
                         sub={`${meta.label} · selected period sales`}
@@ -761,7 +763,7 @@ export const SalesCategory = () => {
                         exportBusy={busyExport === 'vendors'}
                         allowExport={allowExport}
                         groupLabel="Vendor"
-                    />
+                    /> : null}
                     <PaginatedSection
                         id="sc-products"
                         title="Product contribution"

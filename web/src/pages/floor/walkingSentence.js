@@ -76,10 +76,10 @@ export const stripPlace = (mine) => {
                     : 'Nobody is free for the next walking. '));
         return `You are with a customer. You stay on the floor while this form is open. ${next}${aheadLine}`;
     }
-    if (mine?.rosterMarked === false) return 'You are not marked in today. The floor has not been marked yet. ';
-    if (mine?.anyonePresent === false) return 'You are not marked in today. Nobody is marked in. ';
+    if (mine?.rosterMarked === false) return 'You are not marked in on the floor today. The floor has not been marked yet. ';
+    if (mine?.anyonePresent === false) return 'You are not marked in on the floor today. Nobody is marked in. ';
     if (mine?.present) return `${off}${aheadLine}Next walking: ${mine.nextName || 'nobody is free'}. `;
-    return `You are not marked in today. Next walking: ${mine.nextName || 'nobody is free'}. `;
+    return `You are not marked in on the floor today. Next walking: ${mine.nextName || 'nobody is free'}. `;
 };
 
 /** Why the RSO is not in the walking order today. A customer who asks for

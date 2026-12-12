@@ -45,6 +45,8 @@ const run = async () => {
            before crm-schema.sql and a suite can apply it on its own. */
         'migrations/2026_09_26_shared_mobile_rule.sql', // OB-23: crm.junk_mobile + crm.linkable_mobile
         'crm-schema.sql',
+        'migrations/2026_12_05_celebration_manager_events.sql', // Existing occasion invitations used by the call list
+        'migrations/2026_12_06_occasion_wish_evidence.sql', // Optional private evidence on an existing wish
         /* Needs crm.scheme_call_events from crm-schema.sql. Apply before the
            scheme-calling service that writes request_key/request_fingerprint. */
         'migrations/2026_09_15_scheme_call_idempotency.sql', // Scheme call request keys: idempotent appends
@@ -69,6 +71,7 @@ const run = async () => {
         'migrations/2026_09_27_floor_greeter.sql', // Floor gate: greeter role, roster, rotation, visits, notes
         'migrations/2026_09_29_floor_no_walking.sql', // Floor gate: "no walking" today and walking band (needs the file above)
         'migrations/2026_09_30_floor_not_purchased_reason.sql', // Floor gate: RSO's reason a customer did not buy (needs 2026_09_27)
+        'migrations/2026_12_04_floor_np_lead_outbox.sql', // Apply before deploying the RSO close path that queues new NP visits
         'integrations-schema.sql', // encrypted external-service connections (WhatsApp Business)
         'migrations/2026_11_01_report_sync_control.sql', // Approved integrations sync control; needs core.branches only
         'migrations/2026_11_01_report_sync_observed.sql', // Additive partial observations on approved control tables; never verified progress

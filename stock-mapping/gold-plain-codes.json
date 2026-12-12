@@ -1,0 +1,1087 @@
+[
+ {
+  "product": "BANGLE-BE",
+  "gender": "GENTS-1234",
+  "mfg": "CNC-CN",
+  "design": "PLAIN-SIKHI-PB",
+  "key": "BE/1234/CN/PB"
+ },
+ {
+  "product": "BANGLE-BE",
+  "gender": "GENTS-1234",
+  "mfg": "CNC-CN",
+  "design": "FANCY RHODIUM-FR",
+  "key": "BE/1234/CN/FR"
+ },
+ {
+  "product": "BANGLE-BE",
+  "gender": "GENTS-1234",
+  "mfg": "CNC-CN",
+  "design": "FANCY PLAIN-FP",
+  "key": "BE/1234/CN/FP"
+ },
+ {
+  "product": "BANGLE-BE",
+  "gender": "LADIES-1235",
+  "mfg": "CNC-CN",
+  "design": "FANCY RHODIUM-FR",
+  "key": "BE/1235/CN/FR"
+ },
+ {
+  "product": "BANGLE-BE",
+  "gender": "LADIES-1235",
+  "mfg": "CNC-CN",
+  "design": "FANCY PLAIN-FP",
+  "key": "BE/1235/CN/FP"
+ },
+ {
+  "product": "BANGLE-BE",
+  "gender": "LADIES-1235",
+  "mfg": "CNC-CN",
+  "design": "PLAIN CARTIER-CE",
+  "key": "BE/1235/CN/CE"
+ },
+ {
+  "product": "BANGLE-BE",
+  "gender": "LADIES-1235",
+  "mfg": "HANDMADE-HM",
+  "design": "BOMBAY-BF",
+  "key": "BE/1235/HM/BF"
+ },
+ {
+  "product": "BANGLE-BE",
+  "gender": "LADIES-1235",
+  "mfg": "HANDMADE-HM",
+  "design": "KOLKATA-KR",
+  "key": "BE/1235/HM/KR"
+ },
+ {
+  "product": "BANGLE-BE",
+  "gender": "LADIES-1235",
+  "mfg": "HANDMADE-HM",
+  "design": "TURKISH-TH",
+  "key": "BE/1235/HM/TH"
+ },
+ {
+  "product": "BANGLE-BE",
+  "gender": "LADIES-1235",
+  "mfg": "HANDMADE-HM",
+  "design": "OXIDISE-OX",
+  "key": "BE/1235/HM/OX"
+ },
+ {
+  "product": "BANGLE-BE",
+  "gender": "LADIES-1235",
+  "mfg": "HANDMADE-HM",
+  "design": "BAND PETTI-BP",
+  "key": "BE/1235/HM/BP"
+ },
+ {
+  "product": "BANGLE-BE",
+  "gender": "LADIES-1235",
+  "mfg": "HANDMADE-HM",
+  "design": "HOLLOW PIPE-HE",
+  "key": "BE/1235/HM/HE"
+ },
+ {
+  "product": "BANGLE-BE",
+  "gender": "BABY-1238",
+  "mfg": "CNC-CN",
+  "design": "PLAIN-PD",
+  "key": "BE/1238/CN/PD"
+ },
+ {
+  "product": "BANGLE-BE",
+  "gender": "BABY-1238",
+  "mfg": "CNC-CN",
+  "design": "FANCY RHODIUM-FR",
+  "key": "BE/1238/CN/FR"
+ },
+ {
+  "product": "BANGLE-BE",
+  "gender": "BABY-1238",
+  "mfg": "CNC-CN",
+  "design": "FANCY PLAIN-FP",
+  "key": "BE/1238/CN/FP"
+ },
+ {
+  "product": "BANGLE-BE",
+  "gender": "BABY-1238",
+  "mfg": "HANDMADE-HM",
+  "design": "BOMBAY-BF",
+  "key": "BE/1238/HM/BF"
+ },
+ {
+  "product": "BRACELET-BT",
+  "gender": "GENTS-1234",
+  "mfg": "BOMBAY-BO",
+  "design": "CARTIER-CT",
+  "key": "BT/1234/BO/CT"
+ },
+ {
+  "product": "BRACELET-BT",
+  "gender": "GENTS-1234",
+  "mfg": "BOMBAY-BO",
+  "design": "CASINO-CF",
+  "key": "BT/1234/BO/CF"
+ },
+ {
+  "product": "BRACELET-BT",
+  "gender": "GENTS-1234",
+  "mfg": "BOMBAY-BO",
+  "design": "CASTING-CS",
+  "key": "BT/1234/BO/CS"
+ },
+ {
+  "product": "BRACELET-BT",
+  "gender": "GENTS-1234",
+  "mfg": "BOMBAY-BO",
+  "design": "CHOCO-CC",
+  "key": "BT/1234/BO/CC"
+ },
+ {
+  "product": "BRACELET-BT",
+  "gender": "GENTS-1234",
+  "mfg": "BOMBAY-BO",
+  "design": "DEREWALA-DA",
+  "key": "BT/1234/BO/DA"
+ },
+ {
+  "product": "BRACELET-BT",
+  "gender": "GENTS-1234",
+  "mfg": "BOMBAY-BO",
+  "design": "CUBAN-CU",
+  "key": "BT/1234/BO/CU"
+ },
+ {
+  "product": "BRACELET-BT",
+  "gender": "GENTS-1234",
+  "mfg": "BOMBAY-BO",
+  "design": "HANDMADE-HF",
+  "key": "BT/1234/BO/HF"
+ },
+ {
+  "product": "BRACELET-BT",
+  "gender": "GENTS-1234",
+  "mfg": "BOMBAY-BO",
+  "design": "HOLLOW NAWABI-HN",
+  "key": "BT/1234/BO/HN"
+ },
+ {
+  "product": "BRACELET-BT",
+  "gender": "GENTS-1234",
+  "mfg": "BOMBAY-BO",
+  "design": "SOLID NAWABI-SN",
+  "key": "BT/1234/BO/SN"
+ },
+ {
+  "product": "BRACELET-BT",
+  "gender": "GENTS-1234",
+  "mfg": "BOMBAY-BO",
+  "design": "INDO-IN",
+  "key": "BT/1234/BO/IN"
+ },
+ {
+  "product": "BRACELET-BT",
+  "gender": "GENTS-1234",
+  "mfg": "BOMBAY-BO",
+  "design": "LOTUS-LT",
+  "key": "BT/1234/BO/LT"
+ },
+ {
+  "product": "BRACELET-BT",
+  "gender": "GENTS-1234",
+  "mfg": "BOMBAY-BO",
+  "design": "SINGAPORE-SP",
+  "key": "BT/1234/BO/SP"
+ },
+ {
+  "product": "BRACELET-BT",
+  "gender": "GENTS-1234",
+  "mfg": "BOMBAY-BO",
+  "design": "ELECTROFORMING-EF",
+  "key": "BT/1234/BO/EF"
+ },
+ {
+  "product": "BRACELET-BT",
+  "gender": "GENTS-1234",
+  "mfg": "BOMBAY-BO",
+  "design": "ROLEX-RO",
+  "key": "BT/1234/BO/RO"
+ },
+ {
+  "product": "BRACELET-BT",
+  "gender": "GENTS-1234",
+  "mfg": "BOMBAY-BO",
+  "design": "KAJU KATLI-KK",
+  "key": "BT/1234/BO/KK"
+ },
+ {
+  "product": "BRACELET-BT",
+  "gender": "GENTS-1234",
+  "mfg": "BOMBAY-BO",
+  "design": "ROULLET-RU",
+  "key": "BT/1234/BO/RU"
+ },
+ {
+  "product": "BRACELET-BT",
+  "gender": "LADIES-1235",
+  "mfg": "TENNIS-TE",
+  "design": "MACHINE PLAIN-ME",
+  "key": "BT/1235/TE/ME"
+ },
+ {
+  "product": "BRACELET-BT",
+  "gender": "LADIES-1235",
+  "mfg": "TENNIS-TE",
+  "design": "MACHINE RHODIUM-MO",
+  "key": "BT/1235/TE/MO"
+ },
+ {
+  "product": "BRACELET-BT",
+  "gender": "LADIES-1235",
+  "mfg": "TENNIS-TE",
+  "design": "RAJKOT-RL",
+  "key": "BT/1235/TE/RL"
+ },
+ {
+  "product": "BRACELET-BT",
+  "gender": "LADIES-1235",
+  "mfg": "TENNIS-TE",
+  "design": "CASTING-CS",
+  "key": "BT/1235/TE/CS"
+ },
+ {
+  "product": "BRACELET-BT",
+  "gender": "LADIES-1235",
+  "mfg": "TENNIS-TE",
+  "design": "CHARMS-RM",
+  "key": "BT/1235/TE/RM"
+ },
+ {
+  "product": "BRACELET-BT",
+  "gender": "LADIES-1235",
+  "mfg": "TENNIS-TE",
+  "design": "HANDMADE-HF",
+  "key": "BT/1235/TE/HF"
+ },
+ {
+  "product": "BRACELET-BT",
+  "gender": "LADIES-1235",
+  "mfg": "NAZARIYA-NZ",
+  "design": "BOMBAY-BF",
+  "key": "BT/1235/NZ/BF"
+ },
+ {
+  "product": "BRACELET-BT",
+  "gender": "LADIES-1235",
+  "mfg": "NAZARIYA-NZ",
+  "design": "OXIDISE-OX",
+  "key": "BT/1235/NZ/OX"
+ },
+ {
+  "product": "BRACELET-BT",
+  "gender": "LADIES-1235",
+  "mfg": "OVAL-OV",
+  "design": "CASTING-CS",
+  "key": "BT/1235/OV/CS"
+ },
+ {
+  "product": "BRACELET-BT",
+  "gender": "LADIES-1235",
+  "mfg": "OVAL-OV",
+  "design": "HANDMADE-HF",
+  "key": "BT/1235/OV/HF"
+ },
+ {
+  "product": "BRACELET-BT",
+  "gender": "LADIES-1235",
+  "mfg": "OVAL-OV",
+  "design": "CUBAN-CU",
+  "key": "BT/1235/OV/CU"
+ },
+ {
+  "product": "BRACELET-BT",
+  "gender": "LADIES-1235",
+  "mfg": "OVAL-OV",
+  "design": "CNC-CN",
+  "key": "BT/1235/OV/CN"
+ },
+ {
+  "product": "BRACELET-BT",
+  "gender": "LADIES-1235",
+  "mfg": "OVAL-OV",
+  "design": "TURKISH-TH",
+  "key": "BT/1235/OV/TH"
+ },
+ {
+  "product": "CHAIN-CH",
+  "gender": "UNISEX-1236",
+  "mfg": "MACHINE-ME",
+  "design": "PLAIN-PD",
+  "key": "CH/1236/ME/PD"
+ },
+ {
+  "product": "CHAIN-CH",
+  "gender": "UNISEX-1236",
+  "mfg": "MACHINE-ME",
+  "design": "RHODIUM-RD",
+  "key": "CH/1236/ME/RD"
+ },
+ {
+  "product": "CHAIN-CH",
+  "gender": "LADIES-1235",
+  "mfg": "BOMBAY-BO",
+  "design": "FANCY PLAIN-FP",
+  "key": "CH/1235/BO/FP"
+ },
+ {
+  "product": "CHAIN-CH",
+  "gender": "LADIES-1235",
+  "mfg": "BOMBAY-BO",
+  "design": "FANCY RHODIUM-FR",
+  "key": "CH/1235/BO/FR"
+ },
+ {
+  "product": "CHAIN-CH",
+  "gender": "LADIES-1235",
+  "mfg": "RAJKOT-RK",
+  "design": "FANCY PLAIN-FP",
+  "key": "CH/1235/RK/FP"
+ },
+ {
+  "product": "CHAIN-CH",
+  "gender": "LADIES-1235",
+  "mfg": "RAJKOT-RK",
+  "design": "MATARMALA-MM",
+  "key": "CH/1235/RK/MM"
+ },
+ {
+  "product": "CHAIN-CH",
+  "gender": "LADIES-1235",
+  "mfg": "RAJKOT-RK",
+  "design": "FANCY RHODIUM-FR",
+  "key": "CH/1235/RK/FR"
+ },
+ {
+  "product": "CHAIN-CH",
+  "gender": "GENTS-1234",
+  "mfg": "BOMBAY-BO",
+  "design": "ROULLET-RU",
+  "key": "CH/1234/BO/RU"
+ },
+ {
+  "product": "CHAIN-CH",
+  "gender": "GENTS-1234",
+  "mfg": "BOMBAY-BO",
+  "design": "CASINO-CF",
+  "key": "CH/1234/BO/CF"
+ },
+ {
+  "product": "CHAIN-CH",
+  "gender": "GENTS-1234",
+  "mfg": "BOMBAY-BO",
+  "design": "CHOCO-CC",
+  "key": "CH/1234/BO/CC"
+ },
+ {
+  "product": "CHAIN-CH",
+  "gender": "GENTS-1234",
+  "mfg": "BOMBAY-BO",
+  "design": "CUBAN-CU",
+  "key": "CH/1234/BO/CU"
+ },
+ {
+  "product": "CHAIN-CH",
+  "gender": "GENTS-1234",
+  "mfg": "BOMBAY-BO",
+  "design": "HOLLOW NAWABI-HN",
+  "key": "CH/1234/BO/HN"
+ },
+ {
+  "product": "CHAIN-CH",
+  "gender": "GENTS-1234",
+  "mfg": "BOMBAY-BO",
+  "design": "INDO-IN",
+  "key": "CH/1234/BO/IN"
+ },
+ {
+  "product": "CHAIN-CH",
+  "gender": "GENTS-1234",
+  "mfg": "BOMBAY-BO",
+  "design": "LOTUS-LT",
+  "key": "CH/1234/BO/LT"
+ },
+ {
+  "product": "CHAIN-CH",
+  "gender": "GENTS-1234",
+  "mfg": "BOMBAY-BO",
+  "design": "SINGAPORE-SP",
+  "key": "CH/1234/BO/SP"
+ },
+ {
+  "product": "CHAIN-CH",
+  "gender": "GENTS-1234",
+  "mfg": "BOMBAY-BO",
+  "design": "SOLID NAWABI-SN",
+  "key": "CH/1234/BO/SN"
+ },
+ {
+  "product": "CHAIN-CH",
+  "gender": "GENTS-1234",
+  "mfg": "BOMBAY-BO",
+  "design": "DEREWALA-DA",
+  "key": "CH/1234/BO/DA"
+ },
+ {
+  "product": "CHAIN-CH",
+  "gender": "GENTS-1234",
+  "mfg": "BOMBAY-BO",
+  "design": "ROLEX-RO",
+  "key": "CH/1234/BO/RO"
+ },
+ {
+  "product": "CHAIN-CH",
+  "gender": "GENTS-1234",
+  "mfg": "BOMBAY-BO",
+  "design": "HOLLOW ROPE-HR",
+  "key": "CH/1234/BO/HR"
+ },
+ {
+  "product": "CHAIN-CH",
+  "gender": "GENTS-1234",
+  "mfg": "BOMBAY-BO",
+  "design": "TENDULKAR-TK",
+  "key": "CH/1234/BO/TK"
+ },
+ {
+  "product": "CHAIN-CH",
+  "gender": "GENTS-1234",
+  "mfg": "BOMBAY-BO",
+  "design": "KAJU KATLI-KK",
+  "key": "CH/1234/BO/KK"
+ },
+ {
+  "product": "EARRING-ER",
+  "gender": "LADIES-1235",
+  "mfg": "RAJKOT BALI-RB",
+  "design": "J SHAPE-JB",
+  "key": "ER/1235/RB/JB"
+ },
+ {
+  "product": "EARRING-ER",
+  "gender": "LADIES-1235",
+  "mfg": "RAJKOT BALI-RB",
+  "design": "U SHAPE-UB",
+  "key": "ER/1235/RB/UB"
+ },
+ {
+  "product": "EARRING-ER",
+  "gender": "LADIES-1235",
+  "mfg": "RAJKOT BALI-RB",
+  "design": "V SHAPE-VB",
+  "key": "ER/1235/RB/VB"
+ },
+ {
+  "product": "EARRING-ER",
+  "gender": "LADIES-1235",
+  "mfg": "RAJKOT BALI-RB",
+  "design": "FISH LOCK-LF",
+  "key": "ER/1235/RB/LF"
+ },
+ {
+  "product": "EARRING-ER",
+  "gender": "LADIES-1235",
+  "mfg": "RAJKOT BALI-RB",
+  "design": "ROUND BALI-OS",
+  "key": "ER/1235/RB/OS"
+ },
+ {
+  "product": "EARRING-ER",
+  "gender": "LADIES-1235",
+  "mfg": "BOMBAY BALI-RI",
+  "design": "BOMBAY BALI-BN",
+  "key": "ER/1235/RI/BN"
+ },
+ {
+  "product": "EARRING-ER",
+  "gender": "LADIES-1235",
+  "mfg": "CASTING BALI-CB",
+  "design": "CASTING BALI-AG",
+  "key": "ER/1235/CB/AG"
+ },
+ {
+  "product": "EARRING-ER",
+  "gender": "LADIES-1235",
+  "mfg": "BOMBAY STUD-BS",
+  "design": "CASTING-CS",
+  "key": "ER/1235/BS/CS"
+ },
+ {
+  "product": "EARRING-ER",
+  "gender": "LADIES-1235",
+  "mfg": "BOMBAY STUD-BS",
+  "design": "HANDMADE-HF",
+  "key": "ER/1235/BS/HF"
+ },
+ {
+  "product": "EARRING-ER",
+  "gender": "LADIES-1235",
+  "mfg": "RAJKOT STUD-RD",
+  "design": "BUTTON-BT",
+  "key": "ER/1235/RD/BT"
+ },
+ {
+  "product": "EARRING-ER",
+  "gender": "LADIES-1235",
+  "mfg": "KOLKATA STUD-KS",
+  "design": "KOLKATA-KR",
+  "key": "ER/1235/KS/KR"
+ },
+ {
+  "product": "EARRING-ER",
+  "gender": "LADIES-1235",
+  "mfg": "TURKISH STUD-TS",
+  "design": "TURKISH-TH",
+  "key": "ER/1235/TS/TH"
+ },
+ {
+  "product": "EARRING-ER",
+  "gender": "LADIES-1235",
+  "mfg": "BOMBAY HANGING-BH",
+  "design": "BOMBAY-BF",
+  "key": "ER/1235/BH/BF"
+ },
+ {
+  "product": "EARRING-ER",
+  "gender": "LADIES-1235",
+  "mfg": "TURKISH HANGING-TH",
+  "design": "TURKISH-TH",
+  "key": "ER/1235/TH/TH"
+ },
+ {
+  "product": "EARRING-ER",
+  "gender": "LADIES-1235",
+  "mfg": "KOLKATA HANGING-KH",
+  "design": "KOLKATA-KR",
+  "key": "ER/1235/KH/KR"
+ },
+ {
+  "product": "EARRING-ER",
+  "gender": "LADIES-1235",
+  "mfg": "CASTING HANGING-CH",
+  "design": "CASTING-CS",
+  "key": "ER/1235/CH/CS"
+ },
+ {
+  "product": "EARRING-ER",
+  "gender": "LADIES-1235",
+  "mfg": "RAJKOT HANGING-RH",
+  "design": "RAJKOT-RL",
+  "key": "ER/1235/RH/RL"
+ },
+ {
+  "product": "EARRING-ER",
+  "gender": "LADIES-1235",
+  "mfg": "BOMBAY JUMKA-BJ",
+  "design": "BOMBAY-BF",
+  "key": "ER/1235/BJ/BF"
+ },
+ {
+  "product": "EARRING-ER",
+  "gender": "LADIES-1235",
+  "mfg": "KOLKATA JUMKA-KJ",
+  "design": "KOLKATA-KR",
+  "key": "ER/1235/KJ/KR"
+ },
+ {
+  "product": "EARRING-ER",
+  "gender": "LADIES-1235",
+  "mfg": "TURKISH JUMKA-TJ",
+  "design": "TURKISH-TH",
+  "key": "ER/1235/TJ/TH"
+ },
+ {
+  "product": "EARRING-ER",
+  "gender": "LADIES-1235",
+  "mfg": "CASTING JUMKA-CK",
+  "design": "CASTING-CS",
+  "key": "ER/1235/CK/CS"
+ },
+ {
+  "product": "RING-RG",
+  "gender": "LADIES-1235",
+  "mfg": "BOMBAY-BO",
+  "design": "CASTING-CS",
+  "key": "RG/1235/BO/CS"
+ },
+ {
+  "product": "RING-RG",
+  "gender": "LADIES-1235",
+  "mfg": "BOMBAY-BO",
+  "design": "BAND-BD",
+  "key": "RG/1235/BO/BD"
+ },
+ {
+  "product": "RING-RG",
+  "gender": "LADIES-1235",
+  "mfg": "BOMBAY-BO",
+  "design": "HANDMADE-HF",
+  "key": "RG/1235/BO/HF"
+ },
+ {
+  "product": "RING-RG",
+  "gender": "LADIES-1235",
+  "mfg": "BOMBAY-BO",
+  "design": "COCKTAIL-CL",
+  "key": "RG/1235/BO/CL"
+ },
+ {
+  "product": "RING-RG",
+  "gender": "LADIES-1235",
+  "mfg": "TURKISH-TK",
+  "design": "HANDMADE-HF",
+  "key": "RG/1235/TK/HF"
+ },
+ {
+  "product": "RING-RG",
+  "gender": "LADIES-1235",
+  "mfg": "TURKISH-TK",
+  "design": "COCKTAIL-CL",
+  "key": "RG/1235/TK/CL"
+ },
+ {
+  "product": "RING-RG",
+  "gender": "LADIES-1235",
+  "mfg": "KOLKATA-KK",
+  "design": "HANDMADE-HF",
+  "key": "RG/1235/KK/HF"
+ },
+ {
+  "product": "RING-RG",
+  "gender": "LADIES-1235",
+  "mfg": "KOLKATA-KK",
+  "design": "COCKTAIL-CL",
+  "key": "RG/1235/KK/CL"
+ },
+ {
+  "product": "RING-RG",
+  "gender": "LADIES-1235",
+  "mfg": "JALANDHAR-JR",
+  "design": "CASTING-CS",
+  "key": "RG/1235/JR/CS"
+ },
+ {
+  "product": "RING-RG",
+  "gender": "LADIES-1235",
+  "mfg": "JALANDHAR-JR",
+  "design": "COCKTAIL-CL",
+  "key": "RG/1235/JR/CL"
+ },
+ {
+  "product": "RING-RG",
+  "gender": "LADIES-1235",
+  "mfg": "CNC-CN",
+  "design": "BAND-BD",
+  "key": "RG/1235/CN/BD"
+ },
+ {
+  "product": "RING-RG",
+  "gender": "GENTS-1234",
+  "mfg": "BOMBAY-BO",
+  "design": "BAHUBALI-BU",
+  "key": "RG/1234/BO/BU"
+ },
+ {
+  "product": "RING-RG",
+  "gender": "GENTS-1234",
+  "mfg": "BOMBAY-BO",
+  "design": "CASTING-CS",
+  "key": "RG/1234/BO/CS"
+ },
+ {
+  "product": "RING-RG",
+  "gender": "GENTS-1234",
+  "mfg": "BOMBAY-BO",
+  "design": "DABBA-DR",
+  "key": "RG/1234/BO/DR"
+ },
+ {
+  "product": "RING-RG",
+  "gender": "GENTS-1234",
+  "mfg": "BOMBAY-BO",
+  "design": "DIE-DI",
+  "key": "RG/1234/BO/DI"
+ },
+ {
+  "product": "RING-RG",
+  "gender": "GENTS-1234",
+  "mfg": "JALANDHAR-JR",
+  "design": "CASTING-CS",
+  "key": "RG/1234/JR/CS"
+ },
+ {
+  "product": "RING-RG",
+  "gender": "GENTS-1234",
+  "mfg": "JALANDHAR-JR",
+  "design": "BLACK PLATE-BE",
+  "key": "RG/1234/JR/BE"
+ },
+ {
+  "product": "RING-RG",
+  "gender": "GENTS-1234",
+  "mfg": "JALANDHAR-JR",
+  "design": "FANCY-FE",
+  "key": "RG/1234/JR/FE"
+ },
+ {
+  "product": "RING-RG",
+  "gender": "GENTS-1234",
+  "mfg": "CNC-CN",
+  "design": "BAND-BD",
+  "key": "RG/1234/CN/BD"
+ },
+ {
+  "product": "PENDANT-PA",
+  "gender": "LADIES-1235",
+  "mfg": "BOMBAY-BO",
+  "design": "ALPHABET-AL",
+  "key": "PA/1235/BO/AL"
+ },
+ {
+  "product": "PENDANT-PA",
+  "gender": "LADIES-1235",
+  "mfg": "BOMBAY-BO",
+  "design": "GENERAL-GL",
+  "key": "PA/1235/BO/GL"
+ },
+ {
+  "product": "PENDANT-PA",
+  "gender": "LADIES-1235",
+  "mfg": "CASTING-CT",
+  "design": "ALPHABET-AL",
+  "key": "PA/1235/CT/AL"
+ },
+ {
+  "product": "PENDANT-PA",
+  "gender": "LADIES-1235",
+  "mfg": "CASTING-CT",
+  "design": "GENERAL-GL",
+  "key": "PA/1235/CT/GL"
+ },
+ {
+  "product": "PENDANT-PA",
+  "gender": "LADIES-1235",
+  "mfg": "TURKISH-TK",
+  "design": "TURKISH-TH",
+  "key": "PA/1235/TK/TH"
+ },
+ {
+  "product": "PENDANT-PA",
+  "gender": "GENTS-1234",
+  "mfg": "BOMBAY-BO",
+  "design": "BOMBAY-BF",
+  "key": "PA/1234/BO/BF"
+ },
+ {
+  "product": "PENDANT-PA",
+  "gender": "GENTS-1234",
+  "mfg": "CASTING-CT",
+  "design": "CASTING-CS",
+  "key": "PA/1234/CT/CS"
+ },
+ {
+  "product": "PENDANT SET-1P",
+  "gender": "LADIES-1235",
+  "mfg": "BOMBAY-BO",
+  "design": "FOX KANTHI CHAIN-FN",
+  "key": "1P/1235/BO/FN"
+ },
+ {
+  "product": "PENDANT SET-1P",
+  "gender": "LADIES-1235",
+  "mfg": "BOMBAY-BO",
+  "design": "CASTING-CS",
+  "key": "1P/1235/BO/CS"
+ },
+ {
+  "product": "PENDANT SET-1P",
+  "gender": "LADIES-1235",
+  "mfg": "BOMBAY-BO",
+  "design": "HANDMADE-HF",
+  "key": "1P/1235/BO/HF"
+ },
+ {
+  "product": "PENDANT SET-1P",
+  "gender": "LADIES-1235",
+  "mfg": "TURKISH-TK",
+  "design": "WITHOUT CHAIN-WC",
+  "key": "1P/1235/TK/WC"
+ },
+ {
+  "product": "PENDANT SET-1P",
+  "gender": "LADIES-1235",
+  "mfg": "TURKISH-TK",
+  "design": "WITH CHAIN-WH",
+  "key": "1P/1235/TK/WH"
+ },
+ {
+  "product": "PENDANT SET-1P",
+  "gender": "LADIES-1235",
+  "mfg": "KOLKATA-KK",
+  "design": "HANDMADE-HF",
+  "key": "1P/1235/KK/HF"
+ },
+ {
+  "product": "NECKLACE SET-2P",
+  "gender": "LADIES-1235",
+  "mfg": "BOMBAY-BO",
+  "design": "HALF-HF",
+  "key": "2P/1235/BO/HF"
+ },
+ {
+  "product": "NECKLACE SET-2P",
+  "gender": "LADIES-1235",
+  "mfg": "BOMBAY-BO",
+  "design": "LONG-LG",
+  "key": "2P/1235/BO/LG"
+ },
+ {
+  "product": "NECKLACE SET-2P",
+  "gender": "LADIES-1235",
+  "mfg": "BOMBAY-BO",
+  "design": "CHOKER-CK",
+  "key": "2P/1235/BO/CK"
+ },
+ {
+  "product": "NECKLACE SET-2P",
+  "gender": "LADIES-1235",
+  "mfg": "BOMBAY-BO",
+  "design": "CASTING-CS",
+  "key": "2P/1235/BO/CS"
+ },
+ {
+  "product": "NECKLACE SET-2P",
+  "gender": "LADIES-1235",
+  "mfg": "BOMBAY-BO",
+  "design": "FANCY RHODIUM-FR",
+  "key": "2P/1235/BO/FR"
+ },
+ {
+  "product": "NECKLACE SET-2P",
+  "gender": "LADIES-1235",
+  "mfg": "BOMBAY-BO",
+  "design": "LAPPA-LA",
+  "key": "2P/1235/BO/LA"
+ },
+ {
+  "product": "NECKLACE SET-2P",
+  "gender": "LADIES-1235",
+  "mfg": "BOMBAY-BO",
+  "design": "TODA-TS",
+  "key": "2P/1235/BO/TS"
+ },
+ {
+  "product": "NECKLACE SET-2P",
+  "gender": "LADIES-1235",
+  "mfg": "BOMBAY-BO",
+  "design": "CHANDAN-CV",
+  "key": "2P/1235/BO/CV"
+ },
+ {
+  "product": "NECKLACE SET-2P",
+  "gender": "LADIES-1235",
+  "mfg": "BOMBAY-BO",
+  "design": "JHALLER-JS",
+  "key": "2P/1235/BO/JS"
+ },
+ {
+  "product": "NECKLACE SET-2P",
+  "gender": "LADIES-1235",
+  "mfg": "TURKISH-TK",
+  "design": "HALF-HF",
+  "key": "2P/1235/TK/HF"
+ },
+ {
+  "product": "NECKLACE SET-2P",
+  "gender": "LADIES-1235",
+  "mfg": "TURKISH-TK",
+  "design": "LONG-LG",
+  "key": "2P/1235/TK/LG"
+ },
+ {
+  "product": "NECKLACE SET-2P",
+  "gender": "LADIES-1235",
+  "mfg": "TURKISH-TK",
+  "design": "CHOKER-CK",
+  "key": "2P/1235/TK/CK"
+ },
+ {
+  "product": "NECKLACE SET-2P",
+  "gender": "LADIES-1235",
+  "mfg": "TURKISH-TK",
+  "design": "JHALLER-JS",
+  "key": "2P/1235/TK/JS"
+ },
+ {
+  "product": "NECKLACE SET-2P",
+  "gender": "LADIES-1235",
+  "mfg": "KOLKATA-KK",
+  "design": "HALF-HF",
+  "key": "2P/1235/KK/HF"
+ },
+ {
+  "product": "NECKLACE SET-2P",
+  "gender": "LADIES-1235",
+  "mfg": "KOLKATA-KK",
+  "design": "LONG-LG",
+  "key": "2P/1235/KK/LG"
+ },
+ {
+  "product": "NECKLACE SET-2P",
+  "gender": "LADIES-1235",
+  "mfg": "KOLKATA-KK",
+  "design": "CHOKER-CK",
+  "key": "2P/1235/KK/CK"
+ },
+ {
+  "product": "MANGALSUTRA-MC",
+  "gender": "LADIES-1235",
+  "mfg": "BOMBAY-BO",
+  "design": "PENDANT-PC",
+  "key": "MC/1235/BO/PC"
+ },
+ {
+  "product": "MANGALSUTRA-MC",
+  "gender": "LADIES-1235",
+  "mfg": "BOMBAY-BO",
+  "design": "SHORT CHAIN WITH PENDANT-28",
+  "key": "MC/1235/BO/28"
+ },
+ {
+  "product": "MANGALSUTRA-MC",
+  "gender": "LADIES-1235",
+  "mfg": "BOMBAY-BO",
+  "design": "LONG CHAIN WITH PENDANT-LO",
+  "key": "MC/1235/BO/LO"
+ },
+ {
+  "product": "MANGALSUTRA-MC",
+  "gender": "LADIES-1235",
+  "mfg": "BOMBAY-BO",
+  "design": "FANCY-FE",
+  "key": "MC/1235/BO/FE"
+ },
+ {
+  "product": "MANGALSUTRA-MC",
+  "gender": "LADIES-1235",
+  "mfg": "BOMBAY-BO",
+  "design": "SHORT CHAIN-CP",
+  "key": "MC/1235/BO/CP"
+ },
+ {
+  "product": "MANGALSUTRA-MC",
+  "gender": "LADIES-1235",
+  "mfg": "BOMBAY-BO",
+  "design": "LONG CHAIN-HO",
+  "key": "MC/1235/BO/HO"
+ },
+ {
+  "product": "MANGALSUTRA-MC",
+  "gender": "LADIES-1235",
+  "mfg": "BOMBAY-BO",
+  "design": "SHORT 2 LAYER & 1 LAYER STRING-SE",
+  "key": "MC/1235/BO/SE"
+ },
+ {
+  "product": "MANGALSUTRA-MC",
+  "gender": "LADIES-1235",
+  "mfg": "KOLKATA-KK",
+  "design": "PENDANT-PC",
+  "key": "MC/1235/KK/PC"
+ },
+ {
+  "product": "MANGALSUTRA-MC",
+  "gender": "LADIES-1235",
+  "mfg": "KOLKATA-KK",
+  "design": "SHORT CHAIN WITH PENDANT-28",
+  "key": "MC/1235/KK/28"
+ },
+ {
+  "product": "MANGALSUTRA-MC",
+  "gender": "LADIES-1235",
+  "mfg": "KOLKATA-KK",
+  "design": "LONG CHAIN WITH PENDANT-LO",
+  "key": "MC/1235/KK/LO"
+ },
+ {
+  "product": "MANGALSUTRA-MC",
+  "gender": "LADIES-1235",
+  "mfg": "TURKISH-TK",
+  "design": "PENDANT-PC",
+  "key": "MC/1235/TK/PC"
+ },
+ {
+  "product": "MANGALSUTRA-MC",
+  "gender": "LADIES-1235",
+  "mfg": "TURKISH-TK",
+  "design": "SHORT CHAIN WITH PENDANT-28",
+  "key": "MC/1235/TK/28"
+ },
+ {
+  "product": "MANGALSUTRA-MC",
+  "gender": "LADIES-1235",
+  "mfg": "RAJKOT-RK",
+  "design": "SHORT RAJKOT-AA",
+  "key": "MC/1235/RK/AA"
+ },
+ {
+  "product": "MANGALSUTRA-MC",
+  "gender": "LADIES-1235",
+  "mfg": "CASTING-CT",
+  "design": "PENDANT-PC",
+  "key": "MC/1235/CT/PC"
+ },
+ {
+  "product": "MANGALSUTRA-MC",
+  "gender": "LADIES-1235",
+  "mfg": "CASTING-CT",
+  "design": "SHORT CHAIN WITH PENDANT-28",
+  "key": "MC/1235/CT/28"
+ },
+ {
+  "product": "TIKKA-TK",
+  "gender": "LADIES-1235",
+  "mfg": "BOMBAY-BO",
+  "design": "BOMBAY-BF",
+  "key": "TK/1235/BO/BF"
+ },
+ {
+  "product": "TIKKA-TK",
+  "gender": "LADIES-1235",
+  "mfg": "TURKISH-TK",
+  "design": "TURKISH-TH",
+  "key": "TK/1235/TK/TH"
+ },
+ {
+  "product": "TIKKA-TK",
+  "gender": "LADIES-1235",
+  "mfg": "KOLKATA-KK",
+  "design": "KOLKATA-KR",
+  "key": "TK/1235/KK/KR"
+ },
+ {
+  "product": "NATH-NH",
+  "gender": "LADIES-1235",
+  "mfg": "BOMBAY-BO",
+  "design": "BOMBAY-BF",
+  "key": "NH/1235/BO/BF"
+ },
+ {
+  "product": "NATH-NH",
+  "gender": "LADIES-1235",
+  "mfg": "KOLKATA-KK",
+  "design": "KOLKATA-KR",
+  "key": "NH/1235/KK/KR"
+ }
+]

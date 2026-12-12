@@ -6,7 +6,7 @@ import { invalidateRoster } from '../src/services/branchRoster.service.js';
 import {
     createTask, recordCall, updateTask, listTasks, customerLookup, parseDueAt, parseAttemptedAt, systemAudit,
     taskDetail, workQueue, filterOptions, occurrenceOn, billReferencesAllowed, followUpMis, saveCallDispositions,
-    readCallDispositions, dispositionsFor, occasionEventKey, DISPOSITIONS_FLAG,
+    readCallDispositions, dispositionsFor, occasionEventKey, istDay, DISPOSITIONS_FLAG,
 } from '../src/services/customerWorkflow.service.js';
 import { list as celebrationList, report as celebrationReport, resetHistoryCache, update as updateCelebration } from '../src/services/celebrations.service.js';
 import { resetContactColumnCache } from '../src/services/contactPrivacy.service.js';
@@ -469,7 +469,7 @@ test('new work and the showroom filter read the active roster (core.v_active_bra
         const own = await filterOptions({ user: employee });
         assert.deepEqual(own.assignees, []);
         assert.equal(own.assignee_filter, false);
-        assert.equal(calls.some(({ sql }) => /FROM hr\.employees/.test(sql)), false);
+        assert.equal(calls.some(({ sql }) => /^\s*SELECT (?:DISTINCT )?e\.id,\s*e\.full_name FROM hr\.employees/.test(sql)), false);
     });
     await withDatabase(async (db) => {
         await createTask({ user: manager, customerId: '7/0012', reason: 'Roster check', dueAt: '2099-01-01T10:00:00+05:30', requestKey: 'roster-contract-0001' });
@@ -485,7 +485,7 @@ test('a follow-up for a customer outside the RSO number is refused, and ABC cann
         const statements = () => db.statements.filter(({ sql }) => /FROM crm\.customers c WHERE c\.unique_customer_id/.test(sql));
         const input = { customerId: '7/0012', reason: 'Synthetic reminder', dueAt: '2099-01-01T10:00:00+05:30', requestKey: 'rso-scope-request-0001' };
         await createTask({ ...input, user: { ...employee, emp_code: '0123' } });
-        assert.match(statements().at(-1).sql, /c\.rso_emp_code=\$2::int AND c\.branch_id=ANY\(\$3::int\[\]\) AND c\.branch_id=ANY\(\$4::int\[\]\)/);
+        assert.match(statements().at(-1).sql, /c\.rso_emp_code=\$2::int AND c\.branch_id=ANY\(\$3::int\[\]\)[\s\S]*?AND c\.branch_id=ANY\(\$4::int\[\]\)/);
         assert.deepEqual(statements().at(-1).params, ['7/0012', 123, [7], [7]]);
 
         await assert.rejects(createTask({ ...input, user: { ...employee, emp_code: 'ABC' }, requestKey: 'rso-scope-request-0002' }), { status: 404 });
@@ -945,7 +945,7 @@ test('work queue: an RSO sees own tasks, own scheme RSO callbacks and own celebr
         const result = await workQueue({ user: employee, view: 'today' }, { now });
         const [today] = calls;
         assert.deepEqual(today.params, ['2026-09-15', '2026-09-01', 8, 123, [7], 123, 123]);
-        assert.match(today.sql, /c\.branch_id=ANY\(\$5::int\[\]\) AND \(t\.assigned_employee_id=\$3 OR \(t\.assigned_employee_id IS NULL AND c\.rso_emp_code=\$4::int\)\)/);
+        assert.match(today.sql, /c\.branch_id=ANY\(\$5::int\[\]\) AND \(t\.assigned_employee_id=\$3 OR\s+\(t\.assigned_employee_id IS NULL AND c\.rso_emp_code=\$4::int AND c\.branch_id IN/);
         assert.match(today.sql, /AND t\.rso_emp_code=\$6/, 'scheme callbacks follow the scheme RSO code');
         assert.match(today.sql, /AND c\.rso_emp_code = \$7::int/, 'occasions follow the celebrations RSO rule');
         assert.match(today.sql, /t\.cycle_month=\$2::date AND t\.source_active=TRUE/);
@@ -965,7 +965,7 @@ test('work queue: an RSO sees own tasks, own scheme RSO callbacks and own celebr
         assert.deepEqual(result.rows.map((row) => row.deep_link), [
             { path: '/crm/follow-ups', state: { taskId: '1', customerId: '7/0012' } },
             { path: '/crm/scheme-calling', state: { customerFocus: { customerId: '0012', branchId: 7 } } },
-            { path: '/crm/celebrations', state: null },
+            { path: '/crm/celebrations', state: { celebrationFocus: { branchId: 7, customerId: '0012', date: '2026-09-15' } } },
         ]);
 
         calls.length = 0;
@@ -1410,7 +1410,7 @@ const CUSTOMER_LOCK_RE = /^SELECT c\.id FROM crm\.customers c WHERE c\.branch_id
 /* Stubs pool.query and pool.connect for the celebrations service: every
    statement (pool or transaction client) is recorded in order, with the
    client it ran on; `answer` answers the celebration statement. */
-async function withCelebrationDb(answer, work) {
+async function withCelebrationDb(answer, work, { transferred = false } = {}) {
     const original = { query: pool.query, connect: pool.connect };
     const calls = [];
     let clients = 0;
@@ -1418,7 +1418,12 @@ async function withCelebrationDb(answer, work) {
         calls.push({ client, sql, params });
         if (/^(BEGIN|COMMIT|ROLLBACK)$/.test(sql)) return { rows: [] };
         if (/pg_advisory_xact_lock/.test(sql)) return { rows: [] };
-        if (CUSTOMER_LOCK_RE.test(sql)) return { rows: [{ id: '50' }], rowCount: 1 };
+        if (CUSTOMER_LOCK_RE.test(sql) || sql === 'SELECT id FROM crm.customers WHERE branch_id=$1 AND cust_id=$2 FOR UPDATE') {
+            return { rows: [{ id: '50' }], rowCount: 1 };
+        }
+        if (sql.startsWith("SELECT id FROM crm.customer_tasks WHERE workflow='callback'") && sql.includes("'missed-occasion:'")) {
+            return { rows: transferred ? [{ id: '51' }] : [], rowCount: transferred ? 1 : 0 };
+        }
         if (/SELECT 1 FROM crm\.customers c/.test(sql)) return { rows: [{ '?column?': 1 }], rowCount: 1 };
         if (/FROM crm\.system_flags/.test(sql)) return { rows: [] };
         if (/INSERT INTO crm\.celebrations/.test(sql)) return { rows: [await answer(sql, params, calls)] };
@@ -1442,7 +1447,7 @@ const statementKinds = (calls, client) => calls.filter((call) => call.client ===
 });
 
 test('celebration updates refuse a future or too-old call time and an unknown answer before writing, and write the register row, the call and its history in one statement', async () => {
-    const day = `${businessMonth()}-01`;
+    const day = istDay();
     const rso = { role: 'user', account_type: 'employee', sub: 8, emp_code: '123', branch_ids: [7], full_name: 'Synthetic agent' };
     const statementRow = (overrides = {}) => ({ id: '3', call_status: 'wished', celebrated: false, notes: 'Wished', has_photo: false, wished_by_name: 'Synthetic agent',
         wished_at: null, blocked: false, records: true, attributable: true, fresh: true, restriction: null,
@@ -1533,6 +1538,16 @@ test('celebration updates refuse a future or too-old call time and an unknown an
         const write = calls.find(({ sql }) => /INSERT INTO crm\.celebrations/.test(sql));
         assert.deepEqual(statementKinds(calls, write.client), ['BEGIN', 'advisory', 'customer_for_update', 'write', 'ROLLBACK']);
     });
+});
+
+test('an old celebration screen cannot complete a missed occasion after a showroom handoff', async () => {
+    const day = istDay(Date.now()-86400000);
+    const user = { role:'user',account_type:'employee',sub:8,emp_code:'123',branch_ids:[7] };
+    await withCelebrationDb(() => assert.fail('a transferred wish must never be written'), async calls => {
+        await assert.rejects(updateCelebration({user,branchId:7,custId:'0012',celebrationDate:day,call_status:'wished'}),{status:409});
+        assert.ok(calls.some(({sql,params})=>sql.includes("'missed-occasion:'") && params[1]===day));
+        assert.ok(calls.some(({sql})=>sql==='ROLLBACK'));
+    }, {transferred:true});
 });
 
 /* ─── Disposable PostgreSQL: celebration call history (acceptance) ──────────

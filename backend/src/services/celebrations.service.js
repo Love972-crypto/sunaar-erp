@@ -40,6 +40,7 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 import { pool } from '../config/db.js';
+import { occasionOwnerJoin } from './celebrationEvents.service.js';
 import { optimizeImageToWebp } from '../utils/imagePipeline.js';
 import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
 import { rsoEmpNumber } from '../utils/rso.js';
@@ -51,8 +52,9 @@ import { OCCASION_YEAR_UNKNOWN_MAX } from './crmInsights.service.js';
 /* customerWorkflow.service.js imports scopeFor from here; both sides use the
    other's bindings only inside functions, so the import cycle is safe. */
 import {
-    auditOccasionContact, CALL_DISPOSITIONS, OCCASION_WORKFLOW, occasionEventKey, parseAttemptedAt, parseDisposition, readCallDispositions,
+    auditOccasionContact, CALL_DISPOSITIONS, OCCASION_WORKFLOW, occasionEventKey, parseAttemptedAt, parseDisposition, readCallDispositions, istDay,
 } from './customerWorkflow.service.js';
+import { missedOccasionKeySql } from './missedOccasions.service.js';
 import { withEntityChangeTx, writeEntityChangeTx } from './entityChange.service.js';
 
 /* Placeholder occasion years (C360-25, crmInsights.occasionYearKnown): a
@@ -144,7 +146,7 @@ const actorOf = (user) => {
 /* Scope filter on crm.customers alias `c`. Returns { sql, params, nextIdx }.
    Exported: the CRM work queue's occasion arm (customerWorkflow.service.js)
    applies exactly this rule rather than a copy of it. */
-export const scopeFor = (user, startIdx) => {
+export const scopeFor = (user, startIdx, { ownerJoined = false } = {}) => {
     if (!user || ['super_admin', 'admin'].includes(user.role)) {
         return { sql: '', params: [], nextIdx: startIdx };
     }
@@ -155,7 +157,28 @@ export const scopeFor = (user, startIdx) => {
     }
     const emp = rsoEmpNumber(user);
     if (emp === null) return { sql: 'AND 1=0', params: [], nextIdx: startIdx };
-    return { sql: `AND c.rso_emp_code = $${startIdx}::int`, params: [emp], nextIdx: startIdx + 1 };
+    const owner = ownerJoined ? occasionOwnerFilter(user) : `AND EXISTS (
+        SELECT 1 FROM (SELECT 1) AS anchor ${occasionOwnerJoin()} WHERE TRUE ${occasionOwnerFilter(user)}
+    )`;
+    return { sql: `AND c.rso_emp_code = $${startIdx}::int ${owner}`, params: [emp], nextIdx: startIdx + 1 };
+};
+
+// Older installations can still read ERP birthdays and anniversaries until
+// their manager-event column is available. Only repeat read-only statements.
+export const withManagerEvents = async (read) => {
+    try {
+        return await read(true);
+    } catch (error) {
+        if (error.code !== '42703' || !/manager_events/.test(error.message)) throw error;
+        return read(false);
+    }
+};
+
+// Numeric, authenticated employee ID. A missing employee ID never owns a call.
+export const occasionOwnerFilter = (user) => {
+    if (user?.role !== 'user') return '';
+    const id = Number(user.sub ?? user.id);
+    return Number.isSafeInteger(id) && id > 0 ? `AND occasion_owner.id=${id}` : 'AND FALSE';
 };
 
 /* ─── Call history storage (W11-02) ─────────────────────────────────────
@@ -227,7 +250,9 @@ export const filterOptions = async ({ user } = {}) => {
 };
 
 /* ─── LIST (combined birthday + anniversary, grouped per celebration day) ─ */
-export const list = async ({
+export const list = (input = {}) => withManagerEvents((events) => listRegister(input, events));
+
+const listRegister = async ({
     user,
     from,
     to,
@@ -236,9 +261,10 @@ export const list = async ({
     rso,
     callStatus,
     photoSubmitted,
+    customerId,
     page = 1,
     perPage = PAGINATION_PAGE_SIZE,
-} = {}) => {
+} = {}, events) => {
     const lo = safeYmd(from);
     if (!lo) { const e = new Error('from date required (YYYY-MM-DD).'); e.status = 400; throw e; }
     const t  = safeYmd(to, lo);
@@ -253,9 +279,13 @@ export const list = async ({
 
     const params = [lo, hi, year];           // $1 from, $2 to, $3 year
     let idx = 4;
-    const scope = scopeFor(user, idx); idx = scope.nextIdx; params.push(...scope.params);
+    const scope = scopeFor(user, idx, { ownerJoined: true }); idx = scope.nextIdx; params.push(...scope.params);
     let branchSql = '';
     if (branchId) { branchSql = `AND c.branch_id = $${idx}`; params.push(Number(branchId)); idx += 1; }
+    if (customerId != null) {
+        if (!Number.isSafeInteger(Number(branchId)) || Number(branchId) <= 0 || typeof customerId !== 'string' || !customerId.trim()) badFilter('Choose the customer and showroom together.');
+        branchSql += ` AND c.cust_id = $${idx}`; params.push(customerId); idx += 1;
+    }
     let searchSql = '';
     if (q && String(q).trim()) {
         searchSql = `AND (c.name ILIKE $${idx} OR c.mobile ILIKE $${idx} OR c.cust_id ILIKE $${idx})`;
@@ -287,29 +317,41 @@ export const list = async ({
        on 28-Feb in non-leap years, and a window ending in a non-leap year can
        never build 29 February. crm.celebrations rows stay keyed by that day. */
     // HISTORICAL: labels each customer's showroom, a since-closed one included (past windows keep their rows).
-    const arm = (occ, effCol, spCol, corrCol) => `
-        SELECT c.branch_id, c.cust_id, c.name, c.mobile, c.rso_emp_code, c.rso_name, c.rso_name_raw,
+    const assignedEmployee = user?.role === 'user';
+    const ownerJoin = assignedEmployee ? occasionOwnerJoin() : '';
+    const customerFilter = `${scope.sql} ${branchSql} ${searchSql}`;
+    const customerFields = `c.branch_id, c.cust_id, c.name, c.mobile, c.rso_emp_code,
+               ${assignedEmployee ? 'occasion_owner.full_name' : 'c.rso_name'} AS rso_name, c.rso_name_raw,
                b.code AS showroom_code,
                c.birthday AS bday_sp, c.corrected_birthday AS bday_corr,
-               c.anniversary AS anniv_sp, c.corrected_anniversary AS anniv_corr,
-               '${occ}'::text AS occ_type,
-               ${effCol} AS occ_date,
-               (${corrCol} IS NOT NULL) AS occ_corrected,
-               ${spCol} AS occ_sp_date,
-               d.day::date AS celebration_date
+               c.anniversary AS anniv_sp, c.corrected_anniversary AS anniv_corr`;
+    const arm = (occ, effCol, corrCol) => `
+        SELECT ${customerFields}, '${occ}'::text AS occ_type,
+               ${effCol} AS occ_date, (${corrCol} IS NOT NULL) AS occ_corrected,
+               d.day::date AS celebration_date, NULL::text AS event_id, NULL::text AS title, NULL::text AS event_type
           FROM crm.customers c
           JOIN core.branches b ON b.id = c.branch_id
+          ${ownerJoin}
          CROSS JOIN generate_series(EXTRACT(YEAR FROM $1::date)::int, $3::int) AS y(yr)
           JOIN generate_series($1::date::timestamp, $2::date::timestamp, interval '1 day') AS d(day)
             ON d.day::date = crm.occurrence_on(${effCol}, y.yr)
-         WHERE ${effCol} IS NOT NULL
-           ${scope.sql} ${branchSql} ${searchSql}`;
+         WHERE ${effCol} IS NOT NULL ${customerFilter}`;
 
+    const eventArm = events ? `UNION ALL
+        SELECT ${customerFields}, 'event'::text, inv.celebration_date, FALSE, inv.celebration_date,
+               guest->>'id', guest->>'title', guest->>'type'
+          FROM crm.celebrations inv
+          CROSS JOIN LATERAL jsonb_array_elements(inv.manager_events) AS guest
+          JOIN crm.customers c ON c.branch_id=inv.branch_id AND c.cust_id=inv.cust_id
+          JOIN core.branches b ON b.id=c.branch_id
+          ${ownerJoin}
+         WHERE inv.manager_events <> '[]'::jsonb AND inv.celebration_date BETWEEN $1::date AND $2::date ${customerFilter}` : '';
     const baseCte = `
         WITH occ AS (
-            ${arm('birthday',    'COALESCE(c.corrected_birthday, c.birthday)',       'c.birthday',    'c.corrected_birthday')}
+            ${arm('birthday',    'COALESCE(c.corrected_birthday, c.birthday)',       'c.corrected_birthday')}
             UNION ALL
-            ${arm('anniversary', 'COALESCE(c.corrected_anniversary, c.anniversary)', 'c.anniversary', 'c.corrected_anniversary')}
+            ${arm('anniversary', 'COALESCE(c.corrected_anniversary, c.anniversary)', 'c.corrected_anniversary')}
+            ${eventArm}
         ),
         grp AS (
             SELECT branch_id, cust_id, celebration_date,
@@ -318,14 +360,17 @@ export const list = async ({
                    MAX(showroom_code) AS showroom_code,
                    MAX(bday_sp) AS bday_sp, MAX(bday_corr) AS bday_corr,
                    MAX(anniv_sp) AS anniv_sp, MAX(anniv_corr) AS anniv_corr,
-                   json_agg(json_build_object(
+                   json_agg(CASE WHEN occ_type='event' THEN json_build_object(
+                       'type','event', 'title',title, 'event_type',event_type, 'id',event_id,
+                       'date',to_char(celebration_date,'DD Mon'), 'turning',NULL,'year_known',FALSE,'corrected',FALSE
+                   ) ELSE json_build_object(
                        'type', occ_type,
                        'turning', CASE WHEN ${yearKnownSql('occ_date')}
                                        THEN EXTRACT(YEAR FROM celebration_date)::int - EXTRACT(YEAR FROM occ_date)::int END,
                        'date', to_char(occ_date, 'DD Mon'),
                        'year_known', ${yearKnownSql('occ_date')},
                        'corrected', occ_corrected
-                   ) ORDER BY occ_type) AS occasions
+                   ) END ORDER BY occ_type, title, event_id) AS occasions
               FROM occ
              GROUP BY branch_id, cust_id, celebration_date
         )`;
@@ -854,9 +899,15 @@ export const update = async ({
         const statement = occasionUpdateSql(contactColumns);
         let row;
         try {
-            row = await retryOnDeadlock(() => (key
+            const pastEmployeeCall = user?.role === 'user' && cd < istDay();
+            row = await retryOnDeadlock(() => (key || pastEmployeeCall
                 ? inTransaction(async (client) => {
-                    await lockRequestKey(client, key);
+                    if (key) await lockRequestKey(client, key);
+                    if (pastEmployeeCall) {
+                        const { rows: [customer] } = await client.query(
+                            'SELECT id FROM crm.customers WHERE branch_id=$1 AND cust_id=$2 FOR UPDATE', [bId,String(custId)]);
+                        if (customer) await guardTransferredOccasion(client, customer.id, cd);
+                    }
                     return (await client.query(statement, params)).rows[0];
                 })
                 : pool.query(statement, params).then(({ rows }) => rows[0])));
@@ -921,10 +972,33 @@ const retryOnDeadlock = async (work) => {
     }
 };
 
+// The RSO quick action writes the same history as the Celebrations register.
+// Its optional evidence and its call must commit or roll back together.
+export const withOccasionWrite = (requestKey, work) => retryOnDeadlock(() => inTransaction(async (client) => {
+    await lockRequestKey(client, requestKey);
+    return work(client);
+}));
+
+export async function recordAssignedWishTx(client, { user, branchId, custId, day, celebrated, requestKey, fingerprint }) {
+    const actor = actorOf(user);
+    const params = [branchId, custId, day, 'wished', celebrated, null, actor.id, actor.name, actor.type,
+        null, null, requestKey, fingerprint, occasionEventKey(branchId, custId, day), true];
+    const { rows: [row] } = await client.query(occasionUpdateSql(true), params);
+    return settleOccasionUpdate(row, fingerprint);
+}
+
 /* A call answered 'do not contact': the call, its history and the customer's
    restriction commit together (OQ-06, W9-02). The customer row is locked
    first, before the inserts take their foreign-key share lock on it, the
    same order as recordCall and as the plain update above. */
+// After a manager transfers an occasion, its dated callback owns the outcome.
+// The original RSO's older register screen can still be open during a handoff.
+async function guardTransferredOccasion(client, customerId, day) {
+    const {rowCount} = await client.query(`SELECT id FROM crm.customer_tasks WHERE workflow='callback'
+        AND source_event_key=${missedOccasionKeySql('$1::bigint','$2')}`,[customerId,day]);
+    if (rowCount) throw celebrationError('This occasion was reassigned. Use its assigned callback to log a wish.',409);
+}
+
 const recordOptOut = ({ user, actor, bId, custId, remark, params, fingerprint, contactColumns, clientKey = null }) => inTransaction(async (client) => {
     if (clientKey) await lockRequestKey(client, clientKey);
     const { rows: [customer] } = await client.query(
@@ -932,6 +1006,7 @@ const recordOptOut = ({ user, actor, bId, custId, remark, params, fingerprint, c
     if (!customer) throw celebrationError('Customer not found or outside your access.', 403);
     let row;
     try {
+        if (user?.role === 'user' && params[2] < istDay()) await guardTransferredOccasion(client, customer.id, params[2]);
         ({ rows: [row] } = await client.query(occasionUpdateSql(contactColumns), params));
     } catch (error) {
         if (!isMissingHistory(error)) throw error;

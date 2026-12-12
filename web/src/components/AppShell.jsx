@@ -1,14 +1,17 @@
-import { Suspense } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { Outlet, useNavigate } from 'react-router-dom';
+/* Its own import line: the Android release build edits the line above verbatim. */
+import { useLocation as useRouteLocation } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 import { useShellNav } from './Sidebar.jsx';
+import { useOccasionReminderNavigation } from '../hooks/useOccasionReminderNavigation.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { Shell } from '../anvatrix/Chrome.jsx';
 import { Badge, Button } from '../anvatrix/Button.jsx';
 import { useMedia } from '../anvatrix/theme.js';
 import { buildMoreSheet, buildPhoneNav } from '../anvatrix/shellNav.js';
-import { shellIdentity } from '../utils/shellIdentity.js';
+import { employeeShowroom, shellIdentity } from '../utils/shellIdentity.js';
 import { LiveEventsProvider } from '../realtime/LiveEventsProvider.jsx';
 import { FloorNoticeProvider, FloorStrip } from '../pages/floor/FloorNotice.jsx';
 import { GlobalEventNotifier } from '../realtime/GlobalEventNotifier.jsx';
@@ -16,6 +19,7 @@ import { VendorAdvanceReminder } from '../realtime/VendorAdvanceReminder.jsx';
 import { SkeletonRows } from '../anvatrix/Data.jsx';
 import { PendingApprovalProvider } from '../context/PendingApprovalProvider.jsx';
 import { RouteErrorBoundary } from './RouteErrorBoundary.jsx';
+import '../anvatrix/pilot-workspace.css';
 
 const RouteContentSkeleton = () => (
     <div className="page" aria-busy="true">
@@ -27,27 +31,32 @@ const RouteContentSkeleton = () => (
 const ShellLayout = () => {
     const { user, logout } = useAuth();
     const navigate = useNavigate();
+    useOccasionReminderNavigation(user, navigate);
     const shellNav = useShellNav(user);
     const floorNotice = shellNav.flatMap((group) => group.items).find((item) => item.to === '/floor/mine')?.badge;
 
+    /* Sign-out asks once before acting. On the phone it sits right under the
+       scrolling More list, where a scrolling thumb can land on it by mistake. */
+    const [confirmingLogout, setConfirmingLogout] = useState(false);
+    const { key: locationKey } = useRouteLocation();
+    useEffect(() => { setConfirmingLogout(false); }, [locationKey]);
     const onLogout = () => {
+        setConfirmingLogout(false);
         logout();
         toast.success('Signed out.');
         navigate('/login', { replace: true });
     };
 
-    /* Who is signed in (SH-01): showroom PCs are shared, so the shell names
-       the account again - its name and role label beside Sign out. A phone
-       bar has no room for it (wordmark, theme switch and Sign out fill 360px),
-       so there it heads the More sheet instead: a heading-only group, which
-       anvatrix.css sets as an identity line rather than a caps nav heading. */
+    /* The full account and primary showroom remain available in More on shared phones. */
     const phone = useMedia('(max-width: 904px)');
     const identity = shellIdentity(user);
+    const primaryShowroom = employeeShowroom(user);
     const phoneNav = buildPhoneNav(user, shellNav).map((item) => (
         item.to === '/floor/mine' && floorNotice ? { ...item, badge: floorNotice } : item
     ));
     const moreLinks = [
         ...(identity ? [{ label: `Signed in as ${identity.label}`, items: [] }] : []),
+        ...(user?.account_type === 'employee' ? [{ label: `Primary showroom · ${primaryShowroom || 'Not available'}`, items: [] }] : []),
         ...buildMoreSheet(user, shellNav, phoneNav),
     ];
 
@@ -56,6 +65,7 @@ const ShellLayout = () => {
             nav={shellNav}
             phoneNav={phoneNav}
             moreLinks={moreLinks}
+            accountName={identity?.name || identity?.role}
             appBarEnd={(
                 <>
                     {identity && !phone ? (
@@ -73,7 +83,16 @@ const ShellLayout = () => {
                             {identity.role ? <Badge label={identity.role} /> : null}
                         </span>
                     ) : null}
-                    <Button label="Sign out" variant="ghost" size="sm" onClick={onLogout} />
+                    {confirmingLogout ? (
+                        <span className="ax-shell-signout-confirm" role="group" aria-label="Confirm sign out"
+                            style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+                            <span>Sign out?</span>
+                            <Button label={'Yes, sign out'} variant="danger" size="sm" onClick={onLogout} />
+                            <Button label={'Cancel'} variant="secondary" size="sm" autoFocus onClick={() => setConfirmingLogout(false)} />
+                        </span>
+                    ) : (
+                        <Button label="Sign out" variant="ghost" size="sm" onClick={() => setConfirmingLogout(true)} />
+                    )}
                 </>
             )}
         >

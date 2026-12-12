@@ -17,6 +17,7 @@ import orgRoutes     from './src/routes/org.routes.js';
 import salesRoutes   from './src/routes/sales.routes.js';
 import paymentsRoutes from './src/routes/payments.routes.js';
 import crmRoutes     from './src/routes/crm.routes.js';
+import occasionNotifications from './src/routes/occasionNotifications.routes.js';
 import receptionVisitsRoutes from './src/routes/receptionVisits.routes.js';
 import customerReferenceRoutes from './src/routes/customerReference.routes.js';
 import googleReviewsRoutes from './src/routes/googleReviews.routes.js';
@@ -43,6 +44,7 @@ import { startPaymentsCron }        from './src/cron/paymentsDaily.js';
 import { startPaymentsHealingCron } from './src/cron/paymentsHealing.js';
 import { startCrmCron }              from './src/cron/crmDaily.js';
 import { startCrmHealingCron }       from './src/cron/crmHealing.js';
+import { startFloorNpLeadWorker } from './src/cron/floorNpLeadDelivery.js';
 import { startLedgerCron }           from './src/cron/ledgerDaily.js';
 import { startLedgerHealingCron }    from './src/cron/ledgerHealing.js';
 import { startCollectionsCron }        from './src/cron/collectionsDaily.js';
@@ -146,6 +148,7 @@ app.use('/api/payments', paymentsRoutes);
 /* Reception register imports (W11-01) MUST be mounted BEFORE /api/crm:
    Express resolves mounts in order, and the /api/crm router authenticates
    every request before finding it has no /visits route. */
+app.use('/api', occasionNotifications);
 app.use('/api/crm/visits', receptionVisitsRoutes);
 app.use('/api/crm',     crmRoutes);
 app.use('/api/integrations/whatsapp', whatsappAdminRoutes);
@@ -272,6 +275,7 @@ const releaseCronLeaderLock = async () => {
     }
 };
 
+let stopFloorNpLeadWorker;
 const startBackgroundJobs = async () => {
     if (process.env.DISABLE_CRONS === '1') {
         console.log('Crons disabled for this process (DISABLE_CRONS=1).');
@@ -285,6 +289,7 @@ const startBackgroundJobs = async () => {
     startObservedReportRecoveryCron();
     startVerifiedReportSyncCron();
     startReportSyncAlertsCron();
+    stopFloorNpLeadWorker = startFloorNpLeadWorker(pgPool);
 
     let ownsCronLock = false;
     try {
@@ -389,6 +394,7 @@ server.listen(PORT, () => {
 // immediately instead of leaving it in TIME_WAIT, which causes the next
 // boot to fail with EADDRINUSE.
 const shutdown = (signal) => async () => {
+    stopFloorNpLeadWorker?.();
     stopReportSyncControlCron();
     stopObservedReportRecoveryCron();
     stopVerifiedReportSyncCron();

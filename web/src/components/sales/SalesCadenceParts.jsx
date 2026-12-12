@@ -406,6 +406,7 @@ export const SalesTrendLineChart = ({
                                     cx={p.x} cy={p.y} r={preserveMissing ? 22 : 16}
                                     fill="transparent"
                                     style={{ cursor: 'pointer' }}
+                                    role="img"
                                     tabIndex={0}
                                     aria-label={`${xLabel(p.xv)}: ${chartFullRs(p.value)}`}
                                     onMouseEnter={() => setHoverIdx(i)}

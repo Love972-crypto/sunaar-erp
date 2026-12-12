@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canEditAccount, prefersHomeOnSignIn } from '../src/utils/permissions.js';
+import { canEditAccount, prefersHomeOnSignIn, signInLanding } from '../src/utils/permissions.js';
 import { userForm, userBranchIds, userAssignments, userRoleOptions, userPayload, userDraftForm, userDraftContext, userRecordFingerprint, validateUserForm, userFilters, userFilterParams, userKey, safeAccountFailure, sanitizeUserDirectoryDraft, emptyUserDirectoryDraft, branchIdsForRole, nextGreeterBranchIds } from '../src/pages/org/userModel.js';
 const actor = { id: 1, account_type: 'admin', role: 'super_admin' };
 const row = { id: 1, account_type: 'employee', full_name: 'Synthetic login', email: 'fixture@example.invalid', emp_code: 'FX01', role: 'inventory', branch_id: 10, branch_ids: [10, 999, 7], branches: [{ id: 7, code: 'TEST', name: 'Trading showroom' }, { id: 10, code: 'OLD', name: 'Historical showroom' }], is_active: null, updated_at: '2024-06-01T00:00:00Z' };
@@ -186,6 +186,26 @@ test('a greeter sign-in ignores a saved path and opens the floor', () => {
  for (const role of ['user', 'floor_manager', 'manager', 'branch_manager', 'admin', 'super_admin', 'vendor']) {
   assert.equal(prefersHomeOnSignIn(role), false, role);
  }
+});
+
+test('a native employee login opens the daily call list only for showroom roles with CRM access', () => {
+ const previous = { pathname: '/training', search: '?page=2', hash: '' };
+ for (const role of ['user', 'floor_manager', 'manager', 'branch_manager']) {
+  const employee = { account_type: 'employee', role };
+  assert.equal(signInLanding(employee, true, previous), '/crm/follow-ups', role);
+  assert.equal(signInLanding(employee, false, previous), previous, role);
+  assert.equal(signInLanding(employee, false), '/dashboard', role);
+ }
+ for (const [role, home] of [['inventory', '/stock/dashboard'], ['greeter', '/floor'], ['other_staff', '/sales/incentive']]) {
+  assert.equal(signInLanding({ account_type: 'employee', role }, true, previous), home, role);
+ }
+ for (const role of ['admin', 'super_admin']) {
+  assert.equal(signInLanding({ account_type: 'admin', role }, true), '/dashboard', role);
+  assert.equal(signInLanding({ account_type: 'admin', role }, true, previous), previous, role);
+ }
+ assert.equal(signInLanding({ account_type: 'vendor', role: 'vendor' }, true), '/vendor/dashboard');
+ assert.equal(signInLanding({ role: 'user' }, true), '/dashboard');
+ assert.equal(signInLanding({ account_type: 'employee', role: 'unknown' }, true), '/unauthorized');
 });
 
 test('a greeter form refuses a warehouse', () => {

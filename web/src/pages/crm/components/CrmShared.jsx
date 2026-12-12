@@ -188,6 +188,7 @@ export const CrmToolbar = ({
               label={p.label}
               size="sm"
               variant={preset === p.key ? 'secondary' : 'ghost'}
+              aria-pressed={preset === p.key}
               onClick={() => { const r = p.range(); onFrom(r.from); onTo(r.to); }}
             />
           )}

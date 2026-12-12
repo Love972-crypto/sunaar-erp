@@ -30,11 +30,18 @@ before(async () => {
         CREATE SCHEMA core;
         CREATE SCHEMA hr;
         CREATE TABLE core.branches (id INTEGER PRIMARY KEY, code TEXT NOT NULL, name TEXT, is_active BOOLEAN NOT NULL DEFAULT TRUE, sells BOOLEAN NOT NULL DEFAULT TRUE);
-        CREATE TABLE hr.employees (id INTEGER PRIMARY KEY, emp_code TEXT NOT NULL, full_name TEXT, branch_id INTEGER);
-        INSERT INTO core.branches VALUES (7, 'TST', 'Synthetic showroom', TRUE);
+        CREATE TABLE hr.employees (id INTEGER PRIMARY KEY, emp_code TEXT NOT NULL, full_name TEXT, branch_id INTEGER,
+                                   role TEXT NOT NULL DEFAULT 'user', is_active BOOLEAN NOT NULL DEFAULT TRUE);
+        INSERT INTO core.branches VALUES (7, 'TST', 'Synthetic showroom', TRUE), (8, 'OTH', 'Other showroom', TRUE);
         INSERT INTO hr.employees VALUES
-            (1, '185', 'Synthetic RSO One', 7),
-            (2, '186', 'Synthetic RSO Two', 7);`);
+            (1, '185', 'Synthetic RSO One', 7, 'user', TRUE),
+            (2, '186', 'Synthetic RSO Two', 7, 'user', TRUE),
+            (3, '201', 'Priya Verma',       7, 'user', TRUE),
+            (4, '202', 'Rahul Mehta',       7, 'user', TRUE),
+            (5, '203', 'Rahul Singh',       7, 'user', TRUE),
+            (6, '204', 'Kavita Rao',        7, 'user', FALSE),
+            (7, '205', 'Deepak Joshi',      7, 'branch_manager', TRUE),
+            (8, '206', 'Sonia Kapoor',      8, 'user', TRUE);`);
     await db.query(await readFile(schemaUrl, 'utf8'));
 });
 
@@ -42,7 +49,7 @@ let serial = 0;
 // Each case uses its own review identity so the cases never interfere.
 const review = () => {
     serial += 1;
-    return { ts: `2026-09-0${serial}T10:15:00.000Z`, name: `Synthetic reviewer ${serial}` };
+    return { ts: `2026-09-${String(serial).padStart(2, '0')}T10:15:00.000Z`, name: `Synthetic reviewer ${serial}` };
 };
 
 const ingest = async ({ ts, name }, { comment = 'Nice', reply = 'Thank you', rating = 'FIVE', rsoName = '', empCode = '' } = {}) => {
@@ -156,6 +163,59 @@ test('the Excel import upsert applies the same rule', { skip }, async () => {
     row = await stored(untouched);
     assert.equal(row.rso_emp_code, 186, 'an untouched review takes the imported RSO');
     assert.equal(row.rso_name, 'Ravi');
+});
+
+/* Auto-match: an AI-given RSO name with no emp code maps to the ONE active
+   RSO of the review's showroom it names; anything less certain stays blank. */
+const nameMatch = async (rsoName, empCode = '') => {
+    const key = review();
+    const receipt = await ingest(key, { rsoName, empCode });
+    return { receipt, row: await stored(key) };
+};
+
+test('a first name with an honorific maps to the one RSO of that name', { skip }, async () => {
+    const { receipt, row } = await nameMatch('Priya ji');
+    assert.equal(row.rso_emp_code, 201);
+    assert.equal(row.rso_name, 'Priya ji', "the AI's own words are kept");
+    assert.equal(row.rso_assigned_at, null, 'an auto-match is not a manual assignment');
+    assert.equal(receipt.rso_match, 'name');
+});
+
+test('a full name matches regardless of case, punctuation and title', { skip }, async () => {
+    assert.equal((await nameMatch('Mr. PRIYA  VERMA')).row.rso_emp_code, 201);
+    assert.equal((await nameMatch('Rahul Singh')).row.rso_emp_code, 203);
+});
+
+test('an ambiguous, inactive, non-RSO or other-showroom name stays unassigned', { skip }, async () => {
+    for (const name of ['Rahul', 'Kavita', 'Deepak', 'Sonia', 'Priya V', 'Nobody']) {
+        const { receipt, row } = await nameMatch(name);
+        assert.equal(row.rso_emp_code, null, `${name} must not be guessed`);
+        assert.equal(receipt.rso_match, null);
+    }
+});
+
+test('a supplied emp code wins over the name', { skip }, async () => {
+    const { receipt, row } = await nameMatch('Priya', '186');
+    assert.equal(row.rso_emp_code, 186);
+    assert.equal(receipt.rso_match, 'emp_code');
+});
+
+test('a manual assignment survives a re-sync whose name auto-matches someone else', { skip }, async () => {
+    const key = review();
+    await ingest(key, { rsoName: 'Nobody' });
+    await assignByHand((await stored(key)).id, 185);
+    await ingest(key, { rsoName: 'Priya' });
+    assert.equal((await stored(key)).rso_emp_code, 185);
+});
+
+test('the Excel import fills a blank Emp Code from RSO Name', { skip }, async () => {
+    const sql = await scriptUpsert();
+    const key = review();
+    await importRow(sql, key, { rsoName: 'Priya' });
+    assert.equal((await stored(key)).rso_emp_code, 201);
+    const ambiguous = review();
+    await importRow(sql, ambiguous, { rsoName: 'Rahul' });
+    assert.equal((await stored(ambiguous)).rso_emp_code, null);
 });
 
 test('the schema file replays idempotently over itself', { skip }, async () => {

@@ -9,6 +9,7 @@ import { Icon } from './icons.jsx';
 import { useMedia, usePortalNode, useShellPhoneAction, useTheme, PortalContext, ShellPhoneActionContext } from './theme.js';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog.jsx';
 import { useDialogFocus } from '../hooks/useDialogFocus.js';
+import { isAndroidSession } from '../utils/dailySession.js';
 import appIconUrl from './brand/app-icon.svg';
 import loginLightDesktop from './brand/login_light_desktop.webp';
 import loginDarkDesktop from './brand/login_dark_desktop.webp';
@@ -87,6 +88,7 @@ export function Tools({
     sortOptions = [],
     leading,
     actions,
+    phoneActions,
     ariaLabel,
 }) {
     const phone = useMedia('(max-width: 599px)');
@@ -104,6 +106,7 @@ export function Tools({
     const sheetItems = sortOptions.length
         ? [...items, { type: 'select', key: 'sort', label: 'Sort', value: sort, options: sortOptions, onChange: onSort }]
         : items;
+    const useSheetActions = phone && sheetItems.length > 0 && Boolean(phoneActions);
     const active = items.filter((item) => {
         if (item.type === 'multi') return Array.isArray(item.values) && item.values.length > 0;
         if (item.type === 'date' || item.type === 'month') return Boolean(item.value) && item.value !== item.all;
@@ -154,7 +157,7 @@ export function Tools({
                         {active ? <span className="ax-appbar-filters-n">{active}</span> : null}
                     </button>
                 ) : null}
-                {actions ? <div className="ax-appbar-trailing">{actions}</div> : null}
+                {actions && !useSheetActions ? <div className="ax-appbar-trailing">{actions}</div> : null}
             </div>
             {useFab && sheetItems.length && portalNode ? createPortal(
                 <button type="button" className="ax-fab ax-fab-extended" onClick={(event) => { triggerRef.current = event.currentTarget; setSheet(true); }}>
@@ -166,6 +169,8 @@ export function Tools({
             {sheet ? (
                 <PhoneFilters
                     items={sheetItems}
+                    actions={useSheetActions ? phoneActions : undefined}
+                    count={useSheetActions ? count : undefined}
                     onClose={() => {
                         setSheet(false);
                         /* Focus goes back to the trigger that opened the sheet. */
@@ -270,7 +275,7 @@ function ToolsFilter({ item, inline = false }) {
     );
 }
 
-function PhoneFilters({ items, onClose }) {
+function PhoneFilters({ items, onClose, actions, count }) {
     const portalNode = usePortalNode() || (typeof document !== 'undefined' ? document.body : null);
     /* A modal dialog closes on Escape (as Sheet does); an Escape that is
        closing an open menu (in this sheet or a menu sheet over it) is left
@@ -292,14 +297,20 @@ function PhoneFilters({ items, onClose }) {
         <div className="ax-scrim ax-scrim-sheet ax-overlay" data-state="open" role="presentation" onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
             <div ref={modalRef} className="ax-modal ax-modal-sheet ax-filtersheet-modal" role="dialog" aria-modal="true" aria-label="Filters">
                 <div className="ax-sheet-grip" />
-                <div className="ax-modal-head"><h2 className="ax-modal-title">Filters</h2></div>
+                <div className="ax-modal-head">
+                    {count ? <div>
+                        <h2 className="ax-modal-title">Filters</h2>
+                        <span className="ax-muted">{count}</span>
+                    </div> : <h2 className="ax-modal-title">Filters</h2>}
+                    {actions && <Button variant="ghost" icon="close" aria-label="Close filters" onClick={onClose} />}
+                </div>
                 <div className="ax-modal-body">
                     {items.map((item) => (
                         <ToolsFilter key={item.label || item.key} item={item} inline />
                     ))}
                 </div>
                 <div className="ax-modal-foot">
-                    <Button label="Done" onClick={onClose} />
+                    {actions ? actions(onClose) : <Button label="Done" onClick={onClose} />}
                 </div>
             </div>
         </div>,
@@ -314,16 +325,19 @@ export function Shell({
     phoneAction: phoneActionProp,
     sideNav,
     appBarEnd,
+    accountName,
     moreLinks = [],
     className = '',
 }) {
     const [theme, setTheme] = useTheme();
     const wide = useMedia('(min-width: 1240px)');
     const phone = useMedia('(max-width: 904px)');
+    const nativePhone = phone && isAndroidSession();
     const navigate = useNavigate();
     const location = useLocation();
     const [portalNode, setPortalNode] = useState(null);
     const [moreOpen, setMoreOpen] = useState(false);
+    useEffect(() => { setMoreOpen(false); }, [location.key]);
     const [phoneActionSlot, setPhoneActionSlot] = useState(null);
     const phoneAction = phoneActionProp !== undefined ? phoneActionProp : phoneActionSlot;
 
@@ -358,6 +372,23 @@ export function Shell({
         }
         return item.icon || <Icon name="info" size={20} />;
     };
+
+    const themeSwitch = (
+        <div className="ax-segmented" role="radiogroup" aria-label="Theme">
+            {['light', 'dark', 'ai'].map((name) => (
+                <button
+                    key={name}
+                    type="button"
+                    className="ax-segment"
+                    role="radio"
+                    aria-checked={theme === name}
+                    onClick={() => setTheme(name)}
+                >
+                    {name === 'ai' ? 'AI' : name[0].toUpperCase() + name.slice(1)}
+                </button>
+            ))}
+        </div>
+    );
 
     const defaultSide = (
         <nav className={`ax-sidenav${wide ? '' : ' ax-sidenav-collapsed'}`} aria-label="Main">
@@ -420,21 +451,17 @@ export function Shell({
                         them (phone-layout.css), never mid-name and never cut. */}
                     <p className="ax-shell-name"><span className="ax-shell-name-part">Sunaar</span> <span className="ax-shell-name-part">The Jeweller</span></p>
                     <span className="ax-shell-spacer" />
-                    <div className="ax-segmented" role="radiogroup" aria-label="Theme">
-                        {['light', 'dark', 'ai'].map((name) => (
-                            <button
-                                key={name}
-                                type="button"
-                                className="ax-segment"
-                                role="radio"
-                                aria-checked={theme === name}
-                                onClick={() => setTheme(name)}
-                            >
-                                {name === 'ai' ? 'AI' : name[0].toUpperCase() + name.slice(1)}
-                            </button>
-                        ))}
-                    </div>
-                    {appBarEnd}
+                    {nativePhone ? (
+                        <Button variant="ghost" className="pilot-account-trigger"
+                            aria-label={accountName ? `Account and options for ${accountName}` : 'Account and options'}
+                            aria-haspopup="dialog" aria-expanded={moreOpen} onClick={() => setMoreOpen(true)}>
+                            <span className="pilot-account-initial" aria-hidden="true">
+                                {accountName ? Array.from(accountName)[0].toUpperCase() : <Icon name="crm" size={16} />}
+                            </span>
+                            <span className="pilot-account-name">{accountName || 'Account'}</span>
+                            <Icon name="chevronDown" size={16} />
+                        </Button>
+                    ) : <>{themeSwitch}{appBarEnd}</>}
                 </header>
                 <div className="ax-screen-body" data-pinned={phone ? 'both' : undefined}>
                     <div className="ax-column">{children}</div>
@@ -448,6 +475,8 @@ export function Shell({
                                 type="button"
                                 className="ax-bottomnav-item"
                                 aria-current={phoneCurrent?.id === item.id ? 'page' : undefined}
+                                aria-haspopup={nativePhone && item.id === 'more' ? 'dialog' : undefined}
+                                aria-expanded={nativePhone && item.id === 'more' ? moreOpen : undefined}
                                 onClick={() => goPhone(item)}
                             >
                                 <span className="ax-bottomnav-ic">
@@ -462,7 +491,9 @@ export function Shell({
                     </nav>
                 ) : null}
             </div>
-            <Sheet open={Boolean(phone && moreOpen)} title="More" onClose={() => setMoreOpen(false)}>
+            <Sheet open={Boolean(phone && moreOpen)} title="More" onClose={() => setMoreOpen(false)}
+                showClose={nativePhone}
+                footer={nativePhone ? <div className="pilot-account-settings">{themeSwitch}{appBarEnd}</div> : undefined}>
                 <div className="ax-stack ax-more-sheet">
                     {/* moreLinks is either flat links or sidebar-style groups ({ label, items }). */}
                     {moreLinks.map((entry) => (entry.items ? (
@@ -474,6 +505,7 @@ export function Shell({
                                     label={link.badge?.count ? `${link.label} (${link.badge.count})` : link.label}
                                     variant="ghost"
                                     block
+                                    aria-current={nativePhone && location.pathname === link.to ? 'page' : undefined}
                                     onClick={() => {
                                         setMoreOpen(false);
                                         navigate(link.to);
@@ -932,6 +964,7 @@ export function Section({
 export function Focus({ eyebrow, title, sub, children, footer }) {
     const [theme] = useTheme();
     const titleId = useId();
+    const android = isAndroidSession();
     const ground = FOCUS_GROUNDS[theme] || FOCUS_GROUNDS.light;
     return (
         <div
@@ -941,12 +974,16 @@ export function Focus({ eyebrow, title, sub, children, footer }) {
         >
             <div className="ax-focus-art" aria-hidden="true" />
             <main className="ax-focus-center">
-                <div className="ax-focus-lockup">
+                {android ? (
+                    <div className="pilot-auth-wordmark" aria-label="Sunaar The Jeweller">
+                        <span>Sunaar</span><span>The Jeweller</span>
+                    </div>
+                ) : <div className="ax-focus-lockup">
                     <img className="ax-focus-mark" src={appIconUrl} alt="" width={64} height={64} decoding="async" />
                     <p className="ax-focus-product">Anvatrix</p>
-                </div>
+                </div>}
                 <section className="ax-focus-card" aria-labelledby={titleId}>
-                    <p className="ax-focus-brand">Sunaar The Jeweller</p>
+                    {!android && <p className="ax-focus-brand">Sunaar The Jeweller</p>}
                     <header className="ax-focus-head">
                         {eyebrow ? <p className="ax-focus-eyebrow">{eyebrow}</p> : null}
                         <h1 id={titleId} className="ax-focus-title">{title}</h1>
@@ -954,8 +991,9 @@ export function Focus({ eyebrow, title, sub, children, footer }) {
                     </header>
                     {children}
                     {footer ? <footer className="ax-focus-foot">{footer}</footer> : null}
-                    <p className="ax-focus-credit">Created by <strong>Anvatrix</strong></p>
+                    {!android && <p className="ax-focus-credit">Created by <strong>Anvatrix</strong></p>}
                 </section>
+                {android && <p className="pilot-auth-credit"><img src={appIconUrl} alt="" width="20" height="20" /> Anvatrix</p>}
             </main>
         </div>
     );

@@ -14,6 +14,27 @@
       "runtimeArgs": ["--prefix", "web", "run", "dev", "--", "--port", "5174", "--strictPort"],
       "port": 5174,
       "autoPort": false
+    },
+    {
+      "name": "stock-site",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["--prefix", "tools/stock-site", "start"],
+      "port": 5180,
+      "autoPort": false
+    },
+    {
+      "name": "merch-norms",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["tools/merch-norms/server.mjs"],
+      "port": 5190,
+      "autoPort": false
+    },
+    {
+      "name": "github-profile-preview",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["-m", "http.server", "5195", "--bind", "127.0.0.1", "-d", "C:/Users/Sunaar The Jeweller/AppData/Local/Temp/claude/s/299700654097/scratchpad"],
+      "port": 5195,
+      "autoPort": false
     }
   ]
 }

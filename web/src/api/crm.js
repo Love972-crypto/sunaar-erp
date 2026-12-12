@@ -1,4 +1,6 @@
 import { api } from './client.js';
+import { queryClient } from './queryClient.js';
+import { confirmedCallDay, endLocalWorkday, isAndroidSession } from '../utils/dailySession.js';
 
 /* Export page size for a file a CRM page builds in the browser (GAP-07).
    It MUST match backend/src/utils/pagination.js EXPORT_PAGE_SIZE: the server
@@ -34,7 +36,44 @@ const directoryParams = ({ branchIds, ...params } = {}) => ({
    { due_today, overdue, thank_you, active }), page. */
 const followUpParams = ({ branchIds, ...params } = {}) => ({ ...params, branchIds: joinIds(branchIds) });
 
+function refreshQueueOnOccasionDenial(error) {
+    if ([403, 404, 409].includes(error.response?.status)) {
+        const token = localStorage.getItem('sunaar.token');
+        const headers = error.config?.headers;
+        const authorization = headers?.get?.('Authorization') || headers?.Authorization;
+        if (token && authorization === `Bearer ${token}`) {
+            // Today, overdue and occasion reminders share this query prefix.
+            void queryClient.invalidateQueries({ queryKey: ['crm', 'work-queue'] });
+        }
+    }
+    throw error;
+}
+
+async function readDailyWork(path, signal) {
+    const native = isAndroidSession();
+    const token = native ? localStorage.getItem('sunaar.token') : null;
+    if (native) confirmedCallDay(token);
+    const { data } = await api.get(path, { signal });
+    const loginDay = native ? confirmedCallDay(token) : null;
+    if (loginDay && !/^\d{4}-\d{2}-\d{2}$/.test(data?.business_date || '')) {
+        throw new Error('ERP could not confirm the workday. Please retry.');
+    }
+    if (loginDay && data.business_date !== loginDay) {
+        endLocalWorkday();
+        throw new Error('Sign in for the current ERP workday.');
+    }
+    return data;
+}
+
 export const crmApi = {
+    managerCalls: (params, signal) => readDailyWork(`/crm/manager-calls${buildQS(params)}`, signal),
+    managerWish: (id, signal) => api.get(`/crm/manager-calls/wishes/${encodeURIComponent(id)}`, { signal }).then(r => r.data),
+    managerWishAttachment: (id, signal) => api.get(`/crm/manager-calls/wishes/${encodeURIComponent(id)}/attachment`,
+        { signal, responseType: 'blob', timeout: 60000 }).then(r => r.data),
+    managerWishPhoto: (id, signal) => api.get(`/crm/manager-calls/wishes/${encodeURIComponent(id)}/photo`,
+        { signal, responseType: 'blob', timeout: 60000 }).then(r => r.data),
+    managerCallAssignees: (branchId, signal) => api.get(`/crm/manager-calls/assignees${buildQS({ branchId })}`, { signal }).then(r => r.data),
+    reassignManagerCall: payload => api.post('/crm/manager-calls/reassign', payload).then(r => r.data),
     /* Screen reads are the fixed 15. An export read passes export: 1 and the
        bounded export page size (CRM_EXPORT_PAGE_SIZE); its later pages carry
        rows only (summary, showrooms and the history dates come with page 1,
@@ -54,7 +93,23 @@ export const crmApi = {
     /* Bills (policy-scoped), current Kitty accounts and next occasions a new follow-up can reference. */
     followUpSourceOptions: (customerId, { signal } = {}) => api.get(`/crm/follow-ups/source-options${buildQS({ customerId })}`, { signal }).then((r) => r.data),
     /* view: 'today' | 'overdue'. Tasks, promised scheme callbacks and today's occasions, fixed 15 per page. */
-    workQueue: ({ view = 'today', page = 1 } = {}, { signal } = {}) => api.get(`/crm/work-queue${buildQS({ view, page })}`, { signal }).then((r) => r.data),
+    workQueue: ({ view = 'today', page = 1 } = {}, { signal } = {}) =>
+        readDailyWork(`/crm/work-queue${buildQS({ view, page })}`, signal),
+    occasionReminders: (page, { signal } = {}) =>
+        readDailyWork(`/crm/occasion-reminders${buildQS({ page })}`, signal),
+    occasionWish: (occasion, { signal } = {}) =>
+        api.get(`/crm/occasion-wish${buildQS(occasion)}`, { signal }).then((r) => r.data).catch(refreshQueueOnOccasionDenial),
+    markOccasionWished: (occasion, { requestKey, privateLink, attachment }) => {
+        const fields = { ...occasion, requestKey };
+        if (privateLink) fields.privateLink = privateLink;
+        if (!attachment) return api.post('/crm/occasion-wish', fields).then((r) => r.data).catch(refreshQueueOnOccasionDenial);
+        const form = new FormData();
+        for (const [name, value] of Object.entries(fields)) form.append(name, value);
+        form.append('attachment', attachment);
+        return api.post('/crm/occasion-wish', form, { timeout: 120000 }).then((r) => r.data).catch(refreshQueueOnOccasionDenial);
+    },
+    wishAttachment: (id, signal) => api.get(`/crm/occasion-wish/${encodeURIComponent(id)}/attachment`,
+        { signal, responseType: 'blob' }).then((r) => r.data),
     followUpCustomers: (q, { signal } = {}) => api.get(`/crm/follow-ups/customers${buildQS({ q })}`, { signal }).then((r) => r.data),
     followUpAssignees: (customerId, { signal } = {}) => api.get(`/crm/follow-ups/assignees${buildQS({ customerId })}`, { signal }).then((r) => r.data),
     /* Who a task can be handed over to (call step 3): active team members of

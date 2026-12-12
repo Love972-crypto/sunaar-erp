@@ -46,6 +46,7 @@ import {
 } from 'react';
 import axios from 'axios';
 import { createTicketCache, ticketFailureKind } from './streamTicket.js';
+import { expireDailySession, isAndroidSession } from '../utils/dailySession.js';
 
 const LiveEventsContext = createContext({
     connected: false,
@@ -127,7 +128,13 @@ export const LiveEventsProvider = ({ children }) => {
             console.warn(`[live-events] ${why}; live updates pause in this tab until it is focused`);
         };
 
-        const openStream = (ticket) => {
+        // EventSource bypasses the shared API interceptors. An old ticket
+        // can resolve, or a buffered frame arrive, after the phone wakes.
+        const acceptsToken = (token) => !isAndroidSession() ||
+            (!expireDailySession() && localStorage.getItem('sunaar.token') === token);
+
+        const openStream = (ticket, token) => {
+            if (!acceptsToken(token)) return;
             const url = `${API_BASE}/events/stream?ticket=${encodeURIComponent(ticket)}`;
             let es;
             try {
@@ -150,7 +157,11 @@ export const LiveEventsProvider = ({ children }) => {
                 /* SSE comments (`:ping`) are silently dropped by the
                    browser's EventSource — they never reach onmessage.
                    So anything we get here is a real JSON frame. */
-                if (!ev?.data) return;
+                if (!ev?.data || esRef.current !== es) return;
+                if (!acceptsToken(token)) {
+                    closeStream();
+                    return;
+                }
                 let envelope;
                 try { envelope = JSON.parse(ev.data); }
                 catch (err) {
@@ -178,7 +189,7 @@ export const LiveEventsProvider = ({ children }) => {
         const open = async () => {
             if (state.closed || state.suspended || esRef.current) return;
             const token = localStorage.getItem('sunaar.token');
-            if (!token) {
+            if (!token || !acceptsToken(token)) {
                 /* No token — user signed out between provider mount and
                    the next reconnect tick. Just stop trying; the provider
                    will unmount when the auth wrapper redirects. */
@@ -188,7 +199,7 @@ export const LiveEventsProvider = ({ children }) => {
             /* A reconnect inside the ticket's lifetime reuses it: no POST. */
             const cached = tickets.current(token);
             if (cached) {
-                openStream(cached);
+                openStream(cached, token);
                 return;
             }
             const generation = (state.generation += 1);
@@ -198,10 +209,13 @@ export const LiveEventsProvider = ({ children }) => {
                    Auth note at the top: a 401 on this background request must
                    not end the session. A request already in flight for this
                    token is shared rather than repeated. */
-                ticket = await tickets.obtain(token, () => axios.post(`${API_BASE}/events/ticket`, null, {
-                    headers: { Authorization: `Bearer ${token}` },
-                    timeout: TICKET_TIMEOUT_MS,
-                }).then((response) => response.data));
+                ticket = await tickets.obtain(token, () => {
+                    if (!acceptsToken(token)) return null;
+                    return axios.post(`${API_BASE}/events/ticket`, null, {
+                        headers: { Authorization: `Bearer ${token}` },
+                        timeout: TICKET_TIMEOUT_MS,
+                    }).then((response) => response.data);
+                });
             } catch (err) {
                 if (state.closed || generation !== state.generation) return;
                 const status = err?.response?.status || err?.message || err;
@@ -222,7 +236,7 @@ export const LiveEventsProvider = ({ children }) => {
                 suspend('stream ticket response carried no ticket');
                 return;
             }
-            openStream(ticket);
+            openStream(ticket, token);
         };
 
         /* Never awaited by a caller: a rejection here must not surface as an

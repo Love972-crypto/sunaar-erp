@@ -43,6 +43,8 @@ const respond = () => {
 test('celebration writes store the session subject as wished_by and dates_corrected_by', async () => {
     const png = await tinyPng();
     await withQueries((sql) => {
+        if (sql.startsWith('SELECT id FROM crm.customers WHERE branch_id=')) return { rows: [{id:1}], rowCount:1 };
+        if (sql.includes("workflow='callback'") && sql.includes('missed-occasion:')) return { rows: [], rowCount:0 };
         if (/SELECT 1 FROM crm\.customers c/.test(sql)) return { rows: [{ '?column?': 1 }], rowCount: 1 };
         if (/INSERT INTO crm\.celebrations/.test(sql)) return { rows: [{ id: 1 }], rowCount: 1 };
         if (/UPDATE crm\.customers/.test(sql)) return { rows: [], rowCount: 1 };
@@ -121,7 +123,10 @@ test('PostgreSQL: occurrence functions and the register key real days across yea
     const originalQuery = pool.query;
     const originalConnectForPg = pool.connect;
     try {
-        await db.query(`CREATE SCHEMA core;
+        await db.query(`CREATE SCHEMA hr;
+            CREATE TABLE hr.employees(id int PRIMARY KEY, full_name text, emp_code text, role text, is_active boolean, branch_id int, branch_ids int[]);
+            INSERT INTO hr.employees VALUES (8,'Synthetic RSO','E00123','user',TRUE,7,'{}'),(9,'Other RSO','456','user',TRUE,9,'{}');
+            CREATE SCHEMA core;
             CREATE TABLE core.branches (id INTEGER PRIMARY KEY, code TEXT NOT NULL, name TEXT, sells BOOLEAN NOT NULL DEFAULT TRUE);
             INSERT INTO core.branches (id, code, name) VALUES (7, 'TST', 'Synthetic showroom'), (9, 'OTH', 'Other synthetic showroom');`);
         const schema = await readFile(schemaUrl, 'utf8');
@@ -227,6 +232,29 @@ test('PostgreSQL: occurrence functions and the register key real days across yea
         assert.deepEqual(twoYears.body.rows.filter((row) => row.customer_id === '0001')
             .map((row) => [row.celebration_date, row.call_status, row.occasions[0].turning]),
         [['2026-12-28', 'wished', 36], ['2027-12-28', 'no_answer', 37]]);
+
+        // Add local event support after first exercising legacy-date reads.
+        await db.query(await readFile(new URL('../db/migrations/2026_12_05_celebration_manager_events.sql', import.meta.url),'utf8'));
+        await db.query(`INSERT INTO crm.celebrations(branch_id,cust_id,celebration_date,manager_events) VALUES
+             (7,'0005','2028-03-15','[{"id":"event-test","title":"Showroom launch","type":"showroom_event"}]'),
+             (7,'0004','2028-03-15','[{"id":"guest-test","title":"Festival","type":"festival"}]')`);
+        const focused = { from:'2028-03-15', to:'2028-03-15', branchId:7, customerId:'0005' };
+        const combined = await register(rso, focused);
+        assert.equal(combined.body.total,1);
+        assert.deepEqual(combined.body.rows[0].occasions.map(x => x.type), ['anniversary','birthday','event']);
+        assert.equal(combined.body.rows[0].occasions[2].title,'Showroom launch');
+        const guest = await register(rso,{...focused,customerId:'0004'});
+        assert.deepEqual(guest.body.rows[0].occasions.map(x => [x.type,x.event_type,x.title]),[['event','festival','Festival']]);
+        assert.equal((await register(rso,{...focused,customerId:'000'})).body.total,0,'focus uses the exact customer code');
+
+        await db.query(`INSERT INTO hr.employees VALUES (18,'Duplicate in another showroom','00123','user',TRUE,9,'{}')`);
+        assert.equal((await register({...rso,sub:18,branch_ids:[9]},focused)).body.total,0);
+        await assert.rejects(update({user:{...rso,sub:18,branch_ids:[9]},branchId:7,custId:'0005',celebrationDate:`${month}-01`,call_status:'wished'}),{status:403});
+        await db.query('UPDATE hr.employees SET branch_ids=ARRAY[7] WHERE id=18');
+        assert.equal((await register(rso,focused)).body.total,0,'ambiguous active owner cannot see the call');
+        assert.equal((await register(admin,focused)).body.total,1,'manager can still review the register');
+        await db.query('UPDATE hr.employees SET is_active=FALSE WHERE id=18');
+        assert.equal((await register(rso,focused)).body.total,1,'inactive duplicate does not take ownership');
 
         /* CRM-15 against real columns. */
         await update({ user: { sub: 8, account_type: 'employee', role: 'user', emp_code: '123' }, branchId: 7, custId: '0008', celebrationDate: `${month}-01`, call_status: 'wished' });

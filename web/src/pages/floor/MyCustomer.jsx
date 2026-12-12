@@ -41,7 +41,10 @@ new Date(value).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'n
 
 /* Today's mark, as the gate saved it. */
 const todayMark = (mine) => {
-  if (!mine?.present) return { tone: 'neutral', label: 'Out today' };
+  /* The floor roster, not the ERP sign-in: an RSO can be signed in while the
+     greeter has not marked the floor yet. */
+  if (mine?.rosterMarked === false) return { tone: 'neutral', label: 'Floor not marked yet' };
+  if (!mine?.present) return { tone: 'neutral', label: 'Not on the floor today' };
   if (mine.noWalking) return { tone: 'warning', label: 'In · no walking' };
   return { tone: 'success', label: 'In today' };
 };
@@ -209,7 +212,7 @@ export const MyCustomer = () => {
   const headline = placeLine || (
   mine?.rosterMarked === false ? 'The floor has not been marked yet.' :
   offWalkingLine(mine) ? 'You are not in the walking order today.' :
-  !mine?.present ? 'You are not marked in today.' :
+  !mine?.present ? 'You are not marked in on the floor today.' :
   mine?.nextName ? `Next walking: ${mine.nextName}.` : 'Nobody is free for the next walking.');
   const figure = (rows) => today ? rows.length : undefined;
 

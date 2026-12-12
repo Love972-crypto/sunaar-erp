@@ -10,10 +10,15 @@ import { AuthProvider } from './context/AuthContext.jsx';
 import { CartProvider } from './context/CartContext.jsx';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from './api/queryClient.js';
+import { isAndroidSession } from './utils/dailySession.js';
 import './styles/globals.css';
 import './styles/responsive-system.css';
 import './components/shared/shared.css';
 import './anvatrix/anvatrix.css';
+import './anvatrix/pilot-theme.css';
+import './anvatrix/pilot-interior-controls.css';
+
+if (isAndroidSession()) document.documentElement.dataset.platform = 'android';
 
 /* ONE <Toaster> for the whole app (MASTER_COMPONENTS #20 forbids a second),
    and it stays above the drawer scrim. What changes below 768px is its

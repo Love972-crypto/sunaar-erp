@@ -1,0 +1,222 @@
+/* Native Android surfaces. The web ERP keeps its own theme selection and tokens. */
+html[data-platform="android"] {
+  --pilot-teal: #17383c;
+  --pilot-deep: #102c30;
+  --pilot-coral: #ffa58f;
+  --pilot-cream: #fff4e8;
+  --pilot-edge: #507275;
+  --pilot-peach: #ffc2a2;
+  --pilot-sage: #92a394;
+  --pilot-mist: #c6d9d3;
+  --pilot-bloom: #ee92aa;
+  --pilot-shadow: #081d21;
+  --pilot-drafting-line: rgb(16 44 48 / 12%);
+}
+
+html[data-platform="android"],
+html[data-platform="android"] .ax-root {
+  color-scheme: dark;
+  --surface-page: #18363a;
+  --surface: #243f42;
+  --surface-sunken: var(--pilot-deep);
+  --surface-hover: #304e50;
+  --surface-selected: #414749;
+  --border: var(--pilot-edge);
+  --border-strong: #82a19d;
+  --line: var(--border);
+  --ink: var(--pilot-cream);
+  --ink-muted: var(--pilot-mist);
+  --ink-subtle: #aec4be;
+  --ink-inverse: #35251f;
+  --brand: var(--pilot-coral);
+  --brand-hover: #ffbba8;
+  --brand-ink: #ffb59d;
+  --brand-soft: #463b39;
+  --accent: var(--pilot-coral);
+  --accent-soft: var(--brand-soft);
+  --violet: #e7adc5;
+  --violet-soft: #423343;
+  --success: #a9d9b8;
+  --success-soft: #243f37;
+  --warning: #fac881;
+  --warning-soft: #493d31;
+  --danger: #ffacb3;
+  --danger-soft: #513138;
+  --neutral-soft: #314c4e;
+  --overlay: rgb(8 26 28 / 75%);
+  --glow-1: rgb(255 165 143 / 13%);
+  --glow-2: rgb(142 175 156 / 9%);
+  --glow-3: rgb(238 146 170 / 6%);
+  --glow-brand: 0 3px 10px rgb(255 137 131 / 20%);
+  --glow-text: none;
+  --shadow-sm: 0 2px 0 rgb(7 25 26 / 44%), 0 4px 10px rgb(8 29 33 / 22%);
+  --shadow-md: 0 4px 1px rgb(7 25 26 / 36%), 0 9px 20px rgb(8 29 33 / 32%);
+  --shadow-lg: 0 5px 0 rgb(7 25 26 / 42%), 0 15px 34px rgb(8 29 33 / 46%);
+  --pilot-input-edge: #789592;
+  --pilot-panel-edge: #b48e81;
+  --pilot-ground-start: var(--pilot-peach);
+  --pilot-ground-mid: #a4a58e;
+  --pilot-ground-end: #1e454a;
+  --pilot-masthead-ink: #182d2c;
+}
+
+html[data-platform="android"] .ax-root[data-theme="dark"] {
+  --surface-page: #0d262a;
+  --surface: #1b3539;
+  --surface-sunken: #0c2428;
+  --pilot-ground-start: #55534a;
+  --pilot-ground-mid: #35494a;
+  --pilot-ground-end: #112f34;
+  --pilot-masthead-ink: var(--pilot-cream);
+}
+
+html[data-platform="android"] .ax-root[data-theme="ai"] {
+  --surface-page: #242f35;
+  --surface: #293b40;
+  --surface-selected: #493e49;
+  --pilot-ground-start: #705354;
+  --pilot-ground-mid: #46494b;
+  --pilot-ground-end: #203a42;
+  --pilot-masthead-ink: var(--pilot-cream);
+  --pilot-panel-edge: #ba91a1;
+}
+
+html[data-platform="android"] .ax-btn-primary:not(:disabled) {
+  color: var(--ink-inverse);
+  background: linear-gradient(172deg, var(--brand-hover), var(--brand) 74%);
+  border-color: var(--brand);
+  box-shadow: inset 0 1px rgb(255 255 255 / 35%), 0 3px 0 rgb(62 33 34 / 66%), var(--glow-brand);
+}
+
+html[data-platform="android"] .ax-btn-primary:not(:disabled):active {
+  background: var(--brand);
+  box-shadow: inset 0 2px 4px rgb(62 33 34 / 32%);
+}
+
+html[data-platform="android"] .ax-field-input {
+  color: var(--ink);
+  background-color: var(--surface-sunken);
+  border-color: var(--pilot-input-edge);
+}
+
+html[data-platform="android"] .ax-field-input:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+html[data-platform="android"] .ax-field-invalid .ax-field-input {
+  border-color: var(--danger);
+  background-color: var(--danger-soft);
+}
+
+html[data-platform="android"] .ax-focus {
+  background: linear-gradient(148deg, var(--pilot-ground-start) 4%, var(--pilot-ground-mid) 43%, var(--pilot-ground-end) 85%);
+  min-height: 100dvh;
+  padding: var(--space-3);
+  display: grid;
+}
+
+html[data-platform="android"] .ax-focus::before {
+  background-image: linear-gradient(to right, var(--pilot-drafting-line) 1px, transparent 1px), linear-gradient(to bottom, var(--pilot-drafting-line) 1px, transparent 1px);
+  background-size: var(--space-8) var(--space-8);
+  opacity: .44;
+}
+
+html[data-platform="android"] .ax-focus-art { display: none; }
+
+html[data-platform="android"] .ax-focus-center {
+  width: 100%;
+  max-width: none;
+  min-height: min-content;
+  margin: 0;
+  border: 1px solid color-mix(in srgb, var(--pilot-masthead-ink) 38%, transparent);
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-8) var(--space-4);
+}
+
+html[data-platform="android"] .pilot-auth-wordmark {
+  width: min(100%, 25rem);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin-bottom: var(--space-6);
+  color: var(--pilot-masthead-ink);
+  line-height: 1;
+}
+.pilot-auth-wordmark > :first-child {
+  font-size: clamp(2.75rem, 11vw, 3.75rem);
+  font-weight: 600;
+  letter-spacing: -.045em;
+}
+.pilot-auth-wordmark > :last-child {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: .23em;
+  text-transform: uppercase;
+}
+
+html[data-platform="android"] .ax-focus-card {
+  position: relative;
+  width: min(100%, 25rem);
+  padding: var(--space-6);
+  border: 1px solid var(--pilot-panel-edge);
+  border-radius: var(--radius-md);
+  color: var(--ink);
+  background: linear-gradient(148deg, var(--surface-hover), var(--pilot-teal) 63%);
+  box-shadow: inset 0 1px rgb(255 237 208 / 12%), 0 4px 0 var(--pilot-deep), var(--shadow-lg);
+}
+
+html[data-platform="android"] .ax-focus-head { margin-bottom: var(--space-6); }
+html[data-platform="android"] .ax-focus-title {
+  color: var(--ink);
+  font-size: var(--fs-3xl);
+  line-height: 1.12;
+  letter-spacing: -.025em;
+}
+html[data-platform="android"] .ax-focus-sub { color: var(--ink-muted); font-weight: 400; }
+html[data-platform="android"] .ax-focus .ax-field { gap: var(--space-1-5); }
+html[data-platform="android"] .ax-focus .ax-field-input {
+  min-height: var(--space-12);
+  padding-inline: var(--space-3);
+  font-size: 1rem;
+  box-shadow: inset 0 2px 4px rgb(8 29 33 / 35%);
+}
+html[data-platform="android"] .ax-focus .ax-field-label { color: var(--ink); font-size: var(--fs-base); }
+html[data-platform="android"] .ax-focus-password-actions { justify-content: flex-end; margin-block: calc(-1 * var(--space-2)); }
+html[data-platform="android"] .ax-focus-link { color: var(--brand-ink); min-height: var(--touch-target); }
+html[data-platform="android"] .ax-focus-form .ax-btn-primary { min-height: var(--space-12); }
+html[data-platform="android"] .ax-focus-form .ax-btn-primary svg { margin-inline-start: var(--space-1); }
+.pilot-auth-password { display: grid; grid-template-columns: minmax(0, 1fr) var(--space-12); row-gap: var(--space-1-5); }
+.pilot-auth-password .ax-field { display: contents; }
+.pilot-auth-password label { grid-column: 1 / -1; }
+html[data-platform="android"] .pilot-auth-password input { grid-area: 2 / 1 / 3 / -1; padding-inline-end: var(--space-12); }
+.pilot-auth-password .ax-field-error { grid-area: 3 / 1 / 4 / -1; }
+.pilot-auth-password .pilot-password-reveal {
+  grid-area: 2 / 2 / 3 / 3;
+  z-index: 1;
+  align-self: center;
+  justify-self: center;
+  width: var(--touch-target);
+  height: var(--touch-target);
+  padding: 0;
+  color: var(--ink-muted);
+}
+html[data-platform="android"] .pilot-auth-credit {
+  margin: var(--space-5) 0 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  color: var(--pilot-cream);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  line-height: var(--space-5);
+  background: var(--pilot-deep);
+  border-radius: var(--radius-pill);
+  padding: var(--space-1) var(--space-3);
+}
+@media (max-height: 36rem) {
+  html[data-platform="android"] .ax-focus-center { padding-block: var(--space-4); }
+  html[data-platform="android"] .pilot-auth-wordmark { margin-bottom: var(--space-3); }
+  html[data-platform="android"] .pilot-auth-wordmark > :first-child { font-size: var(--fs-3xl); }
+}

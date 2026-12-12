@@ -349,7 +349,7 @@ const SEED_SQL = `
         (8, 'DLK', 'Synthetic showroom eight', TRUE),
         (12, 'CLS', 'Synthetic closed showroom', FALSE);
     UPDATE core.branches SET opened_on = '2022-04-01';
-    INSERT INTO hr.employees (id, emp_code, full_name) VALUES (31, 'RSO', 'Synthetic assigned employee');
+    INSERT INTO hr.employees (id, emp_code, full_name,branch_id) VALUES (31, 'RSO', 'Synthetic assigned employee',7),(32,'88','Synthetic code 88',7),(33,'77','Synthetic code 77',7);
     -- Duplicate names, a shared mobile and leading zeros ('0012' vs '12') stay separate customers.
     INSERT INTO crm.customers (branch_id, cust_id, name, address, mobile, email, gst_no, marital_status, rso_name, rso_emp_code, created_date, birthday, anniversary) VALUES
         (7, '0012', 'Asha Synthetic', 'Synthetic street 1', '9000000001', 'asha@example.invalid', 'GSTSYNTHETIC12', 'married', 'Synthetic RSO', 77, '2024-04-02', '1985-03-10', NULL),
@@ -462,7 +462,7 @@ test('disposable PostgreSQL: one bill identity and one purchase-history definiti
             CREATE TABLE core.branches (id INTEGER PRIMARY KEY, code VARCHAR(20) UNIQUE NOT NULL, name VARCHAR(120) NOT NULL,
                 city TEXT, state VARCHAR(80), is_active BOOLEAN NOT NULL DEFAULT TRUE, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), sells BOOLEAN NOT NULL DEFAULT TRUE);
             CREATE TABLE hr.employees (id INTEGER PRIMARY KEY, emp_code VARCHAR(40) UNIQUE NOT NULL, full_name VARCHAR(120) NOT NULL,
-                is_active BOOLEAN NOT NULL DEFAULT TRUE);
+                is_active BOOLEAN NOT NULL DEFAULT TRUE,role TEXT NOT NULL DEFAULT 'user',branch_id int,branch_ids int[] DEFAULT '{}');
             CREATE TABLE inventory.stock_snapshots (_branch_id INTEGER, snapshot_date DATE);
             CREATE TABLE collections.daily_performance (_branch_id INTEGER, collection_date DATE);`);
         // Production DDL, executed directly so any error fails the suite. The roster
@@ -1148,7 +1148,7 @@ test('disposable PostgreSQL: one bill identity and one purchase-history definiti
             };
             assert.deepEqual(await visible('full_business', owner), ['7/0012', '7/0077', '7/12', '7/99', '8/0012']);
             assert.deepEqual(await visible('authorized_showrooms', { branch_ids: [8] }), ['8/0012']);
-            assert.deepEqual(await visible('own_and_assigned_customers', { emp_code: '88', branch_ids: [7] }), ['7/99']);
+            assert.deepEqual(await visible('own_and_assigned_customers', { role:'user', account_type:'employee', sub:32, emp_code:'88', branch_ids:[7] }), ['7/99']);
             assert.deepEqual(await visible('own_and_assigned_customers', { emp_code: 'RSO', account_type: 'employee', sub: 31, branch_ids: [7] }), ['7/0077', '7/99'],
                 'open assigned tasks only; a completed task grants nothing');
             assert.deepEqual(await visible('own_and_assigned_customers', { emp_code: '66', branch_ids: [7] }), [], "another showroom's RSO sees nothing here");
@@ -1161,7 +1161,7 @@ test('disposable PostgreSQL: one bill identity and one purchase-history definiti
             assert.equal(await callingContext({ user: assignee, uniqueCustomerId: '7/12' }), null, 'a completed task no longer grants access');
             assert.equal(await callingContext({ user: assignee, uniqueCustomerId: '7/0012' }), null);
             assert.equal(await callingContext({ user: { ...assignee, branch_ids: [8] }, uniqueCustomerId: '7/99' }), null);
-            const ownerRso = await callingContext({ user: { role: 'user', emp_code: '77', branch_ids: [7] }, uniqueCustomerId: '7/0012' });
+            const ownerRso = await callingContext({ user: { role:'user', account_type:'employee', sub:33, emp_code:'77', branch_ids:[7] }, uniqueCustomerId: '7/0012' });
             assert.equal(ownerRso.lifetime.lifetime_net, profile.lifetime.lifetime_net);
         });
 

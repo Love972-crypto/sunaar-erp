@@ -340,19 +340,19 @@ test('an open form tells the RSO they stay on the floor', () => {
 test('an unmarked floor does not tell an RSO that nobody is free', () => {
     assert.equal(stripPlace({
         rosterMarked: false, present: false, inVisit: false, nextName: null, ahead: null,
-    }), 'You are not marked in today. The floor has not been marked yet. ');
+    }), 'You are not marked in on the floor today. The floor has not been marked yet. ');
 });
 
 test('a floor marked with nobody in does not say nobody is free', () => {
     assert.equal(stripPlace({
         rosterMarked: true, anyonePresent: false, present: false, inVisit: false, nextName: null, ahead: null,
-    }), 'You are not marked in today. Nobody is marked in. ');
+    }), 'You are not marked in on the floor today. Nobody is marked in. ');
     assert.equal(stripPlace({
         rosterMarked: true, anyonePresent: false, present: false, inVisit: true, nextName: null, ahead: 0,
     }), 'You are with a customer. You stay on the floor while this form is open. Nobody is marked in. 0 present names are ahead. ');
     assert.equal(stripPlace({
         rosterMarked: true, anyonePresent: true, present: false, inVisit: false, nextName: null, ahead: null,
-    }), 'You are not marked in today. Next walking: nobody is free. ');
+    }), 'You are not marked in on the floor today. Next walking: nobody is free. ');
 });
 
 test('a marked floor with nobody free still says so', () => {

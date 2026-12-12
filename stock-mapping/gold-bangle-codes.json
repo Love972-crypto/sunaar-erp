@@ -1,0 +1,114 @@
+[
+  {
+    "product": "BANGLE-BE",
+    "gender": "GENTS-1234",
+    "mfg": "CNC-CN",
+    "design": "PLAIN-SIKHI-PB",
+    "key": "BE/1234/CN/PB"
+  },
+  {
+    "product": "BANGLE-BE",
+    "gender": "GENTS-1234",
+    "mfg": "CNC-CN",
+    "design": "FANCY RHODIUM-FR",
+    "key": "BE/1234/CN/FR"
+  },
+  {
+    "product": "BANGLE-BE",
+    "gender": "GENTS-1234",
+    "mfg": "CNC-CN",
+    "design": "FANCY PLAIN-FP",
+    "key": "BE/1234/CN/FP"
+  },
+  {
+    "product": "BANGLE-BE",
+    "gender": "LADIES-1235",
+    "mfg": "CNC-CN",
+    "design": "FANCY RHODIUM-FR",
+    "key": "BE/1235/CN/FR"
+  },
+  {
+    "product": "BANGLE-BE",
+    "gender": "LADIES-1235",
+    "mfg": "CNC-CN",
+    "design": "FANCY PLAIN-FP",
+    "key": "BE/1235/CN/FP"
+  },
+  {
+    "product": "BANGLE-BE",
+    "gender": "LADIES-1235",
+    "mfg": "CNC-CN",
+    "design": "PLAIN CARTIER-CE",
+    "key": "BE/1235/CN/CE"
+  },
+  {
+    "product": "BANGLE-BE",
+    "gender": "LADIES-1235",
+    "mfg": "HANDMADE-HM",
+    "design": "BOMBAY-BF",
+    "key": "BE/1235/HM/BF"
+  },
+  {
+    "product": "BANGLE-BE",
+    "gender": "LADIES-1235",
+    "mfg": "HANDMADE-HM",
+    "design": "KOLKATA-KR",
+    "key": "BE/1235/HM/KR"
+  },
+  {
+    "product": "BANGLE-BE",
+    "gender": "LADIES-1235",
+    "mfg": "HANDMADE-HM",
+    "design": "TURKISH-TH",
+    "key": "BE/1235/HM/TH"
+  },
+  {
+    "product": "BANGLE-BE",
+    "gender": "LADIES-1235",
+    "mfg": "HANDMADE-HM",
+    "design": "OXIDISE-OX",
+    "key": "BE/1235/HM/OX"
+  },
+  {
+    "product": "BANGLE-BE",
+    "gender": "LADIES-1235",
+    "mfg": "HANDMADE-HM",
+    "design": "BAND PETTI-BP",
+    "key": "BE/1235/HM/BP"
+  },
+  {
+    "product": "BANGLE-BE",
+    "gender": "LADIES-1235",
+    "mfg": "HANDMADE-HM",
+    "design": "HOLLOW PIPE-HE",
+    "key": "BE/1235/HM/HE"
+  },
+  {
+    "product": "BANGLE-BE",
+    "gender": "BABY-1238",
+    "mfg": "CNC-CN",
+    "design": "PLAIN-PD",
+    "key": "BE/1238/CN/PD"
+  },
+  {
+    "product": "BANGLE-BE",
+    "gender": "BABY-1238",
+    "mfg": "CNC-CN",
+    "design": "FANCY RHODIUM-FR",
+    "key": "BE/1238/CN/FR"
+  },
+  {
+    "product": "BANGLE-BE",
+    "gender": "BABY-1238",
+    "mfg": "CNC-CN",
+    "design": "FANCY PLAIN-FP",
+    "key": "BE/1238/CN/FP"
+  },
+  {
+    "product": "BANGLE-BE",
+    "gender": "BABY-1238",
+    "mfg": "HANDMADE-HM",
+    "design": "BOMBAY-BF",
+    "key": "BE/1238/HM/BF"
+  }
+]

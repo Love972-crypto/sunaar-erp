@@ -231,7 +231,8 @@ export const SalesDashboard = () => {
     const vendorsQ = useApiQuery(
         ['sales', 'vendors', { from, to, branchCodes, page: vendPage, perPage: PAGINATION_PAGE_SIZE }],
         () => salesApi.vendors({ from, to, page: vendPage, perPage: PAGINATION_PAGE_SIZE, sortBy: 'value', branchCodes }),
-        { enabled, placeholderData: keepWithinScope(scope) },
+        /* Vendor shares are purchasing information, not an RSO's own sales. */
+        { enabled: enabled && !ownSales, placeholderData: keepWithinScope(scope) },
     );
     const rsosQ = useApiQuery(
         ['sales', 'rsos', { from, to, branchCodes, page: rsPage, perPage: PAGINATION_PAGE_SIZE, q: rsDQ }],
@@ -293,7 +294,7 @@ export const SalesDashboard = () => {
         setManualRefresh(true);
         try {
             await Promise.allSettled([
-                rosterQ, pulseQ, dayQ, ftdQ, mtdQ, targetsQ, showroomsQ, vendorsQ, rsosQ, kittyRangeQ, kittyFtdQ, overviewQ,
+                rosterQ, pulseQ, dayQ, ftdQ, mtdQ, targetsQ, showroomsQ, ...(ownSales ? [] : [vendorsQ]), rsosQ, kittyRangeQ, kittyFtdQ, overviewQ,
                 nveQ, ...(nveAllNeeded ? [nveAllQ] : []),
             ].map((query) => query.refetch()));
         } finally {
@@ -314,7 +315,11 @@ export const SalesDashboard = () => {
     const headTargetLine = (slug) => {
         const head = SALES_HEADS.find((row) => row.slug === slug)?.head;
         if (!head) return MISSING.target;
-        return targetLine(stores, head, targetState);
+        const line = targetLine(stores, head, targetState);
+        /* An RSO's card value is their own sale; the achievement is the
+           showroom's. Name the showroom on the achievement so ₹0 beside
+           112% never reads as the RSO's own result. */
+        return ownSalesViewer && line && line !== MISSING.target ? `Showroom: ${line}` : line;
     };
 
     const showroomOptions = (rosterQ.data?.roster || []).map((row) => ({
@@ -493,7 +498,11 @@ export const SalesDashboard = () => {
             ? (ftdPart ? kittyFtdQ.data?.kitty?.total?.gross_new_value : kittySummary?.grossNewValue)
             : (ftdPart ? kittyFtdQ.data?.collection?.total?.collection_value : kittySummary?.collectionValue);
         return { ...stat, exact: exactRs(raw) };
-    });
+    }).map((stat) => (ownSales && typeof stat.caption === 'string'
+        /* An RSO reads the amount and its source; the open question about the
+           JewelDB field's meaning is for the managers reconciling it. */
+        ? { ...stat, caption: stat.caption.replace(' · meaning not yet confirmed', '') }
+        : stat));
 
     /* When this page last read its figures (SD-23, "Updated 13:45 IST"): the
        latest successful read among the headline, trend and target reads. */
@@ -510,7 +519,7 @@ export const SalesDashboard = () => {
     const staleAt = staleCore ? updatedStamp(staleCore.updatedAt) : null;
 
     return (
-        <Surface>
+        <Surface className="sales-overview-page">
             <PageHeader
                 title="Sales"
                 subtitle={`Net sale · ${periodCaption}${mySales}`}
@@ -706,7 +715,7 @@ export const SalesDashboard = () => {
                                 value={totalFig.value}
                                 missing={totalFig.missing}
                                 exact={totalFig.exact}
-                                caption={caption([periodCaption, targetLine(stores, 'sale', targetState, { word: ' target', coverage: true })].join(' · '), totalFig)}
+                                caption={caption([periodCaption, `${ownSalesViewer ? 'Showroom: ' : ''}${targetLine(stores, 'sale', targetState, { word: ' target', coverage: true })}`].join(' · '), totalFig)}
                                 subTone="provenance"
                             />
                             {SALES_HEADS.map((head) => {
@@ -715,7 +724,7 @@ export const SalesDashboard = () => {
                                 return (
                                     <Stat
                                         key={head.slug}
-                                        label={head.label}
+                                        label={`${head.label}${mySales}`}
                                         value={fig.value}
                                         missing={fig.missing}
                                         exact={fig.exact}
@@ -744,8 +753,9 @@ export const SalesDashboard = () => {
                                     <Stat label={phoneLabel(stat.label, compactView && stat.phoneLabel)} value={stat.value} missing={stat.missing} exact={stat.exact} caption={withExact(stat.caption, stat.exact, compactView)} />
                                 </div>
                             ))}
-                            {/* Kitty redeemed into bills, in the Home dashboard's words (SD-21). */}
-                            <div className="ax-field-span" data-kitty="linked" style={{ display: 'grid' }}>
+                            {/* Kitty redeemed into bills, in the Home dashboard's words (SD-21).
+                                An RSO is not shown a figure whose source is not configured. */}
+                            {ownSales && linkedFigure.value == null ? null : <div className="ax-field-span" data-kitty="linked" style={{ display: 'grid' }}>
                                 <Stat
                                     label="Linked invoice sales"
                                     missing={linkedFigure.missing}
@@ -753,11 +763,12 @@ export const SalesDashboard = () => {
                                     exact={linkedFigure.exact}
                                     caption={withExact(linkedFigure.caption, linkedFigure.exact, compactView)}
                                 />
-                            </div>
+                            </div>}
                         </div>
                         {/* The JewelDB source fields whose meaning is not yet confirmed,
-                            behind their own disclosure (SD-22). */}
-                        {targets ? (
+                            behind their own disclosure (SD-22). Raw source field names are
+                            for managers reconciling JewelDB, not for an RSO. */}
+                        {targets && !ownSales ? (
                             <div data-kitty-source="" style={{ marginTop: 'var(--space-4)' }}>
                                 <RecordList items={[{
                                     id: 'kitty-source',
@@ -929,7 +940,7 @@ export const SalesDashboard = () => {
                         />
                     </Section>
 
-                    <Section
+                    {ownSales ? null : <Section
                         id="sov-vendors"
                         title="Vendor contribution"
                         sub={vendors ? `${fullN(vendors.total)} vendors · sold in range` : periodCaption}
@@ -949,7 +960,7 @@ export const SalesDashboard = () => {
                             records={vendors?.total || 0}
                             onGo={setVendPage}
                         />
-                    </Section>
+                    </Section>}
 
                     <Section
                         id="sov-rsos"

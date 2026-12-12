@@ -30,7 +30,7 @@ import { createHash } from 'node:crypto';
 
 import { pool } from '../config/db.js';
 import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
-import { rsoEmpNumber } from '../utils/rso.js';
+import { ownsRsoCodeInShowroomSql, rsoEmpNumber } from '../utils/rso.js';
 import { coverageFor, rosterFor } from './branchRoster.service.js';
 import {
     changeContactRestrictionTx, contactMaskedFor, contactNotConfiguredError, contactRestrictedError, contactRestrictedSql,
@@ -382,7 +382,7 @@ const scopeFor = (user, alias, startIndex) => {
             return { sql: 'AND 1=0', params: [], nextIndex: startIndex };
         }
         return {
-            sql: `AND ${alias}.rso_emp_code=$${startIndex}`,
+            sql: `AND ${alias}.rso_emp_code=$${startIndex} AND ${ownsRsoCodeInShowroomSql(user, `${alias}.branch_id`)}`,
             params: [empCode],
             nextIndex: startIndex + 1,
         };
@@ -918,9 +918,13 @@ export const filterOptions = async ({ user, cycleMonth } = {}) => {
  * and counts those rows). `contactColumns` false: the approved columns are not
  * applied, nobody can be restricted.
  */
-export const schemeCallbackQueueArm = ({ user, view, dayRef, cycleRef, startIndex, contactColumns = true }) => {
+export const schemeCallbackQueueArm = ({ user, view, dayRef, cycleRef, startIndex, contactColumns = true, transferDetails = false }) => {
     const callbackStatus = view === 'today' ? 'due_today' : view;
-    if (!CALLBACK_STATUS_SET.has(callbackStatus)) throw new Error('Unknown work queue view.');
+    const allPromises = view === 'scheduled';
+    if (!allPromises && !CALLBACK_STATUS_SET.has(callbackStatus)) throw new Error('Unknown work queue view.');
+    const promised = allPromises
+        ? `${promisedStatusSql(cycleRef)} IN ${FOLLOW_UP_DATE_STATUS_SQL} AND ${promisedDateSql(cycleRef)} IS NOT NULL`
+        : callbackPredicate(callbackStatus, 'ev', dayRef, cycleRef);
     const scope = scopeFor(user, 't', startIndex);
     return {
         params: scope.params,
@@ -933,6 +937,7 @@ export const schemeCallbackQueueArm = ({ user, view, dayRef, cycleRef, startInde
                      CASE WHEN ev.id IS NULL THEN 'promised in the ' || lv.cycle_month || ' register' END) AS detail,
                  'scheme_calling'::text AS kind, t.rso_name AS owner_name,
                  ${contactRestrictedSql('cu', contactColumns)} AS contact_restricted
+                 ${transferDetails ? ', COALESCE(ev.id,lv.id) AS promise_id,cu.id AS customer_row_id,t.rso_emp_code,t.scheme_account_key' : ''}
             FROM crm.scheme_call_tasks t
             JOIN core.branches b ON b.id=t.branch_id
             LEFT JOIN (SELECT DISTINCT ON (e.task_id) e.task_id, e.id, e.call_status, e.follow_up_date, e.remark
@@ -942,7 +947,10 @@ export const schemeCallbackQueueArm = ({ user, view, dayRef, cycleRef, startInde
             ${carriedEventJoin('t', 'ev', cycleRef)}
             ${contactJoinSql(contactColumns)}
            WHERE t.cycle_month=${cycleRef}::date AND t.source_active=TRUE
-             AND ${callbackPredicate(callbackStatus, 'ev', dayRef, cycleRef)} ${scope.sql}`,
+               AND ${promised} ${scope.sql}
+               AND NOT EXISTS (SELECT 1 FROM crm.customer_tasks delegated
+                                WHERE delegated.workflow='callback' AND delegated.source_event_key=
+                                      'scheme-promise:' || COALESCE(ev.id,lv.id)::text)`,
     };
 };
 
@@ -1686,6 +1694,13 @@ const appendCallTx = async ({
            marked do not call or do not contact is refused before anything is
            written. A payment or a reset records no call (no call result). For
            the register statuses this is exactly CONTACT_CALL_STATUSES. */
+        if (contactColumns && task.customer_row_id != null && (split.callResult !== null || CONTACT_CALL_STATUS_SET.has(status))) {
+            // The first read locked the scheme task. Serialize the outbound decision
+            // with opt-outs recorded on another task or a celebration.
+            const {rows:[customer]} = await client.query('SELECT contact_restriction FROM crm.customers WHERE id=$1 FOR UPDATE', [task.customer_row_id]);
+            if (!customer) fail('The customer changed. Refresh the scheme call.', 409);
+            task.contact_restriction = customer.contact_restriction;
+        }
         const contact = contactRestrictionOf({ restriction: task.contact_restriction }, { configured: contactColumns });
         if (contact.restricted && (split.callResult !== null || CONTACT_CALL_STATUS_SET.has(status))) throw contactRestrictedError(contact.restriction);
         const optingOut = split.customerOutcome === 'do_not_contact';

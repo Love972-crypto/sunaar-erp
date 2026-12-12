@@ -11,7 +11,7 @@
  * every head's shortfall and the insights footnote. The exact rupees behind a
  * compact figure are its hover title, and on a phone part of its caption. */
 
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Children, Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
@@ -27,6 +27,7 @@ import {
     describeTargetCoverage, isTargetConfigured, remainingTargetDays, summarizeTargetHead,
 } from '../utils/targetReporting.js';
 import { getApiErrorMessage } from '../utils/errorText.js';
+import { isAndroidSession } from '../utils/dailySession.js';
 import { readBlobError } from '../utils/workbookDownload.js';
 import { formatPctKnown, fullN, prettyMonth } from '../utils/numberFormat.js';
 import { TARGET_HEADS } from '../components/sales/ShowroomTargetTable.jsx';
@@ -37,6 +38,8 @@ import { useCompactView } from '../components/shared/index.js';
 import { phoneLabel } from '../components/shared/PhoneLabel.jsx';
 import { Surface, PageHeader, Tools } from '../anvatrix/Chrome.jsx';
 import { Badge, Button } from '../anvatrix/Button.jsx';
+import { Icon } from '../anvatrix/icons.jsx';
+import '../anvatrix/pilot-home-interior.css';
 import { Banner, EmptyState, Pager, RecordList, SkeletonRows, Stat, keepDates } from '../anvatrix/Data.jsx';
 import { MISSING, formatDate, formatMoney, formatRange } from '../anvatrix/format.js';
 import { PAGINATION_PAGE_SIZE } from '../constants/pagination.js';
@@ -138,10 +141,41 @@ function Section({ id, title, sub, subTone, note, children, loading, empty, empt
     );
 }
 
+const HOME_PERIODS = [
+    { key: 'today', label: 'Today' },
+    { key: 'ftd', label: 'For the day' },
+    { key: 'mtd', label: 'Month to date' },
+];
+
+function PeriodFigures({ android, children }) {
+    const [selected, setSelected] = useState(0);
+    if (!android) {
+        return <div className="ax-field-grid" id="dbx-periods" style={{ marginTop: 'var(--space-4)' }}>{children}</div>;
+    }
+    return (
+        <section className="pilot-home-periods" id="dbx-periods" aria-labelledby="home-sales-title">
+            <div className="pilot-home-period-head">
+                <h2 id="home-sales-title">Sales</h2>
+                <fieldset className="pilot-home-period-switch" aria-label="Sales period">
+                    {HOME_PERIODS.map((period, index) => (
+                        <label key={period.key}>
+                            <input type="radio" name="home-sales-period" aria-controls="home-period-figure"
+                                checked={selected === index} onChange={() => setSelected(index)} />
+                            <span>{period.label}</span>
+                        </label>
+                    ))}
+                </fieldset>
+            </div>
+            <div id="home-period-figure">{Children.toArray(children)[selected]}</div>
+        </section>
+    );
+}
+
 export const Dashboard = () => {
     const { user } = useAuth();
     const navigate = useNavigate();
     const compactView = useCompactView();
+    const android = isAndroidSession();
     const role = user?.role;
     const isAdmin = ['super_admin', 'admin'].includes(role);
     const ownSales = role === 'user';
@@ -277,10 +311,11 @@ export const Dashboard = () => {
     const pending = draftFrom !== filters.from || draftTo !== filters.to
         || normalizeShowrooms(draftBranches).join(',') !== normalizeShowrooms(branchCodes).join(',');
     const onApplyFilters = () => {
-        if (!pending || draftError) return;
-        if (ftd.onApply({ from: draftFrom, to: draftTo, branchCodes: draftBranches, ftd: ftd.date }) === false) return;
+        if (!pending || draftError) return false;
+        if (ftd.onApply({ from: draftFrom, to: draftTo, branchCodes: draftBranches, ftd: ftd.date }) === false) return false;
         setShowroomPage(1);
         setOpenShowroom(null);
+        return true;
     };
 
     const totals = pulse?.thisMtd?.totals;
@@ -577,14 +612,31 @@ export const Dashboard = () => {
     const kittyNote = [kittySyncText(tva), ownSalesViewer ? `${storeScopeLabel} · your whole showroom` : null].filter(Boolean).join(' · ');
     const trendRows = trendMonths(trendQ.data?.monthlyTotals);
 
-    return (
-        <Surface>
+    const homeHeader = (
             <PageHeader
                 title="Home"
-                subtitle={pageSubtitle}
+                subtitle={android ? <span className="pilot-home-dates"><Icon name="calendar" size={16} />{periodCaption}</span> : pageSubtitle}
                 primary={<Button label="Export XLSX" variant="outline" disabled={Boolean(filterError) || invalidSelection || exporting} onClick={exportXlsx} />}
-                secondary={<Button label={manualRefresh ? 'Refreshing…' : 'Refresh'} variant="ghost" disabled={Boolean(filterError) || manualRefresh} onClick={refreshAll} />}
+                secondary={<Button label={manualRefresh ? 'Refreshing…' : 'Refresh'} variant="ghost" icon={android ? 'rotate' : undefined} disabled={Boolean(filterError) || manualRefresh} onClick={refreshAll} />}
             />
+    );
+
+    return (
+        <Surface className="pilot-home">
+            {android ? (
+                <header className="pilot-home-heading">
+                    <div className="pilot-home-scope">{ownSales ? 'My sales' : 'House position'}</div>
+                    {homeHeader}
+                    <details className="pilot-home-freshness">
+                        <summary>
+                            <Icon name={asOf?.tone === 'warning' ? 'warning' : 'clock'} size={16} />
+                            {asOf?.tone === 'warning' ? asOf.text : (updatedAt || 'Report details')}
+                            <Icon name="chevronDown" size={16} />
+                        </summary>
+                        <p>{pageSubtitle}</p>
+                    </details>
+                </header>
+            ) : homeHeader}
 
             <Tools
                 ariaLabel="Home filters"
@@ -644,6 +696,14 @@ export const Dashboard = () => {
                         <Button label="Reset" variant="ghost" onClick={() => ftd.onReset()} />
                     </>
                 )}
+                phoneActions={android ? (close) => (
+                    <>
+                        <Button label="Reset" variant="ghost" onClick={() => { ftd.onReset(); close(); }} />
+                        {pending
+                            ? <Button label="Apply filters" disabled={Boolean(draftError)} onClick={() => { if (onApplyFilters()) close(); }} />
+                            : <Button label="Done" onClick={close} />}
+                    </>
+                ) : undefined}
             />
 
             {pending ? (
@@ -712,7 +772,6 @@ export const Dashboard = () => {
 
             {!filterError && !invalidSelection ? (
                 <>
-                    <div className="ax-field-grid" id="dbx-periods" style={{ marginTop: 'var(--space-4)' }}>
                         {(() => {
                             const todayFig = salesFigure(today?.totals?.value, todayQ, { hasReport: Boolean(today), observed: todayObserved });
                             const ftdFig = ftdErrorMsg
@@ -720,7 +779,7 @@ export const Dashboard = () => {
                                 : salesFigure(ftdTotals?.value, ftdQ, { hasReport: Boolean(ftdReport), observed: ftdObserved });
                             const mtdFig = salesFigure(mtdTotals?.value, mtdQ, { hasReport: Boolean(mtdPulse), observed: mtdObserved });
                             return (
-                                <>
+                                <PeriodFigures android={android}>
                                     <Stat
                                         label={phoneLabel(`Today${mySales}`, phoneScope && 'Today')}
                                         value={todayFig.value}
@@ -773,11 +832,9 @@ export const Dashboard = () => {
                                         ], compactView)}
                                         subTone="provenance"
                                     />
-                                </>
+                                </PeriodFigures>
                             );
                         })()}
-                    </div>
-
                     <Button
                         label={aboutOpen ? 'Hide about these figures' : 'About these figures'}
                         variant="ghost"

@@ -20,6 +20,7 @@ export const list = async (req, res) => {
             from:     req.query.from,
             to:       req.query.to,
             branchId: req.query.branchId ? Number(req.query.branchId) : null,
+            customerId: req.query.customerId,
             q:        req.query.q,
             rso:      req.query.rso,
             callStatus: req.query.callStatus,

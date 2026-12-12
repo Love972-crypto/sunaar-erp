@@ -1,0 +1,220 @@
+/* Signed-in native shell. Keep the drafting grid behind the scroll surface so
+   cards and text stay still as long reports move through the viewport. */
+html[data-platform="android"] .ax-app {
+  --pilot-canvas: color-mix(in srgb, var(--pilot-ground-start) 22%, var(--pilot-teal));
+  --pilot-canvas-mid: color-mix(in srgb, var(--pilot-ground-mid) 15%, var(--surface-page));
+  --pilot-grid: color-mix(in srgb, var(--pilot-mist) 7%, transparent);
+  --chart-1: var(--pilot-coral);
+  --chart-2: #91c7ba;
+  --chart-3: #c2b3dd;
+  --chart-4: #e7c184;
+  --chart-5: #81bcd2;
+  --chart-6: #df94ac;
+}
+
+html[data-platform="android"] .ax-app > .ax-screen {
+  background: linear-gradient(137deg, var(--pilot-canvas) 1%, var(--pilot-canvas-mid) 42%, var(--pilot-deep) 88%);
+}
+html[data-platform="android"] .ax-app > .ax-screen::before {
+  background-image: linear-gradient(to right, var(--pilot-grid) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--pilot-grid) 1px, transparent 1px);
+  background-size: var(--space-8) var(--space-8);
+}
+html[data-platform="android"] .ax-app .ax-shell-main > .ax-surface {
+  background: transparent;
+  padding: 0;
+}
+html[data-platform="android"] .ax-app .ax-screen > .ax-appbar {
+  background: var(--pilot-deep);
+  border-bottom: 1px solid var(--pilot-panel-seam);
+  color: var(--pilot-cream);
+}
+html[data-platform="android"] .ax-app .ax-shell-name { color: var(--pilot-cream); }
+html[data-platform="android"] .ax-app .ax-shell-user .ax-muted { color: var(--pilot-mist); }
+
+html[data-platform="android"] .ax-app :is(.ax-screen > .ax-appbar, .pilot-account-settings) .ax-segmented {
+  padding: var(--space-1);
+  background: var(--pilot-deep);
+  border: 1px solid var(--pilot-edge);
+  border-radius: var(--radius-md);
+  box-shadow: var(--pilot-well);
+}
+html[data-platform="android"] .ax-app :is(.ax-screen > .ax-appbar, .pilot-account-settings) .ax-segment {
+  color: var(--pilot-mist);
+  border-radius: var(--radius-xs);
+}
+html[data-platform="android"] .ax-app :is(.ax-screen > .ax-appbar, .pilot-account-settings) .ax-segment[aria-checked="true"] {
+  background: var(--pilot-coral);
+  color: var(--pilot-deep);
+  box-shadow: var(--glow-brand);
+}
+
+html[data-platform="android"] .ax-app .ax-bottomnav {
+  align-items: stretch;
+  gap: var(--space-1);
+  padding: var(--space-1) calc(var(--space-2) + var(--safe-right))
+    calc(var(--space-1) + var(--safe-bottom)) calc(var(--space-2) + var(--safe-left));
+  background: var(--pilot-deep);
+  border-top: 1px solid var(--pilot-panel-seam);
+  box-shadow: 0 -3px 12px var(--pilot-shadow);
+}
+html[data-platform="android"] .ax-app .ax-bottomnav-item {
+  min-width: 0;
+  min-height: var(--space-12);
+  padding: var(--space-1) 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--pilot-mist);
+  gap: 0;
+}
+html[data-platform="android"] .ax-app .ax-bottomnav-item .ax-bottomnav-ic {
+  width: var(--space-10);
+  height: var(--space-6);
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+}
+html[data-platform="android"] .ax-app .ax-bottomnav-item[aria-current="page"] {
+  color: var(--pilot-deep);
+  background: linear-gradient(160deg, var(--brand-hover), var(--pilot-coral));
+  border-color: var(--pilot-coral);
+  box-shadow: var(--glow-brand);
+}
+html[data-platform="android"] .ax-app .ax-bottomnav-item[aria-current="page"] .ax-bottomnav-ic {
+  color: inherit;
+  background: transparent;
+  box-shadow: none;
+}
+html[data-platform="android"] .ax-app .ax-actionbar {
+  background: var(--pilot-deep);
+  border-top-color: var(--pilot-edge);
+}
+
+html[data-platform="android"] .ax-app .ax-more-sheet {
+  gap: var(--space-3);
+}
+html[data-platform="android"] .ax-more-sheet > [role="group"] {
+  min-width: 0;
+  gap: 0;
+  border: 1px solid var(--pilot-panel-seam);
+  border-radius: var(--radius-md);
+  background: var(--pilot-panel-fill);
+  box-shadow: var(--pilot-relief);
+}
+html[data-platform="android"] .ax-more-sheet > [role="group"] > .ax-sidenav-group {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
+  color: var(--pilot-coral);
+  background: var(--pilot-deep);
+  overflow-wrap: anywhere;
+}
+html[data-platform="android"] .ax-more-sheet > [role="group"] > .ax-sidenav-group:only-child {
+  padding-block: var(--space-3);
+  background: transparent;
+  color: var(--ink);
+  text-transform: none;
+  letter-spacing: normal;
+}
+html[data-platform="android"] .ax-more-sheet > [role="group"] > .ax-btn {
+  justify-content: space-between;
+  min-height: var(--touch-target);
+  padding-inline: var(--space-3);
+  border-radius: 0;
+  border-top: 1px solid var(--pilot-edge);
+  color: var(--pilot-cream);
+}
+html[data-platform="android"] .ax-more-sheet > [role="group"] > .ax-btn::after {
+  content: '';
+  width: var(--space-1-5);
+  height: var(--space-1-5);
+  border-top: 1px solid var(--pilot-coral);
+  border-right: 1px solid var(--pilot-coral);
+  transform: rotate(45deg);
+  flex: none;
+}
+html[data-platform="android"] .ax-more-sheet > [role="group"] > .ax-btn:last-child { border-radius: 0 0 var(--radius-md) var(--radius-md); }
+html[data-platform="android"] .ax-more-sheet .ax-btn[aria-current="page"] { color: var(--pilot-coral); background: var(--brand-soft); }
+html[data-platform="android"] .ax-app .ax-modal-sheet:has(.ax-more-sheet) > .ax-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-block: var(--space-1);
+}
+html[data-platform="android"] .ax-app .ax-modal-sheet:has(.ax-more-sheet) .ax-iconbtn {
+  min-width: var(--touch-target);
+  min-height: var(--touch-target);
+}
+html[data-platform="android"] .pilot-account-settings {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+html[data-platform="android"] .pilot-account-settings :is(.ax-segment, .ax-btn) {
+  min-width: var(--touch-target);
+  min-height: var(--touch-target);
+}
+html[data-platform="android"] .ax-modal-foot .pilot-account-settings > .ax-btn {
+  width: auto;
+}
+
+@media (max-width: 904px) {
+  html[data-platform="android"] .ax-app .ax-screen-body {
+    padding-inline: calc(var(--space-3) + var(--safe-left)) calc(var(--space-3) + var(--safe-right));
+    padding-top: var(--space-3);
+  }
+  html[data-platform="android"] .ax-app .ax-screen > .ax-appbar {
+    justify-content: space-between;
+    height: calc(var(--safe-top) + var(--space-16));
+  }
+  html[data-platform="android"] .ax-app .ax-screen > .ax-appbar .ax-shell-name {
+    display: flex;
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 2px;
+    line-height: 1;
+  }
+  html[data-platform="android"] .ax-app .ax-shell-name-part:first-child {
+    font-size: var(--fs-2xl);
+    font-weight: 650;
+    letter-spacing: -.035em;
+  }
+  html[data-platform="android"] .ax-app .ax-shell-name-part:last-child {
+    color: var(--pilot-coral);
+    font-size: var(--fs-3xs);
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: .16em;
+  }
+  html[data-platform="android"] .ax-app .ax-screen > .ax-appbar .pilot-account-trigger {
+    max-width: 57%;
+    min-height: var(--touch-target);
+    height: auto;
+    gap: var(--space-2);
+    padding-inline: var(--space-2) var(--space-3);
+    background: var(--pilot-teal);
+    border: 1px solid var(--pilot-edge);
+    border-radius: var(--radius-md);
+    color: var(--pilot-cream);
+  }
+  html[data-platform="android"] .pilot-account-initial {
+    width: var(--space-6);
+    height: var(--space-6);
+    display: grid;
+    place-items: center;
+    flex: none;
+    background: var(--pilot-coral);
+    border-radius: var(--radius-xs);
+    color: var(--pilot-deep);
+    font-weight: 650;
+  }
+  html[data-platform="android"] .pilot-account-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}

@@ -1194,6 +1194,14 @@ export const closeAsRso = async (user, visitId, fields) => {
         result.visit.closedByName = actorName(user);
         const askedElsewhere = await handFreedAsker(client, result.state, branchId, result.visit);
         await persist(client, branchId, day, before, result.state, user);
+        if (result.visit.purchased === false) {
+            await client.query(
+                `INSERT INTO crm.floor_np_lead_outbox (visit_id)
+                 VALUES ($1)
+                 ON CONFLICT (visit_id) DO NOTHING`,
+                [id],
+            );
+        }
         const freed = freeEmployee(result.state, result.visit.assignedId);
         const handedElsewhere = askedElsewhere.concat(freed ? await handoffOtherShowroom(client, freed, branchId) : []);
         markHandedAway(result.state, handedElsewhere);

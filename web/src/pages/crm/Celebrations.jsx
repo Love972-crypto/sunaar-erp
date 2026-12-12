@@ -31,6 +31,9 @@ import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-do
 import toast from 'react-hot-toast';
 
 import { celebrationsApi } from '../../api/celebrations.js';
+import { ShowroomEvents } from './components/ShowroomEvents.jsx';
+import { OccasionWish } from './components/OccasionWish.jsx';
+import { VerifiedDial } from './components/VerifiedDial.jsx';
 import { crmApi } from '../../api/crm.js';
 import { queryClient } from '../../api/queryClient.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
@@ -47,13 +50,14 @@ import {
   IconCheckCircle, IconRefresh, IconEdit, IconDownload, IconLock } from
 '../../components/ui/Icons.jsx';
 import {
-  CrmBreakdown, RsoCell, TONES, todayYMD, fmtN, safePct, pctMaybe } from
+  CrmBreakdown, RsoCell, TONES, fmtN, safePct, pctMaybe } from
 './components/CrmShared.jsx';
 
-const firstOfMonth = () => {const d = new Date();return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;};
+import { businessDay as todayYMD } from '../../utils/dailySession.js';
+const firstOfMonth = () => `${todayYMD().slice(0, 7)}-01`;
 const lastOfMonth = () => {
-  const d = new Date();const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(last).padStart(2, '0')}`;
+  const [year, month] = todayYMD().split('-').map(Number);
+  return new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
 };
 
 /* Past-month lock — call status / celebrated / photo can only be changed in the
@@ -147,7 +151,10 @@ const newRequestKey = () => {
   if (typeof cryptoApi?.randomUUID === 'function') return cryptoApi.randomUUID();
   const bytes = new Uint8Array(16);
   cryptoApi.getRandomValues(bytes);
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  bytes[6] = (bytes[6] & 15) | 64;
+  bytes[8] = (bytes[8] & 63) | 128;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return [hex.slice(0,8), hex.slice(8,12), hex.slice(12,16), hex.slice(16,20), hex.slice(20)].join('-');
 };
 const ATTEMPT_TIME_ERROR = /backdated|later time|call date and time|call time|call happened/i;
 /* Layout from runtime tokens only (crm-pages.css has no history classes). */
@@ -179,10 +186,12 @@ const reasonProblem = (text) => {
 
 /* A placeholder year (1900 or earlier, C360-25) keeps the day and month but
    gives no age: the server sends turning null and year_known false. */
-const ageText = (o) =>
-o.year_known !== false && o.turning > 0 && o.turning < 130 ?
-o.type === 'anniversary' ? `${o.turning} yr` : `turns ${o.turning}` :
-o.type === 'anniversary' ? 'Anniv' : 'B’day';
+const occasionName = (o) => o.type === 'birthday' ? 'Birthday' : o.type === 'anniversary' ? 'Anniversary' : o.title || 'Showroom event';
+const ageText = (o) => {
+  const label = occasionName(o);
+  if (o.type === 'event' || o.year_known === false || !(o.turning > 0 && o.turning < 130)) return label;
+  return o.type === 'anniversary' ? `${label} · ${o.turning} yr` : `${label} · turns ${o.turning}`;
+};
 const OCCASION_YEAR_UNKNOWN_MAX = 1900;
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
 const ymdYearKnown = (ymd) => YMD.test(String(ymd || '')) ? Number(String(ymd).slice(0, 4)) > OCCASION_YEAR_UNKNOWN_MAX : null;
@@ -230,6 +239,7 @@ function CelebPhoto({ id, className, alt = 'Celebration photo' }) {
 
 export default function Celebrations() {
     const { user } = useAuth(); // staff-only via the route; data scoped server-side
+  const [savedWish, setSavedWish] = useState(null);
   /* RSO ('user') may VIEW their own customers + set call status / mark celebration
      / add photo. Correcting a wrong date + the Data Issues analysis = manager+. */
   const canManage = ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager'].includes(user?.role);
@@ -239,11 +249,17 @@ export default function Celebrations() {
   const [dateHandoff] = useState(() => correctionRowFrom(location.state?.correctDatesFor));
 
   const [sp, setSp] = useSearchParams();
-  const [from, setFrom] = useState(sp.get('from') || todayYMD());
-  const [to, setTo] = useState(sp.get('to') || todayYMD());
+  const [focus, setFocus] = useState(() => {
+    const target = location.state?.celebrationFocus || { branchId: sp.get('branchId'), customerId: sp.get('customerId'), date: sp.get('from') };
+    if (!/^[1-9]\d*$/.test(String(target.branchId)) || !target.customerId || !YMD.test(target.date)) return null;
+    return { branchId: String(target.branchId), customerId: String(target.customerId), date: target.date };
+  });
+  const [focusedCard, setFocusedCard] = useState(() => focus && `${focus.branchId}-${focus.customerId}-${focus.date}`);
+  const [from, setFrom] = useState(focus?.date || sp.get('from') || todayYMD());
+  const [to, setTo] = useState(focus?.date || sp.get('to') || todayYMD());
   const [q, setQ] = useState(sp.get('q') || '');
   const [qDeb, setQDeb] = useState(q.trim());
-  const [branchId, setBranchId] = useState(sp.get('branchId') || '');
+  const [branchId, setBranchId] = useState(focus?.branchId || sp.get('branchId') || '');
   const [rso, setRso] = useState(() => {
     const value = sp.get('rso') || '';
     return value === 'unassigned' || /^[1-9]\d*$/.test(value) ? value : '';
@@ -266,28 +282,29 @@ export default function Celebrations() {
     next.set('from', from);next.set('to', to);
     if (qDeb) next.set('q', qDeb);else next.delete('q');
     if (branchId) next.set('branchId', branchId);else next.delete('branchId');
+    if (focus) next.set('customerId', focus.customerId);else next.delete('customerId');
     if (rso) next.set('rso', rso);else next.delete('rso');
     if (callStatus) next.set('callStatus', callStatus);else next.delete('callStatus');
     if (photoSubmitted) next.set('photoSubmitted', photoSubmitted);else next.delete('photoSubmitted');
     next.set('page', String(page));
     setSp(next, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [from, to, qDeb, branchId, rso, callStatus, photoSubmitted, page]);
+  }, [from, to, qDeb, branchId, rso, callStatus, photoSubmitted, page, focus]);
 
   /* Paged register — every filter that changes the response is in the key so
      each variant caches independently; the current page stays visible while
      the next loads (placeholderData). */
   const listKey = ['crm', 'celebrations', {
-    from, to, branchId, rso, callStatus, photoSubmitted,
+    from, to, branchId, customerId: focus?.customerId, rso, callStatus, photoSubmitted,
     q: qDeb, page, perPage: PAGINATION_PAGE_SIZE
   }];
   const listQ = useApiQuery(
     listKey,
     () => celebrationsApi.list({
-      from, to, branchId, rso, callStatus, photoSubmitted,
+      from, to, branchId, customerId: focus?.customerId, rso, callStatus, photoSubmitted,
       q: qDeb, page, perPage: PAGINATION_PAGE_SIZE
     }),
-    { placeholderData: (prev) => prev }
+    { placeholderData: focus ? undefined : (prev) => prev }
   );
   const data = listQ.data;
   const busy = listQ.isFetching;
@@ -299,14 +316,14 @@ export default function Celebrations() {
   const filterOptionsQ = useApiQuery(
     ['crm', 'celebrations-filter-options', {}],
     () => celebrationsApi.filterOptions(),
-    { retry: 0 }
+    { enabled: !focus, retry: 0 }
   );
 
   /* Wrong / corrected DOB-DOA analysis (all-time) — manager+ only. */
   const issuesQ = useApiQuery(
     ['crm', 'celebrations-issues', {}],
     () => celebrationsApi.issues({ page: 1, perPage: PAGINATION_PAGE_SIZE }),
-    { enabled: canManage, retry: 0 }
+    { enabled: !focus && canManage, retry: 0 }
   );
   const issues = issuesQ.data;
 
@@ -314,7 +331,7 @@ export default function Celebrations() {
   const repQ = useApiQuery(
     ['crm', 'celebrations-report', { from, to, branchId }],
     () => celebrationsApi.report({ from, to, branchId }),
-    { retry: 0 }
+    { enabled: !focus, retry: 0 }
   );
   const rep = repQ.data;
 
@@ -322,7 +339,8 @@ export default function Celebrations() {
      Issues / report were best-effort (silent .catch) — keep them silent. */
   useEffect(() => {if (listQ.error) toast.error(listQ.error);}, [listQ.error]);
 
-  const rows = data?.rows || [];
+  const rows = focus ? (data?.rows || []).filter((row) => String(row.branch_id) === focus.branchId &&
+    String(row.customer_id) === focus.customerId && row.celebration_date === focus.date) : data?.rows || [];
   const total = Number(data?.total) || 0;
   const kpis = data?.kpis || { total: 0, wished: 0, celebrated: 0, pending: 0 };
   const totalPages = total > 0 ?
@@ -541,7 +559,7 @@ export default function Celebrations() {
         showroom: r.showroom_code, cust_id: r.customer_id, name: r.customer_name, mobile: r.mobile,
         rso_emp: r.rso_emp_code, rso_name: r.rso_name,
         day: r.celebration_md,
-        occasions: (r.occasions || []).map((o) => o.type === 'anniversary' ? 'Anniversary' : 'Birthday').join(' + '),
+        occasions: (r.occasions || []).map(occasionName).join(' + '),
         birthday: r.birthday || '', anniversary: r.anniversary || '',
         bday_corr: r.birthday_corrected ? 'YES' : '', bday_orig: r.birthday_corrected ? r.birthday_sp || '' : '',
         anniv_corr: r.anniversary_corrected ? 'YES' : '', anniv_orig: r.anniversary_corrected ? r.anniversary_sp || '' : '',
@@ -601,6 +619,7 @@ export default function Celebrations() {
         branchId: row.branch_id, custId: row.customer_id, celebrationDate: row.celebration_date,
         call_status, celebrated: row.celebrated, notes: null
       });
+      queryClient.invalidateQueries({ queryKey: ['crm', 'work-queue'] });
       queryClient.invalidateQueries({ queryKey: ['crm', 'celebrations'] });
       queryClient.invalidateQueries({ queryKey: ['crm', 'celebrations-issues'] });
     } catch (e) {
@@ -671,6 +690,7 @@ export default function Celebrations() {
       });
       toast.success(notes.trim() ? 'Saved. The remark was added to the history.' : 'Saved.');
       clearCeleb();
+      queryClient.invalidateQueries({ queryKey: ['crm', 'work-queue'] });
       queryClient.invalidateQueries({ queryKey: ['crm', 'celebrations'] });
       queryClient.invalidateQueries({ queryKey: ['crm', 'celebrations-report'] });
     } catch (e) {toast.error(getApiErrorMessage(e, 'Could not save.'));} finally
@@ -759,6 +779,7 @@ export default function Celebrations() {
       'Call logged · customer marked do not contact.' :
       result?.history?.replayed ? 'This call was already logged.' : 'Call logged.');
       setAttemptRow(null);setAttempt(null);
+      queryClient.invalidateQueries({ queryKey: ['crm', 'work-queue'] });
       queryClient.invalidateQueries({ queryKey: ['crm', 'celebrations'] });
       queryClient.invalidateQueries({ queryKey: ['crm', 'celebrations-issues'] });
     } catch (e) {
@@ -837,6 +858,7 @@ export default function Celebrations() {
         saved += 1;
       }
       toast.success('Date(s) corrected. Export to fix the source.');
+      queryClient.invalidateQueries({ queryKey: ['crm', 'work-queue'] });
       setEditRow(null);
       queryClient.invalidateQueries({ queryKey: ['crm', 'celebrations'] });
       queryClient.invalidateQueries({ queryKey: ['crm', 'celebrations-issues'] });
@@ -849,6 +871,7 @@ export default function Celebrations() {
       }
       /* A birthday saved before a failed anniversary is already corrected. */
       if (saved) {
+        queryClient.invalidateQueries({ queryKey: ['crm', 'work-queue'] });
         queryClient.invalidateQueries({ queryKey: ['crm', 'celebrations'] });
         queryClient.invalidateQueries({ queryKey: ['crm', 'celebrations-issues'] });
       }
@@ -863,7 +886,7 @@ export default function Celebrations() {
         <span className="celeb-occ__badges">
             {(row.occasions || []).map((occasion, index) => {
               const label = ageText(occasion);
-              const title = `${occasion.type === 'anniversary' ? 'Anniversary' : 'Birthday'}: ${occasion.date}${occasion.year_known === false ? ' (year not recorded)' : ''}${occasion.corrected ? ' (corrected)' : ''}`;
+              const title = `${occasionName(occasion)} · ${occasion.date}${occasion.type !== 'event' && occasion.year_known === false ? ' (year not recorded)' : ''}${occasion.corrected ? ' (corrected)' : ''}`;
               return (
                 <span
                   key={index}
@@ -906,6 +929,8 @@ export default function Celebrations() {
       restricted ? `${restrictionLabel(row)} · no calls` : undefined}
       ariaLabel="Call status" />
             {entry && <small className="celeb-orig" title={entry}>{entry}</small>}
+            {row.call_status === 'wished' && user?.account_type === 'employee' && user.role === 'user' &&
+              <Button label="View saved wish" variant="secondary" size="sm" onClick={() => setSavedWish(row)} />}
             {count > 1 && <Button label={`History · ${count} entries`} variant="ghost" size="sm" onClick={() => openCeleb(row)} />}
             {canLog && <Button label={
 
@@ -928,10 +953,19 @@ export default function Celebrations() {
   /* A customer who asked not to be contacted keeps their number on screen
      but gets no tap-to-call link (OQ-06); a masked number is never dialled. */
   const callable = (row) => Boolean(row.mobile) && !isRestricted(row) && row.contact_masked !== true;
+  const dialFor = (row, size) => <VerifiedDial variant="ghost" className="celeb-tel" title={`Call ${row.mobile}`}
+    fallbackHref={`tel:${row.mobile}`} onUnavailable={() => { void listQ.refetch(); }}
+    loadNumber={async signal => {
+        const { rows } = await celebrationsApi.list({ from: row.celebration_date, to: row.celebration_date,
+            branchId: row.branch_id, customerId: row.customer_id }, { signal });
+        const latest = rows?.find(item => String(item.branch_id) === String(row.branch_id)
+            && item.customer_id === row.customer_id && item.celebration_date === row.celebration_date);
+        return latest && callable(latest) ? latest.mobile : null;
+    }}><IconPhone size={size} />{row.mobile}</VerifiedDial>;
   const customerCell = (row) => <span className="celeb-cust">
         <span className="ax-list-title" title={row.customer_name || ''}>{row.customer_name || '—'}</span>
         <span className="celeb-cust__sub"><span className="ax-list-meta">{row.customer_id}</span>
-            {callable(row) ? <a className="celeb-tel" href={`tel:${row.mobile}`} title={`Call ${row.mobile}`}><IconPhone size={11} />{row.mobile}</a> :
+            {callable(row) ? dialFor(row, 11) :
       row.mobile ? <span className="celeb-tel celeb-tel--none">{row.mobile}</span> :
       <span className="celeb-tel celeb-tel--none">No mobile</span>}
             {isRestricted(row) && <span className="ax-list-meta" style={{ color: 'var(--danger)' }} title={row.contact_restriction?.reason || undefined}>{restrictionLabel(row)}</span>}
@@ -942,17 +976,20 @@ export default function Celebrations() {
     <Surface className="page crx">
             <PageHeader
               title="Celebrations"
-              subtitle="Birthdays & anniversaries — call to wish, track, and celebrate."
+              subtitle={focus ? `Customer ${focus.customerId} · ${focus.date}` : 'Customer birthdays, anniversaries and event guest lists'}
             />
+            {focus && <Button label="Show all celebrations" variant="secondary" size="sm" onClick={() => {setFocus(null);resetListFilters();}} />}
 
             {/* ── Toolbar ── */}
-            <Tools
+            {!focus && <><Tools
               ariaLabel="Celebrations filters"
               leading={
                 <>
                   <Button label="Today" size="sm" variant={preset === 'today' ? 'secondary' : 'ghost'}
+                    aria-pressed={preset === 'today'}
                     onClick={() => { setFrom(todayYMD()); setTo(todayYMD()); }} />
                   <Button label="This Month" size="sm" variant={preset === 'month' ? 'secondary' : 'ghost'}
+                    aria-pressed={preset === 'month'}
                     onClick={() => { setFrom(firstOfMonth()); setTo(lastOfMonth()); }} />
                 </>
               }
@@ -1021,7 +1058,8 @@ export default function Celebrations() {
           
                     </>
         }
-            </div>
+            </div></>}
+            {!focus && canManage && <ShowroomEvents showrooms={shopOptions.filter((s) => s.value)} newRequestKey={newRequestKey} currentBranch={branchId} />}
 
                 {/* ── Register ── */}
                 <Section
@@ -1030,7 +1068,7 @@ export default function Celebrations() {
         sub={data ? `${fmtN(total)} to wish${qDeb ? ` · matching “${qDeb}”` : ''}` : err ? 'Data unavailable' : 'Loading celebrations…'}
         defaultOpen>
         
-                    <Tools
+                    {!focus && <Tools
           search={q}
           onSearch={setQ}
           searchPlaceholder="Search name, mobile or ID…"
@@ -1072,7 +1110,7 @@ export default function Celebrations() {
             placeholder: 'All photo statuses',
             onChange: setPhotoSubmitted
           }]
-          } />
+          } />}
         
                     {filterOptionsQ.error ?
         <div className="celeb-filter-actions">
@@ -1094,17 +1132,18 @@ export default function Celebrations() {
         null}
                     {!listQ.loading && data && !rows.length ?
         <EmptyState
-          title="No celebrations in this window"
-          body="Adjust the date range or clear filters to review another group." /> :
+          title={focus ? 'This celebration is unavailable' : 'No celebrations in this window'}
+          body={focus ? 'Return to today’s call list and refresh.' : 'Adjust the date range or clear filters to review another group.'} /> :
 
         null}
                     {rows.length > 0 ?
         <>
                             <RecordList
+            openId={focus ? focusedCard : undefined} onOpenChange={focus ? setFocusedCard : undefined}
             items={rows.map((row) => ({
               id: rowKey(row),
               title: row.customer_name || row.customer_id || 'Customer',
-              meta: `${row.showroom_code || '—'} · ${row.customer_id || '—'}`,
+              meta: [row.showroom_code, row.customer_id, (row.occasions || []).map(occasionName).join(' + ')].filter(Boolean).join(' · '),
               /* The status in words ("No answer"), never its raw value. */
               figure: row.call_status ? statusLabel(row.call_status) : '—',
               facts: [
@@ -1117,17 +1156,17 @@ export default function Celebrations() {
 
             }))} />
           
-                            <Pager
+                            {!focus && <Pager
             page={page}
             pages={data ? totalPages : 0}
             records={data ? total : 0}
-            onGo={setPage} />
+            onGo={setPage} />}
           
                         </> :
         null}
                 </Section>
 
-            {data && <>
+            {!focus && data && <>
                 {/* ── Celebrations DONE report — independent paginated aggregate registers ── */}
                 <CrmBreakdown
           id="celeb-report-showrooms"
@@ -1231,16 +1270,14 @@ export default function Celebrations() {
                 key={i}
                 className="ax-list-meta"
                 style={o.type === 'anniversary' ? { color: 'var(--danger)' } : undefined}
-                title={`${o.type === 'anniversary' ? 'Anniversary' : 'Birthday'}: ${o.date}${o.year_known === false ? ' (year not recorded)' : ''}${o.corrected ? ' (corrected)' : ''}`}
+                title={`${occasionName(o)} · ${o.date}`}
               >
                                         {ageText(o)}
                                         {o.corrected && <span style={{ color: 'var(--warning)' }} title="Date corrected">•</span>}
                                     </span>
               )}
                                 {callable(celebRow) &&
-              <a className="celeb-tel" href={`tel:${celebRow.mobile}`}>
-                                        <IconPhone size={12} />{celebRow.mobile}
-                                    </a>
+              dialFor(celebRow, 12)
               }
                             </p>
                         </div>
@@ -1365,9 +1402,7 @@ export default function Celebrations() {
                                 <span>{attemptRow.celebration_md}</span>
                                 <span>{`Now: ${statusLabel(attemptRow.call_status)}`}</span>
                                 {callable(attemptRow) &&
-              <a className="celeb-tel" href={`tel:${attemptRow.mobile}`}>
-                                        <IconPhone size={12} />{attemptRow.mobile}
-                                    </a>
+              dialFor(attemptRow, 12)
               }
                             </p>
                         </div>
@@ -1498,6 +1533,9 @@ export default function Celebrations() {
                     </div>
         }
             </Drawer>
+            {savedWish && <OccasionWish readOnly customer={savedWish.customer_name || savedWish.customer_id} employeeId={user.id}
+              occasion={{ branchId: savedWish.branch_id, custId: savedWish.customer_id, celebrationDate: savedWish.celebration_date }}
+              onClose={() => setSavedWish(null)} />}
         </Surface>);
 
 }

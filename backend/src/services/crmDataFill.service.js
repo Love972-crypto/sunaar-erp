@@ -19,6 +19,7 @@
 
 import { pool } from '../config/db.js';
 import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
+import { ownsRsoCodeInShowroomSql, rsoEmpNumber } from '../utils/rso.js';
 /* OB-23: the one module that owns 'a placeholder mobile' (junkPatternSql).
    crm.valid_mobile() below stays the separate Data Fill Rate scoring rule. */
 import { junkPatternSql } from './mobileIdentity.service.js';
@@ -44,9 +45,9 @@ const branchScope = (user, startIdx, col) => {
     /* plain 'user' (RSO) → ONLY their own customers (own emp code), so the
        fill % they see is their own — not the whole branch. */
     if (user.role === 'user') {
-        const emp = parseInt(String(user.emp_code ?? '').replace(/\D/g, ''), 10);
-        if (!Number.isFinite(emp)) return { sql: 'AND 1=0', params: [], nextIdx: startIdx };
-        return { sql: `AND c.rso_emp_code = $${startIdx}`, params: [emp], nextIdx: startIdx + 1 };
+        const emp = rsoEmpNumber(user);
+        if (emp === null) return { sql: 'AND 1=0', params: [], nextIdx: startIdx };
+        return { sql: `AND c.rso_emp_code = $${startIdx} AND ${ownsRsoCodeInShowroomSql(user,col)}`, params: [emp], nextIdx: startIdx + 1 };
     }
     const ids = Array.isArray(user.branch_ids) ? user.branch_ids.map(Number).filter(Boolean) : [];
     if (!ids.length) return { sql: 'AND 1=0', params: [], nextIdx: startIdx };

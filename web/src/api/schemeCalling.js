@@ -74,9 +74,9 @@ export const schemeCallingApi = {
        contact_masked, editable, callable, customer360 }. call_history is the
        customer's calls on every account; siblings are the same customer's
        other pending accounts of this month. */
-    callSheet: (taskId) => (
+    callSheet: (taskId, { signal } = {}) => (
         api.get(`/crm/scheme-calling/${encodeURIComponent(taskId)}/calls`, {
-            timeout: 60_000,
+            timeout: 60_000, signal,
         }).then((response) => response.data)
     ),
 

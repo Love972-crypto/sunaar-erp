@@ -1,4 +1,4 @@
-import { api } from './client.js';
+import { api, requestToken } from './client.js';
 import { PAGINATION_PAGE_SIZE } from '../constants/pagination.js';
 import { decodeTrainingResources } from '../pages/training/trainingLibraryModel.js';
 import { decodeTrainingReportSnapshot } from '../pages/training/trainingReportsModel.js';
@@ -76,7 +76,7 @@ const filenameFromHeaders = (headers = {}) => {
 };
 
 const authHeaders = () => {
-    const token = localStorage.getItem('sunaar.token');
+    const token = requestToken();
     return token ? { Authorization: `Bearer ${token}` } : {};
 };
 

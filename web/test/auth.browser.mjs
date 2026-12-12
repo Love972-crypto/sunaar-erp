@@ -187,11 +187,15 @@ try {
     await page.getByLabel('Email', { exact: true }).fill(email);
     await page.getByRole('button', { name: 'Sign in', exact: true }).click(); await focused('password');
     await page.getByLabel('Password', { exact: true }).fill(password);
+    await page.getByRole('button', { name: 'Show password', exact: true }).click();
+    assert.equal(await page.locator('#password').getAttribute('type'), 'text');
+    assert.equal(await page.locator('#password').inputValue(), password);
     let before = report.authRequests.filter((name) => name === 'login').length;
     planned = { endpoint: 'login', status: 503, hold: true, body: { message: 'Synthetic sign-in unavailable. Try again.' } };
     const loginReady = new Promise((resolve) => { ready = resolve; });
     await page.locator('form').evaluate((form) => { form.requestSubmit(); form.requestSubmit(); }); await loginReady;
     assert.equal(await page.getByLabel('Email', { exact: true }).isDisabled(), true);
+    assert.equal(await page.locator('#password').getAttribute('type'), 'password');
     assert.equal(await page.getByRole('link', { name: 'Forgot password?', exact: true }).getAttribute('aria-disabled'), 'true');
     release(); await page.locator('.ax-focus-feedback').waitFor();
     assert.equal(report.authRequests.filter((name) => name === 'login').length, before + 1);
@@ -244,7 +248,7 @@ try {
     report.checks.push({ authorizedReturnSearchAndHash: 'pass', missingDisplayNameDoesNotBreakSignIn: 'pass' });
     /* A greeter who was sent to sign in from another page still opens the floor.
        Leave the signed-in reports page first: a same-URL load keeps the session. */
-    user = { ...user, role: 'greeter', account_type: 'employee', full_name: 'Synthetic Greeter', branch_ids: [7] };
+    user = { ...user, role: 'greeter', account_type: 'employee', full_name: 'Synthetic Greeter', branch_name: 'Test showroom', branch_ids: [7] };
     await page.evaluate(() => localStorage.clear());
     await page.goto(`${base}/login`);
     await page.goto(`${base}/reports?synthetic_filter=kept#synthetic-section`);
@@ -255,7 +259,20 @@ try {
     await page.waitForURL(`${base}/floor`);
     await page.getByRole('heading', { name: 'Floor', exact: true }).waitFor();
     assert.equal(new URL(page.url()).pathname, '/floor', 'a saved path does not keep a greeter off the floor');
+    await page.getByRole('button', { name: 'More', exact: true }).click();
+    await page.getByRole('group', { name: 'Primary showroom · Test showroom', exact: true }).waitFor();
     report.checks.push({ greeterIgnoresSavedPath: '/floor' });
+    user = { ...user, role: 'user', role_display: 'RSO', full_name: 'Synthetic RSO', branch_name: 'Synthetic Sector 22' };
+    await page.evaluate(() => localStorage.clear());
+    await page.goto(`${base}/login`);
+    await page.getByLabel('Email', { exact: true }).fill(email);
+    await page.getByLabel('Password', { exact: true }).fill(password);
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.waitForURL(`${base}/dashboard`);
+    await page.getByRole('button', { name: 'More', exact: true }).click();
+    await page.getByRole('group', { name: 'Signed in as Synthetic RSO · RSO', exact: true }).waitFor();
+    await page.getByRole('group', { name: 'Primary showroom · Synthetic Sector 22', exact: true }).waitFor();
+    report.checks.push({ employeeRsoLanding: '/dashboard', employeeRsoAssignment: 'pass' });
     for (const [role, destination] of [['vendor', '/vendor/dashboard'], ['inventory', '/stock/dashboard'], ['super_admin', '/dashboard']]) {
         user = { ...user, role, account_type: role === 'vendor' ? 'vendor' : 'admin' };
         await page.evaluate(() => localStorage.clear());

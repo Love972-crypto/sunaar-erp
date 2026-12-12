@@ -10,6 +10,8 @@
      - Resolves Showroom Code → core.branches.id (unknown codes are skipped
        and reported — the row is NEVER guessed).
      - Rating words (FIVE/FOUR/…) and numerics both parse to 1–5.
+     - A blank Emp Code is filled from RSO Name when exactly one active RSO
+       of that showroom has that name (google_reviews.match_rso).
      - Idempotent: ON CONFLICT (branch_id, review_ts, customer_name)
        updates comment/reply/rating/RSO in place. Re-running the same file
        is safe; an edited reply in the sheet flows into the row.
@@ -127,7 +129,11 @@ const main = async () => {
                     (branch_id, review_ts, customer_name, comment, reply,
                      rating, rating_raw, rso_name, rso_emp_code,
                      branch_code_snapshot, last_source, raw_row)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+                 -- No Emp Code in the sheet: the RSO Name is matched to the one
+                 -- active RSO of that showroom it names (google_reviews.match_rso).
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,
+                         COALESCE($9::int, google_reviews.match_rso($1::int, $8::text)),
+                         $10,$11,$12)
                  -- A manual RSO decision (assign or admin clear, both stamp
                  -- rso_assigned_at) survives a re-import; see ingest_review.
                  ON CONFLICT (branch_id, review_ts, customer_name) DO UPDATE SET

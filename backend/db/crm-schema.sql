@@ -543,6 +543,12 @@ CREATE INDEX IF NOT EXISTS idx_crm_celeb_lookup
 CREATE INDEX IF NOT EXISTS idx_crm_celeb_status
     ON crm.celebrations (celebration_date, call_status);
 
+-- Explicit manager invitations use the same per-customer/day wish state.
+ALTER TABLE crm.celebrations ADD COLUMN IF NOT EXISTS manager_events JSONB NOT NULL DEFAULT '[]'::jsonb
+    CHECK (jsonb_typeof(manager_events) = 'array');
+CREATE INDEX IF NOT EXISTS idx_celebrations_manager_events ON crm.celebrations (branch_id, celebration_date)
+    WHERE manager_events <> '[]'::jsonb;
+
 /* Keep the call_status CHECK in sync when statuses are added (e.g.
    'wrong_date' — flag a wrong DOB/DOA discovered on the call). Drop+re-add
    is the idempotent way to evolve a CHECK on an already-created table. */

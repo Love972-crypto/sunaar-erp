@@ -1,11 +1,18 @@
 import { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import { flushSync } from 'react-dom';
 import { authApi } from '../api/auth.js';
 import { queryClient } from '../api/queryClient.js';
+import {
+    DAILY_LOGIN_KEY, DAILY_SESSION_EXPIRED, businessDay, clearDailyLogin,
+    confirmCallSession, endLocalWorkday, expireDailySession, isAndroidSession, isDailyLoginExpired, millisecondsToNextBusinessDay,
+} from '../utils/dailySession.js';
+import { usesDailyCallQueue } from '../utils/permissions.js';
+import { selectReminderAccount } from '../utils/occasionNotifications.js';
 
 const AuthContext = createContext(null);
 
 const readUser = () => {
-    try { return JSON.parse(localStorage.getItem('sunaar.user') || 'null'); }
+    try { return isDailyLoginExpired() ? null : JSON.parse(localStorage.getItem('sunaar.user') || 'null'); }
     catch { return null; }
 };
 
@@ -35,6 +42,7 @@ const hardReset = (reason) => {
     try {
         localStorage.removeItem('sunaar.token');
         localStorage.removeItem('sunaar.user');
+        clearDailyLogin();
     } catch (_) { /* swallow */ }
     /* Bypass React Router: a hard navigation guarantees every in-memory
        context (cart, live events, etc.) is torn down, eliminating any
@@ -45,7 +53,10 @@ const hardReset = (reason) => {
 };
 
 export const AuthProvider = ({ children }) => {
-    const [user, setUser]       = useState(readUser);
+    const [user, setUser]       = useState(() => {
+        const cached = readUser();
+        return usesDailyCallQueue(cached, isAndroidSession()) ? null : cached;
+    });
     const [loading, setLoading] = useState(true);
 
     useEffect(() => {
@@ -58,6 +69,7 @@ export const AuthProvider = ({ children }) => {
            whenever the tab regains focus, so a user whose showroom is changed
            is signed out automatically (no manual reload needed). */
         const validate = (isInitial) => {
+            if (expireDailySession()) return Promise.resolve();
             const requestedToken = localStorage.getItem('sunaar.token');
             if (!requestedToken) {
                 if (isInitial) {
@@ -71,10 +83,14 @@ export const AuthProvider = ({ children }) => {
             const cached = readUser();
             return authApi.me()
                 .then(({ user: fresh }) => {
-                    if (!alive || localStorage.getItem('sunaar.token') !== requestedToken) return;
+                    if (!alive || localStorage.getItem('sunaar.token') !== requestedToken || expireDailySession()) return;
                     if (isHostileRoleSwitch(cached, fresh)) {
                         hardReset(`role/account_type drift: ${cached?.account_type}/${cached?.role} → ${fresh?.account_type}/${fresh?.role}`);
                         setUser(null);
+                        return;
+                    }
+                    if (!confirmCallSession(requestedToken, fresh)) {
+                        endLocalWorkday();
                         return;
                     }
                     setUser(fresh);
@@ -90,12 +106,50 @@ export const AuthProvider = ({ children }) => {
                         queryClient.clear();
                         localStorage.removeItem('sunaar.token');
                         localStorage.removeItem('sunaar.user');
+                        clearDailyLogin();
                         setUser(null);
                     }
                 })
                 .finally(() => { if (isInitial && alive) setLoading(false); });
         };
 
+        const onDailyExpiry = () => {
+            queryClient.clear();
+            setUser(null);
+            setLoading(false);
+        };
+        const android = isAndroidSession();
+        let midnightTimer;
+        const watchMidnight = () => {
+            clearTimeout(midnightTimer);
+            expireDailySession();
+            midnightTimer = setTimeout(watchMidnight, millisecondsToNextBusinessDay());
+        };
+        // A frozen history entry owns a complete old React tree. Its token may
+        // have been removed or replaced by another employee in a newer entry.
+        const hideHistorySession = (event) => {
+            if (!event.persisted) return;
+            alive = false;
+            flushSync(() => { setUser(null); setLoading(true); });
+        };
+        const onPageShow = (event) => {
+            if (!event.persisted) { watchMidnight(); return; }
+            hideHistorySession(event);
+            queryClient.clear();
+            if (expireDailySession()) return;
+            if (localStorage.getItem('sunaar.token')) window.location.reload();
+            else window.location.replace('/login');
+        };
+        if (android) {
+            window.addEventListener(DAILY_SESSION_EXPIRED, onDailyExpiry);
+            // Timers can be suspended while Android backgrounds the WebView.
+            document.addEventListener('visibilitychange', watchMidnight);
+            document.addEventListener('resume', watchMidnight);
+            window.addEventListener('focus', watchMidnight);
+            window.addEventListener('pagehide', hideHistorySession);
+            window.addEventListener('pageshow', onPageShow);
+            watchMidnight();
+        }
         validate(true);
         const tick = () => { if (document.visibilityState === 'visible') validate(false); };
         const timer = setInterval(tick, 90_000);
@@ -110,12 +164,32 @@ export const AuthProvider = ({ children }) => {
         };
         document.addEventListener('visibilitychange', tick);
         window.addEventListener('storage', onStorage);
-        return () => { alive = false; clearInterval(timer); document.removeEventListener('visibilitychange', tick); window.removeEventListener('storage', onStorage); };
+        return () => {
+            alive = false;
+            clearInterval(timer);
+            document.removeEventListener('visibilitychange', tick);
+            window.removeEventListener('storage', onStorage);
+            if (android) {
+                clearTimeout(midnightTimer);
+                window.removeEventListener(DAILY_SESSION_EXPIRED, onDailyExpiry);
+                document.removeEventListener('visibilitychange', watchMidnight);
+                document.removeEventListener('resume', watchMidnight);
+                window.removeEventListener('focus', watchMidnight);
+                window.removeEventListener('pagehide', hideHistorySession);
+                window.removeEventListener('pageshow', onPageShow);
+            }
+        };
     }, []);
 
     const login = useCallback(async (credentials) => {
+        const loginDay = isAndroidSession() ? businessDay() : null;
         const { token, user } = await authApi.login(credentials);
+        if (loginDay && (loginDay !== businessDay() || !confirmCallSession(token, user))) {
+            throw new Error('ERP could not confirm today’s sign-in. Check the phone date and time and sign in again.');
+        }
         queryClient.clear();
+        if (loginDay) await selectReminderAccount(user).catch(() => {});
+        if (loginDay) localStorage.setItem(DAILY_LOGIN_KEY, loginDay);
         localStorage.setItem('sunaar.token', token);
         localStorage.setItem('sunaar.user',  JSON.stringify(user));
         setUser(user);
@@ -133,10 +207,13 @@ export const AuthProvider = ({ children }) => {
        effort: offline, or already signed out elsewhere, still signs this
        browser out. The returned promise settles when the request does. */
     const logout = useCallback(async () => {
+        void selectReminderAccount(null).catch(() => {});
+        if (expireDailySession()) return;
         const token = localStorage.getItem('sunaar.token');
         queryClient.clear();
         localStorage.removeItem('sunaar.token');
         localStorage.removeItem('sunaar.user');
+        clearDailyLogin();
         setUser(null);
         if (!token) return;
         try {

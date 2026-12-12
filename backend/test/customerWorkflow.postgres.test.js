@@ -3,11 +3,14 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { pool } from '../src/config/db.js';
 import { invalidateRoster } from '../src/services/branchRoster.service.js';
+import { getOccasionWish, getWishAttachment, saveOccasionWish } from '../src/services/occasionWish.service.js';
+import { managerCallReview, managerWish, reassignManagerCall } from '../src/services/managerCallReview.service.js';
+import { resetLinkOverrideCache } from '../src/services/crmLinkOverrides.service.js';
 import {
     createTask, updateTask, recordCall, taskDetail, customerLookup, listTasks, systemAudit,
-    workQueue, filterOptions, sourceOptions, istDay,
+    workQueue, occasionReminders, filterOptions, sourceOptions, istDay,
 } from '../src/services/customerWorkflow.service.js';
-import { currentCycleMonth, list as schemeList } from '../src/services/schemeCalling.service.js';
+import { appendCall as appendSchemeCall, currentCycleMonth, list as schemeList } from '../src/services/schemeCalling.service.js';
 import { requireDisposableUrl } from './helpers/disposableDatabase.js';
 
 const migrationUrl = new URL('../db/migrations/2026_09_13_customer_workflows.sql', import.meta.url);
@@ -88,7 +91,7 @@ const w5Shape = async (db) => (await db.query(`SELECT table_name, column_name, i
 /* Synthetic source contracts. core.v_active_branches keeps the production
    shape: it exposes is_active but does NOT filter on it
    (2026_08_19_branch_roster.sql), so every roster read must add it. */
-const FIXTURE = `CREATE SCHEMA core; CREATE SCHEMA hr; CREATE SCHEMA crm; CREATE SCHEMA kitty; CREATE SCHEMA payments;
+const FIXTURE = `CREATE SCHEMA core; CREATE SCHEMA hr; CREATE SCHEMA crm; CREATE SCHEMA kitty; CREATE SCHEMA payments; CREATE SCHEMA sales;
     CREATE TABLE core.branches(id INTEGER PRIMARY KEY, code TEXT, name TEXT, city TEXT, is_active BOOLEAN NOT NULL DEFAULT TRUE, opened_on DATE, sells BOOLEAN NOT NULL DEFAULT TRUE);
     CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.city, b.is_active, b.opened_on AS active_since, TRUE AS sells FROM core.branches b;
     CREATE TABLE hr.employees(id INTEGER PRIMARY KEY,full_name TEXT,emp_code TEXT,is_active BOOLEAN,role TEXT,branch_id INTEGER,branch_ids INTEGER[]);
@@ -147,7 +150,9 @@ const FIXTURE = `CREATE SCHEMA core; CREATE SCHEMA hr; CREATE SCHEMA crm; CREATE
         END
     $occurrence_on$;
     CREATE TABLE crm.celebrations (id BIGSERIAL PRIMARY KEY, branch_id INTEGER NOT NULL, cust_id TEXT NOT NULL, celebration_date DATE NOT NULL,
-        call_status TEXT NOT NULL DEFAULT 'pending', wished_at TIMESTAMPTZ, UNIQUE (branch_id, cust_id, celebration_date));
+        call_status TEXT NOT NULL DEFAULT 'pending', wished_at TIMESTAMPTZ, wished_by INTEGER, wished_by_name TEXT,
+        celebrated BOOLEAN NOT NULL DEFAULT FALSE, photo_data BYTEA, notes TEXT, updated_at TIMESTAMPTZ DEFAULT now(),
+        UNIQUE (branch_id, cust_id, celebration_date));
     CREATE TABLE crm.scheme_call_tasks (
         id BIGSERIAL PRIMARY KEY,
         cycle_month DATE NOT NULL CHECK (cycle_month = date_trunc('month', cycle_month)::date),
@@ -176,6 +181,9 @@ const FIXTURE = `CREATE SCHEMA core; CREATE SCHEMA hr; CREATE SCHEMA crm; CREATE
         bill_first_date DATE, gross_invoice_amt NUMERIC(18,2), sales_return_value NUMERIC(18,2), has_return BOOLEAN NOT NULL DEFAULT FALSE,
         linked_unique_customer_id TEXT);
     CREATE VIEW payments.v_bill_net AS SELECT * FROM payments.bill_facts;
+    CREATE TABLE sales.v_transactions(unique_bill_id TEXT,_branch_id INT,invno TEXT,bill_fy_year INT,sale_date DATE,qty INT,finalsalepricewithtax NUMERIC);
+    CREATE TABLE payments.v_collections(unique_bill_id TEXT,unique_customer_id TEXT,_branch_id INT,customer_id TEXT,invoice_no TEXT,bill_fy_year INT,invoice_date DATE);
+    CREATE TABLE sales.branch_heal_queue(branch_code TEXT,sale_date DATE,status TEXT);
     INSERT INTO core.branches VALUES(7,'TEST'),(9,'OTHER');
     INSERT INTO hr.employees VALUES(8,'Synthetic agent','123',TRUE,'user',7,ARRAY[7]),(9,'Other agent','456',TRUE,'user',7,ARRAY[7]);
     INSERT INTO crm.customers VALUES(50,7,'0012','7/0012','Synthetic customer',NULL,123),(60,7,'0060','7/0060','Legacy customer',NULL,777);`;
@@ -599,7 +607,33 @@ test('disposable PostgreSQL proves migration replay, request deduplication, vers
         assert.deepEqual(await occasionIds(otherAgent), []);
         await db.query(`INSERT INTO crm.celebrations (branch_id, cust_id, celebration_date, call_status) VALUES (7, '0090', $1::date, 'no_answer')`, [today]);
         assert.deepEqual(await occasionIds(manager), ['7/0090'], 'an unanswered wish is still work');
-        await db.query(`UPDATE crm.celebrations SET call_status='wished', wished_at=NOW() WHERE branch_id=7 AND cust_id='0090'`);
+        await db.query(await readFile(new URL('../db/migrations/2026_12_05_celebration_manager_events.sql', import.meta.url),'utf8'));
+        await db.query(`UPDATE crm.customers SET corrected_anniversary=birthday WHERE id=90;
+            UPDATE crm.celebrations SET manager_events='[{"id":"test","title":"Store festival","type":"festival"}]' WHERE branch_id=7 AND cust_id='0090'`);
+        const celebrationCalls = (await workQueue({user:agent,view:'today'})).rows.filter(row => row.source==='occasion');
+        assert.equal(celebrationCalls.length,1);
+        assert.equal(celebrationCalls[0].detail,'Birthday and Anniversary and Store festival');
+        assert.deepEqual(celebrationCalls[0].deep_link.state.celebrationFocus,{branchId:7,customerId:'0090',date:today});
+        await db.query(await readFile(new URL('../db/migrations/2026_12_06_occasion_wish_evidence.sql', import.meta.url),'utf8'));
+        const signed = { ...agent, iat: Math.floor(Date.now()/1000) };
+        const other = { ...otherAgent, iat: signed.iat };
+        const wishInput = { branchId: 7, custId: '0090', celebrationDate: today,
+            requestKey: 'workflow-occasion-wish-9001', privateLink: 'https://drive.example/private#token' };
+        const audio = { originalname: 'wish.wav', buffer: Buffer.from('RIFF\x24\0\0\0WAVEfmt ') };
+        const [savedWish, replayedWish] = await Promise.all([saveOccasionWish(signed, wishInput, audio), saveOccasionWish(signed, wishInput, audio)]);
+        assert.deepEqual(savedWish, replayedWish);
+        assert.equal(savedWish.call_status, 'wished');
+        assert.deepEqual(savedWish.evidence, { privateLink: wishInput.privateLink, fileName: 'wish.wav', contentType: 'audio/wav' });
+        assert.deepEqual((await getWishAttachment(signed, savedWish.id)).data, audio.buffer);
+        await assert.rejects(getWishAttachment(other, savedWish.id), { status: 404 });
+        await assert.rejects(getOccasionWish(other, wishInput), { status: 404 });
+        await assert.rejects(saveOccasionWish(signed, { ...wishInput, requestKey: 'second-occasion-wish-9001' }), { status: 409 });
+        await assert.rejects(saveOccasionWish(signed, { ...wishInput, privateLink: 'https://other.example/wish' }, audio), { status: 409 });
+        const { rows: savedCalls } = await db.query(`SELECT l.business_outcome, e.result::text AS audit
+            FROM crm.customer_calls l JOIN crm.customer_activity_events e ON e.call_id=l.id WHERE e.request_key=$1`, [wishInput.requestKey]);
+        assert.equal(savedCalls.length, 1);
+        assert.equal(savedCalls[0].business_outcome, 'wished');
+        assert.equal(savedCalls[0].audit.includes(wishInput.privateLink), false);
         assert.deepEqual(await occasionIds(admin), []);
 
         /* Today's follow-up tasks deep-link back to the task. */
@@ -648,10 +682,307 @@ test('disposable PostgreSQL proves migration replay, request deduplication, vers
         const everyone = await overdueList('all');
         assert.ok(everyone.ids.includes(restrictedId) && everyone.ids.includes(contactableId));
         assert.equal(everyone.total, byDefault.total + 1);
+        await checkOccasionReminders(db);
+        await checkManagerCallReview(db);
+        await checkSharedPhoneCallIsolation(db);
+        await checkShowroomPriority(db);
     } finally {
         pool.query = originalQuery;
         pool.connect = originalConnect;
         invalidateRoster();
-        await db.query('DROP SCHEMA IF EXISTS payments,kitty,crm,hr,core CASCADE').catch(() => {});
+        await db.query('DROP SCHEMA IF EXISTS sales,payments,kitty,crm,hr,core,audit CASCADE').catch(() => {});
     }
 });
+
+async function checkSharedPhoneCallIsolation(db) {
+    await db.query(await readFile(new URL('../db/migrations/2026_09_15_scheme_call_idempotency.sql',import.meta.url),'utf8'));
+    const user = { account_type:'employee', role:'user', sub:271, emp_code:'P0701', branch_ids:[271], iat:Math.floor(Date.now()/1000) };
+    const peer = { ...user, sub:272, emp_code:'702' };
+    const day = istDay();
+    await db.query(`INSERT INTO core.branches(id,code,opened_on) VALUES(271,'D9A','2020-01-01'),(272,'D9B','2020-01-01');
+        INSERT INTO hr.employees(id,full_name,emp_code,is_active,role,branch_id,branch_ids) VALUES
+        (271,'RSO A','P0701',true,'user',271,ARRAY[271]),(272,'RSO B','702',true,'user',271,ARRAY[271]),
+        (273,'Other showroom','X701',true,'user',272,ARRAY[272]);
+        INSERT INTO crm.customers(id,branch_id,cust_id,name,rso_emp_code,unique_customer_id,birthday) VALUES
+        (27100,271,'a','Day9 A',701,'271/a',(now() AT TIME ZONE 'Asia/Kolkata')::date),
+        (27101,271,'b','Day9 B',702,'271/b',NULL),(27102,272,'c','Other branch',701,'272/c',NULL);
+        INSERT INTO crm.customer_tasks(customer_id,workflow,reason,due_at,assigned_employee_id) VALUES
+        (27100,'callback','Day9 implicitly owned',now(),NULL),(27101,'callback','Day9 explicit',now(),271),(27102,'callback','Other branch',now(),NULL);
+        WITH schemes AS (
+            INSERT INTO crm.scheme_call_tasks(cycle_month,scheme_account_key,branch_id,customer_id,customer_name,scheme_group_id,scheme_account_no,rso_emp_code)
+            SELECT date_trunc('month',now() AT TIME ZONE 'Asia/Kolkata')::date,'day9:'||c.id,c.branch_id,c.cust_id,c.name,'D9',c.cust_id,c.rso_emp_code
+            FROM crm.customers c WHERE c.id IN (27100,27102) RETURNING id
+        ) INSERT INTO crm.scheme_call_events(task_id,call_status,follow_up_date,actor_id,actor_name,actor_role)
+          SELECT id,'follow_up',(now() AT TIME ZONE 'Asia/Kolkata')::date,271,'RSO A','user' FROM schemes;`);
+    const list = async (actor) => (await workQueue({user:actor,view:'today'})).rows;
+    let rows = await list(user);
+    assert.ok(rows.some(r => r.source==='scheme_callback' && r.customer_code==='a'));
+    assert.ok(!rows.some(r => r.customer_code==='c'));
+    assert.ok(!(await list(peer)).some(r => r.customer_code==='a'));
+    await db.query("INSERT INTO hr.employees(id,full_name,emp_code,is_active,role,branch_id,branch_ids) VALUES (274,'Ambiguous','D701',true,'user',271,ARRAY[271])");
+    rows = await list(user);
+    assert.ok(!rows.some(r => r.customer_code==='a'), 'ambiguous numeric owner cannot reveal a task, Kitty callback, or occasion');
+    assert.ok(rows.some(r=>r.source==='task' && r.customer_code==='b'), 'explicit employee assignment survives an ambiguous numeric code');
+    await assert.rejects(getOccasionWish(user,{branchId:271,custId:'a',celebrationDate:day}),{status:404});
+    await db.query('UPDATE hr.employees SET is_active=false WHERE id=274');
+    const coords = {branchId:271,custId:'a',celebrationDate:day};
+    const task=(await list(user)).find(r=>r.source==='task' && r.customer_code==='a');
+    assert.equal((await getOccasionWish(user,coords)).call_status,'pending');
+    const {rows:[scheme]}=await db.query(`SELECT t.id AS task_id,e.id AS latest_id FROM crm.scheme_call_tasks t
+        JOIN crm.scheme_call_events e ON e.task_id=t.id WHERE t.branch_id=271 AND t.customer_id='a'`);
+    const blocker = await db.connect();
+    try {
+        await blocker.query('BEGIN');
+        await blocker.query('SELECT id FROM crm.customers WHERE id=27100 FOR UPDATE');
+        await blocker.query(`UPDATE crm.customers SET contact_restriction='do_not_contact',contact_restriction_reason='Requested by test customer',
+            contact_restriction_source='follow_up_action',contact_restriction_updated_at=now(),contact_restriction_updated_by_type='employee',
+            contact_restriction_updated_by_id=272,contact_restriction_updated_by_name='RSO B' WHERE id=27100`);
+        const attempts = Promise.allSettled([
+            recordCall({user,taskId:task.source_id,version:1,outcome:'no_answer',nextState:'completed',requestKey:'day9-stale-manual-call'}),
+            saveOccasionWish(user,{...coords,requestKey:'day9-stale-wish-request'}),
+            appendSchemeCall({user,taskId:Number(scheme.task_id),expectedLatestEventId:Number(scheme.latest_id),status:'no_answer',requestKey:'day9-stale-scheme-call'}),
+        ]);
+        let waitingCount=0;
+        for (let i=0; i<150; i++) {
+            await blocker.query('SELECT pg_stat_clear_snapshot()');
+            const {rows:[waiting]}=await blocker.query(`SELECT count(DISTINCT pid) AS n FROM pg_locks
+                WHERE NOT granted AND pid IN (SELECT pid FROM pg_stat_activity WHERE datname=current_database())`);
+            waitingCount=Number(waiting.n);
+            if (waitingCount>=3) break;
+            await new Promise(resolve=>setTimeout(resolve,20));
+        }
+        await blocker.query('COMMIT');
+        const results=await attempts;
+        assert.deepEqual(results.map(r=>r.status),['rejected','rejected','rejected']);
+        assert.deepEqual(results.map(r=>r.reason.status),[409,404,409],results.map(r=>r.reason.message).join(' | '));
+        assert.equal(waitingCount,3,'the three operations overlapped before the opt-out committed');
+    } finally { await blocker.query('ROLLBACK'); blocker.release(); }
+    assert.equal((await db.query('SELECT count(*)::int AS calls FROM crm.customer_calls WHERE customer_id=27100')).rows[0].calls,0);
+    assert.equal((await db.query('SELECT count(*)::int AS attempts FROM crm.scheme_call_events WHERE task_id=$1',[scheme.task_id])).rows[0].attempts,1,'only the pre-existing callback remains');
+    assert.ok(!(await list(user)).some(r=>r.customer_code==='a'));
+    await db.query("UPDATE crm.customers SET birthday=(now() AT TIME ZONE 'Asia/Kolkata')::date WHERE id=27101");
+    const rivalWishes=await Promise.allSettled(['day9-different-submit-one','day9-different-submit-two'].map(requestKey=>
+        saveOccasionWish(peer,{branchId:271,custId:'b',celebrationDate:day,requestKey})));
+    assert.deepEqual(rivalWishes.map(r=>r.status).sort(),['fulfilled','rejected']);
+    assert.equal(rivalWishes.find(r=>r.status==='rejected').reason.status,409);
+    const {rows:[counts]}=await db.query(`SELECT count(*)::int AS calls, count(a.id)::int AS audit
+        FROM crm.customer_calls l LEFT JOIN crm.customer_activity_events a ON a.call_id=l.id
+        WHERE l.customer_id=27101 AND l.business_outcome='wished'`);
+    assert.deepEqual(counts,{calls:1,audit:1});
+}
+
+async function checkManagerCallReview(db) {
+    const user = { role:'manager', account_type:'employee', sub:181, full_name:'Review Manager', branch_ids:[181], iat:Math.floor(Date.now()/1000) };
+    await db.query(`
+        CREATE SCHEMA audit;
+        CREATE TABLE audit.login_audit(account_id int,account_type text,identifier text,success boolean,created_at timestamptz);
+        ALTER TABLE hr.employees ADD COLUMN email text,ADD COLUMN password_hash text,ADD COLUMN last_login_at timestamptz;
+        ALTER TABLE crm.customers ADD COLUMN first_synced_at timestamptz DEFAULT now();
+        ALTER TABLE crm.celebrations ADD COLUMN photo_mime text;
+        INSERT INTO core.branches(id,code,opened_on) VALUES(181,'REV','2020-01-01');
+        INSERT INTO hr.employees(id,full_name,emp_code,is_active,role,branch_id,branch_ids,email,password_hash)
+            SELECT i,'Review '||i,i::text,true,CASE WHEN i=181 THEN 'manager' ELSE 'user' END,181,ARRAY[181],i||'@fixture.invalid','test'
+            FROM generate_series(181,183) i;
+        INSERT INTO audit.login_audit VALUES(181,'employee','normal',true,now()),(181,'employee','normal',true,now()),
+               (182,'employee','password_reset',true,now()),(182,'employee','login',false,now()),(182,'admin','login',true,now());
+        UPDATE hr.employees SET last_login_at=now() WHERE id=183;
+        INSERT INTO crm.customers(id,branch_id,cust_id,name,rso_emp_code) VALUES(18100,181,'rev','Scoped customer',182);
+        INSERT INTO crm.celebrations(branch_id,cust_id,celebration_date,call_status,wished_at,wished_by_name,
+                   wish_private_link,wish_file_name,wish_file_type,wish_file_data,photo_data,photo_mime)
+            VALUES(181,'rev',current_date-2,'wished',now(),'Review 182','https://private.example.test/file',
+                   'wish.pdf','application/pdf',decode('25504446','hex'),decode('1234','hex'),'image/webp');
+        INSERT INTO crm.customer_tasks(customer_id,reason,workflow,due_at,assigned_employee_id)
+            VALUES(18100,'Overdue review','callback',now()-interval '3 days',182);
+        WITH task AS (
+            INSERT INTO crm.customer_tasks(customer_id,reason,workflow,source_event_key,task_state,due_at)
+                SELECT 18100,'Occasion history','occasion','occasion:181:rev:'||ce.celebration_date,'completed',now()
+                FROM crm.celebrations ce WHERE ce.branch_id=181 RETURNING id
+        ) INSERT INTO crm.customer_calls(task_id,customer_id,direction,business_outcome,actor_type,actor_id,actor_name,attempt_at)
+            SELECT task.id,18100,'outbound','wished','employee',182,'Original wish actor',ce.wished_at
+              FROM task CROSS JOIN crm.celebrations ce WHERE ce.branch_id=181;
+        UPDATE crm.celebrations SET wished_by_name='Later photo uploader', updated_at=now() WHERE branch_id=181;
+    `);
+    const read = section => managerCallReview(user,{section});
+    const roster = await read('attendance');
+    assert.deepEqual(roster.summary,{ employees:3,present:2,logged_in:2,wishes:1,callbacks:1,overdue:1 });
+    assert.deepEqual(roster.rows.map(x=>[x.id,x.login_source]),[[181,'first_audited_login'],[182,null],[183,'latest_saved_login']]);
+    const {rows:[wish]} = await read('wishes');
+    assert.ok(wish.has_link && wish.has_photo && wish.has_attachment);
+    assert.equal(wish.employee_name,'Original wish actor','a later photo or note must not receive credit for the wish');
+    assert.ok(!JSON.stringify(wish).includes('private.example'));
+    assert.equal((await managerWish(user,wish.id)).evidence.privateLink,'https://private.example.test/file');
+    assert.equal((await managerWish(user,wish.id,'attachment')).data.toString(),'%PDF');
+    assert.equal((await managerWish(user,wish.id,'photo')).data.toString('hex'),'1234');
+    await assert.rejects(managerWish({...user,branch_ids:[7]},wish.id),{status:404});
+    await assert.rejects(managerCallReview({...user,role:'user'}),{status:403});
+    await assert.rejects(managerWish({...user,iat:user.iat-86400},wish.id,'attachment'),{status:401});
+    await assert.rejects(managerCallReview(user,{branchId:7}),{status:403});
+    const { rows:[task] } = await read('overdue');
+    const change = { id:task.id,version:task.version,source:task.source,employeeId:183,requestKey:'manager-verified-180001' };
+    await Promise.all([reassignManagerCall(user,change),reassignManagerCall(user,change)]);
+    assert.equal((await read('callbacks')).rows[0].employee_id,183);
+    const result = await db.query('SELECT count(*)::int n FROM crm.customer_activity_events WHERE request_key=$1',[change.requestKey]);
+    assert.equal(result.rows[0].n,1);
+    await assert.rejects(reassignManagerCall(user,{...change,requestKey:'manager-verified-180002',employeeId:182}),{status:409});
+}
+
+async function checkShowroomPriority(db) {
+    const previousStart = process.env.SALES_HISTORY_START;
+    process.env.SALES_HISTORY_START = '2020-04-01';
+    const employee = { role: 'user', account_type: 'employee', sub: 8, emp_code: '93333', branch_ids: [111] };
+    const options = { now: Date.parse('2026-12-05T07:00:00Z') };
+    const page = (number) => workQueue({ user: employee, view: 'today', page: number }, options);
+    try {
+        await db.query(`INSERT INTO core.branches(id,code,opened_on) VALUES (111,'DAY4','2020-04-01'),(12,'OTHER4','2020-04-01');
+            INSERT INTO crm.customers(id,branch_id,cust_id,unique_customer_id,name,rso_emp_code,created_date)
+            SELECT 11000+i,111,i::text,'111/'||i,'Customer '||i,CASE WHEN i=20 THEN 999 ELSE 93333 END,'2024-01-01'
+              FROM generate_series(1,23) i;
+            INSERT INTO crm.customers(id,branch_id,cust_id,unique_customer_id,name,rso_emp_code,created_date)
+            VALUES (12018,12,'18','12/18','Other showroom',999,'2024-01-01');
+            INSERT INTO crm.customer_tasks(customer_id,reason,assigned_employee_id,task_state,due_at)
+            SELECT 11000+i,'Priority fixture',8,'assigned',TIMESTAMPTZ '2026-12-05 00:00+05:30'+i*INTERVAL '1 minute'
+              FROM generate_series(1,23) i WHERE i<>20;
+            INSERT INTO crm.customer_tasks(customer_id,reason,assigned_employee_id,task_state,due_at)
+            SELECT 11001,'Early call '||i,8,'assigned',TIMESTAMPTZ '2026-12-05 00:00+05:30' FROM generate_series(1,50) i;
+            INSERT INTO sales.v_transactions
+            SELECT '2026/111/B'||i,111,'B'||i,2026,'2026-11-01',1,100*LEAST(i,18) FROM generate_series(1,20) i;
+            INSERT INTO payments.v_collections
+            SELECT '2026/111/B'||i,'111/'||i,111,i::text,'B'||i,2026,'2026-11-01' FROM generate_series(1,20) i;
+            INSERT INTO sales.v_transactions VALUES
+                ('2026/111/B18',111,'B18',2026,'2026-11-01',1,500),('2026/111/B18',111,'B18',2026,'2026-11-02',-1,-500),
+                ('2026/111/PEER',111,'PEER',2026,'2026-11-01',1,10000),('2026/111/RETURN',111,'RETURN',2026,'2026-11-01',1,100),
+                ('2026/111/RETURN',111,'RETURN',2026,'2026-11-03',-1,100),('2026/111/BAD',111,'BAD',2026,'2026-11-01',1,NULL),
+                ('2025/111/OLD',111,'OLD',2025,'2025-12-05',1,99999),('2026/12/B18',12,'B18',2026,'2026-11-01',1,9000000),
+                ('2026/111/FUTURE',111,'FUTURE',2026,'2026-12-06',1,99999);
+            INSERT INTO payments.v_collections VALUES
+                ('2026/111/PEER','111/20',111,'20','PEER',2026,'2026-11-01'),
+                ('2026/111/RETURN','111/21',111,'21','RETURN',2026,'2026-11-01'),
+                ('2026/111/BAD','111/22',111,'22','BAD',2026,'2026-11-01'),
+                ('2025/111/OLD','111/18',111,'18','OLD',2025,'2025-12-05'),('2026/12/B18','12/18',12,'18','B18',2026,'2026-11-01'),
+                ('2026/111/FUTURE','111/18',111,'18','FUTURE',2026,'2026-12-06')`);
+        const [first, second] = await Promise.all([page(1),page(2)]);
+        const all = [...first.rows, ...second.rows];
+        assert.equal(first.rows.length,50);
+        assert.equal(all.length, 72);
+        assert.equal(new Set(all.map((row) => row.source_id)).size,72);
+        assert.deepEqual(all.filter((row) => row.priority_level === 'high').map((row) => row.unique_customer_id), ['111/18','111/19']);
+        assert.deepEqual(all.slice(0, 2).map((row) => row.priority_score), [95.75,95.75], 'the unseen top customer affects the benchmark, never the returned work');
+        assert.equal(Number(first.rows[0].total_spend), 1800);
+        assert.deepEqual([first.rows[0].purchase_count,first.rows[0].repeat_purchases,first.rows[0].last_purchase], [1,0,'2026-11-01']);
+        assert.equal(all.find((row) => row.unique_customer_id === '111/17').priority_level, 'standard');
+        assert.deepEqual(all.slice(-3).map((row) => [row.priority_level,row.priority_review,row.priority_score]),
+            [['unranked',false,null],['unranked',true,null],['unranked',false,null]]);
+        assert.deepEqual(all.slice(-3).map((row) => [row.purchase_count,row.repeat_purchases]), [[0,0],[null,null],[0,0]]);
+        assert.equal(all.some((row) => row.unique_customer_id === '111/20' || row.branch_id === 12),false);
+        await db.query(`UPDATE crm.customers SET created_date='2026-10-01' WHERE id=11018;
+            INSERT INTO sales.branch_heal_queue VALUES ('DAY4','2026-08-03','pending')`);
+        const withGap = await page(1);
+        assert.deepEqual([withGap.rows[0].unique_customer_id,withGap.rows[0].priority_score], ['111/18',100], 'a new customer is not penalized for a gap before their history');
+        assert.equal(withGap.rows.filter((row) => row.priority_review).length,withGap.rows.length-1);
+
+        await db.query(`UPDATE sales.branch_heal_queue SET status='resolved' WHERE branch_code='DAY4';
+            UPDATE sales.v_transactions SET sale_date='2026-11-25' WHERE unique_bill_id='2026/111/B18';
+            INSERT INTO sales.v_transactions VALUES ('2026/111/DISPUTED',111,'DISPUTED',2026,'2026-10-10',1,200);
+            INSERT INTO payments.v_collections VALUES
+                ('2026/111/DISPUTED','111/21',111,'21','DISPUTED',2026,'2026-10-10'),
+                ('2026/111/DISPUTED','111/23',111,'23','DISPUTED',2026,'2026-10-10')`);
+        const recent = await page(1);
+        assert.deepEqual(recent.rows.slice(0,2).map((r) => [r.unique_customer_id,r.priority_score]), [['111/18',95.75],['111/19',95]]);
+        assert.ok((await page(2)).rows.filter((r) => ['111/21','111/23'].includes(r.unique_customer_id)).every((r) => r.priority_review && r.purchase_count === null));
+
+        await db.query(`CREATE TABLE crm.v_customer_link_current(entity_type TEXT,entity_key TEXT,action TEXT,customer_id BIGINT,unique_customer_id TEXT);
+            INSERT INTO crm.v_customer_link_current VALUES
+                ('bill','2026/111/DISPUTED','link',11023,'111/23'),('bill','2026/111/B18','unlink',NULL,NULL)`);
+        resetLinkOverrideCache();
+        const corrected = [...(await page(1)).rows,...(await page(2)).rows];
+        const correctedBuyer = corrected.find((r) => r.unique_customer_id === '111/23');
+        assert.deepEqual([Number(correctedBuyer.total_spend),correctedBuyer.purchase_count,correctedBuyer.priority_review], [200,1,false]);
+        assert.equal(corrected.find((r) => r.unique_customer_id === '111/18').purchase_count,0);
+        assert.equal(corrected.find((r) => r.unique_customer_id === '111/21').priority_review,false);
+        await db.query('ALTER TABLE sales.v_transactions RENAME TO temporarily_unavailable_sales');
+        const missingReader = await page(1);
+        assert.equal(missingReader.rows.length,50);
+        assert.ok(missingReader.rows.every((r) => r.priority_level === 'unranked' && r.priority_review && r.purchase_count === null));
+    } finally {
+        if (previousStart === undefined) delete process.env.SALES_HISTORY_START;
+        else process.env.SALES_HISTORY_START = previousStart;
+    }
+}
+
+async function checkOccasionReminders(db) {
+    const previousStart = process.env.SALES_HISTORY_START;
+    process.env.SALES_HISTORY_START = '2020-04-01';
+    const user = { role: 'user', account_type: 'employee', sub: 131, emp_code: 'P06123', branch_ids: [131,132,134] };
+    const lastSecond = { now: Date.parse('2026-12-09T18:29:59Z') };
+    const midnight = { now: Date.parse('2026-12-09T18:30:00Z') };
+    const reminders = (options, page = 1) => occasionReminders({user, page}, options);
+    try {
+        await db.query(`
+            INSERT INTO core.branches(id,code,opened_on,is_active) VALUES
+                (131,'D6A','2020-04-01',true),(132,'D6B','2020-04-01',true),
+                (133,'D6C','2020-04-01',true),(134,'D6CLOSED','2020-04-01',false);
+            INSERT INTO hr.employees VALUES
+                (131,'Day six RSO','P06123',true,'user',131,ARRAY[131,132,134]),
+                (132,'Other RSO','6124',true,'user',131,ARRAY[131]),
+                (133,'Same code other showroom','6123',true,'user',133,ARRAY[133]);
+            INSERT INTO crm.customers(id,branch_id,cust_id,unique_customer_id,name,rso_emp_code,created_date,birthday)
+            SELECT 13000+i,131,i::text,'131/'||i,'Customer '||i,
+                CASE i WHEN 608 THEN 6124 WHEN 605 THEN NULL ELSE 6123 END,'2024-01-01',
+                CASE WHEN i=548 THEN '1990-12-09'::date
+                     WHEN (i>=549 AND i<>609) OR i=1 THEN '1990-12-10'::date END
+            FROM generate_series(1,610) i;
+            UPDATE crm.customers SET corrected_birthday='1990-12-11' WHERE id=13604;
+            UPDATE crm.customers SET anniversary='2010-12-10' WHERE id=13610;
+            UPDATE crm.customers SET contact_restriction='do_not_contact', contact_restriction_reason='Opted out',
+                contact_restriction_source='follow_up_action',contact_restriction_updated_at=now(),
+                contact_restriction_updated_by_type='employee',contact_restriction_updated_by_id=131 WHERE id=13607;
+            INSERT INTO crm.customers(id,branch_id,cust_id,unique_customer_id,name,rso_emp_code,created_date,birthday)
+            SELECT 20000+b,b,'small',b||'/small','Small showroom',6123,'2024-01-01','1990-12-10' FROM generate_series(132,134) b;
+            ALTER TABLE crm.celebrations ADD COLUMN IF NOT EXISTS manager_events JSONB NOT NULL DEFAULT '[]'::jsonb;
+            INSERT INTO crm.celebrations(branch_id,cust_id,celebration_date,call_status,manager_events) VALUES
+                (131,'610','2026-12-10','pending','[{"title":"Preview","id":"ev1"}]'),
+                (131,'609','2026-12-10','pending','[{"title":"Preview","id":"ev1"}]'),
+                (131,'606','2026-12-10','wished','[]');
+            INSERT INTO sales.v_transactions(unique_bill_id,_branch_id,invno,bill_fy_year,sale_date,qty,finalsalepricewithtax)
+            SELECT '2026/'||branch_id||'/D6-'||cust_id,branch_id,'D6-'||cust_id,2026,'2026-12-01',1,
+                CASE WHEN branch_id=131 THEN 1000+id-13000 ELSE 50 END FROM crm.customers WHERE branch_id BETWEEN 131 AND 134;
+            INSERT INTO sales.v_transactions VALUES ('2026/131/FUTURE6',131,'FUTURE6',2026,'2026-12-10',1,9999999);
+            INSERT INTO payments.v_collections(unique_bill_id,unique_customer_id,_branch_id,customer_id,invoice_no,bill_fy_year,invoice_date)
+            SELECT '2026/'||branch_id||'/D6-'||cust_id,unique_customer_id,branch_id,cust_id,'D6-'||cust_id,2026,'2026-12-01'
+                FROM crm.customers WHERE branch_id BETWEEN 131 AND 134;
+            INSERT INTO payments.v_collections VALUES ('2026/131/FUTURE6','131/1',131,'1','FUTURE6',2026,'2026-12-10');`);
+        const first = await reminders(lastSecond);
+        const last = await reminders(lastSecond, 99);
+        assert.deepEqual([first.business_date, first.occasion_date, first.rows.length, last.page, last.pages], ['2026-12-09','2026-12-10',50,2,2]);
+        const all = [...first.rows, ...last.rows];
+        const ids = all.map(row => row.unique_customer_id);
+        assert.equal(all.length,57); // 61 decile customers minus five ineligible, plus one in showroom 132.
+        assert.equal(first.total, new Set(ids).size);
+        assert.ok(all.every(row => row.priority_level === 'high' && row.due_date === '2026-12-10' && !row.deep_link));
+        assert.ok(ids.includes('131/550') && ids.includes('132/small'), 'both showroom cutoffs apply independently');
+        assert.ok(['131/549','131/1','131/608','131/607','131/606','131/605','131/604','133/small','134/small'].every(id => !ids.includes(id)));
+        assert.equal(all.find(row => row.unique_customer_id === '131/610').detail,'Birthday and Anniversary and Preview');
+        assert.equal(all.find(row => row.unique_customer_id === '131/609').detail,'Preview');
+        assert.deepEqual((await reminders(lastSecond,2)).rows, last.rows, 'retry has stable ordering and no duplicate reminders');
+        const before = await workQueue({user,view:'today'}, lastSecond);
+        assert.deepEqual(before.rows.filter(row => row.source==='occasion').map(row=>row.unique_customer_id),['131/548']);
+        const after = await reminders(midnight);
+        assert.deepEqual([after.business_date,after.occasion_date,after.total], ['2026-12-10','2026-12-11',1]);
+        assert.deepEqual(after.rows.map(row => row.unique_customer_id),['131/604']);
+        const calls = [];
+        for (const page of [1,2]) {
+            calls.push(...(await workQueue({user,view:'today',page},midnight)).rows.filter(row => row.source==='occasion'));
+        }
+        assert.ok(calls.some(row => row.unique_customer_id==='131/549' && row.priority_level==='standard'));
+        assert.ok(calls.some(row => row.unique_customer_id==='131/1' && row.priority_level==='high'), 'today’s bill only affected the occasion-day rank');
+        assert.equal(calls.filter(row => row.unique_customer_id==='131/610').length,1);
+        assert.ok(calls.every((row,i) => i===0 || calls[i-1].priority_score>=row.priority_score));
+        assert.ok(['131/608','131/607','131/606','131/605','131/604','133/small','134/small'].every(id=>!calls.some(row=>row.unique_customer_id===id)));
+        const empty = await reminders({now:Date.parse('2026-12-31T03:00:00Z')});
+        assert.deepEqual([empty.occasion_date,empty.page,empty.pages,empty.total,empty.rows],['2027-01-01',1,0,0,[]]);
+        await assert.rejects(occasionReminders({user:{...user,role:'branch_manager'}},lastSecond),{status:403});
+    } finally {
+        if (previousStart === undefined) delete process.env.SALES_HISTORY_START;
+        else process.env.SALES_HISTORY_START = previousStart;
+    }
+}

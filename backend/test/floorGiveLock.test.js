@@ -24,6 +24,7 @@ const withFloor = async (run, options = {}) => {
     const visits = options.visits || [];
     const notes = [];
     const writes = [];
+    const outbox = [];
     const connects = { n: 0 };
     let nextId = 100;
     const transactions = [];
@@ -40,6 +41,10 @@ const withFloor = async (run, options = {}) => {
             current.push(text);
             if (text.includes('crm.floor_visits') && (text.includes('UPDATE') || text.includes('INSERT'))) {
                 writes.push({ sql: text, params: [...params] });
+            }
+            if (text.includes('INSERT INTO crm.floor_np_lead_outbox')) {
+                outbox.push([...params]);
+                return { rows: [] };
             }
             if (text.includes('v_active_branches') && text.includes('WHERE id = $1')) {
                 if (options.showrooms) {
@@ -193,7 +198,7 @@ const withFloor = async (run, options = {}) => {
         }
     };
     try {
-        return await run({ transactions, visits, rotation, notes, connects, writes });
+        return await run({ transactions, visits, rotation, notes, connects, writes, outbox });
     } finally {
         pool.connect = connect;
         pool.query = directQuery;
@@ -685,7 +690,7 @@ test('a later personal customer at another showroom stays waiting when one here 
 
 test('an exception close records who and why, still counts, and does not move the pointer back', async () => {
     const rotation = { last_employee_id: 1, last_full_name: 'Farhan', last_emp_code: 'E1', last_visit_id: 10 };
-    await withFloor(async ({ visits, rotation: saved, connects }) => {
+    await withFloor(async ({ visits, rotation: saved, connects, outbox }) => {
         await assert.rejects(() => closeAsException(greeter, 10, 'Customer left'), /manager/i);
         assert.equal(connects.n, 0);
         const board = await closeAsException(manager, 10, 'Customer left before the details');
@@ -699,6 +704,7 @@ test('an exception close records who and why, still counts, and does not move th
         assert.equal(saved.last_visit_id, 10);
         assert.equal(board.people.find((person) => person.name === 'Farhan').walkingCount, 1);
         assert.equal(board.visits.find((visit) => visit.id === 10).closedByName, 'Mina');
+        assert.deepEqual(outbox, []);
     }, { visits: [walking()], rotation });
 });
 
@@ -724,12 +730,13 @@ test('an RSO closes only their own complete form, and the pointer stays', async 
     const rotation = { last_employee_id: 1, last_full_name: 'Farhan', last_emp_code: 'E1', last_visit_id: 10 };
     const fields = { customer_name: 'Asha', customer_mobile: '9812345678', purchased: false, kitty_enrolled: true, source: 'gate', not_purchased_reason: 'come_later' };
     const farhan = { sub: 1, role: 'user', full_name: 'Farhan', branch_ids: [7] };
-    await withFloor(async ({ visits, rotation: saved, connects }) => {
+    await withFloor(async ({ visits, rotation: saved, connects, outbox, transactions }) => {
         await assert.rejects(() => closeAsRso(greeter, 10, fields), /RSO/i);
         assert.equal(connects.n, 0);
         await assert.rejects(() => closeAsRso({ ...farhan, sub: 2, full_name: 'Firoz' }, 10, fields), /own/i);
         await assert.rejects(() => closeAsRso(farhan, 10, { ...fields, customer_mobile: '9876543210' }), /mobile/i);
         assert.equal(visits[0].status, 'attending');
+        assert.deepEqual(outbox, []);
         await closeAsRso(farhan, 10, fields);
         assert.equal(visits[0].status, 'closed');
         assert.equal(visits[0].visit_kind, 'walking');
@@ -738,6 +745,10 @@ test('an RSO closes only their own complete form, and the pointer stays', async 
         assert.equal(visits[0].kitty_enrolled, true);
         assert.equal(saved.last_employee_id, 1);
         assert.equal(saved.last_visit_id, 10);
+        assert.deepEqual(outbox, [[10]]);
+        const closeTransaction = transactions.find((sql) => sql.some((query) => query.includes('INSERT INTO crm.floor_np_lead_outbox')));
+        const closeWrite = closeTransaction.findIndex((query) => query.includes('UPDATE crm.floor_visits'));
+        assert.ok(closeWrite >= 0 && closeWrite < closeTransaction.findIndex((query) => query.includes('INSERT INTO crm.floor_np_lead_outbox')));
     }, { visits: [walking()], rotation });
 });
 
@@ -748,7 +759,7 @@ test('an RSO who has moved showroom still closes the customer they are with', as
         customer_name: 'Asha', customer_mobile: '9812345678', purchased: true, kitty_enrolled: false,
         source: 'gate', source_detail: 'Wedding fair',
     };
-    await withFloor(async ({ visits }) => {
+    await withFloor(async ({ visits, outbox }) => {
         await saveRsoDraft(moved, 10, { customer_name: 'Asha', source: 'other', source_detail: 'Wedding fair' });
         assert.equal(visits[0].source, 'other');
         assert.equal(visits[0].source_detail, 'Wedding fair');
@@ -756,6 +767,7 @@ test('an RSO who has moved showroom still closes the customer they are with', as
         assert.equal(visits[0].status, 'closed');
         assert.equal(visits[0].source, 'gate');
         assert.equal(visits[0].source_detail, null);
+        assert.deepEqual(outbox, []);
     }, { visits: [walking()], rotation });
 });
 

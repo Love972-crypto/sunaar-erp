@@ -5,6 +5,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import { crmApi } from '../../api/crm.js';
 import { useAuth } from '../../context/AuthContext.jsx';
+import { usesDailyCallQueue } from '../../utils/permissions.js';
+import { isAndroidSession } from '../../utils/dailySession.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { PageHeader, Drawer, Surface, Tools, Section } from '../../anvatrix/Chrome.jsx';
 import { Button, IconButton } from '../../anvatrix/Button.jsx';
@@ -17,25 +19,32 @@ import { getApiErrorMessage } from '../../utils/errorText.js';
 import { downloadCsv, fetchAllPages, istTimestamp, toReportCsv } from '../../utils/csv.js';
 import { customerCount, customerDate, customerMoney, customerMoneyExact, customerMoneyFull, customerStatus } from './components/customerDisplay.js';
 import { useCustomerDraft } from './components/useCustomerDraft.js';
+import { OccasionReminders } from './components/OccasionReminders.jsx';
+import { OccasionWish } from './components/OccasionWish.jsx';
+import { VerifiedDial } from './components/VerifiedDial.jsx';
+import { ShowroomReview, canReviewCalls, REVIEW_TAB } from './components/ShowroomReview.jsx';
 
 function ResponsiveGrid({ children, className = '', ...rest }) {
   return <div className={`ax-field-grid ${className}`.trim()} {...rest}>{children}</div>;
 }
-function followRecordItems(rows, columns, getId) {
+function followRecordItems(rows, columns, getId, getPriority, getActions) {
   return (rows || []).map((row, index) => {
     const cols = columns || [];
     const cell = (col) => typeof col?.render === 'function' ? col.render(row) : row[col?.key] ?? '—';
     const head = cols[0];
+    const priority = getPriority?.(row);
     return {
       id: String(getId?.(row, index) ?? index),
       title: head ? cell(head) : String(getId?.(row, index) ?? index),
       meta: cols[1] ? cell(cols[1]) : undefined,
       figure: cols.length > 2 ? cell(cols[cols.length - 1]) : undefined,
-      facts: cols.map((col) => ({ k: col.label || col.key, v: cell(col) }))
+      badge: priority?.badge,
+      actions: getActions?.(row),
+      facts: [...(priority?.facts || []), ...cols.map((col) => ({ k: col.label || col.key, v: cell(col) }))]
     };
   });
 }
-function FollowTable({ caption, columns, rows, getRowId, loading, error, onRetry, emptyTitle, emptyMessage, emptyAction, pagination, refreshing }) {
+function FollowTable({ caption, columns, rows, getRowId, getPriority, getActions, loading, error, onRetry, emptyTitle, emptyMessage, emptyAction, pagination, refreshing }) {
   const list = rows || [];
   if (loading && !error && !list.length) return <SkeletonRows count={5} />;
   if (error && !list.length) {
@@ -46,7 +55,7 @@ function FollowTable({ caption, columns, rows, getRowId, loading, error, onRetry
   }
   return (
     <>
-            <RecordList items={followRecordItems(list, columns, getRowId)} />
+            <RecordList items={followRecordItems(list, columns, getRowId, getPriority, getActions)} />
             {pagination && (pagination.pageCount > 0 || pagination.totalRecords > 0) ?
       <Pager
         page={pagination.page || 1}
@@ -483,11 +492,14 @@ const contactSentence = (contact) => {
    the task detail is loading or has failed (the form will appear once it
    loads); callLog is false when the loaded task takes no call (a closed
    task), so the note never points at a form that will not appear. */
-function DialCard({ task, user, formReady = true, callLog = true, canReopen = false }) {
+function DialCard({ task, user, formReady = true, callLog = true, canReopen = false, onUnavailable }) {
   const masked = task.contact_masked === true;
   const restricted = isRestricted(task);
   const phone = masked || restricted ? '' : String(task.mobile || '').replace(/[^\d+]/g, '');
-  const dial = () => {if (phone) window.location.assign(`tel:${phone}`);};
+  async function loadNumber(signal) {
+    const { task: current } = await crmApi.followUp(task.id, 1, { signal });
+    return current && !current.contact_masked && !isRestricted(current) ? current.mobile : null;
+  }
   const assignment = isMyEmployeeId(user, task.assigned_employee_id) ? 'task assigned to you' :
   task.assignee_name ? `task assigned to ${task.assignee_name}` : 'task unassigned';
   let numberNote = '';
@@ -508,8 +520,8 @@ function DialCard({ task, user, formReady = true, callLog = true, canReopen = fa
             </div>
             <ContactBadge task={task} />
         </div>
-        <Button label="Dial on phone" size="lg" className="customer360-dial__action"
-    onClick={dial} disabled={!phone} />
+        <VerifiedDial label="Dial on phone" size="lg" className="customer360-dial__action"
+    loadNumber={loadNumber} onUnavailable={onUnavailable} disabled={!phone} />
         <p className="customer360-note" style={FLUSH} role={restricted ? 'status' : undefined}>
             {/* D-Calling-workspace-mobile-7: never point at a form that is not there. */}
             {!formReady ? "Opens your phone's dialer. The app cannot see whether the call connected. Log the call here once the form loads." :
@@ -1035,7 +1047,8 @@ function TaskDetail({ row, onSaved, initialAction = null, layout = 'panel', foot
             This task holds the celebration calls for this customer&apos;s occasion and is kept as history, so it reads Completed whatever the call status. Calls are logged on the Celebrations register, which keeps the register status and this history together.
             {' '}<Link className="customer360-link" to="/crm/celebrations">Open Celebrations</Link>
         </p>}
-        {!occasionTask && <DialCard task={task} user={user} formReady={Boolean(detailQ.data)} callLog={callAvailable} canReopen={actions.includes('reopen')} />}
+        {!occasionTask && <DialCard task={task} user={user} formReady={Boolean(detailQ.data)} callLog={callAvailable} canReopen={actions.includes('reopen')}
+            onUnavailable={() => { void detailQ.refetch(); }} />}
         {draft && <p className="customer360-note" role="status" style={FLUSH}>Unsaved entries are kept while you move around this app. Save before reloading or signing out.</p>}
         {formState}
         {formReady && <form ref={actionFormRef} id={formId} aria-label={`${labels[action] || 'Task action'} form`} className="customer360-form" style={FLUSH} noValidate onSubmit={(event) => {event.preventDefault();if (CONFIRMS[action]) setConfirming(action);else save();}}>
@@ -1166,6 +1179,27 @@ const workState = (row) => {
   if (row.source === 'scheme_callback') return SCHEME_STATUS_LABELS[row.state] || customerStatus(row.state);
   return row.state === 'no_answer' ? 'Not wished · no answer' : 'Not wished yet';
 };
+
+const PURCHASE_PRIORITY_BADGES = {
+  high: { label: 'High priority', tone: 'accent' },
+  standard: { label: 'Standard priority', tone: 'neutral' },
+  unranked: { label: 'Unranked', tone: 'neutral' }
+};
+
+function workPurchasePriority(row) {
+  const badge = PURCHASE_PRIORITY_BADGES[row.priority_level];
+  if (!badge) return undefined;
+  const facts = [
+    { k: 'Net spend · 12 months', v: customerMoneyExact(row.total_spend) },
+    { k: 'Repeat purchases · 12 months', v: customerCount(row.repeat_purchases) },
+    { k: 'Last purchase', v: row.last_purchase ? calendarLabel(row.last_purchase) : 'Unavailable' }
+  ];
+  if (row.priority_review === true) facts.unshift({ k: 'Purchase history', v: 'Needs review before ranking' });
+  else if (row.priority_level === 'unranked' && row.priority_review === false) {
+    facts.unshift({ k: 'Purchase history', v: 'No qualifying purchase in the last 12 months' });
+  }
+  return { badge, facts };
+}
 
 const VIEW_TABS = [
 { value: 'tasks', label: 'Follow-up tasks', id: 'follow-ups-tab-tasks', panelId: 'follow-ups-panel-tasks' },
@@ -1887,6 +1921,7 @@ export default function CustomerFollowUps() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const incoming = location.state || {};
+  const employeeCallQueue = usesDailyCallQueue(user, isAndroidSession());
   const startFilters = () => ({
     ...DEFAULT_FILTERS,
     customerId: incoming.customerId || '',
@@ -1918,10 +1953,17 @@ export default function CustomerFollowUps() {
   const canBackfill = ['super_admin', 'admin'].includes(user?.role);
   /* Owner decision OQ-15: an admin extends the call answer list. */
   const canManageDispositions = DISPOSITION_ADMINS.includes(user?.role);
-  const viewTabs = canManageDispositions ? [...VIEW_TABS, DISPOSITION_TAB] : VIEW_TABS;
-  const [view, setView] = useState('tasks');
+  const canReview = canReviewCalls(user);
+  const viewTabs = [...(canReview ? [REVIEW_TAB] : []), ...VIEW_TABS, ...(canManageDispositions ? [DISPOSITION_TAB] : [])];
+  const [view, setView] = useState(() => {
+    const taskIntent = incoming.taskId || incoming.customerId || incoming.createFollowUp || isStateIntent(incoming.followUpState);
+    if (taskIntent || !employeeCallQueue) return 'tasks';
+    return canReview ? REVIEW_TAB.value : 'work';
+  });
   const [workView, setWorkView] = useState('today');
   const [workPage, setWorkPage] = useState(1);
+  const [reminderTap, setReminderTap] = useState(null);
+  const [wishRow, setWishRow] = useState(null);
   const [exporting, setExporting] = useState(false);
   const exportingRef = useRef(false);
     /* Router intents from Customer 360 and the work queue: { taskId, customerId }
@@ -1932,6 +1974,12 @@ export default function CustomerFollowUps() {
      filter stays. */
   useEffect(() => {
     const state = location.state;
+    if (state?.openOccasionReminders && employeeCallQueue && user.role === 'user') {
+      setView('work');setWorkView('today');setWorkPage(1);setReminderTap(location.key);
+      void queryClient.invalidateQueries({ queryKey: ['crm', 'work-queue'] });
+      navigate(location.pathname, { replace: true, state: null });
+      return;
+    }
     if (!state?.taskId && !state?.createFollowUp && !isStateIntent(state?.followUpState)) return;
     if (state.taskId) {
       const id = String(state.taskId);
@@ -1956,7 +2004,7 @@ export default function CustomerFollowUps() {
   ({ signal }) => crmApi.followUps(listParams, { signal }).catch((problem) => {throw listFailure(problem);}), { staleTime: 0, retry: retryList });
   const optionsQ = useApiQuery(['crm', 'follow-up-filter-options'], ({ signal }) => crmApi.followUpFilterOptions({ signal }), { staleTime: 60_000 });
   const workQ = useApiQuery(['crm', 'work-queue', workView, workPage], ({ signal }) => crmApi.workQueue({ view: workView, page: workPage }, { signal }),
-  { staleTime: 0, enabled: view === 'work' });
+  { staleTime: 0, enabled: view === 'work', refetchOnWindowFocus: employeeCallQueue });
   const refreshed = async () => {
     await queryClient.invalidateQueries({ queryKey: ['crm', 'follow-ups'] });
     await queryClient.invalidateQueries({ queryKey: ['crm', 'work-queue'] });
@@ -2173,6 +2221,13 @@ export default function CustomerFollowUps() {
     return row.attempt_count === 0 ? 'not attempted yet' : 'last outcome not recorded';
   };
   const workData = workQ.data;
+  const showPurchasePriority = employeeCallQueue && workView === 'today' &&
+    workData?.rows?.some((row) => Object.hasOwn(PURCHASE_PRIORITY_BADGES, row.priority_level));
+  const queueDay = workData?.business_date;
+  const captionDay = queueDay || (employeeCallQueue ? null : businessDay());
+  const dateCaption = captionDay ? `Business date ${calendarLabel(captionDay)} · India time` : 'ERP business date unavailable';
+  const confirmedDailyLogin = employeeCallQueue && queueDay === businessDay() && !workQ.error && !workQ.backgroundError;
+  const workCaption = confirmedDailyLogin ? `${dateCaption} · Attendance marked by today’s ERP sign-in.` : dateCaption;
   const workSkipped = Number(workData?.skipped?.contact_restricted) || 0;
   const workCount = (key) => workData?.counts && Number.isFinite(Number(workData.counts[key])) ? ` · ${workData.counts[key]}` : '';
   const summaryCount = (key) => workData?.summary && Number.isFinite(Number(workData.summary[key])) ? customerCount(workData.summary[key]) : undefined;
@@ -2186,9 +2241,16 @@ export default function CustomerFollowUps() {
   { key: 'customer_name', label: 'Customer', render: (row) => <div className="customer360-cell"><span>{row.customer_name || `Customer ${row.customer_code}`}</span><small>{row.branch_code} · ID {row.customer_code}</small></div> },
   { key: 'source', label: 'Work', render: (row) => <div className="customer360-cell"><span className={META}>{WORK_SOURCE_LABELS[row.source] || customerStatus(row.source)}</span><small className="customer360-remark">{workDetail(row)}</small></div> },
   { key: 'due_date', label: 'Due · IST', render: (row) => row.due_at ? stamp(row.due_at) : calendarLabel(row.due_date) },
-  { key: 'state', label: 'State', render: workState },
   { key: 'owner_name', label: 'Owner', render: (row) => row.owner_name || 'Not set' },
-  { key: 'open', label: 'Open', render: (row) => <Button label={WORK_OPEN_LABELS[row.source] || 'Open'} variant="secondary" size="sm" onClick={() => openWork(row)} /> }];
+  { key: 'state', label: 'State', render: workState }];
+  const workActions = (row) => {
+    const canWish = user?.account_type === 'employee' && user.role === 'user' &&
+      ((row.source === 'occasion' && workView === 'today') || (row.source === 'task' && row.reassigned_occasion_date));
+    return <>
+      {canWish && <Button label="Call & wish" onClick={() => setWishRow(row)} />}
+      <Button label={WORK_OPEN_LABELS[row.source] || 'Open'} variant="secondary" size="sm" onClick={() => openWork(row)} />
+    </>;
+  };
 
   return <Surface className="customer360-page">
             <PageHeader
@@ -2197,6 +2259,9 @@ export default function CustomerFollowUps() {
             />
 
         <TabStrip label="Follow-up workspace views" tabs={viewTabs} value={view} onChange={setView} />
+        {canReview && <div id={REVIEW_TAB.panelId} role="tabpanel" aria-labelledby={REVIEW_TAB.id} hidden={view !== REVIEW_TAB.value}>
+          {view === REVIEW_TAB.value && <ShowroomReview key={user.id} user={user} Tabs={TabStrip} />}
+        </div>}
         <div role="tabpanel" id="follow-ups-panel-tasks" aria-labelledby="follow-ups-tab-tasks" hidden={view !== 'tasks'} className={view === 'tasks' ? 'customer360-page' : undefined}>
             {view === 'tasks' && <>
                 {/* D-Calling-workspace-deskto-1: page actions stay in view; the
@@ -2375,11 +2440,15 @@ export default function CustomerFollowUps() {
         <div role="tabpanel" id="follow-ups-panel-work" aria-labelledby="follow-ups-tab-work" hidden={view !== 'work'} className={view === 'work' ? 'customer360-page' : undefined}>
             {/* D-Calling-workspace-deskto-9: the business date is provenance
         (OQ-18) — which day these figures are for — so it reads in ice. */}
-            {view === 'work' && <Section title="Today's work" caption={`Business date ${calendarLabel(workData?.business_date || businessDay())} · India time`} subTone="provenance"
-      right={<Button label="Refresh" variant="secondary" size="sm" onClick={() => workQ.refetch()} disabled={workQ.isFetching} />}>
+            {view === 'work' && <Section title="Today's work" caption={workCaption} subTone="provenance"
+      right={<Button label="Refresh" variant="secondary" size="sm" onClick={() => {
+        workQ.refetch();
+        queryClient.invalidateQueries({ queryKey: ['crm', 'work-queue', 'occasion-reminders'] });
+      }} disabled={workQ.isFetching} />}>
                 <div style={STACK}>
                     <TabStrip label="Work queue" size="sm" value={workView} onChange={(value) => {setWorkView(value);setWorkPage(1);}}
           tabs={[['today', 'Due today'], ['overdue', 'Overdue']].map(([value, text]) => ({ value, label: `${text}${workCount(value)}`, id: `follow-ups-work-tab-${value}`, panelId: WORK_PANEL_ID }))} />
+                    {employeeCallQueue && user.role === 'user' && workView === 'today' && <OccasionReminders user={user} tap={reminderTap} />}
                     <div role="tabpanel" id={WORK_PANEL_ID} aria-labelledby={`follow-ups-work-tab-${workView}`} style={STACK}>
                         <ResponsiveGrid mobile={3} tablet={3} desktop={3}>
                             <Stat label="Follow-ups" value={summaryCount('tasks')} missing={summaryLoading ? 'Loading' : undefined} />
@@ -2392,14 +2461,16 @@ export default function CustomerFollowUps() {
               <Stat label="Occasions" value="Unavailable" caption="Due on the day only" />}
                         </ResponsiveGrid>
                         <p className="customer360-note">
-                            Follow-ups, promised Kitty callbacks and today&apos;s unwished birthdays and anniversaries within your access. This list is read-only: open an item to work it on its own page.
+                            Follow-ups, promised Kitty callbacks and today&apos;s celebration calls within your access. Birthdays, anniversaries and invited events on the same day share one call per customer.
                             {' '}Kitty callbacks come from this month&apos;s scheme calling register. A callback promised last month for a day of this month is listed until this month&apos;s account has a call of its own.
                         </p>
                         {workSkipped > 0 && <p role="status" className="customer360-note">
                             {customerCount(workSkipped)} {workSkipped === 1 ? 'item is' : 'items are'} not listed because the customer asked not to be contacted. Their follow-ups stay in the Active queue of Follow-up tasks, labelled Do not contact.
                         </p>}
                         {workQ.backgroundError && <p role="status" className="customer360-note">Refresh failed. Previously loaded work remains visible.</p>}
+                        {showPurchasePriority && <p className="customer360-note">Highest priority first. Priority uses the last 12 months of purchases in each showroom. Open a card to see the figures.</p>}
                         <FollowTable caption="Today's work queue" columns={workColumns} rows={workData?.rows || []} getRowId={(row) => `${row.source}:${row.source_id}`}
+            getPriority={showPurchasePriority ? workPurchasePriority : undefined} getActions={workActions}
             loading={workQ.loading && !workQ.error} error={workQ.error ? 'Work queue could not load.' : null} onRetry={() => workQ.refetch()}
             refreshing={workQ.isFetching && Boolean(workData)}
             emptyTitle={workView === 'today' ? 'Nothing due today' : 'Nothing overdue'}
@@ -2422,6 +2493,13 @@ export default function CustomerFollowUps() {
       }} />}
         </div>}
         {backfilling && canBackfill && <ThankYouBackfill showroomOptions={showroomOptions} onClose={() => setBackfilling(false)} onGenerated={refreshed} />}
+        {wishRow && <OccasionWish customer={wishRow.customer_name || wishRow.customer_code} employeeId={user.id}
+            occasion={{ branchId: wishRow.branch_id, custId: wishRow.customer_code, celebrationDate: wishRow.reassigned_occasion_date || wishRow.due_date }}
+            onClose={() => setWishRow(null)} onSaved={() => {
+              void queryClient.invalidateQueries({ queryKey: ['crm', 'work-queue'] });
+              void queryClient.invalidateQueries({ queryKey: ['crm', 'celebrations'] });
+              void queryClient.invalidateQueries({ queryKey: ['crm', 'follow-ups'] });
+            }} />}
         {creating && <CreateFollowUp initialCustomerId={filters.customerId} billReferences={options.bill_references === true}
     onCancel={() => setCreating(false)} onSaved={async () => {setCreating(false);await refreshed();}} />}
     </Surface>;

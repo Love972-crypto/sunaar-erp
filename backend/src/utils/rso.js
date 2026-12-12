@@ -64,3 +64,21 @@ export const empCodeNumber = (code) => {
  *  Every RSO-scoped workspace (customer follow-ups, scheme calling,
  *  celebrations) uses this, so one employee sees the same customers in each. */
 export const rsoEmpNumber = (user) => empCodeNumber(user?.emp_code);
+
+/** A numeric sales code identifies a customer owner only when exactly one
+ * active RSO with that code works in the customer's showroom. Explicit task
+ * assignments use the employee primary key separately. This subquery depends
+ * only on the current employee, so PostgreSQL can compute the branches once. */
+export function ownsRsoCodeInShowroomSql(user, branchColumn) {
+    if (!/^[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*$/.test(branchColumn)) throw new Error('Expected a qualified showroom column');
+    const id = Number(user?.sub ?? user?.id);
+    const code = rsoEmpNumber(user);
+    if (user?.role !== 'user' || user.account_type !== 'employee' || !Number.isSafeInteger(id) || id < 1 || code === null) return 'FALSE';
+    return `${branchColumn} IN (
+        SELECT member.branch_id FROM hr.employees e
+        CROSS JOIN LATERAL (SELECT DISTINCT unnest(array_append(e.branch_ids,e.branch_id)) AS branch_id) member
+        WHERE e.is_active IS TRUE AND e.role='user'
+          AND ltrim(substring(e.emp_code FROM '[0-9]+'),'0')='${code}'
+        GROUP BY member.branch_id HAVING count(*)=1 AND min(e.id)=${id}
+    )`;
+}

@@ -93,8 +93,11 @@ test('no walking, walking band and asked-for customers on a real floor', {
     const reasonSql = await fs.readFile(new URL('2026_09_30_floor_not_purchased_reason.sql', MIGRATIONS), 'utf8');
     await db.query(reasonSql);
     await db.query(reasonSql);
+    const outboxSql = await fs.readFile(new URL('2026_12_04_floor_np_lead_outbox.sql', MIGRATIONS), 'utf8');
+    await db.query(outboxSql);
+    await db.query(outboxSql);
 
-    const reset = () => db.query(`TRUNCATE crm.floor_visits, crm.floor_roster, crm.floor_rotation, crm.floor_gate_notes`);
+    const reset = () => db.query(`TRUNCATE crm.floor_np_lead_outbox, crm.floor_visits, crm.floor_roster, crm.floor_rotation, crm.floor_gate_notes`);
     /* The next business day: today's roster becomes yesterday's. */
     const nextDay = () => db.query(`UPDATE crm.floor_roster SET roster_date = roster_date - 1`);
 
@@ -294,9 +297,21 @@ test('no walking, walking band and asked-for customers on a real floor', {
         await assert.rejects(closeAsRso(aartiUser, open.id, { ...fields, not_purchased_reason: 'too_far' }), (error) => error.status === 422);
         await assert.rejects(closeAsRso(aartiUser, open.id, { ...fields, not_purchased_reason: 'other', not_purchased_note: ' ' }),
             (error) => error.status === 422 && error.code === 'not_purchased_note');
-        await closeAsRso(aartiUser, open.id, { ...fields, not_purchased_reason: 'other', not_purchased_note: 'Wants a gold coin' });
+        const completed = { ...fields, not_purchased_reason: 'other', not_purchased_note: 'Wants a gold coin' };
+        await db.query(`ALTER TABLE crm.floor_np_lead_outbox ADD CONSTRAINT test_refuse_enqueue CHECK (FALSE)`);
+        try {
+            await assert.rejects(closeAsRso(aartiUser, open.id, completed), (error) => error.code === '23514');
+            const visit = await db.query(`SELECT status, purchased FROM crm.floor_visits WHERE id = $1`, [open.id]);
+            assert.deepEqual(visit.rows, [{ status: 'attending', purchased: null }]);
+        } finally {
+            await db.query(`ALTER TABLE crm.floor_np_lead_outbox DROP CONSTRAINT test_refuse_enqueue`);
+        }
+        await closeAsRso(aartiUser, open.id, completed);
+        await assert.rejects(closeAsRso(aartiUser, open.id, completed), (error) => error.code === 'not_open');
         const saved = await db.query(`SELECT status, purchased, not_purchased_reason, not_purchased_note, close_reason FROM crm.floor_visits WHERE id = $1`, [open.id]);
         assert.deepEqual(saved.rows[0], { status: 'closed', purchased: false, not_purchased_reason: 'other', not_purchased_note: 'Wants a gold coin', close_reason: null });
+        const queued = await db.query(`SELECT visit_id::text, attempts, delivered_at FROM crm.floor_np_lead_outbox`);
+        assert.deepEqual(queued.rows, [{ visit_id: String(open.id), attempts: 0, delivered_at: null }]);
         const bad = (sql) => assert.rejects(db.query(sql), (error) => error.code === '23514');
         await bad(`UPDATE crm.floor_visits SET not_purchased_reason = 'cheap' WHERE id = ${open.id}`);
         await bad(`UPDATE crm.floor_visits SET not_purchased_note = NULL WHERE id = ${open.id}`);
@@ -320,6 +335,8 @@ test('no walking, walking band and asked-for customers on a real floor', {
         await db.query(`INSERT INTO crm.floor_visits (branch_id, visit_date, token_no, status, visit_kind, assigned_employee_id,
                             counts_as_walking, purchased, customer_name, closed_at, created_by, empty_form)
                         VALUES (7, (NOW() AT TIME ZONE 'Asia/Kolkata')::date, 90, 'closed', 'personal', 4, FALSE, FALSE, 'Old', NOW(), 9, FALSE)`);
+        const queued = await db.query(`SELECT visit_id::text FROM crm.floor_np_lead_outbox`);
+        assert.deepEqual(queued.rows, [{ visit_id: String(aartiOpen.id) }]);
         const report = await getFloorReport(manager, { view: 'mis', branch_id: 7 });
         const row = (name) => report.analysis.rsos.find((item) => item.name === name);
         assert.equal(row('Aarti').turnsActual, 1);

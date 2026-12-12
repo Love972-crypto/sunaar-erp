@@ -5,5 +5,5 @@ dist/
 .DS_Store
 
 # Capacitor
-android/
+.capacitor-dist/
 ios/

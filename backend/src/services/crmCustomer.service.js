@@ -29,7 +29,7 @@
  * overrides (U202): link_state 'manual' counts as linked. */
 import { pool } from '../config/db.js';
 import { exportPagination, operationalPagination, PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
-import { rsoEmpNumber } from '../utils/rso.js';
+import { ownsRsoCodeInShowroomSql, rsoEmpNumber } from '../utils/rso.js';
 import {
     calendarMonthsBefore, classifyInactivity, customerPurchaseSummaries, effectiveHistoryStart, INACTIVITY_BASIS,
     INACTIVITY_BUCKETS, inactivityBucketSql, isCustomerKey, purchaseHistoryCtesForRoster, PURCHASE_HISTORY_BASIS,
@@ -160,11 +160,12 @@ export const buildCustomerScope = (accessScope, user, { alias = 'c', start = 1, 
     if (rso !== null) {
         params.push(rso);
         const idx = start + params.length - 1;
-        arms.push(`${c}.rso_emp_code = $${idx}::int`, `EXISTS (SELECT 1
+        arms.push(`(${ownsRsoCodeInShowroomSql(user,`${c}.branch_id`)} AND (${c}.rso_emp_code = $${idx}::int OR EXISTS (SELECT 1
                                  FROM crm.scheme_call_tasks st
                                 WHERE st.branch_id = ${c}.branch_id
                                   AND st.customer_id = ${c}.customer_id
-                                  AND st.rso_emp_code = $${idx}::int)`);
+                                  AND st.rso_emp_code = $${idx}::int AND st.source_active
+                                  AND st.cycle_month=date_trunc('month', now() AT TIME ZONE 'Asia/Kolkata')::date)))`);
     }
     if (employeeId !== null) {
         params.push(employeeId);

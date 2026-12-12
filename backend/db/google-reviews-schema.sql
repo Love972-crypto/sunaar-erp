@@ -121,6 +121,58 @@ BEGIN
     RETURN NULL;
 END $fn$;
 
+/* ─── RSO name → emp code (auto-match) ────────────────────────────────────
+   n8n's AI usually gives only a first name ("Anu", "Ravi ji") and no emp
+   code, and only reviews with rso_emp_code count for the RSO (scoring and
+   the RSO's own view). match_rso maps that name to ONE active RSO
+   (role 'user') of the review's own showroom, and never guesses:
+     1. the whole name matches an RSO's full name, or
+     2. a one-word name matches an RSO's first name,
+   each only when exactly one RSO matches. No match or more than one → NULL,
+   and the review stays in the "Unassigned" list for a manager to map.
+   Comparison ignores case, punctuation and honorifics (Mr, Sir, Ji, Bhai…). */
+CREATE OR REPLACE FUNCTION google_reviews.norm_person_name(p TEXT)
+RETURNS TEXT LANGUAGE sql IMMUTABLE AS $fn$
+    SELECT NULLIF(array_to_string(ARRAY(
+        SELECT t
+          FROM unnest(regexp_split_to_array(
+                   btrim(regexp_replace(lower(COALESCE(p, '')), '[^a-z]+', ' ', 'g')), ' '))
+               WITH ORDINALITY AS u(t, n)
+         WHERE t <> ''
+           AND t NOT IN ('mr', 'mrs', 'ms', 'miss', 'sir', 'madam', 'mam', 'maam', 'maim',
+                         'ji', 'bhai', 'didi', 'shri', 'sh', 'smt')
+         ORDER BY n), ' '), '')
+$fn$;
+
+CREATE OR REPLACE FUNCTION google_reviews.match_rso(p_branch_id INTEGER, p_name TEXT)
+RETURNS INTEGER LANGUAGE plpgsql STABLE AS $fn$
+DECLARE
+    v_name  TEXT := google_reviews.norm_person_name(p_name);
+    v_codes INTEGER[];
+BEGIN
+    IF v_name IS NULL OR p_branch_id IS NULL THEN RETURN NULL; END IF;
+
+    -- 1) Whole name.
+    SELECT array_agg(DISTINCT e.emp_code::INTEGER) INTO v_codes
+      FROM hr.employees e
+     WHERE e.branch_id = p_branch_id AND e.is_active AND e.role = 'user'
+       AND e.emp_code ~ '^[0-9]+$'
+       AND google_reviews.norm_person_name(e.full_name) = v_name;
+    IF cardinality(v_codes) = 1 THEN RETURN v_codes[1]; END IF;
+    IF cardinality(v_codes) > 1 THEN RETURN NULL; END IF;   -- two RSOs with this name: a person decides
+
+    -- 2) A one-word name against first names.
+    IF position(' ' IN v_name) = 0 THEN
+        SELECT array_agg(DISTINCT e.emp_code::INTEGER) INTO v_codes
+          FROM hr.employees e
+         WHERE e.branch_id = p_branch_id AND e.is_active AND e.role = 'user'
+           AND e.emp_code ~ '^[0-9]+$'
+           AND split_part(google_reviews.norm_person_name(e.full_name), ' ', 1) = v_name;
+        IF cardinality(v_codes) = 1 THEN RETURN v_codes[1]; END IF;
+    END IF;
+    RETURN NULL;
+END $fn$;
+
 -- The one call n8n makes. Pass the review fields as text (plus an optional
 -- source tag). Returns: { ok, action|error, ... }.
 CREATE OR REPLACE FUNCTION google_reviews.ingest_review(
@@ -142,6 +194,7 @@ DECLARE
     v_rating    SMALLINT;
     v_emp       INTEGER;
     v_rso_name  TEXT;
+    v_match     TEXT;
     v_id        BIGINT;
     v_inserted  BOOLEAN;
 BEGIN
@@ -181,10 +234,19 @@ BEGIN
     -- RSO is optional for Google reviews. If an emp code is supplied, prefer
     -- the org master name (hr.employees), else fall back to what was passed.
     v_emp := NULLIF(regexp_replace(COALESCE(p_rso_emp_code, ''), '\D', '', 'g'), '')::INTEGER;
-    v_rso_name := COALESCE(
-        (SELECT full_name FROM hr.employees WHERE emp_code = v_emp::TEXT),
-        NULLIF(btrim(COALESCE(p_rso_name, '')), '')
-    );
+    IF v_emp IS NOT NULL THEN
+        v_match := 'emp_code';
+        v_rso_name := COALESCE(
+            (SELECT full_name FROM hr.employees WHERE emp_code = v_emp::TEXT),
+            NULLIF(btrim(COALESCE(p_rso_name, '')), '')
+        );
+    ELSE
+        -- No code: map the AI's name to the one RSO of this showroom it names.
+        -- rso_name keeps the AI's own words; the assigned name is read live.
+        v_emp := google_reviews.match_rso(v_branch_id, p_rso_name);
+        IF v_emp IS NOT NULL THEN v_match := 'name'; END IF;
+        v_rso_name := NULLIF(btrim(COALESCE(p_rso_name, '')), '');
+    END IF;
 
     INSERT INTO google_reviews.reviews
         (branch_id, review_ts, customer_name, comment, reply,
@@ -224,6 +286,7 @@ BEGIN
     RETURN jsonb_build_object(
         'ok', true,
         'action', CASE WHEN v_inserted THEN 'inserted' ELSE 'updated' END,
-        'id', v_id, 'branch_id', v_branch_id, 'rating', v_rating, 'rso_name', v_rso_name
+        'id', v_id, 'branch_id', v_branch_id, 'rating', v_rating, 'rso_name', v_rso_name,
+        'rso_emp_code', v_emp, 'rso_match', v_match
     );
 END $fn$;

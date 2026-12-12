@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Sunaar ERP Pilot</string>
+    <string name="title_activity_main">Sunaar ERP Pilot</string>
+    <string name="package_name">com.anvatrix.sunaar.pilot</string>
+    <string name="custom_url_scheme">com.anvatrix.sunaar.pilot</string>
+</resources>

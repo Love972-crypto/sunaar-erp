@@ -94,7 +94,7 @@ test('customerScope per role: admins TRUE, managers their positive showrooms, an
     const rso = customerScope(RSO_09, { start: 2 });
     assert.equal(rso.access_scope, 'own_and_assigned_customers');
     assert.deepEqual(rso.params, [[7], 9, 31], "emp_code '09' is RSO 9; the employee account id is the assignee");
-    assert.match(rso.sql, /^c\.branch_id = ANY\(\$2::int\[\]\)\s+AND \(c\.rso_emp_code = \$3::int/);
+    assert.match(rso.sql, /^c\.branch_id = ANY\(\$2::int\[\]\)[\s\S]*?\bc\.rso_emp_code = \$3::int/);
     assert.match(rso.sql, /st\.customer_id = c\.customer_id\s+AND st\.rso_emp_code = \$3::int/, 'scheme tasks match on c.customer_id, never cust_id');
     assert.match(rso.sql, /ct\.customer_id = c\.id\s+AND ct\.assigned_employee_id = \$4::int/);
     assert.deepEqual(customerScope({ role: 'user', emp_code: 'ABC', branch_ids: [7] }),
@@ -217,7 +217,7 @@ test("directory for an RSO: own-and-assigned scope, masked contacts, exact-only 
     assert.equal(result.rows[0].email, 'a***@example.invalid');
     assert.equal(JSON.stringify(result).includes('9876543214'), false);
     const page = calls.find(({ sql }) => isPageStatement(sql));
-    assert.match(page.sql, /c\.branch_id = ANY\(\$1::int\[\]\)\s+AND \(c\.rso_emp_code = \$2::int/);
+    assert.match(page.sql, /c\.branch_id = ANY\(\$1::int\[\]\)[\s\S]*?\bc\.rso_emp_code = \$2::int/);
     assert.deepEqual(page.params.slice(0, 3), [[7], 9, 31]);
     assert.doesNotMatch(page.sql, /c\.mobile ILIKE|c\.email ILIKE/, 'no substring search on contacts for a masked viewer');
     assert.match(page.sql, /c\.customer_name ILIKE \$\d+::text OR c\.customer_id ILIKE \$\d+::text/);
@@ -1673,7 +1673,7 @@ test('profile shared-mobile count: its own part in the viewer scope; a failure o
     assert.match(manager.shared[0].sql, /AND o\.id <> me\.id\s+AND o\.branch_id = ANY\(\$2::int\[\]\)\)/);
     const rso = await sharedCall(RSO_09);
     assert.deepEqual(rso.shared[0].params, [501, [7], 9, 31]);
-    assert.match(rso.shared[0].sql, /AND o\.branch_id = ANY\(\$2::int\[\]\)\s+AND \(o\.rso_emp_code = \$3::int/);
+    assert.match(rso.shared[0].sql, /AND o\.branch_id = ANY\(\$2::int\[\]\)[\s\S]*?\bo\.rso_emp_code = \$3::int/);
     assert.match(rso.shared[0].sql, /st\.branch_id = o\.branch_id\s+AND st\.customer_id = o\.customer_id\s+AND st\.rso_emp_code = \$3::int/);
     assert.match(rso.shared[0].sql, /ct\.customer_id = o\.id\s+AND ct\.assigned_employee_id = \$4::int/);
     assert.equal(rso.profile.summary.shared_mobile_records, 2);
@@ -1889,7 +1889,7 @@ const ACCESS_SEED_SQL = `
     INSERT INTO crm.customer_tasks (customer_id, reason, assigned_employee_id, task_state, due_at)
         SELECT id, 'Synthetic unassigned follow-up', NULL, 'open', NOW() + INTERVAL '2 days' FROM crm.customers WHERE unique_customer_id = '7/0012';
     INSERT INTO crm.scheme_call_tasks (cycle_month, scheme_account_key, branch_id, customer_id, customer_name, scheme_group_id, scheme_account_no, rso_name, rso_emp_code)
-        VALUES ('2026-09-01', '7/0013/G1/00013/2025-04-01', 7, '0013', 'Bina Access', 'G1', '00013', 'Synthetic RSO-09', 9);`;
+        VALUES (date_trunc('month',now() AT TIME ZONE 'Asia/Kolkata')::date, '7/0013/G1/00013/2025-04-01', 7, '0013', 'Bina Access', 'G1', '00013', 'Synthetic RSO-09', 9);`;
 
 test('disposable PostgreSQL (W8-04): per-role directory totals, masked contacts, 404 before related reads and scoped follow-up links', {
     skip: accessDb.skip,
@@ -1904,7 +1904,7 @@ test('disposable PostgreSQL (W8-04): per-role directory totals, masked contacts,
             CREATE TABLE core.branches (id INTEGER PRIMARY KEY, code VARCHAR(20) UNIQUE NOT NULL, name VARCHAR(120) NOT NULL,
                 city TEXT, state VARCHAR(80), is_active BOOLEAN NOT NULL DEFAULT TRUE, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), sells BOOLEAN NOT NULL DEFAULT TRUE);
             CREATE TABLE hr.employees (id INTEGER PRIMARY KEY, emp_code VARCHAR(40) UNIQUE NOT NULL, full_name VARCHAR(120) NOT NULL,
-                is_active BOOLEAN NOT NULL DEFAULT TRUE);
+                is_active BOOLEAN NOT NULL DEFAULT TRUE, role TEXT NOT NULL DEFAULT 'user', branch_id INTEGER DEFAULT 7, branch_ids INTEGER[] DEFAULT ARRAY[7]);
             CREATE TABLE inventory.stock_snapshots (_branch_id INTEGER, snapshot_date DATE);
             CREATE TABLE collections.daily_performance (_branch_id INTEGER, collection_date DATE);`);
         for (const file of ['../db/sales-schema.sql', '../db/payments-schema.sql', '../db/payments-views.sql',
@@ -1952,6 +1952,21 @@ test('disposable PostgreSQL (W8-04): per-role directory totals, masked contacts,
                 assert.equal(row.bill_count, 1, JSON.stringify(user));
                 assert.equal(row.net_value, '10000.00', JSON.stringify(user));
             }
+        });
+
+        await t.test('inactive and previous-month scheme assignments cannot grant customer profile access', async () => {
+            const currentMonth="date_trunc('month',now() AT TIME ZONE 'Asia/Kolkata')::date";
+            const match="WHERE scheme_account_key='7/0013/G1/00013/2025-04-01'";
+            const profile=()=>customerProfile({user:rso9,uniqueCustomerId:'7/0013'});
+            try {
+                await db.query(`UPDATE crm.scheme_call_tasks SET source_active=false ${match}`);
+                assert.equal(await profile(),null);
+                await db.query(`UPDATE crm.scheme_call_tasks SET source_active=true,cycle_month=(${currentMonth} - interval '1 month')::date ${match}`);
+                assert.equal(await profile(),null);
+            } finally {
+                await db.query(`UPDATE crm.scheme_call_tasks SET source_active=true,cycle_month=${currentMonth} ${match}`);
+            }
+            assert.ok(await profile());
         });
 
         await t.test('masked mobiles expose at most 4 digits for an RSO; managers and admins see full values', async () => {

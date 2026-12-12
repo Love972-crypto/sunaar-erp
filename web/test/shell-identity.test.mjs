@@ -6,7 +6,7 @@
  *   node --test web/test/shell-identity.test.mjs */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { shellIdentity } from '../src/utils/shellIdentity.js';
+import { employeeShowroom, shellIdentity } from '../src/utils/shellIdentity.js';
 
 test('name and role label, joined the way the access-denied page joins them', () => {
     assert.deepEqual(shellIdentity({ full_name: 'Synthetic Admin', role_display: 'Super Admin', role: 'super_admin' }),
@@ -29,4 +29,12 @@ test('nothing to show is null, never an empty chip or a placeholder', () => {
     assert.equal(shellIdentity(undefined), null);
     assert.equal(shellIdentity({ full_name: '', role_display: '' }), null);
     assert.equal(shellIdentity({ full_name: 42, role_display: { x: 1 } }), null);
+});
+
+test('primary showroom uses the signed-in employee assignment and keeps other account types separate', () => {
+    const employee = { account_type: 'employee', branch_name: ' Test showroom ', branch_code: 'TST', branch_ids: [7, 8] };
+    assert.equal(employeeShowroom(employee), 'Test showroom');
+    assert.equal(employeeShowroom({ ...employee, branch_name: null }), 'TST');
+    assert.equal(employeeShowroom({ ...employee, branch_name: '', branch_code: '' }), '');
+    assert.equal(employeeShowroom({ ...employee, account_type: 'vendor' }), '');
 });

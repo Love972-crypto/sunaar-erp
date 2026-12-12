@@ -12,15 +12,23 @@ const buildQS = (params = {}) => {
 export const celebrationsApi = {
     /* Combined birthday + anniversary in the window (matched by month-day,
        grouped per celebration day). */
-    list: ({ from, to, branchId, rso, callStatus, photoSubmitted, q, page, perPage } = {}) =>
+    list: ({ from, to, branchId, customerId, rso, callStatus, photoSubmitted, q, page, perPage } = {}, { signal } = {}) =>
         api.get(`/crm/celebrations${buildQS({
-            from, to, branchId, rso, callStatus, photoSubmitted, q, page, perPage,
+            from, to, branchId, customerId, rso, callStatus, photoSubmitted, q, page, perPage,
         })}`,
-                { timeout: 60_000 }).then((r) => r.data),
+                { timeout: 60_000, signal }).then((r) => r.data),
 
     /* Complete auth-scoped showroom + RSO choices for the register filters. */
     filterOptions: () =>
         api.get('/crm/celebrations/filter-options', { timeout: 60_000 }).then((r) => r.data),
+
+    events: (params, { signal } = {}) =>
+        api.get(`/crm/celebrations/events${buildQS(params)}`, { signal }).then((r) => r.data),
+    eventGuests: (params, { signal } = {}) =>
+        api.get(`/crm/celebrations/event-guests${buildQS(params)}`, { signal }).then((r) => r.data),
+    invitedGuests: (eventId, page, { signal } = {}) =>
+        api.get(`/crm/celebrations/events/${encodeURIComponent(eventId)}/guests${buildQS({ page })}`, { signal }).then((r) => r.data),
+    createEvent: (body) => api.post('/crm/celebrations/events', body).then((r) => r.data),
 
     /* Wrong / corrected DOB-DOA analysis (showroom + RSO breakdown + rows). */
     issues: ({ page, perPage } = {}) =>

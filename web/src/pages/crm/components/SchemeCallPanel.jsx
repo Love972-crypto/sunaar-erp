@@ -25,6 +25,7 @@ import toast from 'react-hot-toast';
 import { Link } from 'react-router-dom';
 
 import { Button } from '../../../anvatrix/Button.jsx';
+import { VerifiedDial } from './VerifiedDial.jsx';
 import { SkeletonRows, keepDates } from '../../../anvatrix/Data.jsx';
 import { DateField, TextField } from '../../../anvatrix/Fields.jsx';
 import { schemeCallingApi } from '../../../api/schemeCalling.js';
@@ -331,7 +332,12 @@ export default function SchemeCallPanel({ row, user, listEditable, onSaved, onDr
             <div className="scheme-call-profile__main">
                 <div className="scheme-call-profile__call">
                     {call.href ? (
-                        <a className="ax-btn ax-btn-secondary" href={call.href}>{call.label}</a>
+                        <VerifiedDial variant="secondary" className="ax-btn ax-btn-secondary" fallbackHref={call.href}
+                            onUnavailable={() => { void sheetQ.refetch(); }} loadNumber={async signal => {
+                                const current = await schemeCallingApi.callSheet(taskId, { signal });
+                                if (!current.task || current.callable === false) return null;
+                                return callControl(current.task, { contactMasked: Boolean(current.contact_masked || current.task.contact_masked) }).href?.slice(4);
+                            }}>{call.label}</VerifiedDial>
                     ) : (
                         <>
                             <Button label={call.label} variant="secondary" disabled aria-describedby={callNoteId} />

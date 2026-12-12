@@ -36,12 +36,13 @@
 import { createHash } from 'node:crypto';
 import { pool } from '../config/db.js';
 import { operationalPagination, PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
-import { rsoEmpNumber } from '../utils/rso.js';
+import { ownsRsoCodeInShowroomSql, rsoEmpNumber } from '../utils/rso.js';
 import { rosterFor } from './branchRoster.service.js';
 /* celebrations.service.js and crmThankYou.service.js import from this file
    too. Their bindings are only used inside functions, never while the
    modules load, so the import cycle is safe. */
-import { scopeFor as celebrationScopeFor } from './celebrations.service.js';
+import { scopeFor as celebrationScopeFor, withManagerEvents } from './celebrations.service.js';
+import { occasionOwnerJoin } from './celebrationEvents.service.js';
 import {
     canClearContactRestriction, canSetContactRestriction, changeContactRestrictionTx, contactMasked, contactMaskedFor,
     contactNotConfiguredError, contactRestrictedError, contactRestrictedSql, contactRestrictionJsonSql, contactRestrictionOf,
@@ -51,6 +52,7 @@ import { CUSTOMER_PROFILE_ROLES, customerProfileAccess } from './crmCustomer.ser
 import { callingContext } from './crmInsights.service.js';
 import { needsReviewSql, REVIEW_EVENTS } from './crmThankYou.service.js';
 import { callResultSql, customerOutcomeSql, schemeCallbackQueueArm } from './schemeCalling.service.js';
+import { rankedCallPage, rankedReminderPage } from './customerCallPriority.service.js';
 
 export const BUSINESS_TIME_ZONE = 'Asia/Kolkata';
 /* A start or a logged call claims a task for this long (CRM-18). */
@@ -292,7 +294,8 @@ const scope = (user, start = 1, taskAlias = 't') => {
         if (rso === null) {
             return { sql: `c.branch_id=ANY($${start + 1}::int[]) AND (${taskAlias}.assigned_employee_id=$${start} OR FALSE)`, params: [self, branchIdsOf(user)] };
         }
-        return { sql: `c.branch_id=ANY($${start + 2}::int[]) AND (${taskAlias}.assigned_employee_id=$${start} OR (${taskAlias}.assigned_employee_id IS NULL AND c.rso_emp_code=$${start + 1}::int))`, params: [self, rso, branchIdsOf(user)] };
+        return { sql: `c.branch_id=ANY($${start + 2}::int[]) AND (${taskAlias}.assigned_employee_id=$${start} OR
+            (${taskAlias}.assigned_employee_id IS NULL AND c.rso_emp_code=$${start + 1}::int AND ${ownsRsoCodeInShowroomSql(user,'c.branch_id')}))`, params: [self, rso, branchIdsOf(user)] };
     }
     return { sql: `c.branch_id=ANY($${start}::int[])`, params: [branchIdsOf(user)] };
 };
@@ -321,9 +324,10 @@ const snapshot = (task) => ({ id: task.id, customer_id: task.customer_id, task_s
     assigned_employee_id: task.assigned_employee_id, due_at: task.due_at, version: task.version,
     claimed_by_type: task.claimed_by_type ?? null, claimed_by_id: task.claimed_by_id ?? null,
     claimed_by_name: task.claimed_by_name ?? null, claimed_at: task.claimed_at ?? null });
-const taskInScope = async (db, user, id, lock = false, contactColumns = true) => {
+const taskInScope = async (db, user, id, lock = false, contactColumns = true, lockCustomer = false) => {
     const filter = scope(user, 2);
-    const { rows } = await db.query(`SELECT ${taskFieldsSql(contactColumns)} ${taskJoins} WHERE t.id=$1 AND ${filter.sql}${lock ? ' FOR UPDATE OF t' : ''}`, [integer(id, 'Task'), ...filter.params]);
+    const locking = lockCustomer ? ' FOR UPDATE OF t,c' : lock ? ' FOR UPDATE OF t' : '';
+    const { rows } = await db.query(`SELECT ${taskFieldsSql(contactColumns)} ${taskJoins} WHERE t.id=$1 AND ${filter.sql}${locking}`, [integer(id, 'Task'), ...filter.params]);
     if (!rows[0]) fail('Follow-up not found or outside your access.', 404);
     return rows[0];
 };
@@ -340,7 +344,7 @@ const customerInScope = async (db, user, key, { newWork = false } = {}) => {
     if (user.role === 'user') {
         const rso = rsoEmpNumber(user);
         if (rso === null) clause = 'FALSE';
-        else { clause = 'c.rso_emp_code=$2::int AND c.branch_id=ANY($3::int[])'; params.push(rso, branchIdsOf(user)); }
+        else { clause = `c.rso_emp_code=$2::int AND c.branch_id=ANY($3::int[]) AND ${ownsRsoCodeInShowroomSql(user,'c.branch_id')}`; params.push(rso, branchIdsOf(user)); }
     } else if (!['super_admin', 'admin'].includes(user.role)) { clause = 'c.branch_id=ANY($2::int[])'; params.push(branchIdsOf(user)); }
     if (newWork && clause !== 'FALSE') {
         params.push(await activeBranchIds(user));
@@ -1133,7 +1137,7 @@ const customerLookupWith = async ({ user, q = '' } = {}, contactColumns = true) 
     if (user.role === 'user') {
         const rso = rsoEmpNumber(user);
         if (rso === null) where.push('FALSE');
-        else { params.push(rso, branchIdsOf(user)); where.push('c.rso_emp_code=$2::int AND c.branch_id=ANY($3::int[])'); }
+        else { params.push(rso, branchIdsOf(user)); where.push(`c.rso_emp_code=$2::int AND c.branch_id=ANY($3::int[]) AND ${ownsRsoCodeInShowroomSql(user,'c.branch_id')}`); }
     } else if (!['super_admin', 'admin'].includes(user.role)) {
         params.push(branchIdsOf(user)); where.push('c.branch_id=ANY($2::int[])');
     }
@@ -1454,7 +1458,7 @@ export const createTask = async ({ user, ...payload } = {}) => {
     });
 };
 
-export const updateTask = async ({ user, taskId, ...payload } = {}) => {
+export const updateTask = async ({ user, taskId, ...payload } = {}, { missedRsoAssignment = false } = {}) => {
     const meta = requestMeta(user, 'update', { taskId, ...payload });
     return withContactColumns((contactColumns) => transaction(async (db) => {
         const task = await taskInScope(db, user, taskId, true, contactColumns);
@@ -1463,6 +1467,23 @@ export const updateTask = async ({ user, taskId, ...payload } = {}) => {
         if (Number(payload.version) !== task.version) fail('This follow-up changed. Refresh it before saving again.', 409, { errorCode: 'stale_version' });
         const action = payload.action;
         const reason = text(payload.reason, 2000, true);
+        if (missedRsoAssignment) {
+            // This manager shortcut may move only overdue, contactable work to an RSO
+            // in the same operating showroom. Check after locking and version/replay.
+            if (action !== 'assign' || istDay(task.due_at) >= istDay() || FINAL.has(task.task_state)) {
+                fail('This call is no longer overdue. Refresh the manager view.', 409);
+            }
+            const target = integer(payload.assigneeId, 'Assignee');
+            const { rowCount } = await db.query(`SELECT e.id FROM hr.employees e
+                JOIN core.v_active_branches b ON b.id=$2 AND b.is_active
+                JOIN crm.customers c ON c.id=$3 AND c.branch_id=b.id
+                WHERE e.id=$1 AND e.is_active AND e.role='user'
+                  AND (e.branch_id=b.id OR b.id=ANY(e.branch_ids))
+                  AND b.active_since <= ($4::timestamptz AT TIME ZONE 'Asia/Kolkata')::date
+                  AND NOT ${contactRestrictedSql('c')} FOR SHARE OF e,c`,
+            [target, task.branch_id, task.customer_id, task.due_at]);
+            if (!rowCount || target === Number(task.assigned_employee_id)) fail('Choose a different active RSO for this showroom.', 409);
+        }
         /* Do not contact is the customer's state, not the task's: it is
            recorded on any follow-up of the customer, open or closed, without
            moving the task, its version or its claim (OQ-06). */
@@ -1603,7 +1624,9 @@ export const recordCall = async ({ user, taskId, ...payload } = {}) => {
     const meta = requestMeta(user, 'call', { taskId, ...payload });
     const dispositionConfig = await dispositionConfigFor(payload.disposition);
     return withContactColumns((contactColumns) => transaction(async (db) => {
-        const task = await taskInScope(db, user, taskId, true, contactColumns);
+        // Lock the customer as well as the task before deciding contactability.
+        // Another staff member can opt out on a different task for the same customer.
+        const task = await taskInScope(db, user, taskId, true, contactColumns, true);
         const duplicate = await replay(db, meta);
         if (duplicate) return duplicate;
         if (Number(payload.version) !== task.version) fail('This follow-up changed. Refresh it before saving again.', 409, { errorCode: 'stale_version' });
@@ -1640,14 +1663,6 @@ export const recordCall = async ({ user, taskId, ...payload } = {}) => {
         if (recordsOptOut && !contactColumns) throw contactNotConfiguredError();
         const tookOver = claimTakeover(user, meta, task, payload.takeOver);
         const before = snapshot(task);
-        /* Lock order: the call and activity inserts below take FOR KEY SHARE
-           on the customer row through their foreign keys. Taking FOR UPDATE
-           first means two agents saving 'do not contact' on two follow-ups of
-           the same customer queue here instead of deadlocking on the upgrade
-           in changeContactRestrictionTx (the second then finds it already
-           set: skipUnchanged). Task row first, then the customer, the same
-           order as updateTask's restrict_contact. */
-        if (recordsOptOut) await db.query('SELECT id FROM crm.customers WHERE id=$1 FOR UPDATE', [task.customer_id]);
         const { rows: calls } = await db.query(`INSERT INTO crm.customer_calls
             (task_id,customer_id,direction,business_outcome,remark,actor_type,actor_id,actor_name,
              attempt_at,disposition,next_action,linked_bill_id,linked_kitty_account_key)
@@ -1707,8 +1722,9 @@ export const recordCall = async ({ user, taskId, ...payload } = {}) => {
    the Celebrations register's own (celebrations.service.js scopeFor): admins
    all customers, managers their showrooms, an RSO customers whose
    rso_emp_code is their canonical RSO number (no digits: nobody). */
-const occasionArm = (user, dayRef, startIndex, contactColumns = true) => {
-    const occ = celebrationScopeFor(user, startIndex);
+const occasionArm = (user, dayRef, startIndex, contactColumns, events) => {
+    const occ = celebrationScopeFor(user, startIndex, { ownerJoined: true });
+    const titles = events ? "(SELECT string_agg(guest->>'title', ' and ' ORDER BY guest->>'title', guest->>'id') FROM jsonb_array_elements(ce.manager_events) AS guest)" : 'NULL::text';
     const observed = (column) => `COALESCE(crm.occurrence_on(COALESCE(c.corrected_${column}, c.${column}), EXTRACT(YEAR FROM ${dayRef}::date)::int) = ${dayRef}::date, FALSE)`;
     return {
         params: occ.params,
@@ -1717,13 +1733,14 @@ const occasionArm = (user, dayRef, startIndex, contactColumns = true) => {
                 to_char(${dayRef}::date, 'YYYY-MM-DD') AS due_date, NULL::timestamptz AS due_at,
                 COALESCE(ce.call_status, 'pending') AS state,
                 concat_ws(' and ', CASE WHEN ${observed('birthday')} THEN 'Birthday' END,
-                    CASE WHEN ${observed('anniversary')} THEN 'Anniversary' END) AS detail,
-                'celebration'::text AS kind, c.rso_name AS owner_name,
+                    CASE WHEN ${observed('anniversary')} THEN 'Anniversary' END, ${titles}) AS detail,
+                'celebration'::text AS kind, occasion_owner.full_name AS owner_name,
                 ${contactRestrictedSql('c', contactColumns)} AS contact_restricted
             FROM crm.customers c
-            JOIN core.branches b ON b.id=c.branch_id
+            JOIN core.v_active_branches b ON b.id=c.branch_id AND b.is_active
             LEFT JOIN crm.celebrations ce ON ce.branch_id=c.branch_id AND ce.cust_id=c.cust_id AND ce.celebration_date=${dayRef}::date
-           WHERE (${observed('birthday')} OR ${observed('anniversary')})
+            ${occasionOwnerJoin()}
+           WHERE (${observed('birthday')} OR ${observed('anniversary')}${events ? ' OR jsonb_array_length(ce.manager_events) > 0' : ''})
              AND COALESCE(ce.call_status, 'pending') IN ('pending','no_answer') ${occ.sql}`,
     };
 };
@@ -1732,7 +1749,7 @@ const occasionArm = (user, dayRef, startIndex, contactColumns = true) => {
    current scheme register). Each arm binds its own scope after them. Every
    arm carries contact_restricted, the customer's do-not-contact state: the
    queue skips those rows and counts them (OQ-06, "skip and show why"). */
-const buildWorkQueue = (user, view, today, contactColumns = true) => {
+const buildWorkQueue = (user, view, today, contactColumns, events) => {
     const values = [today, `${today.slice(0, 7)}-01`];
     const taskScope = scope(user, values.length + 1);
     values.push(...taskScope.params);
@@ -1743,16 +1760,18 @@ const buildWorkQueue = (user, view, today, contactColumns = true) => {
             c.cust_id AS customer_code, c.branch_id, b.code AS branch_code,
             to_char(t.due_at AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD') AS due_date, t.due_at,
             t.task_state AS state, t.reason AS detail, t.workflow AS kind, e.full_name AS owner_name,
-            ${contactRestrictedSql('c', contactColumns)} AS contact_restricted
+            ${contactRestrictedSql('c', contactColumns)} AS contact_restricted,
+            CASE WHEN t.workflow='callback' AND t.source_type='occasion' AND t.source_event_key LIKE 'missed-occasion:%'
+                 THEN t.source_ref END AS reassigned_occasion_date
         ${taskJoins}
         WHERE ${ACTIVE_SQL} AND ${OPERATIONAL_SQL('t')} AND ${due} AND ${taskScope.sql}`];
     const scheme = schemeCallbackQueueArm({ user, view, dayRef: '$1', cycleRef: '$2', startIndex: values.length + 1, contactColumns });
     values.push(...scheme.params);
-    arms.push(scheme.sql);
+    arms.push(`SELECT s.*, NULL::text AS reassigned_occasion_date FROM (${scheme.sql}) s`);
     if (view === 'today') {
-        const occasions = occasionArm(user, '$1', values.length + 1, contactColumns);
+        const occasions = occasionArm(user, '$1', values.length + 1, contactColumns, events);
         values.push(...occasions.params);
-        arms.push(occasions.sql);
+        arms.push(`SELECT o.*, NULL::text AS reassigned_occasion_date FROM (${occasions.sql}) o`);
     }
     return { sql: arms.map((arm) => `(${arm})`).join('\n        UNION ALL\n        '), values };
 };
@@ -1760,7 +1779,7 @@ const buildWorkQueue = (user, view, today, contactColumns = true) => {
 const deepLink = (row) => {
     if (row.source === 'task') return { path: '/crm/follow-ups', state: { taskId: row.source_id, customerId: row.unique_customer_id } };
     if (row.source === 'scheme_callback') return { path: '/crm/scheme-calling', state: { customerFocus: { customerId: row.customer_code, branchId: row.branch_id } } };
-    return { path: '/crm/celebrations', state: null };
+    return { path: '/crm/celebrations', state: { celebrationFocus: { branchId: row.branch_id, customerId: row.customer_code, date: row.due_date } } };
 };
 
 /**
@@ -1775,17 +1794,38 @@ const deepLink = (row) => {
  */
 export const workQueue = async (input = {}, options = {}) => {
     actor(input.user);
-    return withContactColumns((contactColumns) => workQueueWith(input, options, contactColumns));
+    return withManagerEvents((events) => withContactColumns((contactColumns) => workQueueWith(input, options, contactColumns, events)));
 };
 
-const workQueueWith = async ({ user, view, page: rawPage } = {}, { now = Date.now() } = {}, contactColumns = true) => {
+// Tomorrow is an IST calendar date. Purchases used to decide the showroom's
+// top decile stop at today's date, even when future-dated bills already exist.
+export const occasionReminders = async ({ user, page } = {}, { now = Date.now() } = {}) => {
+    actor(user);
+    if (user.role !== 'user' || user.account_type !== 'employee') {
+        fail('Occasion reminders are for the assigned RSO.', 403);
+    }
+    const today = istDay(now);
+    const next = new Date(today + 'T00:00:00Z');
+    next.setUTCDate(next.getUTCDate() + 1);
+    const tomorrow = next.toISOString().slice(0, 10);
+    const paging = operationalPagination({ page });
+    const result = await withManagerEvents((events) => withContactColumns(async (contactColumns) => {
+        if (!contactColumns) throw contactNotConfiguredError();
+        const arm = occasionArm(user, '$2', 3, contactColumns, events);
+        const queue = { sql: arm.sql, values: [today, tomorrow, ...arm.params] };
+        return rankedReminderPage(pool, { queue, user, page: paging.page, perPage: paging.perPage });
+    }));
+    return { ...result, business_date: today, occasion_date: tomorrow, timezone: BUSINESS_TIME_ZONE };
+};
+
+const workQueueWith = async ({ user, view, page: rawPage } = {}, { now = Date.now() } = {}, contactColumns, events) => {
     actor(user);
     const chosen = present(view) ? String(view) : 'today';
     if (!WORK_QUEUE_VIEWS.includes(chosen)) fail('Choose the today or overdue work queue.', 400, { field: 'view' });
     const other = chosen === 'today' ? 'overdue' : 'today';
     const today = istDay(now);
-    const current = buildWorkQueue(user, chosen, today, contactColumns);
-    const alternate = buildWorkQueue(user, other, today, contactColumns);
+    const current = buildWorkQueue(user, chosen, today, contactColumns, events);
+    const alternate = buildWorkQueue(user, other, today, contactColumns, events);
     const countSql = (queue) => `WITH queue AS (${queue.sql})
         SELECT COUNT(*)::int AS total,
                COUNT(*) FILTER (WHERE source='task')::int AS tasks,
@@ -1802,10 +1842,13 @@ const workQueueWith = async ({ user, view, page: rawPage } = {}, { now = Date.no
     const requested = operationalPagination({ page: rawPage });
     const page = Math.min(requested.page, Math.max(1, Math.ceil(total / PAGINATION_PAGE_SIZE)));
     const n = current.values.length;
-    const { rows } = await pool.query(`WITH queue AS (${current.sql})
-        SELECT * FROM queue WHERE NOT queue.contact_restricted
-         ORDER BY due_date ASC, due_at ASC NULLS LAST, source, customer_name ASC NULLS LAST, source_id
-         LIMIT $${n + 1} OFFSET $${n + 2}`, [...current.values, PAGINATION_PAGE_SIZE, (page - 1) * PAGINATION_PAGE_SIZE]);
+    const dueOrder = 'due_date ASC, due_at ASC NULLS LAST, source, customer_name ASC NULLS LAST, source_id';
+    const offset = (page - 1) * PAGINATION_PAGE_SIZE;
+    const rows = chosen === 'today'
+        ? await rankedCallPage(pool, { queue: current, user, limit: PAGINATION_PAGE_SIZE, offset, dueOrder })
+        : (await pool.query(`WITH queue AS (${current.sql})
+            SELECT * FROM queue WHERE NOT queue.contact_restricted ORDER BY ${dueOrder}
+            LIMIT $${n + 1} OFFSET $${n + 2}`, [...current.values, PAGINATION_PAGE_SIZE, offset])).rows;
     return {
         view: chosen,
         business_date: today,
@@ -1859,7 +1902,8 @@ const schemeScope = (user, alias, start) => {
         return ids.length ? { sql: `${alias}.branch_id=ANY($${start}::int[])`, params: [ids] } : { sql: 'FALSE', params: [] };
     }
     const rso = rsoEmpNumber(user);
-    return rso === null ? { sql: 'FALSE', params: [] } : { sql: `${alias}.rso_emp_code=$${start}::int`, params: [rso] };
+    return rso === null ? { sql: 'FALSE', params: [] } : {
+        sql: `${alias}.rso_emp_code=$${start}::int AND ${ownsRsoCodeInShowroomSql(user,`${alias}.branch_id`)}`, params: [rso] };
 };
 
 const countOf = (value) => Number(value || 0);

@@ -189,8 +189,8 @@ test('the Calling workspace passes the tone for its scope and as-of subs only', 
     const source = jsx(followUps);
     assert.match(source, /caption="Within your access · India time" subTone="provenance"/, 'Customer context: the access scope');
     assert.match(source, /caption=\{queueScope\} subTone="provenance"/, 'My queue: the scope line');
-    assert.match(source, /caption=\{`Business date \$\{calendarLabel\(workData\?\.business_date \|\| businessDay\(\)\)\} · India time`\} subTone="provenance"/,
-        "Today's work: the business date");
+    assert.match(source, /title="Today's work" caption=\{workCaption\} subTone="provenance"/, "Today's work: the business date");
+    assert.match(source, /Business date \$\{calendarLabel\(captionDay\)\} · India time/, 'the business date caption uses India time');
     /* DESIGN-R4-G3-FU1: the Kitty callbacks KPI's register window is the fourth. */
     assert.match(source, /caption="This month's register" subTone="provenance"/, 'Kitty callbacks: the register window');
     /* DESIGN-R4-G3-FU3: the Call panel's sub states WHICH task and WHICH

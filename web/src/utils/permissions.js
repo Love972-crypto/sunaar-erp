@@ -16,10 +16,8 @@ export const ROLES = {
 
 /* Showroom and head-office staff whose home is the main dashboard. Mirrors
    CORE_STAFF_ROLES in App.jsx, which gates /dashboard. */
-const DASHBOARD_HOME_ROLES = [
-    ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.BRANCH_MANAGER,
-    ROLES.MANAGER, ROLES.FLOOR_MANAGER, ROLES.USER,
-];
+const SHOWROOM_CALLING_ROLES = [ROLES.BRANCH_MANAGER, ROLES.MANAGER, ROLES.FLOOR_MANAGER, ROLES.USER];
+const DASHBOARD_HOME_ROLES = [ROLES.SUPER_ADMIN, ROLES.ADMIN, ...SHOWROOM_CALLING_ROLES];
 
 /** The first page a role can always open. Vendors and inventory users cannot
  *  open /dashboard, so sending them there bounces them to /unauthorized and
@@ -39,6 +37,16 @@ export const homeForRole = (role) => {
 /** Sign-in opens this role's home and ignores a saved path. A greeter opens
  *  the floor. An inventory user opens stock. Other Staff open their incentive. */
 export const prefersHomeOnSignIn = (role) => role === ROLES.INVENTORY || role === ROLES.GREETER || role === ROLES.OTHER_STAFF;
+
+export const usesDailyCallQueue = (account, android) =>
+    android && account?.account_type === 'employee' && SHOWROOM_CALLING_ROLES.includes(account.role);
+
+/** A fresh employee login opens today's ERP calls. Home navigation still opens the role's normal home. */
+export const signInLanding = (account, android, returnTo = null) => {
+    if (usesDailyCallQueue(account, android)) return '/crm/follow-ups';
+    if (returnTo && !prefersHomeOnSignIn(account.role)) return returnTo;
+    return homeForRole(account.role) || '/unauthorized';
+};
 
 /* Vendor orders raised from a showroom need head-office sign-off before the
    vendor is told. These two sets are disjoint on purpose — an approver's own
