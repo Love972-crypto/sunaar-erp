@@ -193,7 +193,7 @@
       window.MERCH_BRANCHES = body.showrooms || null;   // the Norms view's showrooms (ERP branch master)
       await script("/merch/comparison-276d4c9e68.js");
       root.innerHTML = '';
-      await script("/merch/app-af17c9a1f4.js", true);
+      await script("/merch/app-b7e9128b6c.js", true);
       /* No Excel / CSV bar in the Norms view: its own Export CSV buttons only (owner 2026-12-16). */
     }).catch((e) => {
       clearTimeout(wait);

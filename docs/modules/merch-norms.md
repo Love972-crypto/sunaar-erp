@@ -635,3 +635,4 @@ messages right; the 5190 copy refuses the save (read-only), as it should.
 - Web built into `dist-new` and swapped; `sunaar-erp-api` restarted (its other uncommitted files were already running). First read on the server: 18.7 s (whole tag index, 86,698 rows), model built in 3.1 s.
 - Checked: `/stock/merch` and `/merch/index.html` 200; `/api/stock/merch/dates` and `/site-data` 401 without sign-in; `/api/health` 200.
 - Not pushed to GitHub: the laptop branch carries ~150 unrelated uncommitted files.
+- Fix the same day: the live page said "Saved stock could not be loaded: Stock reports are restricted to the configured Sunaar website or localhost". The merch site lets stock load only on `merch.sunaarthejeweller.tech` and localhost (bundle `F1` and `Tb`). Two patches in `local-patch.mjs` allow `erp.anvatrix.cloud` and `erpmobile.anvatrix.cloud` too; the data still needs the ERP sign-in. Page files only (version a41fe1e731), web build + swap, no API restart.

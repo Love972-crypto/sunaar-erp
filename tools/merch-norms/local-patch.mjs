@@ -379,6 +379,11 @@ return s.jsxs("table",{ref:tref,className:"norms-matrix stock-comparison-matrix 
 }`;
 
 const PATCHES = [
+    /* Owner 2026-12-23 (live page: "Stock reports are restricted to the configured Sunaar website or localhost"): the site lets
+       stock load only on merch.sunaarthejeweller.tech and localhost. The ERP serves the page on erp.anvatrix.cloud and
+       erpmobile.anvatrix.cloud, so those hosts are allowed too (the data still needs the ERP sign-in). */
+    ['F1=c=>c?.location?.hostname==="merch.sunaarthejeweller.tech"', 'F1=c=>["merch.sunaarthejeweller.tech","erp.anvatrix.cloud","erpmobile.anvatrix.cloud"].includes(c?.location?.hostname)'],
+    ['Tb=()=>globalThis.window?.location?.hostname==="merch.sunaarthejeweller.tech"', 'Tb=()=>["merch.sunaarthejeweller.tech","erp.anvatrix.cloud","erpmobile.anvatrix.cloud"].includes(globalThis.window?.location?.hostname)'],
     /* Heading count and Showing N of M: products where the cards are product cards (SxProdN). */
     ['s.jsx("span",{className:"category-count",children:se.categories.length})', 's.jsx("span",{className:"category-count",children:SxProdN(se,se.categories)})'],
     ['["Showing ",s.jsx("strong",{children:I.length})," of ",se.categories.length]', '["Showing ",s.jsx("strong",{children:SxProdN(se,I.map(z=>z.category))})," of ",SxProdN(se,se.categories)]'],
