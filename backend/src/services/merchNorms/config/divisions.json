@@ -1,0 +1,230 @@
+{
+  "_about": "The merch collections and their divisions. A collection is one Category Group ID of the SP master. A division is one product code x gender code, with its weight slabs [from, to) in net g (the top slab includes its max). 'label' is display text only; every join is by code -> master ID. A product x gender found in stock but not listed here becomes a division on its own ('· auto'), with 'defaultSlabs'. 'excelTree' is a file in config/excel/ (from tools/merch-norms/excel-tree.py), used only for the 'in Excel?' flag. 'turn' (per division) or 'defaultTurn' (per collection) is the stock turn number: Turn = Sale ÷ turn; none set means Turn = Sale. The numbers are the ERP's own stock turn divisors (Stock → Norms, inventory.stock_norm_products.stock_turn_divisor, read 2026-12-15): every product that has one is Gold Plain 5, PJWS 3 (Diamond 2), so they are set per collection here.",
+  "collections": [
+    {
+      "id": "gold-plain",
+      "groupId": "1",
+      "title": "Gold Plain",
+      "defaultTurn": 5,
+      "blockPrefix": "PLAN GOLD",
+      "excelTree": "gold-plain-codes.json",
+      "defaultSlabs": [[0, 5], [5, 10], [10, 15], [15, 20], [20, 25], [25, 30], [30, 35], [35, 1000]],
+      "divisions": [
+        { "product": "BE", "gender": "1238", "label": "BABY BANGLE", "slabs": [[0, 5], [5, 10], [10, 1000]] },
+        { "product": "BE", "gender": "1234", "label": "BANGLE GENTS", "slabs": [[10, 15], [15, 20], [20, 25], [25, 30], [30, 40]] },
+        {
+          "product": "BE",
+          "gender": "1235",
+          "label": "BANGLE LADIES",
+          "slabs": [[0, 5], [5, 10], [10, 15], [15, 20], [20, 25], [25, 30], [30, 35], [35, 40], [40, 1000]]
+        },
+        {
+          "product": "BT",
+          "gender": "1234",
+          "label": "BRACELET GENTS",
+          "slabs": [[0, 5], [5, 10], [10, 15], [15, 20], [20, 25], [25, 30], [30, 35], [35, 100]]
+        },
+        {
+          "product": "BT",
+          "gender": "1235",
+          "label": "BRACELET LADIES",
+          "slabs": [[0, 5], [5, 10], [10, 15], [15, 20], [20, 25], [25, 30], [30, 35], [35, 100]]
+        },
+        {
+          "product": "CH",
+          "gender": "1234",
+          "label": "CHAIN GENTS",
+          "slabs": [[0, 5], [5, 10], [10, 15], [15, 20], [20, 25], [25, 30], [30, 35], [35, 40], [40, 45], [45, 50], [50, 55], [55, 60], [60, 100]]
+        },
+        {
+          "product": "CH",
+          "gender": "1235",
+          "label": "CHAIN LADIES",
+          "slabs": [[0, 5], [5, 10], [10, 15], [15, 20], [20, 25], [25, 30], [30, 35], [35, 40], [40, 45], [45, 50], [50, 55], [55, 60], [60, 100]]
+        },
+        {
+          "product": "CH",
+          "gender": "1236",
+          "label": "CHAIN UNISEX",
+          "slabs": [[0, 5], [5, 10], [10, 15], [15, 20], [20, 25], [25, 30], [30, 35], [35, 40], [40, 45], [45, 50], [50, 55], [55, 60], [60, 100]]
+        },
+        { "product": "ER", "gender": "1235", "label": "EARRING", "slabs": [[0, 5], [5, 10], [10, 15], [15, 100]] },
+        { "product": "RG", "gender": "1234", "label": "FINGER RING GENTS", "slabs": [[0, 5], [5, 10], [10, 15], [15, 100]] },
+        { "product": "RG", "gender": "1235", "label": "FINGER RING LADIES", "slabs": [[0, 5], [5, 10], [10, 15], [15, 100]] },
+        {
+          "product": "MC",
+          "gender": "1235",
+          "label": "MANGALSUTAR",
+          "slabs": [[0, 5], [5, 10], [10, 15], [15, 20], [20, 25], [25, 30], [30, 35], [35, 40], [40, 45], [45, 100]]
+        },
+        {
+          "product": "NH",
+          "gender": "1235",
+          "label": "NATH",
+          "slabs": [[0, 5], [5, 10], [10, 15], [15, 20], [20, 25], [25, 30], [30, 35], [35, 100]]
+        },
+        {
+          "product": "PA",
+          "gender": "1234",
+          "label": "PENDANT GENTS",
+          "slabs": [[0, 5], [5, 10], [10, 15], [15, 20], [20, 25], [25, 30], [30, 35], [35, 100]]
+        },
+        {
+          "product": "PA",
+          "gender": "1235",
+          "label": "PENDANT LADIES",
+          "slabs": [[0, 5], [5, 10], [10, 15], [15, 20], [20, 25], [25, 30], [30, 35], [35, 100]]
+        },
+        {
+          "product": "1P",
+          "gender": "1235",
+          "label": "PENDANT SET",
+          "slabs": [[0, 5], [5, 10], [10, 15], [15, 20], [20, 25], [25, 30], [30, 35], [35, 100]]
+        },
+        {
+          "product": "2P",
+          "gender": "1235",
+          "label": "SET",
+          "slabs": [[0, 5], [5, 10], [10, 15], [15, 20], [20, 25], [25, 30], [30, 35], [35, 40], [40, 45], [45, 50], [50, 55], [55, 60], [60, 65], [65, 150]]
+        },
+        {
+          "product": "TK",
+          "gender": "1235",
+          "label": "TIKKA",
+          "slabs": [[0, 5], [5, 10], [10, 15], [15, 20], [20, 25], [25, 30], [30, 35], [35, 100]]
+        }
+      ]
+    },
+    {
+      "id": "pjws",
+      "groupId": "7",
+      "title": "PJWS",
+      "defaultTurn": 3,
+      "blockPrefix": "PJWS",
+      "excelTree": "pjws-codes.json",
+      "_slabs": "Slabs are the merch site's PJWS slabs for each division (EARRING joins its DROP and STUDD slabs). A '+' slab is written with top 1000.",
+      "defaultSlabs": [[0, 10], [10, 20], [20, 30], [30, 40], [40, 50], [50, 60], [60, 1000]],
+      "divisions": [
+        {
+          "product": "BE",
+          "gender": "1235",
+          "label": "BANGLE LADIES",
+          "slabs": [[15, 20], [20, 25], [25, 30], [30, 35], [35, 40], [40, 45], [45, 50], [50, 55], [55, 60], [60, 1000]]
+        },
+        {
+          "product": "BT",
+          "gender": "1235",
+          "label": "BRACELET LADIES",
+          "slabs": [[0, 10], [10, 20], [20, 30], [30, 40], [40, 50], [50, 60], [60, 100]]
+        },
+        { "product": "CH", "gender": "1235", "label": "CHAIN LADIES", "slabs": [[10, 20]] },
+        { "product": "ER", "gender": "1235", "label": "EARRING", "slabs": [[0, 5], [5, 10], [10, 15], [15, 20], [20, 50]] },
+        { "product": "RG", "gender": "1235", "label": "FINGER RING LADIES", "slabs": [[0, 10], [10, 15], [15, 20]] },
+        { "product": "MC", "gender": "1235", "label": "MANGALSUTAR", "slabs": [[0, 10], [10, 20], [20, 30], [30, 50]] },
+        {
+          "product": "MP",
+          "gender": "1235",
+          "label": "MANGALSUTAR PENDANT",
+          "slabs": [[8, 15], [15, 30], [30, 40], [40, 50], [50, 60], [60, 70], [70, 80], [80, 90], [90, 100], [100, 120], [120, 1000]]
+        },
+        { "product": "NH", "gender": "1235", "label": "NATH", "slabs": [[0, 10], [10, 20], [20, 30], [30, 40], [40, 50], [50, 60], [60, 1000]] },
+        {
+          "product": "1P",
+          "gender": "1235",
+          "label": "PENDANT SET",
+          "slabs": [[0, 10], [10, 20], [20, 30], [30, 40], [40, 50], [50, 60], [60, 70], [70, 1000]]
+        },
+        {
+          "product": "2P",
+          "gender": "1235",
+          "label": "SET",
+          "slabs": [
+            [0, 10],
+            [10, 20],
+            [20, 30],
+            [30, 40],
+            [40, 50],
+            [50, 60],
+            [60, 70],
+            [70, 80],
+            [80, 90],
+            [90, 100],
+            [100, 110],
+            [110, 120],
+            [120, 500],
+            [500, 1000]
+          ]
+        },
+        { "product": "TK", "gender": "1235", "label": "TIKKA", "slabs": [[0, 10], [10, 20], [20, 30], [30, 40], [40, 50], [50, 60], [60, 1000]] }
+      ]
+    },
+    {
+      "id": "diamond",
+      "groupIds": ["2", "12", "13"],
+      "title": "Diamond",
+      "weight": "carat",
+      "unit": "ct",
+      "erpSlabs": true,
+      "normsOnly": true,
+      "autoLabel": false,
+      "salesMain": "diamond-jewellery",
+      "defaultTurn": 2,
+      "blockPrefix": "DIAMOND",
+      "defaultSlabs": [
+        [0, 0.1],
+        [0.1, 0.2],
+        [0.2, 0.3],
+        [0.3, 0.4],
+        [0.4, 0.5],
+        [0.5, 0.6],
+        [0.6, 0.7],
+        [0.7, 0.8],
+        [0.8, 0.9],
+        [0.9, 1],
+        [1, 1.1],
+        [1.1, 1.2],
+        [1.2, 1.3],
+        [1.3, 1.4],
+        [1.4, 1.5],
+        [1.5, 100]
+      ],
+      "divisions": [],
+      "productAliases": false,
+      "byGender": false,
+      "erpNorms": true,
+      "erpCodes": { "PANDENT 1": "1T", "MANGALSUTAR": "MC" }
+    }
+  ],
+  "_zones": "Showroom zones for the Transfer view's 'same zone first' (owner saw this grouping 2026-12-16 and asked for both ways: same zone first, and anywhere). N18 is taken as Delhi-NCR.",
+  "zones": {
+    "CHK": "Chandigarh",
+    "MMK": "Chandigarh",
+    "DLK": "Delhi-NCR",
+    "DRG": "Delhi-NCR",
+    "PRA": "Delhi-NCR",
+    "N18": "Delhi-NCR",
+    "GBA": "Delhi-NCR",
+    "JMI": "Jaipur"
+  },
+  "_normBase": "A showroom with no norms of its own in a collection takes the norms of 'from' (owner 2026-12-16: new branches get MMK's). 'skip': showrooms that keep only their own norms, Not set where they have none (owner 2026-12-16: \"mc 3 pr nhi lagana norm jsa tha vsa he rehne do\").",
+  "normBase": { "from": "MMK", "skip": ["MC3"] },
+  "_cityZones": "A new showroom (not in zones) takes its zone from its ERP city (core.branches.city) here; a city not listed is its own zone (owner 2026-12-16: new branches are added by themselves).",
+  "cityZones": {
+    "Chandigarh": "Chandigarh",
+    "Mohali": "Chandigarh",
+    "Panchkula": "Chandigarh",
+    "Zirakpur": "Chandigarh",
+    "Delhi": "Delhi-NCR",
+    "New Delhi": "Delhi-NCR",
+    "Noida": "Delhi-NCR",
+    "Greater Noida": "Delhi-NCR",
+    "Ghaziabad": "Delhi-NCR",
+    "Gurugram": "Delhi-NCR",
+    "Gurgaon": "Delhi-NCR",
+    "Faridabad": "Delhi-NCR",
+    "Jaipur": "Jaipur"
+  },
+  "_photoOnly": "Collections shown only in Stock photos and What is sold (owner 2026-12-16: 'Diamond jodo'), never in the norms. groupIds are Category Group IDs of the SP master (2 DIAMOND JEWELLERY, 12 STUDED SOLITARE, 13 LOOSE SOLITARE); salesMain is the sales report's main category, for sold tags never seen in a stock snapshot. A tag's category is its product master name x gender master name, found by code.",
+  "photoOnly": [{ "id": "diamond", "title": "Diamond", "groupIds": ["2", "12", "13"], "salesMain": "diamond-jewellery" }],
+  "_diamond": "Diamond on the Norms view (owner 2026-12-19: 'sp se diamond jewellery ka b mapping krdo … sara live stock … diamond ka real'; norms later). Groups 2 DIAMOND JEWELLERY, 12 STUDED SOLITARE, 13 LOOSE SOLITARE; category = product × gender by code (owner: 'Product × Gender'), rows MFG type × design; slabs in diamond ct (stock Carat): the ERP Weight / Carat Norm slabs of the product, joined by SP master code, else defaultSlabs (owner: 'Carat, ERP ke slab'). normsOnly: Stock photos, What is sold, Transfer and Order list keep their own diamond lines. Norms are Not set until the owner gives them. defaultTurn 2 = the ERP's Diamond stock turn divisor. Owner 2026-12-19 later: 'norms b erp k lga do, and slabs bhi'; category = product only ('Sirf product'), the stock's own product code (productAliases false: FL, FG, ES, EH, ED, VL, BO, BL… are the ERP's norm products); erpNorms = the ERP's norm pcs per carat slab and showroom, on the category (rows stay Not set); erpCodes joins the two ERP products with no SP code (owner: 'krdo jaise tumhe lagta hai galat nahi hoga')."
+}

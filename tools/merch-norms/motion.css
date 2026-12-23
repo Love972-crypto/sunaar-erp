@@ -1,0 +1,13 @@
+/* Merch norms (ERP) — tilt and light for motion.js (owner 2026-12-16: "3d and dinamic look"). */
+html [data-tilt][data-tilt] { transform: perspective(1100px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+  transition: transform .35s cubic-bezier(.2,.8,.2,1), box-shadow .35s; transform-style: preserve-3d; }
+html [data-tilt][data-tilt-on] { transition: transform .12s ease-out, box-shadow .2s; }
+html [data-tilt="card"][data-tilt-on] { transform: perspective(900px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)) translateY(-4px); }
+/* A soft light that follows the mouse, on our own trays and cards only. */
+.mx-light { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0; transition: opacity .3s; z-index: 1;
+  background: radial-gradient(420px circle at var(--mx, 50%) var(--my, 50%), rgba(255, 244, 214, .16), transparent 45%); mix-blend-mode: screen; }
+[data-tilt-on] > .mx-light { opacity: 1; }
+.ma-kpi > .mx-light, .mo-card > .mx-light, #gallery .mg-card > .mx-light {
+  background: radial-gradient(260px circle at var(--mx, 50%) var(--my, 50%), rgba(233, 198, 111, .22), transparent 55%); mix-blend-mode: multiply; }
+.ma-kpi, .mo-card, #gallery .mg-card { position: relative; }
+@media print { html [data-tilt][data-tilt] { transform: none; } .mx-light { display: none; } }

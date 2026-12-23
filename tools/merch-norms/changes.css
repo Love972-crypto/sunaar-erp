@@ -1,0 +1,27 @@
+/* Merch norms (ERP) — "what went up, what went down" bars (owner 2026-12-16), shared by Stock overview
+   (overview.js renderChanges) and What is sold (gallery.js moves). They sit on a midnight tray: gold = up,
+   ruby = down, each also with ▲ / ▼ and a sign. Horizontal 3D bars: front, top and end faces. */
+.mv-stage { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px 30px; padding: 12px 2px 4px; }
+.mv-col { min-width: 0; }
+.mv-h { margin: 0 0 6px; font: 700 14px/1.2 Manrope, "DM Sans", sans-serif; color: #fbf3dc; letter-spacing: .01em; }
+.mv-none { margin: 6px 0; color: #b9ae8f; font-size: 13px; }
+.mv-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name val" "track sub"; gap: 4px 12px; align-items: center;
+  padding: 7px 9px; border-radius: 10px; width: 100%; box-sizing: border-box; text-align: left; font: inherit; color: inherit; background: none; border: 0; }
+button.mv-row { cursor: pointer; }
+.mv-row:hover { background: rgba(255, 255, 255, .06); }
+.mv-row.is-on { background: rgba(233, 198, 111, .14); box-shadow: inset 3px 0 0 #e9c66f; }
+.mv-row:focus-visible { outline: 2px solid #fbf3dc; outline-offset: 1px; }
+.mv-name { grid-area: name; color: #efe7d2; font-weight: 600; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mv-val { grid-area: val; font: 800 14px/1.1 Manrope, sans-serif; color: #fbf3dc; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mv-track { grid-area: track; position: relative; display: block; height: 16px; }
+.mv-sub { grid-area: sub; font-size: 11.5px; color: #b9ae8f; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mv-bar { --d: 6px; position: absolute; left: 0; bottom: 0; display: block; height: 10px; width: calc(var(--w) - var(--d)); background: var(--c);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 7px 9px -5px rgba(0, 0, 0, .6); }
+.mv-bar::before { content: ""; position: absolute; left: 0; top: calc(-1 * var(--d)); width: 100%; height: var(--d); background: var(--c);
+  filter: brightness(1.3); transform: skewX(-45deg); transform-origin: 0 100%; }
+.mv-bar::after { content: ""; position: absolute; top: 0; right: calc(-1 * var(--d)); width: var(--d); height: 100%; background: var(--c);
+  filter: brightness(.55); transform: skewY(-45deg); transform-origin: 0 0; }
+.mv-stage.is-first .mv-bar { animation: mv-grow .6s cubic-bezier(.2, .9, .3, 1.05) both; animation-delay: calc(var(--i) * 45ms); transform-origin: left; }
+@keyframes mv-grow { from { transform: scaleX(0); } }
+@media (prefers-reduced-motion: reduce) { .mv-stage.is-first .mv-bar { animation-duration: .35s; } }   /* shorter, not off: owner asked for motion */
+@media (max-width: 720px) { .mv-stage { grid-template-columns: 1fr; gap: 14px; } }

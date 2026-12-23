@@ -1,0 +1,76 @@
+{
+  "_about": "Code -> code joins, applied after a tag's codes are read. Every code here must exist in the SP master (SP_GET_PRODUCT_MAPPING_MASTERS); the build stops if one does not. No names are used for mapping.",
+  "product": {
+    "VL": "BE",
+    "VG": "BE",
+    "VB": "BE",
+    "FL": "RG",
+    "FG": "RG",
+    "ED": "ER",
+    "ES": "ER",
+    "EH": "ER",
+    "2E": "ER",
+    "BG": "BT",
+    "BL": "BT",
+    "BO": "BT",
+    "CG": "CH",
+    "CL": "CH",
+    "CX": "CH",
+    "CU": "CH"
+  },
+  "design": {
+    "FA": "FP",
+    "DG": "DI"
+  },
+  "genderByProduct": {
+    "VB": "1238"
+  },
+  "_rows": "rows: one stock row (product + MFG + design codes, after the joins above) counted as another MFG and/or design. Owner-approved one by one.",
+  "rows": [
+    {
+      "product": "ER",
+      "mfg": "RB",
+      "design": "BN",
+      "to": {
+        "mfg": "RI"
+      },
+      "note": "Owner 2026-12-16: BOMBAY BALI (BN) belongs under MFG BOMBAY BALI (RI), not RAJKOT BALI."
+    },
+    {
+      "product": "1P",
+      "mfg": "BO",
+      "design": "FK",
+      "to": {
+        "design": "FN"
+      },
+      "note": "Owner 2026-12-16: PENDANT SET BOMBAY FOX KANTHI = FOX KANTHI CHAIN."
+    },
+    {
+      "product": "TK",
+      "mfg": "BO",
+      "design": "TA",
+      "to": {
+        "design": "BF"
+      },
+      "note": "Owner 2026-12-16: TIKKA BOMBAY · TIKKA counts with the sheet row TIKKA BOMBAY · BOMBAY."
+    },
+    {
+      "product": "MC",
+      "mfg": "BO",
+      "design": "77",
+      "to": {
+        "design": "PN"
+      },
+      "note": "Owner 2026-12-16: MANGALSUTRA BOMBAY · MS PANDANT counts with the sheet PENDANT (PN since NEW CATEGORY UPDATE 14)."
+    },
+    {
+      "product": "MC",
+      "mfg": "BO",
+      "design": "FP",
+      "to": {
+        "design": "FE"
+      },
+      "note": "Owner 2026-12-16: MANGALSUTRA BOMBAY · FANCY PLAIN counts with FANCY."
+    }
+  ]
+}

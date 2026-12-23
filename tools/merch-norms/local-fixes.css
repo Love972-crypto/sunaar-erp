@@ -1,0 +1,336 @@
+/* LOCAL layout fixes for tools/merch-norms. Added to index.html by server.mjs;
+   the files in ./site-original are not changed.
+
+   Category detail dialog: the whole dialog scrolls. Before, only the table
+   scrolled, and on a normal laptop screen (or with "Mapping pending" open) the
+   table was squeezed to a strip or pushed off the screen. */
+.norms-dialog .dialog-shell {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+/* The table keeps its own scroll (sticky header, sideways scroll) but never
+   shrinks below a usable height; the dialog scrolls to reach it. */
+.norms-dialog .dialog-shell > .matrix-wrap {
+  flex: 1 0 auto;
+  min-height: 320px;
+  max-height: max(320px, calc(100vh - 220px));
+}
+
+/* Showroom columns for the selected weight slabs (local-patch.mjs): with some slabs
+   picked, the Actual vs Norms table has the showroom codes as columns. */
+.showroom-matrix th[scope="row"] { white-space: nowrap; }
+.showroom-matrix-slabs {
+  display: block;
+  margin-top: 3px;
+  font-size: 0.72rem;
+  font-weight: 500;
+  opacity: 0.75;
+}
+.showroom-matrix .split-first { border-left: 2px solid rgba(23, 74, 52, 0.18); }
+.showroom-matrix .split-short { font-weight: 600; }
+.showroom-matrix .split-short-header { font-weight: 600; }
+/* Own classes (not the site's cell-below/above, whose colours mean the opposite here):
+   need = this showroom must get stock. */
+.showroom-matrix td.split-need { color: #a3361f; background: #fbece7; }
+.showroom-matrix td.split-zero { color: inherit; font-weight: 500; }
+.showroom-matrix .split-kho { font-style: italic; opacity: 0.85; }
+/* Stock turn columns. */
+.showroom-matrix td.split-sale { color: #5a4a1e; background: #fbf7ea; }
+.showroom-matrix td.split-turn { color: #5a4a1e; background: #f6efd8; font-weight: 600; }
+.showroom-matrix th.split-sale-header,
+.showroom-matrix th.split-turn-header { background: #f3ead0; }
+.showroom-matrix-turn {
+  display: block;
+  margin-top: 3px;
+  font-size: 0.68rem;
+  font-weight: 400;
+  opacity: 0.8;
+  white-space: normal;
+  max-width: 260px;
+}
+.showroom-matrix th.split-kho small,
+.showroom-matrix-note {
+  display: block;
+  font-size: 0.68rem;
+  font-weight: 400;
+  opacity: 0.75;
+}
+
+/* Diff = Actual − Norm: minus (short) is red (split-need above), plus (extra) is amber. */
+.showroom-matrix td.split-extra { color: #8a5a00; background: #fdf3dc; font-weight: 600; }
+/* Frozen headers: the second header row sits under the first (--sx-h1 is measured by the
+   table), the MFG type / Design column stays on the left and above the rows. */
+.showroom-matrix thead th { z-index: 5; }
+.showroom-matrix thead tr:nth-child(2) th { top: var(--sx-h1, 0px); }
+.showroom-matrix thead tr:nth-child(3) th { top: calc(var(--sx-h1, 0px) + var(--sx-h2, 0px)); }
+.showroom-matrix thead tr:first-child > th:first-child { z-index: 7; }
+/* MFG type view: the MFG type heads the whole table, the slabs sit under it. */
+.sx-mfg-matrix th.sx-mfg-head { font-size: 1.05em; font-weight: 700; letter-spacing: .02em; text-align: left; }
+/* The MFG name stays in view (right of the frozen showroom column) while the slabs scroll sideways:
+   the table moves it by the scroll (translateX). */
+.sx-mfg-matrix .sx-mfg-name { display: inline-block; will-change: transform; }
+.sx-mfg-matrix thead tr:nth-child(2) th { text-align: center; }
+.sx-mfg-matrix tbody th[scope="row"] { font-weight: 600; }
+.showroom-matrix tbody tr > th:first-child,
+.showroom-matrix tfoot tr > th:first-child { z-index: 4; }
+
+/* MFG type / Design filter in the category dialog. */
+.sx-row-filter select { min-width: 150px; max-width: 240px; }
+
+/* Category tile: Sale and Turn of the whole category. */
+.card-turn {
+  display: grid;
+  grid-template-columns: 1fr 1px 1fr;
+  gap: 20px;
+  margin: 2px 0 16px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #fbf7ea;
+}
+.card-turn .quantity-label { margin-bottom: 4px; color: #8a7a4e; }
+.card-turn .quantity-rule { background: #efe4c4; }
+.card-turn-value {
+  display: block;
+  color: #5a4a1e;
+  font-family: Manrope, DM Sans, sans-serif;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+.card-turn small { display: block; margin-top: 2px; font-size: 10px; color: #8a7a4e; }
+
+/* Owner 2026-12-17: no top banner ("The merchandising edit / Stock, in perfect
+   balance." with the photo and its buttons) on the Norms view. */
+.atelier-hero { display: none !important; }
+
+/* Owner 2026-12-17: no "Uploaded stock" notice (date, file name, Head Office,
+   Source report NW) at the top of the Norms view. The small one inside the
+   category dialog (.stock-source-compact) stays. */
+.stock-source-notice { display: none !important; }   /* the dialog's compact one too (owner 2026-12-17) */
+
+/* Owner 2026-12-17: no top strip ("Workspace / Merchandising" and the
+   "Uploaded stock" tag) on the Norms view. */
+.workspace > .topbar { display: none !important; }
+
+/* Showroom checklist (local-patch.mjs SxShowroomPick): top left of the Norms view, owner 2026-12-17. */
+.sx-pick { position: relative; display: inline-flex; flex-direction: column; gap: 6px; margin: 0 0 18px; z-index: 30; }
+/* The open picker sits above the other pickers (Product category is a later .sx-pick with the same z-index). */
+.sx-pick:has(.sx-pick-panel) { z-index: 60; }
+.sx-pick .control-label { font-size: 10px; letter-spacing: .12em; color: #6b7690; }
+.sx-pick-button {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 38px; min-width: 230px; padding: 0 12px;
+  border: 1px solid #c9d0de; border-radius: 8px; background: #fffefb; color: #16233f;
+  font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; text-align: left;
+}
+.sx-pick-button svg { width: 14px; height: 14px; flex: none; color: #6b7690; }
+.sx-pick-label { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 320px; }
+.sx-pick-button:hover, .sx-pick-button[aria-expanded="true"] { border-color: #16233f; }
+.sx-pick-button:focus-visible { outline: 2px solid #b8913f; outline-offset: 2px; }
+.sx-pick-panel {
+  position: absolute; top: 100%; left: 0; margin-top: 6px; min-width: 260px; max-height: min(70vh, 460px); overflow-y: auto;
+  padding: 8px; border: 1px solid #c9d0de; border-radius: 10px; background: #fffefb;
+  box-shadow: 0 14px 34px rgba(22, 35, 63, .18);
+}
+.sx-pick-panel label {
+  display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 6px;
+  font-size: 13px; color: #16233f; cursor: pointer;
+}
+.sx-pick-panel label:hover { background: #eef1f7; }
+.sx-pick-panel input[type="checkbox"] { width: 16px; height: 16px; accent-color: #16233f; margin: 0; flex: none; }
+.sx-pick-panel label span { flex: 1; }
+.sx-pick-panel .sx-pick-all { font-weight: 700; border-bottom: 1px solid #e3e7ef; border-radius: 6px 6px 0 0; margin-bottom: 4px; }
+.sx-pick-panel small { color: #6b7690; font-size: 11px; }
+.sx-pick-hint { margin: 6px 10px; font-size: 12px; color: #a3361f; }
+.sx-pick-foot { display: flex; justify-content: flex-end; padding: 6px 4px 2px; border-top: 1px solid #e3e7ef; margin-top: 4px; }
+.sx-pick-foot button {
+  padding: 6px 16px; border: 0; border-radius: 999px; background: #16233f; color: #fffefb;
+  font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+}
+@media (max-width: 600px) { .sx-pick, .sx-pick-button { width: 100%; } .sx-pick-panel { right: 0; } }
+
+/* Owner 2026-12-17: no left sidebar on the Norms view (collection switch, Norm history and the
+   showroom checklist are on the page itself); the page takes the full width. */
+.app > .sidebar { display: none !important; }
+.app > .workspace { margin-left: 0 !important; }
+
+/* Showroom checklist + Norm history button in one row, top left (owner 2026-12-17). */
+.sx-top { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; margin: 0 0 18px; }
+.sx-top .sx-pick { margin: 0; }
+.sx-top .sx-history { min-height: 38px; white-space: nowrap; }
+
+/* The weight note now sits at the end of the Norms page (owner 2026-12-17). */
+.main > .weight-context { margin-top: 28px; }
+
+/* Owner 2026-12-17: no showroom scope line ("All N showrooms + KHO head office · Norm × N · Actual …")
+   and no "Mapping pending" box on the Norms page. The category dialog keeps its own pending box. */
+.main > .scope-strip,
+.stock-mapping-pending:not(.stock-mapping-in-dialog) { display: none !important; }
+
+/* Three KPI tiles now (no Product categories tile, owner 2026-12-17). */
+@media (min-width: 761px) { .main .overview-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
+/* Category cards at half size (owner 2026-12-17, "sbka size half krdo"): twice as many in a row,
+   smaller padding and type; no weight lines, no mapping-pending note, no Sale / Turn block. */
+.product-card .card-weights,
+.product-card .stock-card-pending,
+.product-card .card-turn { display: none !important; }
+.app .main .product-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
+@media (max-width: 1400px) { .app .main .product-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+@media (max-width: 1200px) { .app .main .product-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 760px)  { .app .main .product-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } }
+.app .main .product-grid .product-card { padding: 10px 11px 8px; border-radius: 9px; }
+.app .main .product-card .product-card-top { margin-bottom: 6px; }
+.app .main .product-card .product-symbol { width: 22px; height: 22px; border-radius: 6px; }
+.app .main .product-card .product-symbol svg { width: 12px; height: 12px; }
+.app .main .product-card .product-id { font-size: 9px; }
+.app .main .product-card .product-card-name { font-size: 11px; line-height: 1.3; }
+.app .main .product-card .product-meta { font-size: 9px; margin-top: 2px; }
+.app .main .product-card .card-quantities { margin: 8px 0 6px; gap: 6px; }
+.app .main .product-card .quantity-label { font-size: 8px; letter-spacing: .5px; }
+.app .main .product-card .quantity-value { font-size: 17px; letter-spacing: -.3px; }
+.app .main .product-card .quantity-rule { height: 26px; }
+.app .main .product-card .card-divider { margin: 4px 0 6px; }
+.app .main .product-card .card-footer { gap: 4px; }
+.app .main .product-card .stock-badge { font-size: 9px; padding: 2px 6px; }
+.app .main .product-card .card-open { font-size: 9px; }
+.app .main .product-card .card-open svg { width: 10px; height: 10px; }
+
+/* Collection dropdown (SxCollectionPick), same look as the showroom button (owner 2026-12-17). */
+.sx-collection .sx-select { position: relative; min-width: 170px; padding: 0; }
+.sx-collection .sx-select select {
+  appearance: none; -webkit-appearance: none; width: 100%; min-height: 36px; padding: 0 34px 0 12px;
+  border: 0; background: transparent; color: #16233f; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.sx-collection .sx-select svg { position: absolute; right: 12px; pointer-events: none; }
+.sx-collection .sx-select:focus-within { border-color: #16233f; outline: 2px solid #b8913f; outline-offset: 2px; }
+.section-heading .sx-collection { margin: 0 0 10px; display: flex; }
+
+/* Category dialog (owner 2026-12-17, Bangle Ladies: "joh joh paste krra hai sb kch pending mapping k bgair,
+   pending mapping ko pahe k bottom mai show krdo"): no tabs, no filter row (Showroom, Weight slab, MFG type,
+   Search, Edit norms, Export CSV), no three tiles, no "† Design-row …" note. The dialog follows the page's
+   showroom checklist. The Mapping pending box moves to the very bottom, after the table and its footer. */
+.norms-dialog:not(.norm-history-dialog) .dialog-shell > .dialog-tabbar,
+.norms-dialog:not(.norm-history-dialog) .dialog-shell > .dialog-summary,
+.norms-dialog:not(.norm-history-dialog) .dialog-shell > .stock-matrix-reconciliation { display: none !important; }
+.norms-dialog .dialog-shell > .stock-mapping-in-dialog { order: 1; margin: 12px 24px 16px; }
+
+/* Dialog table Deficit column (owner 2026-12-17): Actual − Norm, coloured like the page's cells. */
+.stock-comparison-matrix .deficit-column-header { min-width: 62px; }
+.stock-comparison-matrix td.cell-deficit { font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.stock-comparison-matrix td.cell-deficit.cell-unset { color: #9aa1b2; font-weight: 450; }
+
+/* Dialog table (owner 2026-12-17, "Haan, hata do"): no † mark next to Actual; its "† Design-row …" note is gone too. */
+.stock-comparison-matrix .stock-partial-marker { display: none !important; }
+
+/* Showroom table header (owner 2026-12-17: "all weight slabs / Sale … Turn = Sale ÷ 3 … / Sale found by code … remove"):
+   only "Product" / "MFG type / Design" stays in the corner cell. */
+.showroom-matrix .showroom-matrix-slabs, .showroom-matrix .showroom-matrix-turn { display: none !important; }
+
+
+/* Showroom / MFG tables (owner 2026-12-17: "jaha jaha b asa format hai usko uploaded image format mai convert krdo"):
+   "Difference" like the category dialog: the same cells (cell-deficit + the site's cell-below / above / equal), signed,
+   "—" with no norm. */
+.showroom-matrix td.split-short { font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* ── Easy to read (owner 2026-12-17: "easy to read ar understand interface bna ho joh joh edit krre h vo vo") ──
+   Only size, spacing and weight; no numbers or wording change. Nothing under 10px; one clear number per box. */
+/* Category cards: bigger text than the half-size pass, no running number (01, 02 …). */
+.product-card .product-id { display: none !important; }
+.product-card .product-card-name { font-size: 12.5px !important; line-height: 1.25; letter-spacing: .01em; }
+.product-card .product-meta { font-size: 10.5px !important; }
+.product-card .quantity-label { font-size: 10px !important; letter-spacing: .04em; }
+.product-card .quantity-value { font-size: 19px !important; }
+.product-card .stock-badge { font-size: 10.5px !important; padding: 3px 7px !important; }
+.product-card .card-open { font-size: 10.5px !important; }
+.main .legend { font-size: 12px; }
+.sx-pick .control-label, .sx-collection .control-label { font-size: 10.5px; letter-spacing: .06em; }
+
+/* Category table: shorter rows, a wider name column that does not wrap, bigger numbers, quiet "Not set". */
+.stock-comparison-matrix th, .stock-comparison-matrix td { padding: 8px 10px !important; }
+.stock-comparison-matrix td.number { font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.stock-comparison-matrix tbody th, .stock-comparison-matrix tfoot th, .stock-comparison-matrix thead tr:first-child th:first-child { min-width: 230px !important; width: 230px !important; }
+.stock-comparison-matrix tbody th .design-name, .stock-comparison-matrix tbody th .manufacturer-name { white-space: nowrap; }
+.stock-comparison-matrix .manufacturer-name { font-size: 10.5px !important; letter-spacing: .04em; color: #5a6377 !important; }
+.stock-comparison-matrix .design-name { font-size: 13px !important; font-weight: 650 !important; color: #16233f !important; }
+.stock-comparison-matrix td.cell-norm.cell-unset { font-size: 11.5px; color: #a0a6b5 !important; font-weight: 450; }
+.stock-comparison-matrix td.cell-deficit { font-size: 14px; }
+.stock-comparison-matrix thead th { font-size: 11.5px !important; }
+.stock-comparison-matrix tbody tr:hover > td, .stock-comparison-matrix tbody tr:hover > th { box-shadow: inset 0 9999px 0 rgba(22, 35, 63, .045); }
+
+/* Actual − Norm box (owner 2026-12-17, "Haan, hata do"): only the pieces difference; the weight line
+   ("Actual − estimated norm weight +23,008.661 net g Partial") is hidden — it read against the pieces. */
+.main .overview-grid .stat-weight-variance { display: none !important; }
+
+/* Cards: Actual − Norm as the big number (owner 2026-12-17, "2 aur 3 karo"); its colour follows the card. */
+.product-card .sx-card-diff { display: flex; align-items: baseline; gap: 6px; margin: 6px 0 4px; }
+.product-card .sx-card-diff strong { font: 750 26px/1.05 Manrope, sans-serif; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+.product-card .sx-card-diff span { font-size: 10.5px; color: #5a6377; }
+.product-card .sx-card-diff.sx-card-below strong { color: #245936; }
+.product-card .sx-card-diff.sx-card-above strong { color: #982c2b; }
+.product-card .sx-card-diff.sx-card-equal strong { color: #6c5100; }
+.product-card .sx-card-diff.sx-card-unavailable strong { color: #9aa1b2; font-size: 20px; }
+.product-card .card-quantities .quantity-value { font-size: 15px !important; }
+/* "Norm not set" strip above the cards. */
+.sx-notset { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 14px; padding: 10px 12px; border: 1px dashed #b8913f; border-radius: 10px; background: #fffbef; }
+.sx-notset-title { font-size: 12px; font-weight: 700; color: #16233f; margin-right: 4px; }
+.sx-notset-chip { display: inline-flex; align-items: baseline; gap: 6px; padding: 5px 10px; border: 1px solid #c7ccd9; border-radius: 999px; background: #fff; color: #16233f; font: 600 12px/1.2 inherit; cursor: pointer; }
+.sx-notset-chip small { font-weight: 450; color: #5a6377; font-size: 10.5px; }
+.sx-notset-chip:hover { border-color: #16233f; }
+.sx-notset-chip:focus-visible { outline: 2px solid #b8913f; outline-offset: 2px; }
+/* Category table: the fold row for rows without a norm. */
+.stock-comparison-matrix tr.sx-nonorm-row > td { padding: 0 !important; background: #f6f7fa; text-align: left !important; }
+.sx-nonorm-toggle { position: sticky; left: 0; display: inline-flex; align-items: baseline; gap: 8px; padding: 9px 14px; border: 0; background: transparent; color: #16233f; font: 650 12.5px/1.2 inherit; cursor: pointer; }
+.sx-nonorm-toggle small { color: #8a6418; font-weight: 600; text-decoration: underline; }
+.sx-nonorm-caret { color: #b8913f; }
+.sx-nonorm-toggle:focus-visible { outline: 2px solid #b8913f; outline-offset: -2px; }
+
+/* Category dialog (owner 2026-12-19: "showroom ka filter … slab ka filter … vapis laga do, functioning b same"):
+   the filter row is back with only the Showroom select and the Weight slab picker, working as before (picking slabs
+   turns the table into the showroom-column table; "Show all slabs" clears it). Search, Edit norms, Restore
+   original and Export CSV stay hidden. Owner 2026-12-19 ("mfg type ka filter … table ulta hojata tha"): the MFG type /
+   Design filter is back too; picking one turns the table round (showroom rows, SxMfgMatrix). */
+.norms-dialog:not(.norm-history-dialog) .dialog-toolbar > .dialog-search,
+.norms-dialog:not(.norm-history-dialog) .dialog-toolbar > .button:not(.sx-keep) { display: none !important; }
+/* Edit norms / Restore original are back (owner 2026-12-19); Export CSV stays hidden. */
+
+/* Edit norms: Add weight slab (owner 2026-12-19). */
+.sx-addslab { margin: 4px 24px 10px; }
+.sx-addslab-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.sx-addslab-note { font-size: 12px; color: #5a6377; }
+.sx-addslab-undo { border: 0; background: none; padding: 2px 0; color: #8a6418; font: 600 12px/1.2 inherit; text-decoration: underline; cursor: pointer; }
+.sx-addslab-undo:disabled { color: #a0a6b5; cursor: default; }
+.sx-addslab-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px; padding: 12px 14px; border: 1px solid #c7ccd9; border-left: 3px solid #b8913f; border-radius: 10px; background: #fffdf6; }
+.sx-addslab-form label { display: grid; gap: 4px; font-size: 11.5px; font-weight: 650; color: #16233f; }
+.sx-addslab-form input { width: 96px; min-height: 34px; padding: 0 10px; border: 1px solid #b9c0cf; border-radius: 8px; background: #fff; color: #16233f; font: 600 13.5px/1 inherit; font-variant-numeric: tabular-nums; }
+.sx-addslab-form input:focus-visible { outline: 2px solid #b8913f; outline-offset: 1px; border-color: #16233f; }
+.sx-addslab-hint { flex-basis: 100%; margin: 2px 0 0; font-size: 12px; color: #5a6377; }
+.sx-addslab-hint.is-error, .sx-addslab-msg.is-error { color: #982c2b; }
+.sx-addslab-msg { margin: 8px 0 0; font-size: 12.5px; font-weight: 600; color: #245936; }
+
+/* Owner 2026-12-19: the Norm box (pieces / weight / carats) shows no "Partial" badge and no
+   "Average (min + max) / 2 · Norm × N" line. */
+.stat-card[aria-label^="Norm"] .weight-partial-badge,
+.stat-card[aria-label^="Norm"] .stat-accent { display: none; }
+/* Owner 2026-12-19: the Actual box shows no "Stock sheet · mapped categories · net weight" line, and the
+   Actual − Norm box no "Combined stock variance" line. */
+.stat-card[aria-label^="Actual"] .stat-accent { display: none; }
+/* Owner 2026-12-19: the category cards on the Norms page show no status badge ("N below norm / N above norm /
+   At norm", "sb se outer box maise bs"; then "Norm not set bhi hata do"). The top Actual − Norm box and the
+   dialog keep theirs. */
+.card-footer .stock-badge { display: none; }
+.card-footer { justify-content: flex-end; }
+
+/* Gold Plain product cards (local-patch.mjs SxGrid, owner 2026-12-19). */
+.sx-prod-kinds { display: flex; flex-wrap: wrap; gap: 4px; }
+.sx-prod-kind { padding: 1px 7px; border: 1px solid rgba(22, 35, 63, .16); border-radius: 999px; font-size: 10.5px; }
+.sx-prod-kinds > .sx-prod-kind::before { content: none; }
+.sx-prod-count { font-size: 11px; letter-spacing: 0; }
+.sx-prod-note { margin-top: 8px; font-size: 11px; color: #6b7690; }
+.sx-prod-bar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin: 0 0 14px; }
+.sx-prod-title { margin: 0; font-size: 20px; display: flex; align-items: baseline; gap: 10px; }
+.sx-prod-title small { font-size: 12px; font-weight: 500; color: #6b7690; }
+
+/* Projection and WIP columns of the category dialog tables (owner 2026-12-19). */
+.sx-pw-header { white-space: nowrap; }
+td.sx-pw { color: #5b6573; }

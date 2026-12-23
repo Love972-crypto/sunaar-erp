@@ -1,0 +1,422 @@
+[
+ {
+  "product": "BANGLE-BE",
+  "gender": "LADIES-1235",
+  "mfg": "ANTIQUE-AE",
+  "design": "FANCY-FE",
+  "key": "BE/1235/AE/FE"
+ },
+ {
+  "product": "BANGLE-BE",
+  "gender": "LADIES-1235",
+  "mfg": "ANTIQUE-AE",
+  "design": "TEMPLE-10",
+  "key": "BE/1235/AE/10"
+ },
+ {
+  "product": "BANGLE-BE",
+  "gender": "LADIES-1235",
+  "mfg": "ANTIQUE-AE",
+  "design": "REGULA-RG",
+  "key": "BE/1235/AE/RG"
+ },
+ {
+  "product": "BANGLE-BE",
+  "gender": "LADIES-1235",
+  "mfg": "KUNDAN-KU",
+  "design": "KUNDAN-KU",
+  "key": "BE/1235/KU/KU"
+ },
+ {
+  "product": "BRACELET-BT",
+  "gender": "LADIES-1235",
+  "mfg": "ANTIQUE-AE",
+  "design": "ANTIQUE-AW",
+  "key": "BT/1235/AE/AW"
+ },
+ {
+  "product": "BRACELET-BT",
+  "gender": "LADIES-1235",
+  "mfg": "JADAU-JU",
+  "design": "JADAU-JD",
+  "key": "BT/1235/JU/JD"
+ },
+ {
+  "product": "NECKLACE SET-2P",
+  "gender": "LADIES-1235",
+  "mfg": "ANTIQUE-AE",
+  "design": "LONG WITH STONE-LW",
+  "key": "2P/1235/AE/LW"
+ },
+ {
+  "product": "NECKLACE SET-2P",
+  "gender": "LADIES-1235",
+  "mfg": "ANTIQUE-AE",
+  "design": "HALF WITH STONE-HH",
+  "key": "2P/1235/AE/HH"
+ },
+ {
+  "product": "NECKLACE SET-2P",
+  "gender": "LADIES-1235",
+  "mfg": "ANTIQUE-AE",
+  "design": "HALF STUDDED-HD",
+  "key": "2P/1235/AE/HD"
+ },
+ {
+  "product": "NECKLACE SET-2P",
+  "gender": "LADIES-1235",
+  "mfg": "ANTIQUE-AE",
+  "design": "LONG STUDDED-LD",
+  "key": "2P/1235/AE/LD"
+ },
+ {
+  "product": "NECKLACE SET-2P",
+  "gender": "LADIES-1235",
+  "mfg": "ANTIQUE-AE",
+  "design": "CHOKER-CK",
+  "key": "2P/1235/AE/CK"
+ },
+ {
+  "product": "NECKLACE SET-2P",
+  "gender": "LADIES-1235",
+  "mfg": "ANTIQUE-AE",
+  "design": "CHOKER TEMPLE-HK",
+  "key": "2P/1235/AE/HK"
+ },
+ {
+  "product": "NECKLACE SET-2P",
+  "gender": "LADIES-1235",
+  "mfg": "ANTIQUE-AE",
+  "design": "JHALAR-JS",
+  "key": "2P/1235/AE/JS"
+ },
+ {
+  "product": "NECKLACE SET-2P",
+  "gender": "LADIES-1235",
+  "mfg": "ANTIQUE-AE",
+  "design": "TODA-TS",
+  "key": "2P/1235/AE/TS"
+ },
+ {
+  "product": "NECKLACE SET-2P",
+  "gender": "LADIES-1235",
+  "mfg": "ANTIQUE-AE",
+  "design": "HALF TEMPLE-HT",
+  "key": "2P/1235/AE/HT"
+ },
+ {
+  "product": "NECKLACE SET-2P",
+  "gender": "LADIES-1235",
+  "mfg": "ANTIQUE-AE",
+  "design": "LONG TEMPLE-LL",
+  "key": "2P/1235/AE/LL"
+ },
+ {
+  "product": "NECKLACE SET-2P",
+  "gender": "LADIES-1235",
+  "mfg": "ANTIQUE-AE",
+  "design": "CHIKK PATTI-CI",
+  "key": "2P/1235/AE/CI"
+ },
+ {
+  "product": "NECKLACE SET-2P",
+  "gender": "LADIES-1235",
+  "mfg": "ANTIQUE-AE",
+  "design": "HERITAGE-ET",
+  "key": "2P/1235/AE/ET"
+ },
+ {
+  "product": "NECKLACE SET-2P",
+  "gender": "LADIES-1235",
+  "mfg": "ANTIQUE-AE",
+  "design": "CHIKK PATTI TEMPLE-KP",
+  "key": "2P/1235/AE/KP"
+ },
+ {
+  "product": "NECKLACE SET-2P",
+  "gender": "LADIES-1235",
+  "mfg": "ANTIQUE-AE",
+  "design": "NAVRATTAN-NV",
+  "key": "2P/1235/AE/NV"
+ },
+ {
+  "product": "NECKLACE SET-2P",
+  "gender": "LADIES-1235",
+  "mfg": "KUNDAN-KU",
+  "design": "CHOKER-CK",
+  "key": "2P/1235/KU/CK"
+ },
+ {
+  "product": "NECKLACE SET-2P",
+  "gender": "LADIES-1235",
+  "mfg": "KUNDAN-KU",
+  "design": "HALF-HS",
+  "key": "2P/1235/KU/HS"
+ },
+ {
+  "product": "NECKLACE SET-2P",
+  "gender": "LADIES-1235",
+  "mfg": "KUNDAN-KU",
+  "design": "LONG-LG",
+  "key": "2P/1235/KU/LG"
+ },
+ {
+  "product": "NECKLACE SET-2P",
+  "gender": "LADIES-1235",
+  "mfg": "JADAU-JU",
+  "design": "CHIKK PATTI-CI",
+  "key": "2P/1235/JU/CI"
+ },
+ {
+  "product": "NECKLACE SET-2P",
+  "gender": "LADIES-1235",
+  "mfg": "JADAU-JU",
+  "design": "LONG-LG",
+  "key": "2P/1235/JU/LG"
+ },
+ {
+  "product": "NECKLACE SET-2P",
+  "gender": "LADIES-1235",
+  "mfg": "JADAU-JU",
+  "design": "CHOKER-CK",
+  "key": "2P/1235/JU/CK"
+ },
+ {
+  "product": "NECKLACE SET-2P",
+  "gender": "LADIES-1235",
+  "mfg": "JADAU-JU",
+  "design": "HALF-HS",
+  "key": "2P/1235/JU/HS"
+ },
+ {
+  "product": "NECKLACE SET-2P",
+  "gender": "LADIES-1235",
+  "mfg": "JADAU-JU",
+  "design": "NAVRATTAN-NV",
+  "key": "2P/1235/JU/NV"
+ },
+ {
+  "product": "MALA-ML",
+  "gender": "LADIES-1235",
+  "mfg": "ANTIQUE-AE",
+  "design": "ANTIQUE-AW",
+  "key": "ML/1235/AE/AW"
+ },
+ {
+  "product": "PENDANT SET-1P",
+  "gender": "LADIES-1235",
+  "mfg": "ANTIQUE-AE",
+  "design": "FANCY WITH STUDED-FS",
+  "key": "1P/1235/AE/FS"
+ },
+ {
+  "product": "PENDANT SET-1P",
+  "gender": "LADIES-1235",
+  "mfg": "ANTIQUE-AE",
+  "design": "FANCY WITH STONE-FW",
+  "key": "1P/1235/AE/FW"
+ },
+ {
+  "product": "PENDANT SET-1P",
+  "gender": "LADIES-1235",
+  "mfg": "ANTIQUE-AE",
+  "design": "TEMPLE-10",
+  "key": "1P/1235/AE/10"
+ },
+ {
+  "product": "PENDANT SET-1P",
+  "gender": "LADIES-1235",
+  "mfg": "ANTIQUE-AE",
+  "design": "KUNDAN-KU",
+  "key": "1P/1235/AE/KU"
+ },
+ {
+  "product": "PENDANT SET-1P",
+  "gender": "LADIES-1235",
+  "mfg": "JADAU-JU",
+  "design": "WITHOUT CHAIN-WC",
+  "key": "1P/1235/JU/WC"
+ },
+ {
+  "product": "PENDANT SET-1P",
+  "gender": "LADIES-1235",
+  "mfg": "JADAU-JU",
+  "design": "WITH CHAIN-WH",
+  "key": "1P/1235/JU/WH"
+ },
+ {
+  "product": "PENDANT SET-1P",
+  "gender": "LADIES-1235",
+  "mfg": "JADAU-JU",
+  "design": "FANCY WITH STONE-FW",
+  "key": "1P/1235/JU/FW"
+ },
+ {
+  "product": "EARRING-ER",
+  "gender": "LADIES-1235",
+  "mfg": "ANTIQUE STUDS-AS",
+  "design": "FANCY WITH STONE-FW",
+  "key": "ER/1235/AS/FW"
+ },
+ {
+  "product": "EARRING-ER",
+  "gender": "LADIES-1235",
+  "mfg": "ANTIQUE STUDS-AS",
+  "design": "FANCY WITH STUDED-FS",
+  "key": "ER/1235/AS/FS"
+ },
+ {
+  "product": "EARRING-ER",
+  "gender": "LADIES-1235",
+  "mfg": "ANTIQUE STUDS-AS",
+  "design": "TEMPLE-10",
+  "key": "ER/1235/AS/10"
+ },
+ {
+  "product": "EARRING-ER",
+  "gender": "LADIES-1235",
+  "mfg": "ANTIQUE STUDS-AS",
+  "design": "KUNDAN-KU",
+  "key": "ER/1235/AS/KU"
+ },
+ {
+  "product": "EARRING-ER",
+  "gender": "LADIES-1235",
+  "mfg": "JADAU STUDS-JS",
+  "design": "FANCY WITH STUDED-FS",
+  "key": "ER/1235/JS/FS"
+ },
+ {
+  "product": "EARRING-ER",
+  "gender": "LADIES-1235",
+  "mfg": "JADAU STUDS-JS",
+  "design": "FANCY WITH STONE-FW",
+  "key": "ER/1235/JS/FW"
+ },
+ {
+  "product": "EARRING-ER",
+  "gender": "LADIES-1235",
+  "mfg": "ANTIQUE HANGING-AH",
+  "design": "CHANDBALI-NI",
+  "key": "ER/1235/AH/NI"
+ },
+ {
+  "product": "EARRING-ER",
+  "gender": "LADIES-1235",
+  "mfg": "ANTIQUE HANGING-AH",
+  "design": "JHUMKI-JH",
+  "key": "ER/1235/AH/JH"
+ },
+ {
+  "product": "EARRING-ER",
+  "gender": "LADIES-1235",
+  "mfg": "ANTIQUE HANGING-AH",
+  "design": "HANGING-DE",
+  "key": "ER/1235/AH/DE"
+ },
+ {
+  "product": "EARRING-ER",
+  "gender": "LADIES-1235",
+  "mfg": "JADAU HANGING-JH",
+  "design": "CHANDBALI-NI",
+  "key": "ER/1235/JH/NI"
+ },
+ {
+  "product": "EARRING-ER",
+  "gender": "LADIES-1235",
+  "mfg": "JADAU HANGING-JH",
+  "design": "JHUMKI-JH",
+  "key": "ER/1235/JH/JH"
+ },
+ {
+  "product": "EARRING-ER",
+  "gender": "LADIES-1235",
+  "mfg": "JADAU HANGING-JH",
+  "design": "HANGING-DE",
+  "key": "ER/1235/JH/DE"
+ },
+ {
+  "product": "RING-RG",
+  "gender": "LADIES-1235",
+  "mfg": "ANTIQUE-AE",
+  "design": "ANTIQUE-AW",
+  "key": "RG/1235/AE/AW"
+ },
+ {
+  "product": "RING-RG",
+  "gender": "LADIES-1235",
+  "mfg": "JADAU-JU",
+  "design": "JADAU-JD",
+  "key": "RG/1235/JU/JD"
+ },
+ {
+  "product": "RING-RG",
+  "gender": "LADIES-1235",
+  "mfg": "KUNDAN-KU",
+  "design": "KUNDAN-KU",
+  "key": "RG/1235/KU/KU"
+ },
+ {
+  "product": "MANGALSUTRA-MC",
+  "gender": "LADIES-1235",
+  "mfg": "ANTIQUE-AE",
+  "design": "ANTIQUE-AW",
+  "key": "MC/1235/AE/AW"
+ },
+ {
+  "product": "TIKKA-TK",
+  "gender": "LADIES-1235",
+  "mfg": "ANTIQUE-AE",
+  "design": "FANCY WITH STONE-FW",
+  "key": "TK/1235/AE/FW"
+ },
+ {
+  "product": "TIKKA-TK",
+  "gender": "LADIES-1235",
+  "mfg": "JADAU-JU",
+  "design": "FANCY WITH STONE-FW",
+  "key": "TK/1235/JU/FW"
+ },
+ {
+  "product": "NATH-NH",
+  "gender": "LADIES-1235",
+  "mfg": "ANTIQUE-AE",
+  "design": "FANCY WITH STONE-FW",
+  "key": "NH/1235/AE/FW"
+ },
+ {
+  "product": "NATH-NH",
+  "gender": "LADIES-1235",
+  "mfg": "JADAU-JU",
+  "design": "FANCY WITH STONE-FW",
+  "key": "NH/1235/JU/FW"
+ },
+ {
+  "product": "AAD-03",
+  "gender": "LADIES-1235",
+  "mfg": "RAJPUTI-RT",
+  "design": "RAJPUTI-RT",
+  "key": "03/1235/RT/RT"
+ },
+ {
+  "product": "BAJU-05",
+  "gender": "LADIES-1235",
+  "mfg": "RAJPUTI-RT",
+  "design": "RAJPUTI-RT",
+  "key": "05/1235/RT/RT"
+ },
+ {
+  "product": "HATHPAN-33",
+  "gender": "LADIES-1235",
+  "mfg": "RAJPUTI-RT",
+  "design": "RAJPUTI-RT",
+  "key": "33/1235/RT/RT"
+ },
+ {
+  "product": "PONCH-12",
+  "gender": "LADIES-1235",
+  "mfg": "RAJPUTI-RT",
+  "design": "RAJPUTI-RT",
+  "key": "12/1235/RT/RT"
+ }
+]

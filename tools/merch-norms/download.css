@@ -1,0 +1,22 @@
+/* Merch norms (ERP) — the Export CSV button of the views (download.js). */
+.dl-pair { display: inline-flex; gap: 0; flex: none; border-radius: 999px; box-shadow: 0 2px 0 #0c1529; }
+.dl-btn { font: 600 12.5px/1 "DM Sans", Manrope, sans-serif; padding: 7px 12px; border: 1px solid #16233f; background: #16233f; color: #fbf3dc; cursor: pointer; }
+.dl-btn.dl-excel { border-radius: 999px 0 0 999px; }
+.dl-btn.dl-csv { border-radius: 999px; background: #fffefb; color: #16233f; }
+.dl-btn:hover { filter: brightness(1.12); }
+.dl-btn:focus-visible { outline: 2px solid #c9a14a; outline-offset: 2px; position: relative; z-index: 1; }
+.dl-pair.is-dark { box-shadow: none; }
+.dl-pair.is-dark .dl-btn { border-color: rgba(201, 161, 74, .6); }
+.dl-pair.is-dark .dl-btn.dl-excel { background: linear-gradient(#f1d68a, #c99a3b); color: #2b1f06; }
+.dl-pair.is-dark .dl-btn.dl-csv { background: rgba(251, 243, 220, .08); color: #efe7d2; }
+.dl-bar { display: flex; justify-content: flex-end; margin: 6px 0; }
+.dl-menu { position: fixed; z-index: 2147483000; display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-radius: 12px; background: #fffefb;
+  border: 1px solid #e2dccf; box-shadow: 0 14px 30px -12px rgba(12, 21, 41, .45); }
+.dl-menu-label { font-size: 12.5px; color: #5d6577; margin-right: 2px; }
+.dl-menu .dl-btn { border-radius: 999px; }
+@media print { .dl-pair, .dl-bar, .dl-menu { display: none !important; } }
+.ov-tray-title, .st-title-row { display: flex; align-items: center; justify-content: space-between; gap: 8px 14px; flex-wrap: wrap; }
+.ov-tray-title h2, .st-title-row h2 { margin: 0; }
+.mv-head .dl-pair, .ma-card-head .dl-pair { margin-left: auto; }
+.ma-card-head { flex-wrap: wrap; }
+.mo-head-row .dl-pair { margin-left: auto; }

@@ -1,0 +1,58 @@
+{
+ "_about": "Group fields of the merch site (merch.sunaarthejeweller.tech data.js + gold-plain-data.js), categories left out. build.js keeps them on each collection it rebuilds.",
+ "groups": {
+  "diamond": {
+   "id": "diamond",
+   "name": "Diamond",
+   "weightUnit": "ct"
+  },
+  "pjws": {
+   "id": "pjws",
+   "name": "PJWS",
+   "weightUnit": "g"
+  },
+  "gold-plain": {
+   "id": "gold-plain",
+   "name": "Gold Plain",
+   "weightUnit": "g",
+   "weightUnitLabel": "g",
+   "weightLabel": "Norm grams",
+   "sourceWorkbookUrl": null,
+   "sourceWorkbookName": "subcategory stock (1).xlsx",
+   "sourceSha256": "4aedc69c9e82d45cd0504b8ebcfda0570f93c34d9b4b8fe53cd002da0d1c4122",
+   "sourceSheets": [
+    "Gold Plain · all categories",
+    "Gold Plain · weight slab ",
+    "Gold Plain · bangle",
+    "Gold Plain · chain",
+    "Gold Plain · bracelet",
+    "Gold Plain · earring",
+    "Gold Plain · ring",
+    "Gold Plain · p.set",
+    "Gold Plain · set",
+    "Gold Plain · tikka",
+    "Gold Plain · nath",
+    "Gold Plain · other categories"
+   ],
+   "sourceOriginalSheets": [
+    "all categories",
+    "stock",
+    "weight slab ",
+    "bangle",
+    "chain",
+    "bracelet",
+    "earring",
+    "ring",
+    "p.set",
+    "set",
+    "tikka",
+    "nath",
+    "other categories"
+   ],
+   "sourceSlabSheet": "Gold Plain · weight slab ",
+   "snapshotLabel": "Gold Plain source workbook",
+   "sourceNormWeightMeaning": "NORM g from the supplied allocation sheets; these are supplied target estimates, not measured stock weight.",
+   "sourceActualsApplied": false
+  }
+ }
+}

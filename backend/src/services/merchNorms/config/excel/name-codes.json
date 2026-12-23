@@ -1,0 +1,1406 @@
+{
+ "_about": "Owner's code list (MFG TYPE / DESIGN master sheets + codes filled in on the first sheet), used by norms-sheet.py for norm rows the coded Excel tree does not have. Exact names only.",
+ "source": "codes.xlsx",
+ "read": "2026-12-15",
+ "filled": [
+  {
+   "field": "mfg",
+   "label": "RAJKOT BALI",
+   "code": "RB"
+  }
+ ],
+ "mfg": [
+  {
+   "name": "OTHERS",
+   "id": "1",
+   "code": ""
+  },
+  {
+   "name": "BOMBAY",
+   "id": "2",
+   "code": "BO"
+  },
+  {
+   "name": "CASTING",
+   "id": "3",
+   "code": "CT"
+  },
+  {
+   "name": "CNC",
+   "id": "4",
+   "code": "CN"
+  },
+  {
+   "name": "HANDMADE",
+   "id": "5",
+   "code": "HM"
+  },
+  {
+   "name": "JADAU",
+   "id": "6",
+   "code": "JU"
+  },
+  {
+   "name": "KERALA",
+   "id": "7",
+   "code": "KR"
+  },
+  {
+   "name": "KOLKATA",
+   "id": "8",
+   "code": "KK"
+  },
+  {
+   "name": "MACHINE",
+   "id": "9",
+   "code": "ME"
+  },
+  {
+   "name": "POLKI",
+   "id": "10",
+   "code": "PK"
+  },
+  {
+   "name": "RAJKOT",
+   "id": "11",
+   "code": "RK"
+  },
+  {
+   "name": "TURKISH",
+   "id": "12",
+   "code": "TK"
+  },
+  {
+   "name": "ANTIQUE",
+   "id": "13",
+   "code": "AE"
+  },
+  {
+   "name": "COIMBATORE",
+   "id": "14",
+   "code": "CO"
+  },
+  {
+   "name": "ELECTRO FORMING",
+   "id": "15",
+   "code": "EF"
+  },
+  {
+   "name": "EKF",
+   "id": "16",
+   "code": "EK"
+  },
+  {
+   "name": "FUSION",
+   "id": "17",
+   "code": "FN"
+  },
+  {
+   "name": "PEEPAL PATI",
+   "id": "18",
+   "code": "PP"
+  },
+  {
+   "name": "PETTE WALI",
+   "id": "19",
+   "code": "PW"
+  },
+  {
+   "name": "TEMPLE",
+   "id": "20",
+   "code": "TP"
+  },
+  {
+   "name": "UNIKRAFT",
+   "id": "21",
+   "code": "UK"
+  },
+  {
+   "name": "MANGALSUTRA",
+   "id": "22",
+   "code": "MS"
+  },
+  {
+   "name": "RUSA",
+   "id": "23",
+   "code": "RS"
+  },
+  {
+   "name": "TIRUCHUR",
+   "id": "31",
+   "code": "TI"
+  },
+  {
+   "name": "CHITRAI JADAU",
+   "id": "25",
+   "code": "CJ"
+  },
+  {
+   "name": "INDO",
+   "id": "26",
+   "code": "IN"
+  },
+  {
+   "name": "CUBAN",
+   "id": "27",
+   "code": "CU"
+  },
+  {
+   "name": "ANTIQUE STONE PJWS",
+   "id": "28",
+   "code": "AS"
+  },
+  {
+   "name": "FANCY",
+   "id": "29",
+   "code": "FY"
+  },
+  {
+   "name": "DEREWALA",
+   "id": "30",
+   "code": "DW"
+  },
+  {
+   "name": "DIAMOND POLKI",
+   "id": "32",
+   "code": "DP"
+  },
+  {
+   "name": "BOMBAY CASTING",
+   "id": "33",
+   "code": "BC"
+  },
+  {
+   "name": "FANCY ROHDIUM",
+   "id": "34",
+   "code": "FD"
+  },
+  {
+   "name": "JAIPURI",
+   "id": "35",
+   "code": "JA"
+  },
+  {
+   "name": "RAJPUTI",
+   "id": "36",
+   "code": "RT"
+  },
+  {
+   "name": "ROLLET CHAIN",
+   "id": "37",
+   "code": "FA"
+  },
+  {
+   "name": "RAJSTHANI",
+   "id": "38",
+   "code": "RA"
+  },
+  {
+   "name": "RAJKOT BALI",
+   "id": "39",
+   "code": "RB"
+  },
+  {
+   "name": "BOMBAY STUDD",
+   "id": "40",
+   "code": "BS"
+  },
+  {
+   "name": "RAJKOT STUDD",
+   "id": "41",
+   "code": "RD"
+  },
+  {
+   "name": "KOLKATA STUDD",
+   "id": "42",
+   "code": "KS"
+  },
+  {
+   "name": "TURKISH STUDD",
+   "id": "43",
+   "code": "TS"
+  },
+  {
+   "name": "BOMBAY HANGING",
+   "id": "44",
+   "code": "BH"
+  },
+  {
+   "name": "TURKISH HANGING",
+   "id": "45",
+   "code": "TH"
+  },
+  {
+   "name": "KOLKATA HANGING",
+   "id": "46",
+   "code": "KH"
+  }
+ ],
+ "design": [
+  {
+   "name": "OTHERS",
+   "id": "1",
+   "code": ""
+  },
+  {
+   "name": "JHUMKI",
+   "id": "2",
+   "code": "JH"
+  },
+  {
+   "name": "STUD",
+   "id": "3",
+   "code": "ST"
+  },
+  {
+   "name": "HOOP",
+   "id": "4",
+   "code": "HP"
+  },
+  {
+   "name": "HOLLOW NAWABI",
+   "id": "5",
+   "code": "HN"
+  },
+  {
+   "name": "SOLID NAWABI",
+   "id": "6",
+   "code": "SN"
+  },
+  {
+   "name": "LOTUS CHAIN",
+   "id": "7",
+   "code": "LT"
+  },
+  {
+   "name": "MACHINE CHAIN",
+   "id": "8",
+   "code": "ME"
+  },
+  {
+   "name": "INDO-ITALIAN",
+   "id": "9",
+   "code": "II"
+  },
+  {
+   "name": "U SHAPE BALI",
+   "id": "10",
+   "code": "UB"
+  },
+  {
+   "name": "V SHAPE BALI",
+   "id": "11",
+   "code": "VB"
+  },
+  {
+   "name": "J SHAPE BALI",
+   "id": "12",
+   "code": "JB"
+  },
+  {
+   "name": "ANTIQUE CHAIN",
+   "id": "13",
+   "code": "AQ"
+  },
+  {
+   "name": "MATARMALA",
+   "id": "14",
+   "code": "MM"
+  },
+  {
+   "name": "CHOCO CHAIN",
+   "id": "15",
+   "code": "CC"
+  },
+  {
+   "name": "SINGAPORE",
+   "id": "16",
+   "code": "SP"
+  },
+  {
+   "name": "SINGAPORE ROPE",
+   "id": "17",
+   "code": "SR"
+  },
+  {
+   "name": "ROUND BALI",
+   "id": "18",
+   "code": "RB"
+  },
+  {
+   "name": "BOX CHAIN",
+   "id": "19",
+   "code": "BC"
+  },
+  {
+   "name": "SADAK CHAIN",
+   "id": "20",
+   "code": "SC"
+  },
+  {
+   "name": "SADAK HIGHWAY",
+   "id": "21",
+   "code": "SH"
+  },
+  {
+   "name": "NAWABI",
+   "id": "22",
+   "code": "NB"
+  },
+  {
+   "name": "INDERJEET",
+   "id": "23",
+   "code": "IJ"
+  },
+  {
+   "name": "DOUBLE PATTA",
+   "id": "24",
+   "code": "DP"
+  },
+  {
+   "name": "BOX ROUND",
+   "id": "25",
+   "code": "BR"
+  },
+  {
+   "name": "HOLLOW ROPE",
+   "id": "26",
+   "code": "HR"
+  },
+  {
+   "name": "ROPE",
+   "id": "27",
+   "code": "RP"
+  },
+  {
+   "name": "TRIDEV",
+   "id": "28",
+   "code": "TV"
+  },
+  {
+   "name": "FOX",
+   "id": "29",
+   "code": "FX"
+  },
+  {
+   "name": "INDERJEET TWISTED",
+   "id": "30",
+   "code": "IT"
+  },
+  {
+   "name": "CROSS ROAD",
+   "id": "31",
+   "code": "CR"
+  },
+  {
+   "name": "OXFORD",
+   "id": "32",
+   "code": "OD"
+  },
+  {
+   "name": "SAVITRI CHAIN",
+   "id": "33",
+   "code": "SI"
+  },
+  {
+   "name": "KOIMBTUR CHAIN",
+   "id": "34",
+   "code": "KC"
+  },
+  {
+   "name": "DEREWALA",
+   "id": "35",
+   "code": "DA"
+  },
+  {
+   "name": "FOX KANTHI",
+   "id": "36",
+   "code": "FK"
+  },
+  {
+   "name": "FANCY PLAIN CHAIN",
+   "id": "37",
+   "code": "FP"
+  },
+  {
+   "name": "FANCY ROHDIUM",
+   "id": "38",
+   "code": "FR"
+  },
+  {
+   "name": "HOLLOW ITALY",
+   "id": "39",
+   "code": "HI"
+  },
+  {
+   "name": "TENDULKAR",
+   "id": "40",
+   "code": "TK"
+  },
+  {
+   "name": "HAND MADE BANGLE",
+   "id": "41",
+   "code": "HM"
+  },
+  {
+   "name": "CNC",
+   "id": "42",
+   "code": "CN"
+  },
+  {
+   "name": "LAZER CUTTING",
+   "id": "43",
+   "code": "LC"
+  },
+  {
+   "name": "CNC WITH ROHDIUM",
+   "id": "44",
+   "code": "CH"
+  },
+  {
+   "name": "PLAIN BANGLE",
+   "id": "45",
+   "code": "PB"
+  },
+  {
+   "name": "BOMBAY FANCY",
+   "id": "46",
+   "code": "BF"
+  },
+  {
+   "name": "POLKI BANGLE",
+   "id": "47",
+   "code": "PV"
+  },
+  {
+   "name": "NONCHAIN PSET",
+   "id": "48",
+   "code": "NP"
+  },
+  {
+   "name": "NAKSHI ANTIQUE",
+   "id": "49",
+   "code": "NA"
+  },
+  {
+   "name": "BOMBAY SHEET",
+   "id": "50",
+   "code": "BS"
+  },
+  {
+   "name": "KALKATA HOLLOW",
+   "id": "51",
+   "code": "KH"
+  },
+  {
+   "name": "CHAIN BRACELET",
+   "id": "52",
+   "code": "CB"
+  },
+  {
+   "name": "CHANDAN BANGLE",
+   "id": "53",
+   "code": "CV"
+  },
+  {
+   "name": "PETA BANGLE",
+   "id": "54",
+   "code": "PE"
+  },
+  {
+   "name": "COCKTAIL",
+   "id": "55",
+   "code": "CL"
+  },
+  {
+   "name": "DABBA RING",
+   "id": "56",
+   "code": "DR"
+  },
+  {
+   "name": "TODA SET",
+   "id": "57",
+   "code": "TS"
+  },
+  {
+   "name": "RANI HAAR",
+   "id": "58",
+   "code": "RH"
+  },
+  {
+   "name": "CHOKER",
+   "id": "59",
+   "code": "CK"
+  },
+  {
+   "name": "CHIKK PATTI",
+   "id": "60",
+   "code": "CI"
+  },
+  {
+   "name": "HALF SET",
+   "id": "61",
+   "code": "HS"
+  },
+  {
+   "name": "CARTIER BANGLE",
+   "id": "62",
+   "code": "CE"
+  },
+  {
+   "name": "CARTIER BRACELET",
+   "id": "63",
+   "code": "CT"
+  },
+  {
+   "name": "OVAL BRACELET",
+   "id": "64",
+   "code": "OB"
+  },
+  {
+   "name": "CHAIN PSET",
+   "id": "65",
+   "code": "CP"
+  },
+  {
+   "name": "NAKSHI PLAIN",
+   "id": "66",
+   "code": "NL"
+  },
+  {
+   "name": "HANGING",
+   "id": "67",
+   "code": "HG"
+  },
+  {
+   "name": "MS STRING",
+   "id": "68",
+   "code": "MS"
+  },
+  {
+   "name": "CATIER RING",
+   "id": "69",
+   "code": "CG"
+  },
+  {
+   "name": "COUPLE BAND",
+   "id": "70",
+   "code": "CD"
+  },
+  {
+   "name": "HOLLOW BAND",
+   "id": "71",
+   "code": "HB"
+  },
+  {
+   "name": "PLAIN BAND",
+   "id": "72",
+   "code": "PD"
+  },
+  {
+   "name": "FANCY BAND",
+   "id": "73",
+   "code": "FB"
+  },
+  {
+   "name": "MUMBAI SHEET",
+   "id": "74",
+   "code": "MT"
+  },
+  {
+   "name": "ANTIQUE PLAIN",
+   "id": "75",
+   "code": "AP"
+  },
+  {
+   "name": "ANTIQUE PJWS",
+   "id": "76",
+   "code": "AW"
+  },
+  {
+   "name": "JADAU RING",
+   "id": "77",
+   "code": "JR"
+  },
+  {
+   "name": "KALKATA RING",
+   "id": "78",
+   "code": "KR"
+  },
+  {
+   "name": "MUMBAI FANCY",
+   "id": "79",
+   "code": "MF"
+  },
+  {
+   "name": "RAJKOT PLAIN",
+   "id": "80",
+   "code": "RL"
+  },
+  {
+   "name": "DOKIYA",
+   "id": "148",
+   "code": "DK"
+  },
+  {
+   "name": "RAJKOT FANCY",
+   "id": "82",
+   "code": "RF"
+  },
+  {
+   "name": "KALKATA",
+   "id": "83",
+   "code": "KT"
+  },
+  {
+   "name": "HASLI",
+   "id": "84",
+   "code": "HL"
+  },
+  {
+   "name": "JADAU",
+   "id": "85",
+   "code": "JD"
+  },
+  {
+   "name": "PEEPAL SET",
+   "id": "86",
+   "code": "PS"
+  },
+  {
+   "name": "SAVITRI HAAR",
+   "id": "87",
+   "code": "SA"
+  },
+  {
+   "name": "KOIMBTUR SET",
+   "id": "88",
+   "code": "KS"
+  },
+  {
+   "name": "MATAR MALA SET",
+   "id": "89",
+   "code": "MA"
+  },
+  {
+   "name": "MACHINE BANGLE",
+   "id": "90",
+   "code": "MB"
+  },
+  {
+   "name": "VERTICAL",
+   "id": "149",
+   "code": "VE"
+  },
+  {
+   "name": "FANCY PLAIN BANGLE",
+   "id": "92",
+   "code": "FE"
+  },
+  {
+   "name": "ANTIQUE BANGLE",
+   "id": "93",
+   "code": "AB"
+  },
+  {
+   "name": "LOTUS BANGLE",
+   "id": "94",
+   "code": "LB"
+  },
+  {
+   "name": "HAND MADE RING",
+   "id": "95",
+   "code": "HF"
+  },
+  {
+   "name": "FANCY PLAIN RING",
+   "id": "96",
+   "code": "PF"
+  },
+  {
+   "name": "ANTIQUE RING",
+   "id": "97",
+   "code": "AR"
+  },
+  {
+   "name": "LOTUS RING",
+   "id": "98",
+   "code": "LR"
+  },
+  {
+   "name": "CNC RING",
+   "id": "99",
+   "code": "RC"
+  },
+  {
+   "name": "FANCY PLAIN SET",
+   "id": "100",
+   "code": "FS"
+  },
+  {
+   "name": "MACHINE MADE SET",
+   "id": "101",
+   "code": "SM"
+  },
+  {
+   "name": "ANTIQUE SET",
+   "id": "102",
+   "code": "AS"
+  },
+  {
+   "name": "LOTUS SET",
+   "id": "103",
+   "code": "LS"
+  },
+  {
+   "name": "ANTIQUE BRACELET",
+   "id": "104",
+   "code": "BA"
+  },
+  {
+   "name": "FANCY PLAIN BRACELET",
+   "id": "105",
+   "code": "FV"
+  },
+  {
+   "name": "MACHINE MADE BRACELET",
+   "id": "106",
+   "code": "BM"
+  },
+  {
+   "name": "LOTUS BRACELET",
+   "id": "107",
+   "code": "BL"
+  },
+  {
+   "name": "MACHINE P SET",
+   "id": "108",
+   "code": "MP"
+  },
+  {
+   "name": "ANTIQUE P SET",
+   "id": "109",
+   "code": "PA"
+  },
+  {
+   "name": "DROP",
+   "id": "110",
+   "code": "DE"
+  },
+  {
+   "name": "FANCY PLAIN",
+   "id": "111",
+   "code": "FA"
+  },
+  {
+   "name": "CHATRAI",
+   "id": "112",
+   "code": "CA"
+  },
+  {
+   "name": "HOLLOW",
+   "id": "113",
+   "code": "HW"
+  },
+  {
+   "name": "CASTING",
+   "id": "114",
+   "code": "CS"
+  },
+  {
+   "name": "ELEGANT M/S",
+   "id": "115",
+   "code": "EG"
+  },
+  {
+   "name": "FANCY M/S",
+   "id": "116",
+   "code": "FM"
+  },
+  {
+   "name": "RUSA",
+   "id": "125",
+   "code": "RS"
+  },
+  {
+   "name": "BLACK PLATE RING HM",
+   "id": "150",
+   "code": "BH"
+  },
+  {
+   "name": "TURKISH",
+   "id": "130",
+   "code": "TH"
+  },
+  {
+   "name": "BUTTON TOPS",
+   "id": "139",
+   "code": "BT"
+  },
+  {
+   "name": "J TOPS",
+   "id": "140",
+   "code": "JT"
+  },
+  {
+   "name": "J BALI",
+   "id": "141",
+   "code": "JI"
+  },
+  {
+   "name": "LONG SET",
+   "id": "142",
+   "code": "LG"
+  },
+  {
+   "name": "NECKLACE SET",
+   "id": "143",
+   "code": "NS"
+  },
+  {
+   "name": "CUBAN",
+   "id": "144",
+   "code": "CU"
+  },
+  {
+   "name": "LAPPA",
+   "id": "145",
+   "code": "LA"
+  },
+  {
+   "name": "SHORT HALF NECKLACE",
+   "id": "146",
+   "code": "SE"
+  },
+  {
+   "name": "JHALLAR SET",
+   "id": "147",
+   "code": "JS"
+  },
+  {
+   "name": "TIRUCHUR",
+   "id": "151",
+   "code": "TI"
+  },
+  {
+   "name": "BAHI",
+   "id": "152",
+   "code": "BI"
+  },
+  {
+   "name": "PLAN RODIUM",
+   "id": "153",
+   "code": "PP"
+  },
+  {
+   "name": "HANDEMADE P.SET",
+   "id": "154",
+   "code": "HA"
+  },
+  {
+   "name": "CASINO",
+   "id": "158",
+   "code": "CF"
+  },
+  {
+   "name": "INDO",
+   "id": "159",
+   "code": "IN"
+  },
+  {
+   "name": "MS PANDANT",
+   "id": "166",
+   "code": "TT"
+  },
+  {
+   "name": "TIKKA",
+   "id": "167",
+   "code": "TA"
+  },
+  {
+   "name": "BOMBAY NATH",
+   "id": "168",
+   "code": "BN"
+  },
+  {
+   "name": "BOMBAY NATH",
+   "id": "171",
+   "code": "NN"
+  },
+  {
+   "name": "CHAIN SET",
+   "id": "172",
+   "code": "XX"
+  },
+  {
+   "name": "CHAIN SET",
+   "id": "173",
+   "code": "11"
+  },
+  {
+   "name": "MATAR MALA PLAIN",
+   "id": "174",
+   "code": "ML"
+  },
+  {
+   "name": "MATAR MALA RODIUM",
+   "id": "175",
+   "code": "MR"
+  },
+  {
+   "name": "SINGH BRACELET",
+   "id": "176",
+   "code": "SB"
+  },
+  {
+   "name": "STEMPATO",
+   "id": "177",
+   "code": "SO"
+  },
+  {
+   "name": "MATAR MALA",
+   "id": "181",
+   "code": "12"
+  },
+  {
+   "name": "MS PANDANT",
+   "id": "182",
+   "code": "77"
+  },
+  {
+   "name": "BOMBAY NATH",
+   "id": "183",
+   "code": "28"
+  },
+  {
+   "name": "DIE RING",
+   "id": "186",
+   "code": "DG"
+  },
+  {
+   "name": "DOKYA CHAIN LEDIES",
+   "id": "193",
+   "code": "66"
+  },
+  {
+   "name": "UNISEX PANDANT",
+   "id": "194",
+   "code": "14"
+  },
+  {
+   "name": "MAGIC",
+   "id": "196",
+   "code": "MG"
+  },
+  {
+   "name": "LOTUS M/S",
+   "id": "117",
+   "code": "LM"
+  },
+  {
+   "name": "MIS TP",
+   "id": "118",
+   "code": "LP"
+  },
+  {
+   "name": "FINE",
+   "id": "119",
+   "code": "NE"
+  },
+  {
+   "name": "TP",
+   "id": "120",
+   "code": "TM"
+  },
+  {
+   "name": "TP M/S",
+   "id": "121",
+   "code": "TP"
+  },
+  {
+   "name": "SUPREME M/S",
+   "id": "122",
+   "code": "SU"
+  },
+  {
+   "name": "DESIGNER M/S",
+   "id": "123",
+   "code": "DM"
+  },
+  {
+   "name": "CLASSIC M/S",
+   "id": "124",
+   "code": "CM"
+  },
+  {
+   "name": "HANDMADE",
+   "id": "155",
+   "code": "MD"
+  },
+  {
+   "name": "SING CHAIN",
+   "id": "132",
+   "code": "SG"
+  },
+  {
+   "name": "FANCY WITH STONE",
+   "id": "161",
+   "code": "FW"
+  },
+  {
+   "name": "VERTICAL MALA",
+   "id": "134",
+   "code": "VM"
+  },
+  {
+   "name": "MALA BASIC",
+   "id": "135",
+   "code": "MC"
+  },
+  {
+   "name": "MACHINE",
+   "id": "136",
+   "code": "MH"
+  },
+  {
+   "name": "CHITRAI JADAU",
+   "id": "138",
+   "code": "CJ"
+  },
+  {
+   "name": "LOTUS CHAIN",
+   "id": "178",
+   "code": "CO"
+  },
+  {
+   "name": "LEAF CHAIN",
+   "id": "179",
+   "code": "FC"
+  },
+  {
+   "name": "BOMBAY MANGALSUTRA",
+   "id": "187",
+   "code": "88"
+  },
+  {
+   "name": "TAMPLE SET",
+   "id": "188",
+   "code": "10"
+  },
+  {
+   "name": "HAFE SET",
+   "id": "189",
+   "code": "20"
+  },
+  {
+   "name": "PENDANT SET WITHOUT CHAIN",
+   "id": "190",
+   "code": "22"
+  },
+  {
+   "name": "CNC MALA",
+   "id": "198",
+   "code": "87"
+  },
+  {
+   "name": "PAPER CASTING",
+   "id": "202",
+   "code": "PT"
+  },
+  {
+   "name": "CASINO CHAIN",
+   "id": "210",
+   "code": "C"
+  },
+  {
+   "name": "ROLLET CHAIN",
+   "id": "211",
+   "code": "1"
+  },
+  {
+   "name": "GERU BANGLE",
+   "id": "212",
+   "code": "GB"
+  },
+  {
+   "name": "GERU",
+   "id": "213",
+   "code": "GU"
+  },
+  {
+   "name": "BOMBAY CHHOTA",
+   "id": "215",
+   "code": "24"
+  },
+  {
+   "name": "BLACK BEADS",
+   "id": "127",
+   "code": "BB"
+  },
+  {
+   "name": "FORMAL M/S",
+   "id": "128",
+   "code": "FO"
+  },
+  {
+   "name": "MICRO M/S",
+   "id": "129",
+   "code": "MI"
+  },
+  {
+   "name": "LESER CUTING",
+   "id": "160",
+   "code": "LE"
+  },
+  {
+   "name": "UNISEX PANDANT",
+   "id": "191",
+   "code": "UP"
+  },
+  {
+   "name": "FISH LOCK",
+   "id": "200",
+   "code": "LF"
+  },
+  {
+   "name": "HANDMADE",
+   "id": "156",
+   "code": "AA"
+  },
+  {
+   "name": "HOLLOW PIPE",
+   "id": "157",
+   "code": "HE"
+  },
+  {
+   "name": "HALF SET WITH STONE",
+   "id": "162",
+   "code": "HH"
+  },
+  {
+   "name": "LONG SET STONE",
+   "id": "163",
+   "code": "LO"
+  },
+  {
+   "name": "KOLKATA BANGLE",
+   "id": "184",
+   "code": "KB"
+  },
+  {
+   "name": "ROLEX BRACELATE",
+   "id": "164",
+   "code": "RO"
+  },
+  {
+   "name": "JAPANESE BRACELATE",
+   "id": "165",
+   "code": "JA"
+  },
+  {
+   "name": "PANDANT SET WITH CHAIN",
+   "id": "169",
+   "code": "PC"
+  },
+  {
+   "name": "DIMOUND BRACLATE",
+   "id": "180",
+   "code": "DB"
+  },
+  {
+   "name": "UNISEX CHAIN",
+   "id": "195",
+   "code": "63"
+  },
+  {
+   "name": "SIKKHI KADA",
+   "id": "208",
+   "code": "58"
+  },
+  {
+   "name": "MAHINE MADE CHAIN",
+   "id": "170",
+   "code": "QQ"
+  },
+  {
+   "name": "RAJPOOT",
+   "id": "201",
+   "code": "RJ"
+  },
+  {
+   "name": "RAJPUTI",
+   "id": "206",
+   "code": "RT"
+  },
+  {
+   "name": "PUBG CHAIN",
+   "id": "192",
+   "code": "85"
+  },
+  {
+   "name": "DHOOM",
+   "id": "197",
+   "code": "DO"
+  },
+  {
+   "name": "TENDULKAR CHAIN",
+   "id": "199",
+   "code": "TC"
+  },
+  {
+   "name": "MS CHAIN",
+   "id": "203",
+   "code": "25"
+  },
+  {
+   "name": "ANTIQUE EARING",
+   "id": "204",
+   "code": "AE"
+  },
+  {
+   "name": "ANTIQUE MS PENDANT",
+   "id": "205",
+   "code": "AM"
+  },
+  {
+   "name": "BENGALI",
+   "id": "207",
+   "code": "36"
+  },
+  {
+   "name": "CLASSIC MKC",
+   "id": "209",
+   "code": "23"
+  },
+  {
+   "name": "ANTIQUE TIKKA",
+   "id": "214",
+   "code": "AT"
+  }
+ ],
+ "sameAs": {
+  "_note": "Owner, 2026-12-15: these norms-sheet spellings are the same name.",
+  "product": {
+   "ERRING": "EARRING"
+  },
+  "gender": {
+   "LEDIES": "LADIES"
+  },
+  "mfg": {
+   "ANTIQE": "ANTIQUE",
+   "KOLKATTA": "KOLKATA"
+  },
+  "design": {
+   "JHUMKA": "JHUMKI",
+   "DROPS": "HANGING",
+   "SHORT WITH PENDANT": "SHORT CHAIN WITH PENDAN",
+   "JHALLAR": "JHALLER",
+   "FANCY RHOUDIUM": "FANCY RHODIUM",
+   "LONG/RANIHAR": "LONG"
+  },
+  "pjws": {
+   "_note": "PJWS only (owner, 2026-12-15): design names as in the PJWS coded Excel.",
+   "design": {
+    "LONG SET WITH STONE": "LONG WITH STONE",
+    "HALF SET STUDDED": "HALF STUDDED",
+    "LONG SET STUDDED": "LONG STUDDED",
+    "HALF SET TEMPLE": "HALF TEMPLE",
+    "LONG SET TEMPLE": "LONG TEMPLE",
+    "HERITAGE SET": "HERITAGE",
+    "JHALLER": "JHALAR",
+    "NAVRATAN": "NAVRATTAN"
+   }
+  }
+ },
+ "rows": [
+  {
+   "collection": "gold-plain",
+   "names": [
+    "BRACELET",
+    "GENTS",
+    "BOMBAY",
+    "SINGAPURI"
+   ],
+   "design": "SINGAPORE-SP",
+   "note": "Owner, 2026-12-15: this sheet row only."
+  },
+  {
+   "collection": "gold-plain",
+   "names": [
+    "BRACELET",
+    "GENTS",
+    "BOMBAY",
+    "ELECTRO FORMING"
+   ],
+   "design": "ELECTROFORMING-EF",
+   "note": "Owner, 2026-12-15: this sheet row only."
+  },
+  {
+   "collection": "gold-plain",
+   "names": [
+    "CHAIN",
+    "GENTS",
+    "BOMBAY",
+    "SINGAPURI"
+   ],
+   "design": "SINGAPORE-SP",
+   "note": "Owner, 2026-12-15: this sheet row only."
+  },
+  {
+   "collection": "gold-plain",
+   "names": [
+    "BRACELET",
+    "LADIES",
+    "TENNIS",
+    "MACHINE RODUM"
+   ],
+   "design": "MACHINE RHODIUM-MO",
+   "note": "Owner, 2026-12-15: this sheet row only."
+  },
+  {
+   "collection": "gold-plain",
+   "names": [
+    "EARRING",
+    "LADIES",
+    "RAJKOT BALI",
+    "O SHAPE"
+   ],
+   "design": "ROUND BALI-OS",
+   "note": "Owner, 2026-12-15: this sheet row only."
+  },
+  {
+   "collection": "gold-plain",
+   "names": [
+    "EARRING",
+    "LADIES",
+    "CALCUTTA HANGING",
+    "KOLKATA"
+   ],
+   "mfg": "KOLKATA HANGING-KH",
+   "design": "KOLKATA-KR",
+   "note": "Owner, 2026-12-15: this sheet row only."
+  },
+  {
+   "collection": "gold-plain",
+   "names": [
+    "NATH",
+    "LADIES",
+    "KOLKATA",
+    "CULCUTTA"
+   ],
+   "design": "KOLKATA-KR",
+   "note": "Owner, 2026-12-15: this sheet row only."
+  },
+  {
+   "collection": "gold-plain",
+   "names": [
+    "RING",
+    "GENTS",
+    "BOMBAY",
+    "DIE RING"
+   ],
+   "design": "DIE-DI",
+   "note": "Owner, 2026-12-16: DIE RING norm goes to DIE-DI (the stock code), not DIE RING-DG."
+  }
+ ]
+}
