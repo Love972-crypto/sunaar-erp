@@ -1,0 +1,190 @@
+/* Merch norms (ERP) — Stock overview / Stock value views (overview.js). */
+#overview { font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; color: #19212f; background: #f6f3ea; min-height: calc(100vh - var(--erp-bar-h, 44px)); }
+#overview[hidden] { display: none; }
+.mo-page { max-width: 1280px; margin: 0 auto; padding: 18px 18px 48px; }
+.mo-top h1 { font-size: 22px; margin: 0 0 4px; }
+.mo-note { color: #5d6a60; font-size: 13px; margin: 4px 0 12px; max-width: 900px; }
+.mo-loading { margin: 18vh auto; text-align: center; color: #2b3a31; }
+.mo-error { color: #a3361f; }
+.mo-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin: 14px 0 18px; }
+.mo-card { background: #fff; border: 1px solid #e2dccb; border-left: 4px solid #16233f; border-radius: 12px; padding: 12px 14px; }
+.mo-card.is-short { border-left-color: #b4432a; }
+.mo-card.is-extra { border-left-color: #c08a1e; }
+.mo-card-label { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: #6b6a5c; }
+.mo-card-main { font-size: 22px; font-weight: 650; margin: 4px 0 4px; font-variant-numeric: tabular-nums; }
+.mo-card-sub { font-size: 13px; color: #4b5a50; font-variant-numeric: tabular-nums; }
+.mo-table-wrap { overflow-x: auto; background: #fff; border: 1px solid #e2dccb; border-radius: 12px; }
+.mo-table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+.mo-table th, .mo-table td { padding: 7px 10px; border-bottom: 1px solid #eee8d8; text-align: right; white-space: nowrap; }
+.mo-table thead th { background: #f1ece0; font-size: 12px; color: #4b5a50; font-weight: 600; position: sticky; top: 0; }
+.mo-table th.mo-group { text-align: center; border-left: 1px solid #e2dccb; color: #16233f; }
+.mo-table tbody th { text-align: left; font-weight: 600; }
+.mo-table .mo-sticky { position: sticky; left: 0; background: #fff; z-index: 1; text-align: left; }
+.mo-table thead .mo-sticky { background: #f1ece0; z-index: 2; }
+.mo-table tr:hover td, .mo-table tr:hover th.mo-sticky { background: #faf8f2; }
+.mo-total th, .mo-total td { font-weight: 700; border-top: 2px solid #d3cbb5; background: #f8f5ec; }
+.mo-total .mo-sticky { background: #f8f5ec; }
+.mo-diff.is-short { color: #b4432a; }
+.mo-diff.is-extra { color: #9a6a0c; }
+.mo-muted { color: #8b8878; }
+.mo-strong { font-weight: 650; }
+@media (max-width: 700px) {
+  .mo-page { padding: 12px 10px 40px; }
+  .mo-cards { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .mo-card { padding: 10px; }
+  .mo-card-main { font-size: 17px; }
+  .mo-table th, .mo-table td { padding: 6px 8px; font-size: 13px; }
+}
+
+.mo-head-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.mo-head-row h1 { margin-right: auto; }
+.mo-dl { font: inherit; font-size: 13px; padding: 7px 14px; border-radius: 999px; border: 1px solid #16233f; background: #16233f; color: #f6f3ea; cursor: pointer; }
+.mo-dl:hover { background: #24365e; }
+
+/* Diamond by product */
+.mo-dm { margin-top: 28px; }
+.mo-dm h2 { margin: 0; font-size: 20px; }
+.mo-chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0 12px; }
+.mo-chip { font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 999px; border: 1px solid #c9c3b2; background: #fff; color: #16233f; cursor: pointer; }
+.mo-chip.is-on { background: #16233f; border-color: #16233f; color: #f6f3ea; }
+.mo-dm-table th.mo-sticky { min-width: 190px; text-align: left; }
+.mo-dm-extra th, .mo-dm-extra td { color: #6b6758; font-style: italic; }
+.mo-pend-h { margin: 16px 0 6px; font-size: 15px; }
+.mo-pend .mo-table th.mo-sticky { min-width: 170px; text-align: left; }
+
+/* ── The velvet tray (owner 2026-12-16: "baki views ko bhi aisa hi 3D design do"), as on Transfer and Order list ──
+   Midnight #16233f / #0c1529, champagne rim. Jewels: Gold Plain #c4912a, PJWS #1fae8a, Diamond #5b8ff0,
+   Others #ec6f6f (overview.js METAL). Below the tray: ivory slabs with a pressed edge. */
+#overview { --velvet: #16233f; --velvet-deep: #0c1529; --gold: #c99a3b; --gold-hi: #e9c66f; --ivory: #fffefb; --edge: #e2dccf; --ink: #19212f;
+  font-family: "DM Sans", system-ui, sans-serif; }
+#overview .mo-top h1 { font: 800 24px/1.2 Manrope, "DM Sans", sans-serif; letter-spacing: -.01em; color: var(--ink); }
+#overview .mo-dl { background: var(--velvet); border-color: var(--velvet); }
+#overview .mo-cards { gap: 14px; }
+#overview .mo-card { background: var(--ivory); border: 1px solid var(--edge); border-left-width: 1px; border-radius: 16px; padding: 12px 14px 13px;
+  box-shadow: 0 5px 0 var(--edge), 0 14px 20px -16px rgba(22,35,63,.45); }
+#overview .mo-card.is-short { box-shadow: inset 4px 0 0 #d9485a, 0 5px 0 var(--edge), 0 14px 20px -16px rgba(22,35,63,.45); }
+#overview .mo-card.is-extra { box-shadow: inset 4px 0 0 var(--gold), 0 5px 0 var(--edge), 0 14px 20px -16px rgba(22,35,63,.45); }
+#overview .mo-card-label { text-transform: none; letter-spacing: 0; font-size: 12.5px; color: #5d6577; }
+#overview .mo-card-main { font: 800 26px/1.15 Manrope, sans-serif; color: var(--ink); letter-spacing: -.01em; }
+#overview .mo-table-wrap { background: var(--ivory); border-color: var(--edge); border-radius: 16px; box-shadow: 0 5px 0 var(--edge); margin-bottom: 8px; }
+#overview .mo-table thead th, #overview .mo-table thead .mo-sticky { background: #f0ede6; }
+#overview .mo-table .mo-sticky { background: var(--ivory); }
+#overview .mo-table tr[data-code] { cursor: pointer; }
+#overview .mo-table tr.is-on td, #overview .mo-table tr.is-on th { background: #f6ecd2; }
+#overview .mo-table tr.is-on th.mo-sticky { box-shadow: inset 4px 0 0 var(--gold); }
+#overview .mo-diff.is-short { color: #d9485a; }
+#overview .mo-chip.is-on { background: var(--velvet); border-color: var(--velvet); }
+
+.ov-tray { position: relative; border-radius: 22px; padding: 18px 20px 14px; margin: 4px 0 22px; color: #efe7d2;
+  background:
+    repeating-linear-gradient(115deg, rgba(255,255,255,.018) 0 2px, transparent 2px 5px),
+    radial-gradient(120% 90% at 50% 115%, #26395f 0%, var(--velvet) 52%, var(--velvet-deep) 100%);
+  border: 1px solid #8a7442;
+  box-shadow: inset 0 12px 34px rgba(0,0,0,.5), inset 0 -1px 0 rgba(255,255,255,.06), 0 7px 0 #070d1a, 0 26px 40px -22px rgba(7,13,26,.7); }
+.ov-tray-head { display: flex; align-items: baseline; gap: 6px 18px; flex-wrap: wrap; }
+.ov-tray-head h2 { margin: 0; font: 700 21px/1.2 Manrope, "DM Sans", sans-serif; color: #fbf3dc; letter-spacing: -.01em; }
+.ov-tray-head p { margin: 0; font-size: 13px; color: #c9c0a6; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; }
+.ov-tray-note { flex-basis: 100%; color: #b9ae8f; font-size: 12.5px; }
+.ov-key { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-left: 8px; }
+.ov-leg { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; margin-right: 8px; }
+.ov-leg .ov-key { margin-left: 0; }
+.ov-key-line { height: 0; border-radius: 0; border-top: 2px dashed var(--gold-hi); }
+.ov-scroll { overflow-x: auto; margin: 6px -8px 0; padding: 0 8px 4px; scrollbar-width: thin; scrollbar-color: #8a7233 transparent; }
+.ov-scroll::-webkit-scrollbar { height: 6px; }
+.ov-scroll::-webkit-scrollbar-thumb { background: #8a7233; border-radius: 6px; }
+
+/* Shared: a showroom button and its name plate */
+.ov-shop, .ov-ingot { display: grid; justify-items: center; gap: 8px; background: none; border: 0; cursor: pointer; color: inherit; font: inherit;
+  padding: 4px 6px; border-radius: 12px; transition: transform .18s; }
+.ov-shop:hover, .ov-ingot:hover { transform: translateY(-3px); }
+.ov-shop:active, .ov-ingot:active { transform: translateY(2px); }
+.ov-shop.is-on, .ov-ingot.is-on { transform: translateY(-6px); background: rgba(255,255,255,.06); outline: 1px solid rgba(251,243,220,.5); }
+.ov-shop:focus-visible, .ov-ingot:focus-visible { outline: 3px solid #fbf3dc; }
+.ov-code b { font: 700 14px/1.1 Manrope, sans-serif; color: #fbf3dc; }
+
+/* Stock overview: three 3D bars per showroom against the norm line */
+.ov-shelf { display: flex; align-items: flex-end; justify-content: space-around; gap: 8px; min-width: 760px; padding: 24px 4px 2px; }
+.ov-trio { position: relative; display: flex; align-items: flex-end; gap: 4px; padding: 0 6px; border-bottom: 2px solid rgba(201,154,59,.55); }
+.ov-b { display: grid; justify-items: center; gap: 4px; }
+.ov-pct { font: 700 11px/1 Manrope, sans-serif; color: #fbf3dc; font-variant-numeric: tabular-nums; }
+.ov-pct.is-short { color: #fff; background: #d9485a; border-radius: 4px; padding: 2px 3px; box-shadow: 0 1px 0 #5c1220; }
+.ov-bar { --d: 8px; position: relative; display: block; width: 20px; height: var(--h); margin: var(--d) var(--d) 0 0; background: var(--c);
+  box-shadow: inset 2px 0 0 rgba(255,255,255,.28), inset -3px 0 4px rgba(0,0,0,.18), 0 10px 12px -8px rgba(0,0,0,.6); }
+.ov-bar::before { content: ""; position: absolute; left: 0; top: calc(-1 * var(--d)); width: 100%; height: var(--d); background: var(--c);
+  filter: brightness(1.3); transform: skewX(-45deg); transform-origin: 0 100%; }
+.ov-bar::after { content: ""; position: absolute; top: 0; right: calc(-1 * var(--d)); width: var(--d); height: 100%; background: var(--c);
+  filter: brightness(.55); transform: skewY(-45deg); transform-origin: 0 0; }
+.ov-bar.is-none { --c: #4b6a60; }
+.ov-normline { position: absolute; left: -2px; right: -2px; height: 0; border-top: 2px dashed var(--gold-hi); pointer-events: none; filter: drop-shadow(0 1px 1px rgba(0,0,0,.6)); }
+.ov-shelf.is-first .ov-bar { animation: ov-grow .6s cubic-bezier(.2,.9,.3,1.1) both; animation-delay: calc(var(--i) * 18ms); transform-origin: bottom; }
+
+/* Stock value: one stacked ingot per location */
+.ov-ingots { display: flex; align-items: flex-end; justify-content: space-around; gap: 10px; min-width: 700px; padding: 26px 6px 2px; }
+.ov-ival { display: grid; justify-items: center; line-height: 1.15; }
+.ov-ival b { font: 800 16px/1.1 Manrope, sans-serif; color: #fbf3dc; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ov-ival small { font-size: 10.5px; color: var(--gold-hi); }
+.ov-ibar { --d: 14px; position: relative; display: block; width: 44px; height: var(--h); margin: var(--d) var(--d) 0 0; background: var(--front);
+  box-shadow: inset 2px 0 0 rgba(255,255,255,.25), 0 14px 16px -8px rgba(0,0,0,.6); }
+.ov-ibar::before { content: ""; position: absolute; left: 0; top: calc(-1 * var(--d)); width: 100%; height: var(--d); background: var(--top);
+  filter: brightness(1.3); transform: skewX(-45deg); transform-origin: 0 100%; }
+.ov-ibar::after { content: ""; position: absolute; top: 0; right: calc(-1 * var(--d)); width: var(--d); height: 100%; background: var(--front);
+  filter: brightness(.55); transform: skewY(-45deg); transform-origin: 0 0; }
+.ov-ingots.is-first .ov-ibar { animation: ov-grow .6s cubic-bezier(.2,.9,.3,1.1) both; animation-delay: calc(var(--i) * 50ms); transform-origin: bottom; }
+@keyframes ov-grow { from { transform: scaleY(0); } }
+
+@media (max-width: 720px) {
+  .ov-tray { padding: 14px 12px 12px; border-radius: 18px; }
+  .ov-tray-head h2 { font-size: 18px; }
+  #overview .mo-card-main { font-size: 20px; }
+}
+@media (prefers-reduced-motion: reduce) {   /* shorter, not off: the owner asked for motion */
+  .ov-shelf.is-first .ov-bar, .ov-ingots.is-first .ov-ibar { animation-duration: .4s; }
+}
+@media print { .ov-tray { box-shadow: none; } }
+
+/* Colour scheme v2: see gallery.css. */
+#overview { background: #f3f2ee; }
+
+/* What went up, what went down (overview.js renderChanges) */
+.mo-ch { margin-top: 30px; }
+.mo-ch > .mo-head-row h2 { margin: 0; font: 800 21px/1.2 Manrope, "DM Sans", sans-serif; color: var(--ink); }
+.mo-ch .mo-chips { align-items: center; margin: 10px 0 0; }
+.mo-chips-label { color: #5d6577; font-size: 13px; margin-right: 2px; }
+.mo-day { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: #5d6577; margin-left: 4px; }
+.mo-day input { font: inherit; font-size: 13px; padding: 4px 10px; border: 1px solid var(--edge); border-radius: 999px; background: var(--ivory); color: var(--ink); }
+.mo-day.is-on input { border-color: var(--velvet); box-shadow: 0 0 0 1px var(--velvet); }
+.mo-ch-wait { margin: 30px auto; }
+.mo-ch-tiles { margin-top: 14px; }
+#overview .mo-ch-tile { font: inherit; text-align: left; cursor: pointer; color: inherit; }
+#overview .mo-ch-tile.is-on { border-color: #c9a14a; box-shadow: inset 0 0 0 2px #c9a14a, 0 5px 0 #d9c38f, 0 14px 20px -16px rgba(22,35,63,.45); }
+#overview .mo-ch-tile:focus-visible { outline: 3px solid #c9a14a; outline-offset: 2px; }
+.mo-ch-delta { font: 800 15px/1.3 Manrope, sans-serif; margin: 2px 0 4px; font-variant-numeric: tabular-nums; color: #5d6577; }
+.mo-ch-delta.is-up { color: #8a6418; }
+.mo-ch-delta.is-down { color: #b8303f; }
+#overview .mo-diff.is-up { color: #8a6418; }
+#overview .mo-diff.is-down { color: #b8303f; }
+.mo-ch-head { margin: 18px 0 8px; }
+.mo-ch-head h3 { margin: 0 auto 0 0; font: 700 16px/1.2 Manrope, sans-serif; }
+.mo-ch .ov-tray { margin-top: 16px; }
+.mo-ch-table th.mo-sticky { min-width: 180px; text-align: left; }
+.mo-ch-warn { margin: 16px 0 0; padding: 10px 14px; border-radius: 12px; background: #fff6e0; border: 1px solid #e8d27a; color: #5b4514; font-size: 13.5px; max-width: 1000px; }
+.mo-ch-table tr.is-oneday th, .mo-ch-table tr.is-oneday td { color: #8b8878; font-style: italic; }
+
+/* Norm | Actual | Difference, as in the category dialog (owner 2026-12-17): Norm on a pale blue, Difference
+   signed and coloured like the Norms page — below norm green, above red, at norm yellow. */
+#overview .mo-table td.mo-nad-norm, #overview .mo-table th.mo-nad-norm { background: #eef4ff; font-weight: 650; color: #16233f; }
+#overview .mo-table td.mo-nad { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#overview .mo-table td.mo-nad.nad-below { background: #edf8ef; color: #245936; }
+#overview .mo-table td.mo-nad.nad-above { background: #fff0ef; color: #982c2b; }
+#overview .mo-table td.mo-nad.nad-equal { background: #fff8d6; color: #6c5100; }
+#overview .mo-table td.mo-nad.nad-unset { color: #9aa1b2; font-weight: 450; }
+
+/* Cards and "How full" bars in the Norm | Actual | Difference colours (owner 2026-12-17, "Haan, kar do"):
+   below norm green, above norm red, at norm yellow. */
+#overview .mo-card.is-short { box-shadow: inset 4px 0 0 #2f7a45, 0 5px 0 var(--edge), 0 14px 20px -16px rgba(22,35,63,.45); }
+#overview .mo-card.is-extra { box-shadow: inset 4px 0 0 #c2403a, 0 5px 0 var(--edge), 0 14px 20px -16px rgba(22,35,63,.45); }
+#overview .mo-card.is-equal { box-shadow: inset 4px 0 0 #d4a72c, 0 5px 0 var(--edge), 0 14px 20px -16px rgba(22,35,63,.45); }
+.ov-pct.is-short, .ov-pct.is-extra, .ov-pct.is-equal { border-radius: 4px; padding: 2px 3px; }
+.ov-pct.is-short { color: #fff; background: #2f7a45; box-shadow: 0 1px 0 #12361e; }
+.ov-pct.is-extra { color: #fff; background: #c2403a; box-shadow: 0 1px 0 #5c1220; }
+.ov-pct.is-equal { color: #3b2a00; background: #e0b23c; box-shadow: 0 1px 0 #6c5100; }

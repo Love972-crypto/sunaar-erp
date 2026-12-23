@@ -24,6 +24,7 @@ const StockDashboard       = lazy(() => import('./pages/stock/StockDashboard.jsx
 const StockCategory        = lazy(() => import('./pages/stock/StockCategory.jsx'));
 const StockNorms           = lazy(() => import('./pages/stock/StockNorms.jsx'));
 const StockCategoryNorms   = lazy(() => import('./pages/stock/StockCategoryNorms.jsx'));
+const StockMerchNorms      = lazy(() => import('./pages/stock/StockMerchNorms.jsx'));
 const DailyLedgerDashboard = lazy(() => import('./pages/stock/DailyLedgerDashboard.jsx'));
 const StockNormCoverage    = lazy(() => import('./pages/stock/StockNormCoverage.jsx'));
 
@@ -112,6 +113,7 @@ const SHELL_ROLES = [...STAFF_ROLES, 'greeter', OTHER_STAFF_ROLE];
 const TRAINING_ROLES = [...STAFF_ROLES, OTHER_STAFF_ROLE];
 const INCENTIVE_VIEW_ROLES = [...CORE_STAFF_ROLES, OTHER_STAFF_ROLE];
 const STOCK_VIEW_ROLES = ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', INVENTORY_ROLE]; // not 'user'
+const MERCH_NORMS_ROLES = ['super_admin', 'admin', INVENTORY_ROLE]; // every showroom at once: buyers, not branch roles
 /* Norm coverage (design D-Norm-coverage-to-order-t-1). Must equal
    NORM_COVERAGE_ROLES in web/src/pages/stock/components/NormCoverageSection.jsx
    and the server's norm coverage guard. */
@@ -222,6 +224,10 @@ export default function App() {
                 <Route path="/stock/norms"            element={<Navigate to="/stock/norms/gold-plain" replace />} />
                 <Route path="/stock/norms/:main"      element={
                     <ProtectedRoute roles={STOCK_VIEW_ROLES}><StockNorms /></ProtectedRoute>
+                }/>
+                {/* Merch norms: the merch site on live data (/api/stock/merch); all showrooms side by side. */}
+                <Route path="/stock/merch"            element={
+                    <ProtectedRoute roles={MERCH_NORMS_ROLES}><StockMerchNorms /></ProtectedRoute>
                 }/>
                 <Route path="/stock/cat-norms"        element={<Navigate to="/stock/cat-norms/gold-plain" replace />} />
                 <Route path="/stock/cat-norms/:main"  element={

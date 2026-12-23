@@ -43,6 +43,9 @@ const CATEGORY_NAV_ICONS = Object.freeze({
    Must equal NORM_COVERAGE_ROLES in pages/stock/components/NormCoverageSection.jsx
    and the /stock/norm-coverage route guard in App.jsx. Its `match` keeps the
    item active on every category's coverage page, not only Gold plain. */
+/* Merch norms (/stock/merch): every showroom side by side, for the buyers. Must equal
+   MERCH_NORMS_ROLES in App.jsx and the /api/stock/merch role check. */
+const MERCH_NORMS_NAV_ITEM = Object.freeze({ type: 'item', to: '/stock/merch', label: 'Merch Norms', icon: IconScale, rolesOnly: ['super_admin', 'admin', 'inventory'] });
 const NORM_COVERAGE_NAV_ROLES = ['super_admin', 'admin', 'inventory', 'manager', 'branch_manager', 'floor_manager'];
 const NORM_COVERAGE_NAV_ITEM = Object.freeze({
     type: 'item', to: '/stock/norm-coverage/gold-plain', label: 'Norm Coverage', icon: IconScale,
@@ -129,6 +132,7 @@ const NAV = [
             { type: 'item', to: '/stock/dashboard', label: 'Stock Dashboard', icon: IconChartBars },
             { type: 'item', to: '/stock/daily-ledger', label: 'Daily Ledger', icon: IconBookOpen, rolesOnly: ['super_admin'] },
             NORM_COVERAGE_NAV_ITEM,
+            MERCH_NORMS_NAV_ITEM,
             {
                 type: 'group',
                 label: 'Gold Plain',
@@ -361,6 +365,7 @@ const INVENTORY_NAV = [
             { type: 'item', to: '/stock/dashboard', label: 'Stock Dashboard', icon: IconChartBars },
             { type: 'item', to: '/stock/daily-ledger', label: 'Daily Ledger', icon: IconBookOpen, rolesOnly: ['super_admin'] },
             NORM_COVERAGE_NAV_ITEM,
+            MERCH_NORMS_NAV_ITEM,
             {
                 type: 'group',
                 label: 'Gold Plain',

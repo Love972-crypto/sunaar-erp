@@ -12,6 +12,7 @@ import { logInternalError } from './src/utils/httpError.js';
 import authRoutes    from './src/routes/auth.routes.js';
 import reportsRoutes from './src/routes/reports.routes.js';
 import stockRoutes   from './src/routes/stock.routes.js';
+import merchNormsRoutes from './src/routes/merchNorms.routes.js';
 import ledgerRoutes  from './src/routes/ledger.routes.js';
 import orgRoutes     from './src/routes/org.routes.js';
 import salesRoutes   from './src/routes/sales.routes.js';
@@ -139,6 +140,7 @@ app.use('/api/reports', reportsRoutes);
    mounts in order, and the parent /api/stock router doesn't carry the
    ledger paths, so /api/stock/daily-ledger would otherwise 404. */
 app.use('/api/stock/daily-ledger', ledgerRoutes);
+app.use('/api/stock/merch', merchNormsRoutes);   // merch norms page; before /api/stock
 app.use('/api/stock',   stockRoutes);
 app.use('/api/org',     orgRoutes);
 app.use('/api/sales',   salesRoutes);
